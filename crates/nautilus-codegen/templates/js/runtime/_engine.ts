@@ -16,12 +16,17 @@ export interface EnginePoolOptions {
 
 const BINARY_NAME        = process.platform === 'win32' ? 'nautilus.exe'        : 'nautilus';
 const LEGACY_BINARY_NAME = process.platform === 'win32' ? 'nautilus-engine.exe' : 'nautilus-engine';
+const ENGINE_PATH_ENV    = 'NAUTILUS_ENGINE_PATH';
+const DEV_ENGINE_ENV     = 'NAUTILUS_DEV_ENGINE';
+const STDERR_BUFFER_LIMIT = 64 * 1024;
 
 export class EngineProcess {
   /** @internal */
   declare private proc: cp.ChildProcessWithoutNullStreams | null;
   /** @internal */
   declare private stderrChunks: Buffer[];
+  /** @internal */
+  declare private stderrSize: number;
   /** @internal */
   declare private enginePath: string | undefined;
   /** @internal */
@@ -35,6 +40,7 @@ export class EngineProcess {
     this.poolOptions = poolOptions;
     this.proc = null;
     this.stderrChunks = [];
+    this.stderrSize = 0;
   }
 
   spawn(schemaPath: string): void {
@@ -43,6 +49,7 @@ export class EngineProcess {
     }
 
     this.stderrChunks = [];
+    this.stderrSize = 0;
     this._loadDotenv(schemaPath);
 
     const resolved = this.enginePath ?? this._findEngine(schemaPath);
@@ -57,8 +64,12 @@ export class EngineProcess {
       stdio: ['pipe', 'pipe', 'pipe'],
     });
 
-    this.proc.stderr.on('data', (chunk) => {
+    this.proc.stderr.on('data', (chunk: Buffer) => {
       this.stderrChunks.push(chunk);
+      this.stderrSize += chunk.length;
+      while (this.stderrSize > STDERR_BUFFER_LIMIT && this.stderrChunks.length > 1) {
+        this.stderrSize -= this.stderrChunks.shift()!.length;
+      }
     });
   }
 
@@ -203,19 +214,33 @@ export class EngineProcess {
     }
   }
 
-  /** @internal */
+  /**
+   * Find the engine binary: `NAUTILUS_ENGINE_PATH`, then `PATH`.
+   *
+   * Local `target/{debug,release}` builds are only considered with
+   * `NAUTILUS_DEV_ENGINE=1`: searching the schema's ancestors by default
+   * would run any `nautilus` binary a parent directory happens to hold.
+   *
+   * @internal
+   */
   private _findEngine(schemaPath: string): string {
-    const local = this._findWorkspaceBinary(schemaPath);
-    if (local) return local;
+    const explicit = process.env[ENGINE_PATH_ENV];
+    if (explicit) return explicit;
 
     for (const name of [BINARY_NAME, LEGACY_BINARY_NAME]) {
       const found = this._which(name);
       if (found) return found;
     }
+
+    if (process.env[DEV_ENGINE_ENV] === '1') {
+      const local = this._findWorkspaceBinary(schemaPath);
+      if (local) return local;
+    }
+
     throw new Error(
-      `nautilus binary not found in PATH.\n` +
-      `Install it with: cargo install nautilus-cli\n` +
-      `Or add the compiled binary to your PATH before running nautilus generate.`,
+      `nautilus binary not found.\n` +
+      `Install it with: npm install @y0gm4/nautilus-orm\n` +
+      `or set ${ENGINE_PATH_ENV} to the binary's path.`,
     );
   }
 

@@ -21,7 +21,7 @@
 | `nautilus migrate status` | Shows applied vs pending migrations |
 | `nautilus engine serve [--schema <path>]` | Starts the JSON-RPC engine on stdin/stdout |
 | `nautilus python install` / `uninstall` | Installs or removes a `.pth` shim so `python -m nautilus` resolves to the CLI binary |
-| `nautilus studio [--update] [--uninstall]` | Downloads the latest built Studio release on first run, optionally refreshes or removes it, installs runtime dependencies, and starts it |
+| `nautilus studio [--update] [--uninstall] [--host <addr>] [--port <port>]` | Downloads the latest built Studio release on first run, optionally refreshes or removes it, installs runtime dependencies, and starts it on `127.0.0.1` unless `--host` says otherwise |
 
 ## Day-to-day workflows
 

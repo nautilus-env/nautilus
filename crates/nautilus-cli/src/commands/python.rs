@@ -41,7 +41,7 @@ def main() -> None:
     binary = shutil.which(binary_name)
     if binary is None:
         print(f"Error: '{binary_name}' not found in PATH.", file=sys.stderr)
-        print("Install it with: cargo install nautilus-cli", file=sys.stderr)
+        print("Install it with: pip install nautilus-orm (or cargo install nautilus-orm)", file=sys.stderr)
         sys.exit(1)
     env = dict(os.environ)
     env["NAUTILUS_PYTHON_WRAPPER"] = "1"

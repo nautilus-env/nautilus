@@ -92,10 +92,29 @@ fn test_java_runtime_loads_dotenv_before_spawning_engine() {
         engine_process.contains("environment.putIfAbsent(key, value);"),
         "expected generated Java runtime to preserve pre-existing environment variables:\n{engine_process}"
     );
+}
+
+#[test]
+fn engine_lookup_never_runs_binaries_from_parent_directories_by_default() {
+    let ir = validate(JAVA_CLIENT_SYNC_SCHEMA);
+    let java_files =
+        generate_java_client(&ir, "schema.nautilus", false).expect("generate_java_client failed");
+    let java = generated_java_file(&java_files, "internal/EngineProcess.java");
+    assert!(!java.contains("findLocalBinary"), "{java}");
     assert!(
-        engine_process.contains("Optional<String> localBinary = findLocalBinary(schemaPath);"),
-        "expected generated Java runtime to prefer a local nautilus binary before PATH lookup:\n{engine_process}"
+        java.contains("if (\"1\".equals(System.getenv(DEV_ENGINE_ENV))) {"),
+        "the target/ lookup must sit behind NAUTILUS_DEV_ENGINE:\n{java}"
     );
+
+    let python = include_str!("../../templates/python/runtime/_engine.py");
+    assert!(
+        !python.contains("urllib") && !python.contains("github.com"),
+        "the Python runtime must not download an engine"
+    );
+    assert!(python.contains("if os.environ.get(_DEV_ENGINE_ENV) == \"1\":"));
+
+    let js = include_str!("../../templates/js/runtime/_engine.ts");
+    assert!(js.contains("if (process.env[DEV_ENGINE_ENV] === '1') {"));
 }
 
 #[test]
@@ -110,13 +129,19 @@ fn test_java_runtime_exposes_engine_pool_options() {
         options.contains("public NautilusOptions maxConnections(Integer maxConnections)")
             && options
                 .contains("public NautilusOptions disableIdleTimeout(boolean disableIdleTimeout)")
-            && options.contains("public Boolean testBeforeAcquire()"),
+            && options.contains("public Boolean testBeforeAcquire()")
+            && options.contains("public Long statementTimeoutMs()")
+            && options.contains("public Integer statementCacheCapacity()")
+            && options.contains("public Integer maxConcurrentRequests()"),
         "expected generated Java options to expose engine pool settings:\n{options}"
     );
     assert!(
         engine_process.contains("command.add(\"--max-connections\");")
             && engine_process.contains("command.add(\"--disable-idle-timeout\");")
-            && engine_process.contains("command.add(\"--test-before-acquire\");"),
+            && engine_process.contains("command.add(\"--test-before-acquire\");")
+            && engine_process.contains("command.add(\"--statement-timeout-ms\");")
+            && engine_process.contains("command.add(\"--statement-cache-capacity\");")
+            && engine_process.contains("command.add(\"--max-concurrent-requests\");"),
         "expected generated Java runtime engine to forward pool options to the CLI:\n{engine_process}"
     );
 }

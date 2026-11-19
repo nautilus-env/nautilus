@@ -94,29 +94,21 @@ impl Connection {
     ///
     /// For SQLite the database file is created if it does not exist.
     pub async fn connect(url: &str, provider: DatabaseProvider) -> anyhow::Result<Self> {
+        use std::str::FromStr;
         match provider {
             DatabaseProvider::Sqlite => {
-                use sqlx::sqlite::SqliteConnectOptions;
-                use std::str::FromStr;
-                let opts = SqliteConnectOptions::from_str(url)
+                let opts = sqlx::sqlite::SqliteConnectOptions::from_str(url)
                     .context("Invalid SQLite URL")?
                     .create_if_missing(true);
-                let pool = sqlx::SqlitePool::connect_with(opts)
-                    .await
-                    .context("SQLite connection failed")?;
-                Ok(Connection::Sqlite(pool))
+                Ok(Connection::Sqlite(connect_pool(opts, "SQLite").await?))
             }
-            DatabaseProvider::Postgres => {
-                let pool = sqlx::PgPool::connect_with(postgres_connect_options(url)?)
-                    .await
-                    .context("PostgreSQL connection failed")?;
-                Ok(Connection::Postgres(pool))
-            }
+            DatabaseProvider::Postgres => Ok(Connection::Postgres(
+                connect_pool(postgres_connect_options(url)?, "PostgreSQL").await?,
+            )),
             DatabaseProvider::Mysql => {
-                let pool = sqlx::MySqlPool::connect(url)
-                    .await
-                    .context("MySQL connection failed")?;
-                Ok(Connection::Mysql(pool))
+                let opts =
+                    sqlx::mysql::MySqlConnectOptions::from_str(url).context("Invalid MySQL URL")?;
+                Ok(Connection::Mysql(connect_pool(opts, "MySQL").await?))
             }
         }
     }
@@ -270,20 +262,87 @@ pub fn detect_provider(url: &str) -> anyhow::Result<DatabaseProvider> {
     } else if url.starts_with("sqlite:") {
         Ok(DatabaseProvider::Sqlite)
     } else {
-        bail!("Cannot detect database provider from URL: {}", url)
+        bail!(
+            "Cannot detect database provider from URL: {}",
+            obfuscate_url(url)
+        )
     }
 }
 
-/// Replace the password/token segment of a URL with `***` for safe display.
+/// How long the first connection may take before the server counts as unreachable.
+const CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Open a pool after one direct connection.
+///
+/// sqlx reports a pool whose first connection fails as `PoolTimedOut`, and only
+/// once the 30s acquire timeout has run out; the direct attempt fails at once
+/// with the real cause (password, unknown host, refused port).
+async fn connect_pool<DB: sqlx::Database>(
+    options: <DB::Connection as sqlx::Connection>::Options,
+    label: &str,
+) -> anyhow::Result<sqlx::Pool<DB>> {
+    let probe = tokio::time::timeout(
+        CONNECT_TIMEOUT,
+        <DB::Connection as sqlx::Connection>::connect_with(&options),
+    )
+    .await
+    .map_err(|_| {
+        anyhow::anyhow!(
+            "{label} connection failed: the server did not answer within {}s",
+            CONNECT_TIMEOUT.as_secs()
+        )
+    })?
+    .with_context(|| format!("{label} connection failed"))?;
+    let _ = sqlx::Connection::close(probe).await;
+
+    sqlx::Pool::<DB>::connect_with(options)
+        .await
+        .with_context(|| format!("{label} connection failed"))
+}
+
+/// Query-string parameters whose value is a credential.
+const SECRET_URL_PARAMS: [&str; 7] = [
+    "password",
+    "sslpassword",
+    "pass",
+    "pwd",
+    "secret",
+    "token",
+    "authtoken",
+];
+
+/// A URL safe to print: the user-info and the credential query parameters
+/// become `***`.
+///
+/// Everything up to the last `@` is masked, so an unencoded `@`, `/` or `?`
+/// in the password cannot leave part of it visible.
 pub fn obfuscate_url(url: &str) -> String {
-    if let Some(at) = url.rfind('@') {
-        if let Some(scheme_end) = url.find("://") {
-            let scheme = &url[..scheme_end + 3];
-            let host_onwards = &url[at..];
-            return format!("{}***{}", scheme, host_onwards);
+    let (mut shown, rest) = match (url.find("://"), url.rfind('@')) {
+        (Some(scheme_end), Some(at)) if at > scheme_end => {
+            (format!("{}***", &url[..scheme_end + 3]), &url[at..])
         }
+        _ => (String::new(), url),
+    };
+    match rest.split_once('?') {
+        Some((path, query)) => {
+            shown.push_str(path);
+            shown.push('?');
+            let pairs: Vec<String> = query
+                .split('&')
+                .map(|pair| match pair.split_once('=') {
+                    Some((key, _))
+                        if SECRET_URL_PARAMS.contains(&key.to_ascii_lowercase().as_str()) =>
+                    {
+                        format!("{key}=***")
+                    }
+                    _ => pair.to_string(),
+                })
+                .collect();
+            shown.push_str(&pairs.join("&"));
+        }
+        None => shown.push_str(rest),
     }
-    url.to_string()
+    shown
 }
 
 /// An inspector that scans exactly the schemas the datasource declares.
@@ -305,7 +364,66 @@ pub fn inspector_for(
 
 #[cfg(test)]
 mod tests {
-    use super::{postgres_connect_options, resolve_db_url};
+    use super::{detect_provider, obfuscate_url, postgres_connect_options, resolve_db_url};
+
+    #[test]
+    fn obfuscated_urls_hide_every_credential() {
+        for (url, expected) in [
+            (
+                "postgres://admin:S3cret@db.local:5432/app",
+                "postgres://***@db.local:5432/app",
+            ),
+            (
+                "postgres://admin:p@ss/w?rd@db.local/app",
+                "postgres://***@db.local/app",
+            ),
+            (
+                "mysql://root@localhost/app?ssl-mode=required&password=S3cret",
+                "mysql://***@localhost/app?ssl-mode=required&password=***",
+            ),
+            (
+                "postgres://db.local/app?user=admin&PASSWORD=S3cret&sslpassword=k3y",
+                "postgres://db.local/app?user=admin&PASSWORD=***&sslpassword=***",
+            ),
+            ("sqlite:./dev.db", "sqlite:./dev.db"),
+        ] {
+            let shown = obfuscate_url(url);
+            assert_eq!(shown, expected);
+            assert!(
+                !shown.contains("S3cret") && !shown.contains("k3y"),
+                "{shown}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_failed_connection_reports_its_cause_without_waiting_for_the_pool() {
+        let started = std::time::Instant::now();
+        let error = super::Connection::connect(
+            "postgres://admin:S3cret@127.0.0.1:1/app",
+            super::DatabaseProvider::Postgres,
+        )
+        .await
+        .err()
+        .expect("nothing listens on port 1");
+        let message = format!("{error:#}");
+
+        assert!(!message.contains("pool timed out"), "{message}");
+        assert!(!message.contains("S3cret"), "{message}");
+        assert!(
+            started.elapsed() < super::CONNECT_TIMEOUT,
+            "took {:?}",
+            started.elapsed()
+        );
+    }
+
+    #[test]
+    fn an_unknown_provider_error_does_not_print_the_password() {
+        let error = detect_provider("postgress://admin:S3cret@db.local/app")
+            .expect_err("unknown scheme")
+            .to_string();
+        assert!(!error.contains("S3cret"), "{error}");
+    }
     use crate::context::environment::CommandEnv;
     use nautilus_schema::validate_schema_source;
 

@@ -32,7 +32,7 @@ import java.util.stream.Stream;
 import java.util.stream.StreamSupport;
 
 public abstract class BaseNautilusClient implements RpcCaller, AutoCloseable {
-    private static final long RPC_TIMEOUT_SECONDS = 30L;
+    private static final long DEFAULT_RPC_TIMEOUT_MS = 30_000L;
     private static final Object STREAM_END = new Object();
 
     private final String schemaPath;
@@ -82,6 +82,12 @@ public abstract class BaseNautilusClient implements RpcCaller, AutoCloseable {
         }
     }
 
+    /** Milliseconds to wait for each engine response; 0 or less waits indefinitely. */
+    private long rpcTimeoutMs() {
+        Long configured = this.options.rpcTimeoutMs();
+        return configured == null ? DEFAULT_RPC_TIMEOUT_MS : configured;
+    }
+
     @Override
     public final JsonNode rpc(String method, ObjectNode params) {
         connect();
@@ -98,10 +104,14 @@ public abstract class BaseNautilusClient implements RpcCaller, AutoCloseable {
 
         try {
             writeRequest(request);
-            return future.get(RPC_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+            long timeoutMs = rpcTimeoutMs();
+            return timeoutMs > 0 ? future.get(timeoutMs, TimeUnit.MILLISECONDS) : future.get();
         } catch (TimeoutException e) {
             future.cancel(true);
-            throw new ProtocolException("Request " + requestId + " timed out", e);
+            this.partialData.remove(requestId);
+            cancelRequest(requestId);
+            throw new ProtocolException(
+                "Request " + requestId + " timed out after " + rpcTimeoutMs() + "ms", e);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new ProtocolException("Interrupted while waiting for engine response", e);
@@ -403,7 +413,10 @@ public abstract class BaseNautilusClient implements RpcCaller, AutoCloseable {
             return STREAM_END;
         }
         try {
-            Object item = stream.items.poll(RPC_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+            long timeoutMs = rpcTimeoutMs();
+            Object item = timeoutMs > 0
+                ? stream.items.poll(timeoutMs, TimeUnit.MILLISECONDS)
+                : stream.items.take();
             if (item == null) {
                 throw new ProtocolException("Request " + requestId + " timed out");
             }

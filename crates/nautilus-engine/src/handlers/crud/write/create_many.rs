@@ -117,15 +117,74 @@ async fn execute_create_many(
         all_values.push(row_values);
     }
 
+    let return_data = params.return_data;
+    let rows_per_statement = (state.max_bind_parameters() / columns.len().max(1)).max(1);
+
+    if all_values.len() <= rows_per_statement {
+        let sql = render_insert(state, model, columns, all_values, return_data)?;
+        return execute_mutation_result(
+            state,
+            &sql,
+            "Insert",
+            tx_id.as_deref(),
+            metadata.scalar_hints(),
+            return_data,
+        )
+        .await;
+    }
+
+    state
+        .in_transaction(tx_id.as_deref(), |tx| async move {
+            let mut inserted_rows = Vec::new();
+            let mut count = 0;
+            let mut remaining = all_values.into_iter();
+            loop {
+                let chunk: Vec<Vec<Value>> = remaining.by_ref().take(rows_per_statement).collect();
+                if chunk.is_empty() {
+                    break;
+                }
+                let sql = render_insert(state, model, columns.clone(), chunk, return_data)?;
+                match execute_mutation_result(
+                    state,
+                    &sql,
+                    "Insert",
+                    Some(&tx),
+                    metadata.scalar_hints(),
+                    return_data,
+                )
+                .await?
+                {
+                    MutationResultData::Rows(mut rows) => inserted_rows.append(&mut rows),
+                    MutationResultData::Count(affected) => count += affected,
+                }
+            }
+            Ok(if return_data {
+                MutationResultData::Rows(inserted_rows)
+            } else {
+                MutationResultData::Count(count)
+            })
+        })
+        .await
+}
+
+/// Render one multi-row `INSERT` of `rows` into `columns`.
+fn render_insert(
+    state: &EngineState,
+    model: &ModelIr,
+    columns: Vec<nautilus_core::ColumnMarker>,
+    rows: Vec<Vec<Value>>,
+    return_data: bool,
+) -> Result<nautilus_dialect::SqlOutput, ProtocolError> {
+    let metadata = state.model_metadata(model);
     let mut builder = Insert::into_table(crate::metadata::model_table(model))
         .with_capacity(InsertCapacity {
             columns: columns.len(),
-            rows: all_values.len(),
-            returning: usize::from(params.return_data) * metadata.scalar_markers().len(),
+            rows: rows.len(),
+            returning: usize::from(return_data) * metadata.scalar_markers().len(),
         })
         .columns(columns)
-        .rows(all_values);
-    if params.return_data {
+        .rows(rows);
+    if return_data {
         builder = builder.returning(metadata.scalar_markers().to_vec());
     }
 
@@ -133,20 +192,10 @@ async fn execute_create_many(
         .build()
         .map_err(|e| ProtocolError::QueryPlanning(format!("Failed to build insert: {}", e)))?;
 
-    let sql = state
+    state
         .dialect()
         .render_insert_output_owned(insert)
-        .map_err(|e| ProtocolError::QueryPlanning(format!("Failed to render SQL: {}", e)))?;
-
-    execute_mutation_result(
-        state,
-        &sql,
-        "Insert",
-        tx_id.as_deref(),
-        metadata.scalar_hints(),
-        params.return_data,
-    )
-    .await
+        .map_err(|e| ProtocolError::QueryPlanning(format!("Failed to render SQL: {}", e)))
 }
 
 /// Handle `query.createMany`.

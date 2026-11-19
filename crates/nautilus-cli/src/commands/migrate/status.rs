@@ -43,6 +43,11 @@ pub async fn run(
         .migration_status(&migrations)
         .await
         .context("Failed to query migration status")?;
+    let drift = ctx
+        .executor
+        .migration_drift(&migrations)
+        .await
+        .context("Failed to compare applied migrations with their files")?;
 
     println!();
     println!(
@@ -56,13 +61,24 @@ pub async fn run(
     let mut applied_count = 0usize;
 
     for (name, is_applied) in &status {
-        if *is_applied {
+        if *is_applied && drift.modified.contains(name) {
+            println!(
+                "  {:<50}  {}",
+                name,
+                style("Applied, file changed since").red()
+            );
+            applied_count += 1;
+        } else if *is_applied {
             println!("  {:<50}  {}", name, style("Applied").green(),);
             applied_count += 1;
         } else {
             println!("  {:<50}  {}", name, style("Pending").yellow(),);
             pending_count += 1;
         }
+    }
+
+    for name in &drift.missing {
+        println!("  {:<50}  {}", name, style("Applied, file missing").red());
     }
 
     println!();

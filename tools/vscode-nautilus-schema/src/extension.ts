@@ -34,6 +34,22 @@ interface ResolvedReleaseAsset {
 let client: LanguageClient | undefined;
 
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
+  if (!vscode.workspace.isTrusted) {
+    context.subscriptions.push(
+      vscode.workspace.onDidGrantWorkspaceTrust(() => {
+        void startClient(context);
+      })
+    );
+    return;
+  }
+  await startClient(context);
+}
+
+/** Start the language server, which runs a binary and so needs a trusted workspace. */
+async function startClient(context: vscode.ExtensionContext): Promise<void> {
+  if (client) {
+    return;
+  }
   let serverOptions: ServerOptions;
 
   try {

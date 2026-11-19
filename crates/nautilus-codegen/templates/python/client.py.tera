@@ -28,6 +28,7 @@ class Nautilus(BaseClient):
         migrate: bool = False,
         auto_register: bool = False,
         pool_options: EnginePoolOptions | None = None,
+        rpc_timeout: float | None = 30.0,
     ) -> None:
         """Initialize the Nautilus client.
 
@@ -35,12 +36,15 @@ class Nautilus(BaseClient):
             migrate: If True, run DDL migrations on engine startup.
             auto_register: If True, register globally for Model.nautilus access.
             pool_options: Optional engine-level pool overrides for the subprocess.
+            rpc_timeout: Seconds to wait for each engine response, or None to
+                wait indefinitely. A request that times out is cancelled.
         """
         super().__init__(
             _SCHEMA_PATH,
             migrate=migrate,
             auto_register=auto_register,
             pool_options=pool_options,
+            rpc_timeout=rpc_timeout,
         )
 
 {%- for model in models %}

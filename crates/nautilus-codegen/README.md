@@ -17,6 +17,23 @@ The provider string in the schema selects which generator runs. The runtime
 package/module name comes from the generated output location, or from the local
 install target above when `install = true`.
 
+## Finding the engine binary
+
+The Python, JavaScript and Java clients start `nautilus engine serve` as a
+subprocess. They look for the binary in this order and never download one:
+
+1. in Java, `NautilusOptions.enginePath(...)`;
+2. `NAUTILUS_ENGINE_PATH`;
+3. `nautilus` (or the legacy `nautilus-engine`) on `PATH` — what
+   `pip install nautilus-orm`, `npm install @y0gm4/nautilus-orm` and
+   `cargo install nautilus-orm` provide;
+4. only with `NAUTILUS_DEV_ENGINE=1`, a `target/{debug,release}` build in the
+   schema's directory, its ancestors or the working directory.
+
+Each client waits 30 seconds for an engine response by default and cancels the
+request when the time runs out: `rpc_timeout` in Python and `rpcTimeoutMs` in
+JavaScript and Java change it, and `None` / `null` / `0` waits indefinitely.
+
 ## Public entry points
 
 | Symbol | Purpose |

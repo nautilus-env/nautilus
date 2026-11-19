@@ -71,6 +71,10 @@ pub(super) fn parse_filter_object(
         }
         let condition = if let Some(rel_info) = relations.get(field) {
             parse_relation_filter(rel_info, value, schema_context)?
+        } else if !field_types.is_empty() && !field_types.contains_key(field) {
+            return Err(ProtocolError::InvalidFilter(format!(
+                "Unknown field '{field}' in where"
+            )));
         } else {
             parse_field_condition(field, value, field_types)?
         };

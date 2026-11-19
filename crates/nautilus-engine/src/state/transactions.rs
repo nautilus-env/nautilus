@@ -32,6 +32,28 @@ pub struct ActiveTransaction {
 /// A transaction-scoped database client shared across all backends.
 pub type TransactionClient = Client<TransactionExecutor>;
 
+/// Deregisters the implicit transaction of [`EngineState::in_transaction`]
+/// when its future is dropped mid-way (e.g. by `request.cancel`), so sqlx
+/// rolls it back now instead of the reaper doing it after the timeout.
+/// `Drop` cannot await: if the registry lock is busy, the reaper still applies.
+struct ImplicitTransactionGuard<'a> {
+    state: &'a EngineState,
+    id: &'a str,
+}
+
+impl Drop for ImplicitTransactionGuard<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut registry) = self.state.transaction_registry().try_lock() {
+            if registry.remove(self.id).is_some() {
+                tracing::debug!(
+                    transaction_id = %self.id,
+                    "implicit transaction abandoned, rolling back"
+                );
+            }
+        }
+    }
+}
+
 impl EngineState {
     /// Run `operation` on one connection, opening a transaction for it when the
     /// caller did not supply one.
@@ -58,17 +80,20 @@ impl EngineState {
         let id = uuid::Uuid::new_v4().to_string();
         self.begin_transaction(id.clone(), IMPLICIT_TRANSACTION_TIMEOUT, None)
             .await?;
+        let guard = ImplicitTransactionGuard {
+            state: self,
+            id: &id,
+        };
 
-        match operation(id.clone()).await {
-            Ok(value) => {
-                self.commit_transaction(&id).await?;
-                Ok(value)
-            }
+        let outcome = match operation(id.clone()).await {
+            Ok(value) => self.commit_transaction(&id).await.map(|()| value),
             Err(error) => {
                 let _ = self.rollback_transaction(&id).await;
                 Err(error)
             }
-        }
+        };
+        std::mem::forget(guard);
+        outcome
     }
 
     /// Begin a new interactive transaction.
@@ -174,7 +199,9 @@ impl EngineState {
 
     /// Expire (rollback + remove) a timed-out transaction.
     async fn expire_transaction(&self, id: &str) {
-        if let Some(active) = self.transaction_registry().lock().await.remove(id) {
+        // Not inlined into `if let`: the guard would then be held across the rollback.
+        let removed = self.transaction_registry().lock().await.remove(id);
+        if let Some(active) = removed {
             self.expire_active_transaction(id, active).await;
         }
     }
@@ -249,7 +276,8 @@ impl EngineState {
     }
 
     async fn take_transaction(&self, id: &str) -> Result<ActiveTransaction, ProtocolError> {
-        match self.transaction_registry().lock().await.remove(id) {
+        let removed = self.transaction_registry().lock().await.remove(id);
+        match removed {
             Some(active) => Ok(active),
             None => Err(self.transaction_lookup_error(id).await),
         }

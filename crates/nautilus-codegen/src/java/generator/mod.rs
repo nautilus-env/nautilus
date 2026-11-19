@@ -27,7 +27,7 @@ mod records;
 mod runtime;
 mod templates;
 
-pub(crate) use config::JACKSON_VERSION;
+pub(crate) use config::{JACKSON_ANNOTATIONS_VERSION, JACKSON_VERSION};
 pub use runtime::java_runtime_files;
 
 /// Public entry point: generate all Java source files for the given schema.

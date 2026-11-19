@@ -165,3 +165,74 @@ async fn create_many_populates_updated_at_for_missing_and_null_values() {
     drop(state);
     drop(temp_dir);
 }
+
+fn unique_email_schema_source() -> &'static str {
+    r#"
+datasource db {
+  provider = "sqlite"
+  url      = "sqlite::memory:"
+}
+
+model User {
+  id    Int    @id @default(autoincrement())
+  email String @unique
+}
+"#
+}
+
+async fn count_rows(state: &nautilus_engine::EngineState) -> u64 {
+    let response = call_rpc_response(
+        state,
+        nautilus_protocol::QUERY_COUNT,
+        json!({ "protocolVersion": PROTOCOL_VERSION, "model": "User" }),
+    )
+    .await;
+    let result = response.result.expect("count should succeed");
+    let body: serde_json::Value = serde_json::from_str(result.get()).unwrap();
+    body["count"]
+        .as_u64()
+        .unwrap_or_else(|| body.as_u64().expect("count"))
+}
+
+#[tokio::test]
+async fn create_many_splits_rows_beyond_the_bind_parameter_limit() {
+    let (state, temp_dir) = sqlite_state("create-many-tests", unique_email_schema_source()).await;
+    let rows: Vec<_> = (0..40_000)
+        .map(|i| json!({ "email": format!("user{i}@example.com") }))
+        .collect();
+
+    let response = call_rpc_response(
+        &state,
+        QUERY_CREATE_MANY,
+        json!({ "protocolVersion": PROTOCOL_VERSION, "model": "User", "data": rows }),
+    )
+    .await;
+
+    assert!(response.error.is_none(), "{:?}", response.error);
+    assert_eq!(count_rows(&state).await, 40_000);
+
+    drop(state);
+    drop(temp_dir);
+}
+
+#[tokio::test]
+async fn a_failing_later_chunk_rolls_back_the_earlier_ones() {
+    let (state, temp_dir) = sqlite_state("create-many-tests", unique_email_schema_source()).await;
+    let mut rows: Vec<_> = (0..40_000)
+        .map(|i| json!({ "email": format!("user{i}@example.com") }))
+        .collect();
+    rows.push(json!({ "email": "user0@example.com" }));
+
+    let response = call_rpc_response(
+        &state,
+        QUERY_CREATE_MANY,
+        json!({ "protocolVersion": PROTOCOL_VERSION, "model": "User", "data": rows }),
+    )
+    .await;
+
+    assert!(response.error.is_some(), "the duplicate email should fail");
+    assert_eq!(count_rows(&state).await, 0);
+
+    drop(state);
+    drop(temp_dir);
+}

@@ -1,13 +1,28 @@
 //! Transaction handlers: start, commit, rollback, batch.
 
 use nautilus_protocol::{
-    ProtocolError, RpcId, RpcRequest, TransactionBatchParams, TransactionBatchResult,
-    TransactionCommitParams, TransactionCommitResult, TransactionRollbackParams,
-    TransactionRollbackResult, TransactionStartParams, TransactionStartResult,
+    check_protocol_version, BatchOperation, ProtocolError, RpcId, RpcRequest,
+    TransactionBatchParams, TransactionBatchResult, TransactionCommitParams,
+    TransactionCommitResult, TransactionRollbackParams, TransactionRollbackResult,
+    TransactionStartParams, TransactionStartResult,
 };
 
 use super::{dispatch, parse_params};
 use crate::state::EngineState;
+
+/// Prefix of the only methods a batch may run.
+const BATCHABLE_METHOD_PREFIX: &str = "query.";
+
+/// Serialize a transaction result with `serde_json`, the only serializer that
+/// writes the `RawValue`s of [`TransactionBatchResult`] verbatim (`sonic_rs`
+/// wraps each one in an object).
+fn serialize_result<T: serde::Serialize>(
+    result: &T,
+    context: &str,
+) -> Result<Box<serde_json::value::RawValue>, ProtocolError> {
+    serde_json::value::to_raw_value(result)
+        .map_err(|e| ProtocolError::Internal(format!("Failed to serialize {context}: {}", e)))
+}
 
 /// Handle `transaction.start`.
 ///
@@ -18,6 +33,7 @@ pub(super) async fn handle_transaction_start(
     request: RpcRequest,
 ) -> Result<Box<serde_json::value::RawValue>, ProtocolError> {
     let params: TransactionStartParams = parse_params(&request, "transactionStart")?;
+    check_protocol_version(params.protocol_version)?;
 
     let timeout = std::time::Duration::from_millis(params.timeout_ms.unwrap_or(5000));
 
@@ -28,11 +44,10 @@ pub(super) async fn handle_transaction_start(
         .begin_transaction(tx_id.clone(), timeout, params.isolation_level)
         .await?;
 
-    let result = TransactionStartResult { id: tx_id };
-    let s = sonic_rs::to_string(&result)
-        .map_err(|e| ProtocolError::Internal(format!("Failed to serialize result: {}", e)))?;
-    serde_json::value::RawValue::from_string(s)
-        .map_err(|e| ProtocolError::Internal(format!("Failed to wrap result: {}", e)))
+    serialize_result(
+        &TransactionStartResult { id: tx_id },
+        "transaction.start result",
+    )
 }
 
 /// Handle `transaction.commit` — commits the transaction identified by `id`.
@@ -41,16 +56,13 @@ pub(super) async fn handle_transaction_commit(
     request: RpcRequest,
 ) -> Result<Box<serde_json::value::RawValue>, ProtocolError> {
     let params: TransactionCommitParams = parse_params(&request, "transactionCommit")?;
+    check_protocol_version(params.protocol_version)?;
 
     tracing::debug!(transaction_id = %params.id, "committing transaction");
 
     state.commit_transaction(&params.id).await?;
 
-    let result = TransactionCommitResult {};
-    let s = sonic_rs::to_string(&result)
-        .map_err(|e| ProtocolError::Internal(format!("Failed to serialize result: {}", e)))?;
-    serde_json::value::RawValue::from_string(s)
-        .map_err(|e| ProtocolError::Internal(format!("Failed to wrap result: {}", e)))
+    serialize_result(&TransactionCommitResult {}, "transaction.commit result")
 }
 
 /// Handle `transaction.rollback` — rolls back the transaction identified by `id`.
@@ -59,16 +71,32 @@ pub(super) async fn handle_transaction_rollback(
     request: RpcRequest,
 ) -> Result<Box<serde_json::value::RawValue>, ProtocolError> {
     let params: TransactionRollbackParams = parse_params(&request, "transactionRollback")?;
+    check_protocol_version(params.protocol_version)?;
 
     tracing::debug!(transaction_id = %params.id, "rolling back transaction");
 
     state.rollback_transaction(&params.id).await?;
 
-    let result = TransactionRollbackResult {};
-    let s = sonic_rs::to_string(&result)
-        .map_err(|e| ProtocolError::Internal(format!("Failed to serialize result: {}", e)))?;
-    serde_json::value::RawValue::from_string(s)
-        .map_err(|e| ProtocolError::Internal(format!("Failed to wrap result: {}", e)))
+    serialize_result(&TransactionRollbackResult {}, "transaction.rollback result")
+}
+
+/// Refuse an operation that would escape the batch transaction: anything but a
+/// `query.*` method, or params that are not an object and so cannot carry the
+/// batch's `transactionId`.
+fn ensure_batchable(index: usize, operation: &BatchOperation) -> Result<(), ProtocolError> {
+    if !operation.method.starts_with(BATCHABLE_METHOD_PREFIX) {
+        return Err(ProtocolError::InvalidParams(format!(
+            "transaction.batch operation {index} uses '{}'; only query.* methods can run in a batch",
+            operation.method
+        )));
+    }
+    if !operation.params.is_object() {
+        return Err(ProtocolError::InvalidParams(format!(
+            "transaction.batch operation {index} ('{}') must have an object as params",
+            operation.method
+        )));
+    }
+    Ok(())
 }
 
 /// Handle `transaction.batch`.
@@ -81,6 +109,11 @@ pub(super) async fn handle_transaction_batch(
     request: RpcRequest,
 ) -> Result<Box<serde_json::value::RawValue>, ProtocolError> {
     let params: TransactionBatchParams = parse_params(&request, "transactionBatch")?;
+    check_protocol_version(params.protocol_version)?;
+
+    for (index, operation) in params.operations.iter().enumerate() {
+        ensure_batchable(index, operation)?;
+    }
 
     let timeout = std::time::Duration::from_millis(params.timeout_ms.unwrap_or(5000));
 
@@ -95,19 +128,20 @@ pub(super) async fn handle_transaction_batch(
         .begin_transaction(tx_id.clone(), timeout, params.isolation_level)
         .await?;
 
-    let mut results: Vec<Box<serde_json::value::RawValue>> = Vec::new();
+    let mut results: Vec<Box<serde_json::value::RawValue>> =
+        Vec::with_capacity(params.operations.len());
 
-    for (i, op) in params.operations.iter().enumerate() {
-        let mut op_params = op.params.clone();
-        if let serde_json::Value::Object(ref mut m) = op_params {
+    for (i, op) in params.operations.into_iter().enumerate() {
+        let BatchOperation { method, mut params } = op;
+        if let serde_json::Value::Object(ref mut m) = params {
             m.insert("transactionId".into(), serde_json::json!(tx_id));
         }
 
         let sub_request = RpcRequest {
             jsonrpc: "2.0".into(),
             id: Some(RpcId::Number(i as i64)),
-            method: op.method.clone(),
-            params: serde_json::value::to_raw_value(&op_params).map_err(|e| {
+            method: method.clone(),
+            params: serde_json::value::to_raw_value(&params).map_err(|e| {
                 ProtocolError::Internal(format!("Failed to serialize batch op params: {}", e))
             })?,
         };
@@ -118,14 +152,14 @@ pub(super) async fn handle_transaction_batch(
                 tracing::warn!(
                     transaction_id = %tx_id,
                     operation = i,
-                    method = %op.method,
+                    method = %method,
                     error = ?e,
                     "batch operation failed, rolling back"
                 );
                 let _ = state.rollback_transaction(&tx_id).await;
                 return Err(ProtocolError::BatchOperationFailed {
                     index: i,
-                    method: op.method.clone(),
+                    method,
                     source: Box::new(e),
                 });
             }
@@ -134,9 +168,8 @@ pub(super) async fn handle_transaction_batch(
 
     state.commit_transaction(&tx_id).await?;
 
-    let result = TransactionBatchResult { results };
-    let s = sonic_rs::to_string(&result)
-        .map_err(|e| ProtocolError::Internal(format!("Failed to serialize result: {}", e)))?;
-    serde_json::value::RawValue::from_string(s)
-        .map_err(|e| ProtocolError::Internal(format!("Failed to wrap result: {}", e)))
+    serialize_result(
+        &TransactionBatchResult { results },
+        "transaction.batch result",
+    )
 }

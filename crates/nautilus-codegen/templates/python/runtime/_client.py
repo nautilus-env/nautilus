@@ -6,6 +6,7 @@ import asyncio
 import atexit
 import concurrent.futures
 import json
+import logging
 import os
 import threading
 from datetime import datetime
@@ -24,6 +25,7 @@ _STDERR_DRAIN_TIMEOUT_S: float = 1.0
 _SYNC_CONNECT_TIMEOUT_S: int = 35
 _SYNC_LOOP_JOIN_TIMEOUT_S: int = 10
 _STREAM_END = object()
+_logger = logging.getLogger("nautilus")
 
 from .engine import EnginePoolOptions, EngineProcess
 from .codec import serialize_wire_value
@@ -122,6 +124,7 @@ class NautilusClient:
         migrate: bool = False,
         auto_register: bool = False,
         pool_options: Optional[EnginePoolOptions] = None,
+        rpc_timeout: Optional[float] = _RPC_TIMEOUT_S,
     ) -> None:
         """Initialize the Nautilus client.
 
@@ -131,9 +134,12 @@ class NautilusClient:
             migrate: If True, run DDL migrations on engine startup.
             auto_register: If True, register this instance globally for model.nautilus access.
             pool_options: Optional engine-level pool overrides for the subprocess.
+            rpc_timeout: Seconds to wait for each engine response, or None to
+                wait indefinitely. A request that times out is cancelled.
         """
         self.schema_path = schema_path
         self.engine = EngineProcess(engine_path, migrate=migrate, pool_options=pool_options)
+        self._rpc_timeout = rpc_timeout
 
         self._request_id = 0
         self._pending: Dict[int, asyncio.Future[Any]] = {}
@@ -300,11 +306,12 @@ class NautilusClient:
 
         try:
             await self._write_request(request)
-            response = await asyncio.wait_for(future, timeout=_RPC_TIMEOUT_S)
+            response = await asyncio.wait_for(future, timeout=self._rpc_timeout)
             return response
 
         except asyncio.TimeoutError:
-            raise ProtocolError(f"Request {request_id} timed out")
+            await self._cancel_request(request_id)
+            raise ProtocolError(f"Request {request_id} timed out after {self._rpc_timeout}s")
         finally:
             self._pending.pop(request_id, None)
 
@@ -356,7 +363,7 @@ class NautilusClient:
 
             while True:
                 try:
-                    item = await asyncio.wait_for(queue.get(), timeout=_RPC_TIMEOUT_S)
+                    item = await asyncio.wait_for(queue.get(), timeout=self._rpc_timeout)
                 except asyncio.TimeoutError as exc:
                     raise ProtocolError(f"Request {request_id} timed out") from exc
 
@@ -397,12 +404,6 @@ class NautilusClient:
                 line_bytes = await _read_message(stdout)
 
                 if not line_bytes:
-
-
-
-
-
-
                     drain_task = self.engine._stderr_drain_task
                     if drain_task and not drain_task.done():
                         try:
@@ -461,14 +462,14 @@ class NautilusClient:
                                     pending_future.set_exception(e)
 
                 except json.JSONDecodeError as e:
-                    print(f"Failed to parse response: {line}", e)
+                    _logger.error("Failed to parse a %d-character engine response: %s", len(line), e)
                 except Exception as e:
-                    print(f"Error processing response: {e}")
+                    _logger.error("Error processing engine response: %s", e)
 
         except asyncio.CancelledError:
             raise
         except Exception as e:
-            print(f"Reader task error: {e}")
+            _logger.error("Engine reader task failed: %s", e)
             for future in self._pending.values():
                 if not future.done():
                     future.set_exception(ProtocolError(f"Reader task failed: {e}"))

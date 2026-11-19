@@ -82,6 +82,18 @@ pub enum MigrateCommand {
     },
 }
 
+/// Warn about applied migrations whose files changed or were removed.
+fn warn_about_drift(drift: &nautilus_migrate::MigrationDrift) {
+    for name in &drift.modified {
+        crate::tui::print_warning(&format!(
+            "{name} was changed after it was applied; the database still has the old version"
+        ));
+    }
+    for name in &drift.missing {
+        crate::tui::print_warning(&format!("{name} is applied but its files are missing"));
+    }
+}
+
 pub async fn run(args: MigrateArgs) -> anyhow::Result<()> {
     match args.command {
         MigrateCommand::Generate {

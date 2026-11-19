@@ -201,6 +201,14 @@ impl EngineState {
         self.provider
     }
 
+    /// Most bind parameters one statement may carry on this backend.
+    pub(crate) fn max_bind_parameters(&self) -> usize {
+        match self.provider {
+            DatabaseProvider::Postgres | DatabaseProvider::Mysql => 65_535,
+            DatabaseProvider::Sqlite => 32_766,
+        }
+    }
+
     /// Record one dispatched request against the per-method counters.
     pub(crate) fn record_request(&self, method: &str, elapsed: Duration, failed: bool) {
         self.metrics.record(method, elapsed, failed);

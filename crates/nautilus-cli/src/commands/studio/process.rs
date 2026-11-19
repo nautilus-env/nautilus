@@ -14,7 +14,12 @@ use crate::tui;
 
 use super::STUDIO_GITHUB_REPO;
 
-pub(super) fn launch_app(app_root: &Path, project_dir: &Path) -> Result<()> {
+pub(super) fn launch_app(
+    app_root: &Path,
+    project_dir: &Path,
+    host: &str,
+    port: Option<u16>,
+) -> Result<()> {
     tui::print_section("Studio Start");
     tui::print_ok(&format!(
         "Release repo: https://github.com/{}",
@@ -36,7 +41,11 @@ pub(super) fn launch_app(app_root: &Path, project_dir: &Path) -> Result<()> {
         .current_dir(project_dir)
         .arg(&next_cli)
         .arg("start")
-        .arg(app_root);
+        .arg(app_root)
+        .args(["--hostname", host]);
+    if let Some(port) = port {
+        command.args(["--port", &port.to_string()]);
+    }
 
     run_logged_command(&mut command, "Starting Nautilus Studio")
 }

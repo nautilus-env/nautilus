@@ -1,8 +1,9 @@
 package {{ package_name }}.internal;
 
 import {{ package_name }}.client.NautilusOptions;
-import java.io.BufferedInputStream;
 import java.io.IOException;
+import java.io.InputStreamReader;
+import java.io.Reader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -14,12 +15,17 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 
 public final class EngineProcess {
     private static final String WINDOWS_BINARY = "nautilus.exe";
     private static final String WINDOWS_LEGACY_BINARY = "nautilus-engine.exe";
     private static final String UNIX_BINARY = "nautilus";
     private static final String UNIX_LEGACY_BINARY = "nautilus-engine";
+    private static final String ENGINE_PATH_ENV = "NAUTILUS_ENGINE_PATH";
+    private static final String DEV_ENGINE_ENV = "NAUTILUS_DEV_ENGINE";
+    private static final long TERMINATE_TIMEOUT_SECONDS = 5L;
+    private static final int STDERR_BUFFER_LIMIT = 64 * 1024;
 
     private final NautilusOptions options;
     private Process process;
@@ -65,15 +71,20 @@ public final class EngineProcess {
             return;
         }
 
-        this.process.destroy();
         try {
-            this.process.waitFor();
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
+            this.process.getOutputStream().close();
+        } catch (IOException ignored) {
         }
-
-        if (this.process.isAlive()) {
+        try {
+            if (!this.process.waitFor(TERMINATE_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
+                this.process.destroy();
+                if (!this.process.waitFor(TERMINATE_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
+                    this.process.destroyForcibly();
+                }
+            }
+        } catch (InterruptedException e) {
             this.process.destroyForcibly();
+            Thread.currentThread().interrupt();
         }
 
         this.process = null;
@@ -114,6 +125,18 @@ public final class EngineProcess {
             command.add("--test-before-acquire");
             command.add(this.options.testBeforeAcquire().toString());
         }
+        if (this.options.statementCacheCapacity() != null) {
+            command.add("--statement-cache-capacity");
+            command.add(this.options.statementCacheCapacity().toString());
+        }
+        if (this.options.statementTimeoutMs() != null) {
+            command.add("--statement-timeout-ms");
+            command.add(this.options.statementTimeoutMs().toString());
+        }
+        if (this.options.maxConcurrentRequests() != null) {
+            command.add("--max-concurrent-requests");
+            command.add(this.options.maxConcurrentRequests().toString());
+        }
     }
 
     private void startStderrReader() {
@@ -123,13 +146,17 @@ public final class EngineProcess {
             if (current == null) {
                 return;
             }
-            try (BufferedInputStream input = new BufferedInputStream(current.getErrorStream())) {
-                byte[] buffer = new byte[8192];
+            try (Reader input = new InputStreamReader(current.getErrorStream(), StandardCharsets.UTF_8)) {
+                char[] buffer = new char[4096];
                 int read;
                 while ((read = input.read(buffer)) >= 0) {
                     if (read > 0) {
                         synchronized (this.stderrBuffer) {
-                            this.stderrBuffer.append(new String(buffer, 0, read, StandardCharsets.UTF_8));
+                            this.stderrBuffer.append(buffer, 0, read);
+                            int excess = this.stderrBuffer.length() - STDERR_BUFFER_LIMIT;
+                            if (excess > 0) {
+                                this.stderrBuffer.delete(0, excess);
+                            }
                         }
                     }
                 }
@@ -140,19 +167,21 @@ public final class EngineProcess {
         this.stderrThread.start();
     }
 
+    /**
+     * Find the engine binary: {@code NautilusOptions.enginePath}, then
+     * {@code NAUTILUS_ENGINE_PATH}, then {@code PATH}. Local
+     * {@code target/{debug,release}} builds are only considered with
+     * {@code NAUTILUS_DEV_ENGINE=1}, so a binary left in a parent directory
+     * is never run by default.
+     */
     private String resolveBinary(String schemaPath) {
         if (this.options.enginePath() != null && !this.options.enginePath().isBlank()) {
             return this.options.enginePath();
         }
 
-        Optional<String> workspaceBinary = findWorkspaceBinary(schemaPath);
-        if (workspaceBinary.isPresent()) {
-            return workspaceBinary.get();
-        }
-
-        Optional<String> localBinary = findLocalBinary(schemaPath);
-        if (localBinary.isPresent()) {
-            return localBinary.get();
+        String explicit = System.getenv(ENGINE_PATH_ENV);
+        if (explicit != null && !explicit.isBlank()) {
+            return explicit;
         }
 
         for (String candidate : binaryCandidates()) {
@@ -162,8 +191,16 @@ public final class EngineProcess {
             }
         }
 
+        if ("1".equals(System.getenv(DEV_ENGINE_ENV))) {
+            Optional<String> workspaceBinary = findWorkspaceBinary(schemaPath);
+            if (workspaceBinary.isPresent()) {
+                return workspaceBinary.get();
+            }
+        }
+
         throw new IllegalStateException(
-            "Could not find a Nautilus engine binary. Install the nautilus CLI or set NautilusOptions.enginePath(...)"
+            "Could not find a Nautilus engine binary. Install the nautilus CLI, set "
+                + ENGINE_PATH_ENV + " or call NautilusOptions.enginePath(...)"
         );
     }
 
@@ -223,18 +260,6 @@ public final class EngineProcess {
                     if (Files.isRegularFile(candidate)) {
                         return Optional.of(candidate.toString());
                     }
-                }
-            }
-        }
-        return Optional.empty();
-    }
-
-    private Optional<String> findLocalBinary(String schemaPath) {
-        for (Path root : searchRoots(schemaPath)) {
-            for (String binary : binaryCandidates()) {
-                Path candidate = root.resolve(binary);
-                if (Files.isRegularFile(candidate)) {
-                    return Optional.of(candidate.toString());
                 }
             }
         }

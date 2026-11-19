@@ -9,6 +9,7 @@ const STREAM_END = Symbol('nautilus.stream.end');
 export class NautilusClient {
     constructor(schemaPath, options) {
         this.schemaPath = schemaPath;
+        this.rpcTimeoutMs = options?.rpcTimeoutMs === undefined ? RPC_TIMEOUT_MS : options.rpcTimeoutMs;
         this.engine = new EngineProcess(undefined, options?.migrate ?? false, options?.pool);
         this.nextId = 0;
         this.pending = new Map();
@@ -42,14 +43,25 @@ export class NautilusClient {
         }
         const id = ++this.nextId;
         return new Promise((resolve, reject) => {
-            this.pending.set(id, { resolve, reject });
+            const timeoutMs = this.rpcTimeoutMs;
+            const timer = timeoutMs == null ? undefined : setTimeout(() => {
+                if (!this.pending.delete(id))
+                    return;
+                this.partialData.delete(id);
+                void this._cancelRequest(id);
+                reject(new ProtocolError(`Request ${id} timed out after ${timeoutMs}ms`));
+            }, timeoutMs);
+            this.pending.set(id, {
+                resolve: (value) => { clearTimeout(timer); resolve(value); },
+                reject: (error) => { clearTimeout(timer); reject(error); },
+            });
             this._writeRequest({ jsonrpc: '2.0', id, method, params }).catch((err) => {
                 this.pending.delete(id);
                 reject(err);
             });
         });
     }
-    async *_streamRpc(method, params, timeoutMs = RPC_TIMEOUT_MS) {
+    async *_streamRpc(method, params, timeoutMs = this.rpcTimeoutMs) {
         if (!this.engine.isRunning()) {
             throw new ProtocolError('Engine is not running. Call connect() first.');
         }
@@ -185,7 +197,7 @@ export class NautilusClient {
             }
             const waiter = {
                 resolve,
-                timer: setTimeout(() => {
+                timer: timeoutMs == null ? undefined : setTimeout(() => {
                     const index = activeStream.waiters.indexOf(waiter);
                     if (index >= 0) {
                         activeStream.waiters.splice(index, 1);
@@ -209,7 +221,7 @@ export class NautilusClient {
                 response = JSON.parse(trimmed);
             }
             catch {
-                console.error('[nautilus-js] Failed to parse response:', trimmed);
+                console.error(`[nautilus-js] Failed to parse a ${trimmed.length}-character engine response`);
                 return;
             }
             const id = response.id;

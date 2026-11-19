@@ -25,6 +25,26 @@ model User {
 }
 
 #[test]
+fn table_names_cannot_contain_a_double_underscore() {
+    for source in [
+        "model Account {\n  id Int @id\n  @@map(\"app__accounts\")\n}\n",
+        "model app__Account {\n  id Int @id\n}\n",
+        "view Report {\n  id Int @id\n  @@map(\"daily__report\")\n}\n",
+    ] {
+        let err = validate_schema(parse(source).unwrap()).unwrap_err();
+        match err {
+            SchemaError::Validation(msg, _) => {
+                assert!(msg.contains("cannot contain '__'"), "{msg}")
+            }
+            other => panic!("Expected validation error, got {other:?}"),
+        }
+    }
+
+    let single = "model Account {\n  id Int @id\n  @@map(\"app_accounts\")\n}\n";
+    validate_schema(parse(single).unwrap()).expect("a single underscore is fine");
+}
+
+#[test]
 fn test_duplicate_enum_names() {
     let source = r#"
 enum Role {

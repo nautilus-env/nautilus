@@ -60,10 +60,6 @@ pub(crate) fn get_writable_model_or_error<'a>(
     Ok(model)
 }
 
-/// Time one in-process call and fold it into the per-method counters.
-///
-/// The typed and embedded entry points bypass [`dispatch`], so without this the
-/// counters would only ever see requests that arrived over the wire and
 #[cfg(test)]
 mod tests {
     use super::*;

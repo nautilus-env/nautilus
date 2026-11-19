@@ -14,6 +14,15 @@
     "vscode": "^1.85.0"
   },
   "main": "./out/extension.js",
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "In Restricted Mode only syntax highlighting and snippets are available: the language server, which runs a binary, starts once the workspace is trusted.",
+      "restrictedConfigurations": [
+        "nautilus.lspPath"
+      ]
+    }
+  },
   "activationEvents": [
     "onLanguage:nautilus",
     "onStartupFinished"
@@ -98,6 +107,7 @@
         "nautilus.lspPath": {
           "type": "string",
           "default": "",
+          "scope": "machine",
           "markdownDescription": "Absolute path to the `nautilus-lsp` binary. Leave empty to use the auto-downloaded and auto-updated GitHub binary or the one on `PATH`."
         }
       }

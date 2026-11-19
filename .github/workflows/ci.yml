@@ -195,16 +195,19 @@ jobs:
 
       - name: Fetch Jackson jars for the Java client tests
         run: |
-          version="$(grep -oP 'JAVA_JACKSON_VERSION: &str = "\K[^"]+' \
-            crates/nautilus-codegen/tests/stream_runtime_e2e_tests.rs)"
-          test -n "$version"
+          tests=crates/nautilus-codegen/tests/stream_runtime_e2e_tests.rs
+          version="$(grep -oP 'JAVA_JACKSON_VERSION: &str = "\K[^"]+' "$tests")"
+          annotations="$(grep -oP 'JAVA_JACKSON_ANNOTATIONS_VERSION: &str = "\K[^"]+' "$tests")"
+          test -n "$version" && test -n "$annotations"
           dir="target/test-jars/jackson-${version}"
           mkdir -p "$dir"
           base=https://repo1.maven.org/maven2/com/fasterxml/jackson
-          for artifact in jackson-annotations jackson-core jackson-databind; do
+          for artifact in jackson-core jackson-databind; do
             curl -fsSL -o "${dir}/${artifact}-${version}.jar" \
               "${base}/core/${artifact}/${version}/${artifact}-${version}.jar"
           done
+          curl -fsSL -o "${dir}/jackson-annotations-${annotations}.jar" \
+            "${base}/core/jackson-annotations/${annotations}/jackson-annotations-${annotations}.jar"
           curl -fsSL -o "${dir}/jackson-datatype-jsr310-${version}.jar" \
             "${base}/datatype/jackson-datatype-jsr310/${version}/jackson-datatype-jsr310-${version}.jar"
 

@@ -1,5 +1,107 @@
 # Changelog
 
+## Unreleased (2.0.0)
+
+### ⚠️ Breaking — how generated clients find the engine
+
+Python clients no longer download an engine. The download pointed at
+`github.com/nautilus-orm/nautilus`, an organisation this project does not own,
+fetched a fixed `v0.1.0` asset and checked no checksum, so whoever registered
+that name could have had their binary run by every Python client without a
+`nautilus` on `PATH`. **Regenerate Python clients** to drop that code. The
+binary comes from `pip install nautilus-orm`, as before.
+
+The Python, JavaScript and Java clients also stopped running a
+`target/{debug,release}/nautilus` found in the schema's directory, any of its
+ancestors or the working directory before looking at `PATH`; Java additionally
+ran a `nautilus` file sitting directly in any of those directories. A parent
+directory could therefore choose the binary. The lookup is now
+`NautilusOptions.enginePath` (Java), `NAUTILUS_ENGINE_PATH`, then `PATH`; the
+`target/` search is kept for working on Nautilus itself and only runs with
+`NAUTILUS_DEV_ENGINE=1`.
+
+### ⚠️ Breaking — client request timeouts
+
+Every client now waits 30 seconds for an engine response and cancels the
+request with `request.cancel` when that runs out, so the engine stops working on
+it. The JavaScript client used to wait forever for anything but a stream. The
+limit is configurable: `rpc_timeout` (seconds, `None` to wait) in Python,
+`rpcTimeoutMs` (`null` to wait) in JavaScript and `NautilusOptions.rpcTimeoutMs`
+(`0` to wait) in Java.
+
+### ⚠️ Breaking — table names cannot contain `__`
+
+Query rendering separates a table from its column with `__`, so a model mapped to
+`app__accounts` was created and written but every filtered read, include,
+ordering or `explain` failed with `no such column: app.accounts__email`. Such a
+name is now a validation error that names the model.
+
+### Security
+
+- The CLI no longer prints the database password. A failed connection in the
+  `db` and `migrate` commands and in `db seed`, and an unrecognised URL scheme,
+  quoted the whole `DATABASE_URL`; credentials in the user-info and in the
+  `password`, `sslpassword`, `pass`, `pwd`, `secret`, `token` and `authToken`
+  query parameters are now shown as `***`.
+- `nautilus studio` listens on `127.0.0.1`. It used to start Next.js on its
+  default `0.0.0.0`, which put the project database within reach of the whole
+  network without authentication. `--host` and `--port` choose the address,
+  with a warning for anything but loopback.
+- The VS Code extension reads `nautilus.lspPath` only from user settings, not
+  from a workspace's `.vscode/settings.json`, and starts the language server —
+  which runs a binary, possibly from the workspace's `node_modules` — only once
+  the workspace is trusted. Restricted Mode keeps highlighting and snippets.
+- Generated Java clients depend on Jackson 2.23.0 (annotations 2.23) instead of
+  2.17.2, which CVE-2026-18401 and CVE-2026-68494 affect.
+
+### Fixed
+
+- **`transaction.batch` results.** Each result reached the client wrapped as
+  `{"$serde_json::private::RawValue": "..."}` with the real result as a string
+  inside, because the engine serialized the batch with a serializer that does not
+  know serde_json's raw values. Results are now plain JSON.
+- **Operations a batch cannot hold.** A `transaction.start`, `transaction.batch`,
+  `engine.*` or `request.cancel` operation ran outside the batch's transaction,
+  and an operation whose params were not an object never received the batch's
+  transaction id. Both are refused before the batch starts. The transaction
+  methods also check `protocolVersion`, which they used to ignore.
+- **Unknown fields in `where`.** A field the model does not have reached the
+  database and failed with a generic error that named the physical table; it is
+  now refused as an invalid filter, at the top level, inside `AND`/`OR`/`NOT`,
+  inside relation filters and in `count`, `updateMany` and `deleteMany`.
+- **Large `createMany` and includes.** A statement can bind at most 65,535
+  parameters on PostgreSQL and MySQL and 32,766 on SQLite. `createMany` beyond
+  that failed (`too many SQL variables`); it now inserts in chunks inside one
+  transaction, so a failure in any chunk rolls back all of them. An `include`
+  over more parents than that failed the same way and now loads in chunks.
+- **Cancelled writes.** A request cancelled while the engine ran it inside an
+  implicit transaction kept that transaction, and its pooled connection, open
+  until the 30-second reaper; it is now rolled back at once. Expiring a
+  transaction no longer holds the transaction registry, and so every other
+  request in a transaction, while the rollback reaches the database.
+- **Reused request ids.** A request reusing the id of one still in flight
+  replaced it, so the first could no longer be cancelled; it is now refused.
+- **Changed migrations.** `migrate apply` and `migrate status` now point out an
+  applied migration whose `up.sql` or `down.sql` changed afterwards, or whose
+  files are gone. They used to be skipped in silence.
+- **Connection errors in the CLI.** A connection that could not be made was
+  reported as `pool timed out while waiting for an open connection` after 30
+  seconds; the CLI now reports the cause (refused port, unknown host, wrong
+  password) at once.
+- **Client runtimes.** The Python client logs through the `nautilus` logger
+  instead of printing to stdout, and neither it nor the JavaScript client writes
+  an unreadable engine response, which can hold row data, to the log. Java's
+  `NautilusOptions` gains `statementTimeoutMs`, `statementCacheCapacity` and
+  `maxConcurrentRequests`, which the other clients already had; closing a Java
+  client closes the engine's stdin and waits for it with a timeout. Engine
+  stderr kept for error messages is capped at its last 64 KiB in every client,
+  and Java no longer splits multi-byte characters in it.
+- **Workspace integration of Rust clients.** `generate` edited the workspace
+  `Cargo.toml` by searching its text: an output named `db` counted as already
+  listed when `db` appeared anywhere in the file, and the new member could land
+  in `default-members`. The file is now edited as TOML and replaced atomically.
+- Install hints name the `nautilus-orm` package instead of `nautilus-cli`.
+
 ## Version 1.4.2
 
 ### Fixed

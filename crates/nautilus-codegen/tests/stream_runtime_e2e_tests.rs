@@ -26,7 +26,8 @@ const BREAK_AFTER: usize = 10;
 const TAIL_SKIP: usize = ROW_COUNT - 1;
 const EXPECTED_FOLLOW: &str = "User-00001,User-00002,User-00003,User-00004,User-00005";
 const EXPECTED_TAIL: &str = "User-10050";
-const JAVA_JACKSON_VERSION: &str = "2.17.2";
+const JAVA_JACKSON_VERSION: &str = "2.23.0";
+const JAVA_JACKSON_ANNOTATIONS_VERSION: &str = "2.23";
 const PYDANTIC_STUB: &str = include_str!("fixtures/stream_runtime_e2e/pydantic_stub.py");
 const PYTHON_RUNNER_TEMPLATE: &str =
     include_str!("fixtures/stream_runtime_e2e/run_python_stream_many.py.tpl");
@@ -611,7 +612,9 @@ fn java_test_classpath() -> Option<OsString> {
         .join("test-jars")
         .join(format!("jackson-{JAVA_JACKSON_VERSION}"));
     let jars = [
-        base.join(format!("jackson-annotations-{JAVA_JACKSON_VERSION}.jar")),
+        base.join(format!(
+            "jackson-annotations-{JAVA_JACKSON_ANNOTATIONS_VERSION}.jar"
+        )),
         base.join(format!("jackson-core-{JAVA_JACKSON_VERSION}.jar")),
         base.join(format!("jackson-databind-{JAVA_JACKSON_VERSION}.jar")),
         base.join(format!(

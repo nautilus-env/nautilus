@@ -2,7 +2,10 @@
 
 use crate::extension_types::ExtensionRegistry;
 
-pub(crate) const JACKSON_VERSION: &str = "2.17.2";
+pub(crate) const JACKSON_VERSION: &str = "2.23.0";
+
+/// Since 2.20 `jackson-annotations` is versioned without the patch number.
+pub(crate) const JACKSON_ANNOTATIONS_VERSION: &str = "2.23";
 
 pub(super) const DEFAULT_MAVEN_VERSION: &str = "0.1.0-SNAPSHOT";
 

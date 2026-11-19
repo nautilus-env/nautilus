@@ -791,3 +791,71 @@ async fn includes_inside_transaction_load_sequentially_on_tx_connection() {
     drop(state);
     drop(temp_dir);
 }
+
+#[tokio::test]
+async fn includes_load_for_more_parents_than_one_statement_can_bind() {
+    let schema = r#"
+datasource db {
+  provider = "sqlite"
+  url      = "sqlite::memory:"
+}
+
+model Author {
+  id    Int    @id
+  posts Post[]
+}
+
+model Post {
+  id       Int    @id
+  authorId Int
+  author   Author @relation(fields: [authorId], references: [id])
+}
+"#;
+    let (state, temp_dir) = common::sqlite_state("include-bind-limit", schema).await;
+    let authors: Vec<_> = (0..33_000)
+        .map(|id| serde_json::json!({ "id": id }))
+        .collect();
+    let posts: Vec<_> = [0, 16_500, 32_999]
+        .iter()
+        .map(|&id| serde_json::json!({ "id": id, "authorId": id }))
+        .collect();
+    for (model, data) in [("Author", authors), ("Post", posts)] {
+        let response = common::call_rpc_response(
+            &state,
+            nautilus_protocol::QUERY_CREATE_MANY,
+            serde_json::json!({ "protocolVersion": nautilus_protocol::PROTOCOL_VERSION, "model": model, "data": data }),
+        )
+        .await;
+        assert!(response.error.is_none(), "{model}: {:?}", response.error);
+    }
+
+    let response = common::call_rpc_response(
+        &state,
+        nautilus_protocol::QUERY_FIND_MANY,
+        serde_json::json!({
+            "protocolVersion": nautilus_protocol::PROTOCOL_VERSION,
+            "model": "Author",
+            "args": { "include": { "posts": true }, "orderBy": [{ "id": "asc" }] }
+        }),
+    )
+    .await;
+    let result = response
+        .result
+        .unwrap_or_else(|| panic!("{:?}", response.error));
+    let body: serde_json::Value = serde_json::from_str(result.get()).unwrap();
+    let rows = body["data"].as_array().expect("rows");
+    assert_eq!(rows.len(), 33_000);
+    let with_posts: Vec<_> = rows
+        .iter()
+        .filter(|row| {
+            row["posts_json"]
+                .as_array()
+                .is_some_and(|posts| !posts.is_empty())
+        })
+        .map(|row| row["Author__id"].as_i64().unwrap())
+        .collect();
+    assert_eq!(with_posts, vec![0, 16_500, 32_999]);
+
+    drop(state);
+    drop(temp_dir);
+}

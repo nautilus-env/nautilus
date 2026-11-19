@@ -30,6 +30,14 @@ pub struct StudioArgs {
     /// Remove the locally cached Studio release files
     #[arg(long)]
     pub uninstall: bool,
+
+    /// Address Studio listens on; anything but loopback exposes the database to the network
+    #[arg(long, default_value = "127.0.0.1")]
+    pub host: String,
+
+    /// Port Studio listens on (Next.js default when omitted)
+    #[arg(long)]
+    pub port: Option<u16>,
 }
 
 pub async fn run(args: StudioArgs) -> Result<()> {
@@ -93,7 +101,23 @@ fn run_sync(args: StudioArgs) -> Result<()> {
         install_runtime_dependencies(&app_root)?;
     }
 
-    launch_app(&app_root, &project_dir)
+    if !is_loopback_host(&args.host) {
+        tui::print_warning(&format!(
+            "Studio will listen on {}: anyone who can reach this address can read and change the database",
+            args.host
+        ));
+    }
+
+    launch_app(&app_root, &project_dir, &args.host, args.port)
+}
+
+fn is_loopback_host(host: &str) -> bool {
+    host.eq_ignore_ascii_case("localhost")
+        || host
+            .trim_start_matches('[')
+            .trim_end_matches(']')
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback())
 }
 
 fn validate_args(args: &StudioArgs) -> Result<()> {
@@ -128,19 +152,34 @@ fn check_for_update_tip(app_root: &Path) {
 
 #[cfg(test)]
 mod tests {
-    use super::{validate_args, StudioArgs};
+    use super::{is_loopback_host, validate_args, StudioArgs};
+
+    fn args(update: bool, uninstall: bool) -> StudioArgs {
+        StudioArgs {
+            update,
+            uninstall,
+            host: "127.0.0.1".to_string(),
+            port: None,
+        }
+    }
+
+    #[test]
+    fn only_loopback_hosts_count_as_local() {
+        for host in ["127.0.0.1", "localhost", "::1", "[::1]", "127.0.0.2"] {
+            assert!(is_loopback_host(host), "{host}");
+        }
+        for host in ["0.0.0.0", "::", "192.168.1.10", "studio.example.com"] {
+            assert!(!is_loopback_host(host), "{host}");
+        }
+    }
 
     #[test]
     fn update_and_uninstall_are_mutually_exclusive() {
         for (update, uninstall) in [(false, false), (true, false), (false, true)] {
-            validate_args(&StudioArgs { update, uninstall }).expect("valid arguments");
+            validate_args(&args(update, uninstall)).expect("valid arguments");
         }
 
-        let error = validate_args(&StudioArgs {
-            update: true,
-            uninstall: true,
-        })
-        .expect_err("conflicting arguments");
+        let error = validate_args(&args(true, true)).expect_err("conflicting arguments");
         assert_eq!(
             error.to_string(),
             "`nautilus studio` does not support using --update and --uninstall together"

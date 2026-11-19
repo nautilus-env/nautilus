@@ -31,16 +31,28 @@ pub async fn run(
         return Ok(());
     }
 
+    let migrations = names
+        .iter()
+        .map(|name| {
+            ctx.store
+                .load_migration(name)
+                .with_context(|| format!("Failed to load migration {name}"))
+        })
+        .collect::<anyhow::Result<Vec<_>>>()?;
+
+    let drift = ctx
+        .executor
+        .migration_drift(&migrations)
+        .await
+        .context("Failed to compare applied migrations with their files")?;
+    super::warn_about_drift(&drift);
+
     let mut applied = 0usize;
     let mut skipped = 0usize;
 
-    for name in &names {
-        let migration = ctx
-            .store
-            .load_migration(name)
-            .with_context(|| format!("Failed to load migration {name}"))?;
-
-        match ctx.executor.apply_migration(&migration).await {
+    for migration in &migrations {
+        let name = &migration.name;
+        match ctx.executor.apply_migration(migration).await {
             Ok(()) => {
                 println!("  ✔  Applied   {name}");
                 applied += 1;

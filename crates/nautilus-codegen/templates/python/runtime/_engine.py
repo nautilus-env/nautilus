@@ -1,4 +1,4 @@
-﻿"""Engine process management with auto-download from GitHub releases."""
+﻿"""Engine process management."""
 
 from __future__ import annotations
 
@@ -8,18 +8,14 @@ import os
 import platform
 import signal
 import shutil
-import sys
-import urllib.request
 from pathlib import Path
 from typing import Optional
 
-# Target engine version (should match the Rust workspace version)
-NAUTILUS_ENGINE_VERSION = "0.1.0"
-GITHUB_REPO = "nautilus-orm/nautilus"
-
 _BINARY_NAME = "nautilus.exe" if platform.system() == "Windows" else "nautilus"
-# Legacy binary name kept for backward compatibility
 _LEGACY_BINARY_NAME = "nautilus-engine.exe" if platform.system() == "Windows" else "nautilus-engine"
+_ENGINE_PATH_ENV = "NAUTILUS_ENGINE_PATH"
+_DEV_ENGINE_ENV = "NAUTILUS_DEV_ENGINE"
+_STDERR_BUFFER_LIMIT = 64 * 1024
 
 
 @dataclass(frozen=True)
@@ -82,7 +78,8 @@ class EngineProcess:
         """Initialize engine process manager.
 
         Args:
-            engine_path: Path to the 'nautilus' binary. If None, will auto-detect or download.
+            engine_path: Path to the 'nautilus' binary. If None, it is looked up
+                (see ``_find_engine``).
             migrate: If True, pass --migrate flag to run DDL migrations on startup.
             pool_options: Optional engine-level pool overrides.
         """
@@ -95,6 +92,7 @@ class EngineProcess:
         self._process: Optional[asyncio.subprocess.Process] = None
         self._stderr_drain_task: Optional[asyncio.Task[None]] = None
         self._stderr_buffer: list[bytes] = []
+        self._stderr_size = 0
         # Kept separately so the atexit handler can kill the process with
         # os.kill() without touching any asyncio transport.
         self._pid: Optional[int] = None
@@ -108,11 +106,12 @@ class EngineProcess:
         if self._process:
             raise RuntimeError("Engine process already running")
         self._stderr_buffer = []
+        self._stderr_size = 0
 
         self._load_dotenv(schema_path)
 
         if self._resolved is None:
-            self._resolved = self._find_or_download_engine(schema_path)
+            self._resolved = self._find_engine(schema_path)
             self._is_legacy = os.path.basename(self._resolved).startswith("nautilus-engine")
 
         pool_args = self.pool_options.to_cli_args()
@@ -241,6 +240,9 @@ class EngineProcess:
                 if not chunk:
                     break  # EOF — engine exited
                 self._stderr_buffer.append(chunk)
+                self._stderr_size += len(chunk)
+                while self._stderr_size > _STDERR_BUFFER_LIMIT and len(self._stderr_buffer) > 1:
+                    self._stderr_size -= len(self._stderr_buffer.pop(0))
         except (asyncio.CancelledError, Exception):
             pass
 
@@ -323,36 +325,32 @@ class EngineProcess:
         """Engine process stderr stream reader."""
         return self._process.stderr if self._process else None
 
-    def _find_or_download_engine(self, schema_path: Optional[str] = None) -> str:
-        """Find the engine binary near the workspace, in PATH or cache, or download it from GitHub."""
-        local_binary = self._find_workspace_binary(schema_path)
-        if local_binary:
-            return local_binary
+    def _find_engine(self, schema_path: Optional[str] = None) -> str:
+        """Find the engine binary: ``NAUTILUS_ENGINE_PATH``, then ``PATH``.
 
-        path_binary = shutil.which(_BINARY_NAME)
-        if path_binary:
-            return path_binary
+        Local ``target/{debug,release}`` builds are only considered when
+        ``NAUTILUS_DEV_ENGINE=1``: searching the schema's ancestors by default
+        would run any ``nautilus`` binary a parent directory happens to hold.
+        """
+        explicit = os.environ.get(_ENGINE_PATH_ENV)
+        if explicit:
+            return explicit
 
-        legacy_binary = shutil.which(_LEGACY_BINARY_NAME)
-        if legacy_binary:
-            return legacy_binary
+        for binary_name in (_BINARY_NAME, _LEGACY_BINARY_NAME):
+            found = shutil.which(binary_name)
+            if found:
+                return found
 
-        cache_dir = self._get_cache_dir()
-        cached_binary = cache_dir / _BINARY_NAME
-        if cached_binary.exists():
-            return str(cached_binary)
+        if os.environ.get(_DEV_ENGINE_ENV) == "1":
+            local_binary = self._find_workspace_binary(schema_path)
+            if local_binary:
+                return local_binary
 
-        print(f"Downloading nautilus v{NAUTILUS_ENGINE_VERSION}...")
-        self._download_engine(cache_dir)
-
-        if not cached_binary.exists():
-            raise FileNotFoundError(
-                f"Could not find or download the nautilus binary.\n"
-                f"Install it manually with: cargo install nautilus-cli\n"
-                f"or add the compiled binary to your PATH."
-            )
-
-        return str(cached_binary)
+        raise FileNotFoundError(
+            "Could not find the nautilus binary.\n"
+            "Install it with: pip install nautilus-orm\n"
+            f"or set {_ENGINE_PATH_ENV} to the binary's path."
+        )
 
     def _find_workspace_binary(self, schema_path: Optional[str]) -> Optional[str]:
         """Look for a locally built binary under target/{debug,release} near the schema/workspace."""
@@ -386,46 +384,3 @@ class EngineProcess:
             roots.append(cwd)
 
         return roots
-
-    def _get_cache_dir(self) -> Path:
-        """Return the platform-specific cache directory."""
-        if platform.system() == "Windows":
-            cache_base = Path(os.environ.get("LOCALAPPDATA", str(Path.home() / ".nautilus")))
-        else:
-            cache_base = Path.home() / ".nautilus"
-
-        cache_dir = cache_base / "bin" / NAUTILUS_ENGINE_VERSION
-        cache_dir.mkdir(parents=True, exist_ok=True)
-        return cache_dir
-
-    def _download_engine(self, cache_dir: Path) -> None:
-        """Download the unified nautilus binary from GitHub releases."""
-        system = platform.system()
-        machine = platform.machine().lower()
-
-        if system == "Windows":
-            platform_suffix = "x86_64-pc-windows-msvc.exe"
-        elif system == "Darwin":
-            platform_suffix = "x86_64-apple-darwin" if machine == "x86_64" else "aarch64-apple-darwin"
-        elif system == "Linux":
-            platform_suffix = "x86_64-unknown-linux-gnu"
-        else:
-            raise RuntimeError(f"Unsupported platform: {system}")
-
-        url = (
-            f"https://github.com/{GITHUB_REPO}/releases/download/"
-            f"v{NAUTILUS_ENGINE_VERSION}/nautilus-{platform_suffix}"
-        )
-
-        target_path = cache_dir / _BINARY_NAME
-
-        try:
-            print(f"Downloading from {url}...")
-            urllib.request.urlretrieve(url, target_path)
-            if system != "Windows":
-                os.chmod(target_path, 0o755)
-            print(f"Downloaded to {target_path}")
-        except Exception as e:
-            print(f"Warning: Auto-download failed: {e}", file=sys.stderr)
-            print("Please install manually: cargo install nautilus-cli", file=sys.stderr)
-            raise

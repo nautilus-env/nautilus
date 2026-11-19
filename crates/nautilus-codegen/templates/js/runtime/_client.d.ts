@@ -35,6 +35,8 @@ export interface EngineMetrics {
 export interface NautilusClientOptions {
     migrate?: boolean;
     pool?: EnginePoolOptions;
+    /** Milliseconds to wait for each engine response (default 30000); `null` waits indefinitely. A timed-out request is cancelled. */
+    rpcTimeoutMs?: number | null;
 }
 export declare class NautilusClient {
     protected readonly engine: EngineProcess;
@@ -43,7 +45,7 @@ export declare class NautilusClient {
     connect(): Promise<void>;
     disconnect(): Promise<void>;
     _rpc(method: string, params: Record<string, unknown>): Promise<unknown>;
-    _streamRpc(method: string, params: Record<string, unknown>, timeoutMs?: number): AsyncIterable<unknown>;
+    _streamRpc(method: string, params: Record<string, unknown>, timeoutMs?: number | null): AsyncIterable<unknown>;
     protected _startTransaction(timeoutMs?: number, isolationLevel?: IsolationLevel): Promise<string>;
     protected _commitTransaction(txId: string): Promise<void>;
     protected _rollbackTransaction(txId: string): Promise<void>;

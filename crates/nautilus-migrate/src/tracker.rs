@@ -198,6 +198,21 @@ CREATE TABLE IF NOT EXISTS _nautilus_migrations (
         Ok(())
     }
 
+    /// Applied migrations whose files changed since, or no longer exist.
+    pub async fn drift(&self, migrations: &[Migration]) -> Result<MigrationDrift> {
+        let mut drift = MigrationDrift::default();
+        for record in self.get_applied_migrations().await? {
+            match migrations.iter().find(|m| m.name == record.name) {
+                Some(migration) if migration.checksum != record.checksum => {
+                    drift.modified.push(record.name)
+                }
+                Some(_) => {}
+                None => drift.missing.push(record.name),
+            }
+        }
+        Ok(drift)
+    }
+
     /// Verify that all applied migrations match their checksums
     pub async fn verify_migrations(&self, migrations: &[Migration]) -> Result<()> {
         let applied = self.get_applied_migrations().await?;
@@ -220,6 +235,22 @@ CREATE TABLE IF NOT EXISTS _nautilus_migrations (
         }
 
         Ok(())
+    }
+}
+
+/// How the applied migrations differ from the migration files.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct MigrationDrift {
+    /// Applied migrations whose `up.sql` or `down.sql` changed after applying.
+    pub modified: Vec<String>,
+    /// Applied migrations with no file left.
+    pub missing: Vec<String>,
+}
+
+impl MigrationDrift {
+    /// Whether the files still match everything that was applied.
+    pub fn is_empty(&self) -> bool {
+        self.modified.is_empty() && self.missing.is_empty()
     }
 }
 

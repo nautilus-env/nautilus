@@ -10,6 +10,25 @@ impl SchemaValidator<'_> {
         for model in &models {
             self.validate_model(model);
             self.validate_model_schema(model);
+            self.validate_table_name(model);
+        }
+    }
+
+    /// Query rendering separates a table from its column with `__`
+    /// (`table__column`), so a table name containing `__` would be split in the
+    /// wrong place.
+    fn validate_table_name(&mut self, model: &ModelDecl) {
+        let table = model.table_name();
+        if table.contains("__") {
+            self.errors.push_back(SchemaError::Validation(
+                format!(
+                    "{} '{}' maps to table '{}', but a table name cannot contain '__'",
+                    model.keyword(),
+                    model.name.value,
+                    table
+                ),
+                model.name.span,
+            ));
         }
     }
 

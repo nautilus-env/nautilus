@@ -404,36 +404,47 @@ async fn batch_load_relation_include(
             ))
         })?;
 
-    let in_predicate = Expr::column(child_join_column(rel_info))
-        .in_list(unique_values.into_iter().map(Expr::param).collect());
-    let filter = Some(if let Some(child_filter) = include_node.filter.clone() {
-        in_predicate.and(child_filter)
-    } else {
-        in_predicate
-    });
+    // Half the backend's bind limit, leaving room for the child filter's own parameters.
+    let keys_per_query = (state.max_bind_parameters() / 2).max(1);
+    let mut child_rows = Vec::new();
+    let mut remaining_keys = unique_values.into_iter();
+    loop {
+        let keys: Vec<Value> = remaining_keys.by_ref().take(keys_per_query).collect();
+        if keys.is_empty() {
+            break;
+        }
+        let in_predicate = Expr::column(child_join_column(rel_info))
+            .in_list(keys.into_iter().map(Expr::param).collect());
+        let filter = Some(if let Some(child_filter) = include_node.filter.clone() {
+            in_predicate.and(child_filter)
+        } else {
+            in_predicate
+        });
 
-    let query_args = QueryArgs {
-        filter,
-        order_by: include_node.order_by.clone(),
-        take: None,
-        skip: None,
-        include: include_node.nested.clone(),
-        select: std::collections::HashSet::new(),
-        cursor: None,
-        backward: false,
-        distinct: vec![],
-        nearest: None,
-        partition: window,
-        join: relation_join(state, rel_info)?,
-    };
+        let query_args = QueryArgs {
+            filter,
+            order_by: include_node.order_by.clone(),
+            take: None,
+            skip: None,
+            include: include_node.nested.clone(),
+            select: std::collections::HashSet::new(),
+            cursor: None,
+            backward: false,
+            distinct: vec![],
+            nearest: None,
+            partition: window.clone(),
+            join: relation_join(state, rel_info)?,
+        };
 
-    let child_rows = Box::pin(execute_find_many_rows(
-        state,
-        target_model,
-        query_args,
-        tx_id,
-    ))
-    .await?;
+        let mut rows = Box::pin(execute_find_many_rows(
+            state,
+            target_model,
+            query_args,
+            tx_id,
+        ))
+        .await?;
+        child_rows.append(&mut rows);
+    }
 
     let projection = IncludeProjection::for_model(target_model);
     let child_join = child_join_column(rel_info);

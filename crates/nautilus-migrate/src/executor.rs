@@ -6,7 +6,7 @@ use crate::error::{MigrationError, Result};
 use crate::live::LiveSchema;
 use crate::migration::Migration;
 use crate::plan::{ApplyPlan, TransactionRequirement};
-use crate::tracker::MigrationTracker;
+use crate::tracker::{MigrationDrift, MigrationTracker};
 use nautilus_schema::ir::SchemaIr;
 use sqlx::AnyPool;
 use std::sync::Arc;
@@ -206,6 +206,11 @@ impl MigrationExecutor {
         }
 
         Ok(applied_count)
+    }
+
+    /// Applied migrations whose files changed since, or no longer exist.
+    pub async fn migration_drift(&self, migrations: &[Migration]) -> Result<MigrationDrift> {
+        self.tracker.drift(migrations).await
     }
 
     /// Get the status of all migrations
@@ -445,5 +450,45 @@ model User {
             .unwrap();
         assert_eq!(status.len(), 1);
         assert!(status[0].1);
+    }
+
+    #[tokio::test]
+    async fn drift_names_applied_migrations_that_changed_or_disappeared() {
+        sqlx::any::install_default_drivers();
+        let pool = sqlx::any::AnyPoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        let executor = MigrationExecutor::new(pool, DatabaseProvider::Sqlite);
+        executor.init().await.unwrap();
+
+        let first = Migration::new(
+            "001_first".into(),
+            vec!["CREATE TABLE a (id INTEGER PRIMARY KEY)".into()],
+            vec!["DROP TABLE a".into()],
+        );
+        let second = Migration::new(
+            "002_second".into(),
+            vec!["CREATE TABLE b (id INTEGER PRIMARY KEY)".into()],
+            vec!["DROP TABLE b".into()],
+        );
+        executor.apply_migration(&first).await.unwrap();
+        executor.apply_migration(&second).await.unwrap();
+
+        let unchanged = executor
+            .migration_drift(&[first.clone(), second.clone()])
+            .await
+            .unwrap();
+        assert!(unchanged.is_empty(), "{unchanged:?}");
+
+        let edited = Migration::new(
+            first.name.clone(),
+            vec!["CREATE TABLE a (id INTEGER PRIMARY KEY, extra TEXT)".into()],
+            first.down_sql.clone(),
+        );
+        let drift = executor.migration_drift(&[edited]).await.unwrap();
+        assert_eq!(drift.modified, vec!["001_first".to_string()]);
+        assert_eq!(drift.missing, vec!["002_second".to_string()]);
     }
 }

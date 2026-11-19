@@ -14,6 +14,10 @@ public final class NautilusOptions {
     private Long idleTimeoutMs;
     private boolean disableIdleTimeout;
     private Boolean testBeforeAcquire;
+    private Integer statementCacheCapacity;
+    private Long statementTimeoutMs;
+    private Integer maxConcurrentRequests;
+    private Long rpcTimeoutMs;
     private final List<String> eventPackages = new ArrayList<>();
 
     public NautilusOptions migrate(boolean migrate) {
@@ -67,6 +71,30 @@ public final class NautilusOptions {
         return this;
     }
 
+    public NautilusOptions statementCacheCapacity(Integer statementCacheCapacity) {
+        this.statementCacheCapacity = statementCacheCapacity;
+        return this;
+    }
+
+    public NautilusOptions statementTimeoutMs(Long statementTimeoutMs) {
+        this.statementTimeoutMs = statementTimeoutMs;
+        return this;
+    }
+
+    public NautilusOptions maxConcurrentRequests(Integer maxConcurrentRequests) {
+        this.maxConcurrentRequests = maxConcurrentRequests;
+        return this;
+    }
+
+    /**
+     * Milliseconds to wait for each engine response (default 30000); 0 or less
+     * waits indefinitely. A request that times out is cancelled.
+     */
+    public NautilusOptions rpcTimeoutMs(Long rpcTimeoutMs) {
+        this.rpcTimeoutMs = rpcTimeoutMs;
+        return this;
+    }
+
     public NautilusOptions eventPackages(String... packageNames) {
         this.eventPackages.clear();
         if (packageNames != null) {
@@ -113,6 +141,22 @@ public final class NautilusOptions {
 
     public Boolean testBeforeAcquire() {
         return this.testBeforeAcquire;
+    }
+
+    public Integer statementCacheCapacity() {
+        return this.statementCacheCapacity;
+    }
+
+    public Long statementTimeoutMs() {
+        return this.statementTimeoutMs;
+    }
+
+    public Integer maxConcurrentRequests() {
+        return this.maxConcurrentRequests;
+    }
+
+    public Long rpcTimeoutMs() {
+        return this.rpcTimeoutMs;
     }
 
     public List<String> eventPackages() {

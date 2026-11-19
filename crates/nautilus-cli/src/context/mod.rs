@@ -74,7 +74,7 @@ impl DbContext {
         let provider = detect_provider(&database_url)?;
         let conn = Connection::connect(&database_url, provider)
             .await
-            .with_context(|| format!("Failed to connect to {}", database_url))?;
+            .with_context(|| format!("Failed to connect to {}", obfuscate_url(&database_url)))?;
         tui::spinner_ok(sp, &format!("Connected  {}", obfuscate_url(&database_url)));
 
         Ok(DbContext {

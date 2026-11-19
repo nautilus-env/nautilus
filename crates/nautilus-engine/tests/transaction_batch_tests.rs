@@ -4,9 +4,13 @@ use common::sqlite_state;
 use nautilus_dialect::Sql;
 use nautilus_engine::{handlers, EngineState};
 use nautilus_protocol::{
-    error::{ERR_INVALID_FILTER, ERR_RECORD_NOT_FOUND, ERR_UNIQUE_CONSTRAINT},
+    error::{
+        ERR_INVALID_FILTER, ERR_INVALID_REQUEST_PARAMS, ERR_RECORD_NOT_FOUND,
+        ERR_UNIQUE_CONSTRAINT, ERR_UNSUPPORTED_PROTOCOL_VERSION,
+    },
     RpcError, RpcId, RpcRequest, PROTOCOL_VERSION, QUERY_CREATE, QUERY_FIND_MANY,
-    QUERY_FIND_UNIQUE_OR_THROW, TRANSACTION_BATCH,
+    QUERY_FIND_UNIQUE_OR_THROW, TRANSACTION_BATCH, TRANSACTION_COMMIT, TRANSACTION_ROLLBACK,
+    TRANSACTION_START,
 };
 use serde_json::json;
 use tokio::sync::mpsc;
@@ -124,6 +128,148 @@ async fn transaction_batch_preserves_record_not_found_error_code_and_context() {
     let error = response.error.expect("batch should fail");
     assert_eq!(error.code, ERR_RECORD_NOT_FOUND);
     assert_batch_error_context(&error, 0, QUERY_FIND_UNIQUE_OR_THROW);
+
+    drop(state);
+    drop(temp_dir);
+}
+
+fn create_user_op(email: &str) -> serde_json::Value {
+    json!({
+        "method": QUERY_CREATE,
+        "params": {
+            "protocolVersion": PROTOCOL_VERSION,
+            "model": "User",
+            "data": { "email": email, "name": "Someone" }
+        }
+    })
+}
+
+#[tokio::test]
+async fn transaction_batch_returns_each_result_as_plain_json() {
+    let (state, temp_dir) = sqlite_state("transaction-batch-tests", schema_source()).await;
+
+    let response = transaction_batch_response(
+        &state,
+        json!([
+            create_user_op("a@example.com"),
+            create_user_op("b@example.com")
+        ]),
+    )
+    .await;
+
+    let result = response.result.expect("batch should succeed");
+    // On the text: serde_json silently unwraps the RawValue wrapper that other clients receive.
+    assert!(
+        !result.get().contains("$serde_json::private::RawValue"),
+        "batch results must be written as plain JSON: {}",
+        result.get()
+    );
+    let body: serde_json::Value =
+        serde_json::from_str(result.get()).expect("batch result should be JSON");
+    let results = body["results"]
+        .as_array()
+        .expect("batch result should hold a results array");
+    assert_eq!(results.len(), 2);
+    for (index, result) in results.iter().enumerate() {
+        assert_eq!(result["count"], 1, "result {index}: {result}");
+        assert_eq!(
+            result["data"][0]["User__name"], "Someone",
+            "result {index}: {result}"
+        );
+    }
+    assert_eq!(count_users(&state).await, 2);
+
+    drop(state);
+    drop(temp_dir);
+}
+
+#[tokio::test]
+async fn transaction_batch_refuses_operations_outside_the_query_methods() {
+    let (state, temp_dir) = sqlite_state("transaction-batch-tests", schema_source()).await;
+
+    for method in [TRANSACTION_START, TRANSACTION_BATCH, "engine.metrics"] {
+        let response = transaction_batch_response(
+            &state,
+            json!([
+                create_user_op("a@example.com"),
+                { "method": method, "params": { "protocolVersion": PROTOCOL_VERSION } }
+            ]),
+        )
+        .await;
+
+        let error = response.error.expect("batch should be refused");
+        assert_eq!(error.code, ERR_INVALID_REQUEST_PARAMS, "{method}");
+        assert!(
+            error.message.contains(method),
+            "{method}: {}",
+            error.message
+        );
+    }
+
+    assert_eq!(count_users(&state).await, 0);
+
+    drop(state);
+    drop(temp_dir);
+}
+
+#[tokio::test]
+async fn transaction_batch_refuses_params_that_cannot_carry_the_transaction() {
+    let (state, temp_dir) = sqlite_state("transaction-batch-tests", schema_source()).await;
+
+    let response = transaction_batch_response(
+        &state,
+        json!([{ "method": QUERY_CREATE, "params": [PROTOCOL_VERSION, "User"] }]),
+    )
+    .await;
+
+    let error = response.error.expect("batch should be refused");
+    assert_eq!(error.code, ERR_INVALID_REQUEST_PARAMS);
+    assert!(
+        error.data.is_none(),
+        "unexpected operation context: {error:?}"
+    );
+
+    drop(state);
+    drop(temp_dir);
+}
+
+#[tokio::test]
+async fn transaction_methods_check_the_protocol_version() {
+    let (state, temp_dir) = sqlite_state("transaction-batch-tests", schema_source()).await;
+
+    for (method, params) in [
+        (TRANSACTION_START, json!({ "protocolVersion": 999 })),
+        (
+            TRANSACTION_COMMIT,
+            json!({ "protocolVersion": 999, "id": "x" }),
+        ),
+        (
+            TRANSACTION_ROLLBACK,
+            json!({ "protocolVersion": 999, "id": "x" }),
+        ),
+        (
+            TRANSACTION_BATCH,
+            json!({ "protocolVersion": 999, "operations": [] }),
+        ),
+    ] {
+        let (tx, _rx) = mpsc::channel(4);
+        let response = handlers::handle_request(
+            &state,
+            RpcRequest {
+                jsonrpc: "2.0".to_string(),
+                id: Some(RpcId::Number(1)),
+                method: method.to_string(),
+                params: serde_json::value::to_raw_value(&params).expect("params should serialize"),
+            },
+            tx,
+        )
+        .await;
+
+        let error = response
+            .error
+            .expect("an unknown protocol version should be refused");
+        assert_eq!(error.code, ERR_UNSUPPORTED_PROTOCOL_VERSION, "{method}");
+    }
 
     drop(state);
     drop(temp_dir);

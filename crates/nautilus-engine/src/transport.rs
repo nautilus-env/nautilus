@@ -133,6 +133,12 @@ async fn take_active_request(
     active_requests.lock().await.remove(request_id)
 }
 
+/// Whether `request_id` names a request still being served; reusing it would
+/// replace that request's handle and make it uncancellable.
+async fn is_in_flight(active_requests: &ActiveRequests, request_id: &RpcId) -> bool {
+    active_requests.lock().await.contains_key(request_id)
+}
+
 /// Abort the engine task serving an in-flight request.
 ///
 /// Aborting the task drops the future waiting on the database; the statement
@@ -299,6 +305,20 @@ pub async fn run_request_loop(state: EngineState) -> Result<(), Box<dyn std::err
                 let _ = tx.send(response).await;
             }
             continue;
+        }
+
+        if let Some(request_id) = &request.id {
+            if is_in_flight(&active_requests, request_id).await {
+                let response = err(
+                    request.id.clone(),
+                    -32600,
+                    "Invalid Request: id is already used by a request that has not completed"
+                        .to_string(),
+                    None,
+                );
+                let _ = tx.send(response).await;
+                continue;
+            }
         }
 
         let Ok(permit) = Arc::clone(&permits).acquire_owned().await else {
@@ -513,6 +533,27 @@ model User {
             active_requests.lock().await.is_empty(),
             "tracked request should be removed after take"
         );
+    }
+
+    #[tokio::test]
+    async fn an_id_is_in_flight_until_its_request_is_taken() {
+        let active_requests: ActiveRequests = Arc::new(Mutex::new(HashMap::new()));
+        let request_id = RpcId::Number(7);
+        assert!(!is_in_flight(&active_requests, &request_id).await);
+
+        let handle = tokio::spawn(std::future::pending::<()>());
+        active_requests
+            .lock()
+            .await
+            .insert(request_id.clone(), handle);
+        assert!(is_in_flight(&active_requests, &request_id).await);
+        assert!(!is_in_flight(&active_requests, &RpcId::Number(8)).await);
+
+        take_active_request(&active_requests, &request_id)
+            .await
+            .expect("request should be present")
+            .abort();
+        assert!(!is_in_flight(&active_requests, &request_id).await);
     }
 
     #[tokio::test]

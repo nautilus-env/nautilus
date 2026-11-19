@@ -95,6 +95,43 @@ async fn count_users(state: &EngineState) -> usize {
 }
 
 #[tokio::test]
+async fn cancelled_implicit_transaction_leaves_the_registry_and_rolls_back() {
+    let (state, temp_dir) = sqlite_state(schema_source()).await;
+    let state = Arc::new(state);
+    let (inserted_tx, inserted_rx) = tokio::sync::oneshot::channel();
+
+    let task_state = Arc::clone(&state);
+    let task = tokio::spawn(async move {
+        let state = &*task_state;
+        state
+            .in_transaction(None, |tx| async move {
+                state
+                    .execute_affected_on(&insert_user_sql("Alice"), "insert user", Some(&tx))
+                    .await?;
+                let _ = inserted_tx.send(());
+                std::future::pending::<Result<(), ProtocolError>>().await
+            })
+            .await
+    });
+
+    inserted_rx
+        .await
+        .expect("the insert should run before the cancel");
+    task.abort();
+    let _ = task.await;
+
+    assert_eq!(
+        state.metrics_snapshot(false).await.active_transactions,
+        0,
+        "the abandoned implicit transaction must not wait for the reaper"
+    );
+    assert_eq!(count_users(&state).await, 0);
+
+    drop(state);
+    drop(temp_dir);
+}
+
+#[tokio::test]
 async fn commit_after_timeout_returns_timeout_and_rolls_back() {
     let (state, temp_dir) = sqlite_state(schema_source()).await;
     let tx_id = "commit-timeout".to_string();

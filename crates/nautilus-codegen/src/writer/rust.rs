@@ -123,7 +123,7 @@ fn workspace_root_path(output_path: &str) -> Result<String> {
             let Ok(manifest) = std::fs::read_to_string(candidate.join("Cargo.toml")) else {
                 continue;
             };
-            if manifest.contains("[workspace]") {
+            if crate::install::rust::is_workspace_manifest(&manifest) {
                 break;
             }
         }

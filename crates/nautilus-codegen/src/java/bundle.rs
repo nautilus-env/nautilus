@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
-use crate::java::generator::JACKSON_VERSION;
+use crate::java::generator::{JACKSON_ANNOTATIONS_VERSION, JACKSON_VERSION};
 
 const JAVA_RELEASE: &str = "21";
 
@@ -36,7 +36,7 @@ const JAVA_RUNTIME_DEPS: &[MavenJarDependency] = &[
     MavenJarDependency {
         group_path: "com/fasterxml/jackson/core",
         artifact_id: "jackson-annotations",
-        version: JACKSON_VERSION,
+        version: JACKSON_ANNOTATIONS_VERSION,
     },
     MavenJarDependency {
         group_path: "com/fasterxml/jackson/core",

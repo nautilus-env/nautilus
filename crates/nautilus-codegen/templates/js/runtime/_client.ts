@@ -39,6 +39,8 @@ export interface EngineMetrics {
 export interface NautilusClientOptions {
   migrate?: boolean;
   pool?: EnginePoolOptions;
+  /** Milliseconds to wait for each engine response (default 30000); `null` waits indefinitely. A timed-out request is cancelled. */
+  rpcTimeoutMs?: number | null;
 }
 
 interface PendingRequest {
@@ -50,7 +52,7 @@ type StreamQueueItem = unknown | Error | typeof STREAM_END;
 
 interface StreamWaiter {
   resolve: (value: StreamQueueItem) => void;
-  timer: ReturnType<typeof setTimeout>;
+  timer: ReturnType<typeof setTimeout> | undefined;
 }
 
 interface PendingStreamRequest {
@@ -77,9 +79,12 @@ export class NautilusClient {
   declare _delegates: Record<string, unknown>;
   /** @internal */
   declare private schemaPath: string;
+  /** @internal */
+  declare private rpcTimeoutMs: number | null;
 
   constructor(schemaPath: string, options?: NautilusClientOptions) {
     this.schemaPath = schemaPath;
+    this.rpcTimeoutMs = options?.rpcTimeoutMs === undefined ? RPC_TIMEOUT_MS : options.rpcTimeoutMs;
     this.engine = new EngineProcess(
       undefined,
       options?.migrate ?? false,
@@ -124,7 +129,18 @@ export class NautilusClient {
     const id = ++this.nextId;
 
     return new Promise((resolve, reject) => {
-      this.pending.set(id, { resolve, reject });
+      const timeoutMs = this.rpcTimeoutMs;
+      const timer = timeoutMs == null ? undefined : setTimeout(() => {
+        if (!this.pending.delete(id)) return;
+        this.partialData.delete(id);
+        void this._cancelRequest(id);
+        reject(new ProtocolError(`Request ${id} timed out after ${timeoutMs}ms`));
+      }, timeoutMs);
+
+      this.pending.set(id, {
+        resolve: (value) => { clearTimeout(timer); resolve(value); },
+        reject: (error) => { clearTimeout(timer); reject(error); },
+      });
 
       this._writeRequest({ jsonrpc: '2.0', id, method, params }).catch((err) => {
         this.pending.delete(id);
@@ -133,11 +149,11 @@ export class NautilusClient {
     });
   }
 
-  _streamRpc(method: string, params: Record<string, unknown>, timeoutMs?: number): AsyncIterable<unknown>;
+  _streamRpc(method: string, params: Record<string, unknown>, timeoutMs?: number | null): AsyncIterable<unknown>;
   async *_streamRpc(
     method: string,
     params: Record<string, unknown>,
-    timeoutMs = RPC_TIMEOUT_MS,
+    timeoutMs: number | null = this.rpcTimeoutMs,
   ): AsyncGenerator<unknown, void, unknown> {
     if (!this.engine.isRunning()) {
       throw new ProtocolError('Engine is not running. Call connect() first.');
@@ -267,7 +283,7 @@ export class NautilusClient {
   }
 
   /** @internal */
-  private _readStreamItem(id: number, timeoutMs: number): Promise<StreamQueueItem> {
+  private _readStreamItem(id: number, timeoutMs: number | null): Promise<StreamQueueItem> {
     const stream = this.streams.get(id);
     if (!stream) {
       return Promise.resolve(STREAM_END);
@@ -283,9 +299,9 @@ export class NautilusClient {
         return;
       }
 
-      const waiter = {
+      const waiter: StreamWaiter = {
         resolve,
-        timer: setTimeout(() => {
+        timer: timeoutMs == null ? undefined : setTimeout(() => {
           const index = activeStream.waiters.indexOf(waiter);
           if (index >= 0) {
             activeStream.waiters.splice(index, 1);
@@ -311,7 +327,7 @@ export class NautilusClient {
       try {
         response = JSON.parse(trimmed);
       } catch {
-        console.error('[nautilus-js] Failed to parse response:', trimmed);
+        console.error(`[nautilus-js] Failed to parse a ${trimmed.length}-character engine response`);
         return;
       }
 
