@@ -13,14 +13,21 @@ description = "Database executors and connection management for Nautilus ORM"
 [lib]
 name = "nautilus_connector"
 
+[features]
+default = ["tls-rustls"]
+## TLS through rustls with the Mozilla root certificates.
+tls-rustls = ["sqlx/tls-rustls-ring-webpki"]
+## TLS through the platform library (OpenSSL, Secure Transport, SChannel).
+tls-native-tls = ["sqlx/tls-native-tls"]
+
 [dependencies]
 nautilus-core = { workspace = true }
 nautilus-dialect = { workspace = true }
-sqlx = { workspace = true, features = ["runtime-tokio", "uuid", "chrono", "rust_decimal"] }
+sqlx = { workspace = true, features = ["uuid", "time", "rust_decimal"] }
 futures = { workspace = true }
 async-stream = "0.3"
 tokio = { workspace = true, features = ["sync", "time", "rt", "net"] }
-chrono = { workspace = true }
+time = { workspace = true }
 uuid = { workspace = true, features = ["v4"] }
 rust_decimal = { workspace = true }
 serde_json = { workspace = true }
@@ -29,6 +36,7 @@ smallvec = "1"
 thiserror = { workspace = true }
 
 [dev-dependencies]
+time = { workspace = true, features = ["macros"] }
 tokio = { workspace = true, features = ["full"] }
 criterion = { workspace = true }
 

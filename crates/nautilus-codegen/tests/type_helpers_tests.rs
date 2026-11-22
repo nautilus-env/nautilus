@@ -206,7 +206,7 @@ fn test_rust_scalar_datetime() {
     let f = scalar_field(ScalarType::DateTime, true, false);
     assert_eq!(
         field_to_rust_type(&f, &ExtensionRegistry::default()),
-        "chrono::NaiveDateTime"
+        "time::PrimitiveDateTime"
     );
 }
 

@@ -16,6 +16,11 @@ use super::{
 };
 
 const STUDIO_DIR_NAME: &str = "studio";
+/// The directory a download is prepared in, beside the installation it replaces.
+const STAGING_DIR_PREFIX: &str = ".studio-update-";
+/// The most entries and unpacked bytes a Studio archive may hold.
+const MAX_ARCHIVE_ENTRIES: usize = 100_000;
+const MAX_UNPACKED_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 
 #[derive(Debug, Deserialize)]
 struct StudioPackageManifest {
@@ -36,30 +41,97 @@ pub(super) fn install_or_update_from_release(
     std::fs::create_dir_all(install_root)
         .with_context(|| format!("Failed to create {}", install_root.display()))?;
 
-    if app_dir.exists() {
-        std::fs::remove_dir_all(app_dir)
-            .with_context(|| format!("Failed to clear {}", app_dir.display()))?;
-    }
-
-    if archive_path.exists() {
-        std::fs::remove_file(archive_path)
-            .with_context(|| format!("Failed to remove {}", archive_path.display()))?;
-    }
+    // The current installation stays in place until the new one is downloaded,
+    // verified, extracted and has its dependencies; any failure before then
+    // leaves it as it was.
+    let staging =
+        Staging::create(&install_root.join(format!("{STAGING_DIR_PREFIX}{}", std::process::id())))?;
+    let staged_archive = staging.path().join("studio.zip");
+    let staged_app = staging.path().join("app");
 
     let asset = latest_release_asset()?;
-    download_release_archive(&asset.browser_download_url, archive_path)?;
-    extract_release_archive(archive_path, app_dir)?;
+    download_release_archive(&asset, &staged_archive)?;
+    extract_release_archive(&staged_archive, &staged_app)?;
 
-    let app_root = resolve_app_root(app_dir).ok_or_else(|| {
+    let app_root = resolve_app_root(&staged_app).ok_or_else(|| {
         anyhow::anyhow!(
             "Studio release extracted successfully, but no package.json was found under {}",
-            app_dir.display()
+            staged_app.display()
         )
     })?;
 
     install_runtime_dependencies(&app_root)?;
+    replace_dir(&staged_app, app_dir)?;
+    if archive_path.exists() {
+        std::fs::remove_file(archive_path)
+            .with_context(|| format!("Failed to remove {}", archive_path.display()))?;
+    }
+    std::fs::rename(&staged_archive, archive_path)
+        .with_context(|| format!("Failed to move the archive to {}", archive_path.display()))?;
 
     tui::print_summary_ok("Studio ready", &format!("Downloaded {}", asset.name));
+    Ok(())
+}
+
+/// A directory removed, with whatever is left in it, when dropped.
+struct Staging(PathBuf);
+
+impl Staging {
+    fn create(path: &Path) -> Result<Self> {
+        if path.exists() {
+            std::fs::remove_dir_all(path)
+                .with_context(|| format!("Failed to clear {}", path.display()))?;
+        }
+        std::fs::create_dir_all(path)
+            .with_context(|| format!("Failed to create {}", path.display()))?;
+        Ok(Self(path.to_path_buf()))
+    }
+
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for Staging {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Put `new` where `target` is, keeping `target` if the move fails (on
+/// Windows, for instance, while a running Studio holds its files).
+fn replace_dir(new: &Path, target: &Path) -> Result<()> {
+    let backup = target.with_file_name(format!(
+        "{}{}.old",
+        STAGING_DIR_PREFIX,
+        target
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    ));
+    if backup.exists() {
+        std::fs::remove_dir_all(&backup)
+            .with_context(|| format!("Failed to clear {}", backup.display()))?;
+    }
+    let had_target = target.exists();
+    if had_target {
+        std::fs::rename(target, &backup).with_context(|| {
+            format!(
+                "Failed to move the current Studio out of {} (is it still running?)",
+                target.display()
+            )
+        })?;
+    }
+    if let Err(err) = std::fs::rename(new, target) {
+        if had_target {
+            let _ = std::fs::rename(&backup, target);
+        }
+        return Err(err)
+            .with_context(|| format!("Failed to install Studio in {}", target.display()));
+    }
+    if had_target {
+        let _ = std::fs::remove_dir_all(&backup);
+    }
     Ok(())
 }
 
@@ -96,6 +168,20 @@ pub(super) fn uninstall_installation(install_root: &Path) -> Result<()> {
 }
 
 fn extract_release_archive(archive_path: &Path, app_dir: &Path) -> Result<()> {
+    extract_release_archive_within(
+        archive_path,
+        app_dir,
+        MAX_ARCHIVE_ENTRIES,
+        MAX_UNPACKED_BYTES,
+    )
+}
+
+fn extract_release_archive_within(
+    archive_path: &Path,
+    app_dir: &Path,
+    max_entries: usize,
+    max_unpacked_bytes: u64,
+) -> Result<()> {
     std::fs::create_dir_all(app_dir)
         .with_context(|| format!("Failed to create {}", app_dir.display()))?;
 
@@ -103,6 +189,15 @@ fn extract_release_archive(archive_path: &Path, app_dir: &Path) -> Result<()> {
         .with_context(|| format!("Failed to open {}", archive_path.display()))?;
     let mut archive = ZipArchive::new(file)
         .with_context(|| format!("Failed to read {}", archive_path.display()))?;
+    if archive.len() > max_entries {
+        anyhow::bail!(
+            "{} holds {} entries, more than the {} a Studio release may",
+            archive_path.display(),
+            archive.len(),
+            max_entries
+        );
+    }
+    let mut remaining = max_unpacked_bytes;
 
     for index in 0..archive.len() {
         let mut entry = archive
@@ -128,8 +223,17 @@ fn extract_release_archive(archive_path: &Path, app_dir: &Path) -> Result<()> {
 
         let mut output = File::create(&output_path)
             .with_context(|| format!("Failed to create {}", output_path.display()))?;
-        io::copy(&mut entry, &mut output)
+        // The declared size can lie, so the bound applies to what is written.
+        let copied = io::copy(&mut io::Read::take(&mut entry, remaining + 1), &mut output)
             .with_context(|| format!("Failed to extract {}", output_path.display()))?;
+        if copied > remaining {
+            anyhow::bail!(
+                "{} unpacks to more than {} bytes",
+                archive_path.display(),
+                max_unpacked_bytes
+            );
+        }
+        remaining -= copied;
     }
 
     tui::print_ok(&format!("Extracted to {}", app_dir.display()));
@@ -179,10 +283,12 @@ pub(super) fn install_runtime_dependencies(app_root: &Path) -> Result<()> {
     let mut command = Command::new(npm_executable());
     command.current_dir(app_root);
 
+    // Studio's dependencies ship prebuilt, so no package needs to run code
+    // while it is installed.
     if app_root.join("package-lock.json").is_file() {
-        command.args(["ci", "--omit=dev"]);
+        command.args(["ci", "--omit=dev", "--ignore-scripts"]);
     } else {
-        command.args(["install", "--omit=dev"]);
+        command.args(["install", "--omit=dev", "--ignore-scripts"]);
     }
 
     run_logged_command(
@@ -254,6 +360,77 @@ mod tests {
 
         assert!(error.to_string().contains("invalid path"), "{error:#}");
         assert!(!temp_dir.path().join("escaped.txt").exists());
+    }
+
+    #[test]
+    fn release_archive_past_its_limits_is_refused() {
+        let temp_dir = tempfile::TempDir::new().expect("temp dir");
+        let archive_path = temp_dir.path().join("release.zip");
+        write_archive(
+            &archive_path,
+            &[
+                ("a.txt", Some(b"0123456789")),
+                ("b.txt", Some(b"0123456789")),
+            ],
+        );
+
+        let too_many =
+            extract_release_archive_within(&archive_path, &temp_dir.path().join("x"), 1, 1024)
+                .expect_err("entry limit");
+        assert!(too_many.to_string().contains("2 entries"), "{too_many:#}");
+
+        let too_large =
+            extract_release_archive_within(&archive_path, &temp_dir.path().join("y"), 10, 15)
+                .expect_err("size limit");
+        assert!(
+            too_large.to_string().contains("more than 15 bytes"),
+            "{too_large:#}"
+        );
+
+        extract_release_archive_within(&archive_path, &temp_dir.path().join("z"), 2, 20)
+            .expect("within limits");
+    }
+
+    #[test]
+    fn replacing_an_installation_swaps_it_only_when_the_new_one_moves_in() {
+        let temp_dir = tempfile::TempDir::new().expect("temp dir");
+        let target = temp_dir.path().join("app");
+        std::fs::create_dir_all(&target).expect("target");
+        std::fs::write(target.join("version"), "old").expect("old file");
+
+        let missing = temp_dir.path().join("never-staged");
+        replace_dir(&missing, &target).expect_err("nothing to move in");
+        assert_eq!(
+            std::fs::read_to_string(target.join("version")).unwrap(),
+            "old"
+        );
+
+        let staged = temp_dir.path().join("staged");
+        std::fs::create_dir_all(&staged).expect("staged");
+        std::fs::write(staged.join("version"), "new").expect("new file");
+        replace_dir(&staged, &target).expect("swap");
+        assert_eq!(
+            std::fs::read_to_string(target.join("version")).unwrap(),
+            "new"
+        );
+        assert!(!staged.exists());
+        let leftovers: Vec<_> = std::fs::read_dir(temp_dir.path())
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name())
+            .collect();
+        assert_eq!(leftovers, vec![std::ffi::OsString::from("app")]);
+    }
+
+    #[test]
+    fn a_staging_directory_is_removed_when_dropped() {
+        let temp_dir = tempfile::TempDir::new().expect("temp dir");
+        let path = temp_dir.path().join(".studio-update-1");
+        {
+            let staging = Staging::create(&path).expect("staging");
+            std::fs::write(staging.path().join("partial.zip"), "x").expect("write");
+        }
+        assert!(!path.exists());
     }
 
     #[test]

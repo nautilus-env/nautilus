@@ -5,7 +5,7 @@ use std::time::Duration;
 use crate::address::first_reachable_address;
 use crate::error::{ConnectorError as Error, Result};
 use crate::single_row::{fetch_single_row, SingleRowExpectation};
-use crate::{ConnectorPoolOptions, Executor, MysqlRowStream, Row};
+use crate::{ConnectorPoolOptions, Executor, MysqlRowStream, Row, SqlxQuery};
 use futures::future::BoxFuture;
 use nautilus_core::Value;
 use nautilus_dialect::Sql;
@@ -65,25 +65,34 @@ impl MysqlExecutor {
     /// Create a new MySQL executor with explicit pool overrides.
     ///
     /// Any override not provided keeps the same default used by [`Self::new`].
-    pub async fn new_with_options(url: &str, pool_options: ConnectorPoolOptions) -> Result<Self> {
-        let connect_options = with_reachable_host(
-            pool_options.apply_to_mysql_connect_options(
-                url.parse::<MySqlConnectOptions>()
-                    .map_err(|e| Error::connection(e, "Invalid MySQL connection options"))?,
-            ),
-        )
-        .await;
-        let pool = pool_options
-            .apply_to_mysql_pool(MySqlPoolOptions::new().max_connections(5))
-            .connect_with(connect_options.clone())
+    ///
+    /// The future is boxed: SQLx's connection setup nests deep enough that,
+    /// inlined, it pushes a caller's future past the compiler's default
+    /// recursion limit (128) when the caller computes its layout.
+    pub fn new_with_options(
+        url: &str,
+        pool_options: ConnectorPoolOptions,
+    ) -> BoxFuture<'_, Result<Self>> {
+        Box::pin(async move {
+            let connect_options = with_reachable_host(
+                pool_options.apply_to_mysql_connect_options(
+                    url.parse::<MySqlConnectOptions>()
+                        .map_err(|e| Error::connection(e, "Invalid MySQL connection options"))?,
+                ),
+            )
             .await;
+            let pool = pool_options
+                .apply_to_mysql_pool(MySqlPoolOptions::new().max_connections(5))
+                .connect_with(connect_options.clone())
+                .await;
 
-        let pool = match pool {
-            Ok(pool) => pool,
-            Err(error) => return Err(Self::connect_error(error, &connect_options).await),
-        };
+            let pool = match pool {
+                Ok(pool) => pool,
+                Err(error) => return Err(Self::connect_error(error, &connect_options).await),
+            };
 
-        Ok(Self { pool })
+            Ok(Self { pool })
+        })
     }
 
     /// Turn a pool-creation failure into an error that names the real cause.
@@ -124,7 +133,7 @@ impl MysqlExecutor {
 
     /// Execute a raw SQL statement with no result rows (e.g., DDL).
     pub async fn execute_raw(&self, sql: &str) -> Result<()> {
-        sqlx::query(sql)
+        sqlx::query(sqlx::AssertSqlSafe(sql))
             .persistent(false)
             .execute(&self.pool)
             .await
@@ -143,7 +152,7 @@ impl MysqlExecutor {
                 .await
                 .map_err(|e| Error::connection(e, "Failed to acquire connection"))?;
 
-            let mut query = sqlx::query(&sql.text);
+            let mut query = sqlx::query(sqlx::AssertSqlSafe(sql.text.as_str()));
             for param in &sql.params {
                 query = bind_value(query, param)?;
             }
@@ -173,7 +182,7 @@ impl MysqlExecutor {
                 .await
                 .map_err(|e| Error::connection(e, "Failed to acquire connection"))?;
 
-            let mut mutation_query = sqlx::query(&mutation.text);
+            let mut mutation_query = sqlx::query(sqlx::AssertSqlSafe(mutation.text.as_str()));
             for param in &mutation.params {
                 mutation_query = bind_value(mutation_query, param)?;
             }
@@ -183,7 +192,7 @@ impl MysqlExecutor {
                 .await
                 .map_err(|e| Error::database(e, "Mutation failed"))?;
 
-            let mut fetch_query = sqlx::query(&fetch.text);
+            let mut fetch_query = sqlx::query(sqlx::AssertSqlSafe(fetch.text.as_str()));
             for param in &fetch.params {
                 fetch_query = bind_value(fetch_query, param)?;
             }
@@ -279,7 +288,7 @@ impl Executor for MysqlExecutor {
 
             let row = fetch_single_row::<sqlx::MySql, _, _, _>(
                 &mut *conn,
-                &sql.text,
+                sqlx::AssertSqlSafe(sql.text.as_str()),
                 &sql.params,
                 bind_value,
                 crate::mysql_stream::decode_row_internal,
@@ -311,7 +320,7 @@ impl Executor for MysqlExecutor {
 
             let row = fetch_single_row::<sqlx::MySql, _, _, _>(
                 &mut *conn,
-                &sql.text,
+                sqlx::AssertSqlSafe(sql.text.as_str()),
                 &sql.params,
                 bind_value,
                 crate::mysql_stream::decode_row_internal,
@@ -331,10 +340,10 @@ impl Executor for MysqlExecutor {
 /// `Decimal`, `DateTime`, and `Uuid` are serialized to strings because the
 /// MySQL driver has no native support for those types.  Arrays are serialized
 /// as JSON strings.
-pub(crate) fn bind_value<'q>(
-    query: sqlx::query::Query<'q, sqlx::MySql, sqlx::mysql::MySqlArguments>,
-    value: &'q Value,
-) -> Result<sqlx::query::Query<'q, sqlx::MySql, sqlx::mysql::MySqlArguments>> {
+pub(crate) fn bind_value(
+    query: SqlxQuery<sqlx::MySql>,
+    value: &Value,
+) -> Result<SqlxQuery<sqlx::MySql>> {
     match value {
         Value::Null => Ok(query.bind(None::<String>)),
         Value::Bool(b) => Ok(query.bind(b)),
@@ -342,7 +351,7 @@ pub(crate) fn bind_value<'q>(
         Value::I64(i) => Ok(query.bind(i)),
         Value::F64(f) => Ok(query.bind(f)),
         Value::Decimal(d) => Ok(query.bind(d.to_string())),
-        Value::DateTime(dt) => Ok(query.bind(dt.format("%Y-%m-%dT%H:%M:%S%.f").to_string())),
+        Value::DateTime(dt) => Ok(query.bind(nautilus_core::IsoDateTime(*dt).to_string())),
         Value::Uuid(u) => Ok(query.bind(u.to_string())),
         Value::String(s) => Ok(query.bind(s.as_str())),
         Value::Geometry(raw) | Value::Geography(raw) => Ok(query.bind(raw.as_str())),

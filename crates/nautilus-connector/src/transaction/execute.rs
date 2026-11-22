@@ -13,23 +13,20 @@ use nautilus_core::Value;
 use super::handle::TxHandle;
 use crate::error::{ConnectorError as Error, Result};
 use crate::single_row::{fetch_single_row, SingleRowExpectation};
-use crate::Row;
+use crate::{Row, SqlxQuery};
 
-fn bind_query<'q, DB, Bind>(
-    sql_text: &'q str,
-    params: &'q [Value],
+fn bind_query<DB, Bind>(
+    sql_text: String,
+    params: &[Value],
     persistent: bool,
     bind: Bind,
-) -> Result<sqlx::query::Query<'q, DB, <DB as sqlx::Database>::Arguments<'q>>>
+) -> Result<SqlxQuery<DB>>
 where
     DB: sqlx::Database + sqlx::database::HasStatementCache,
-    for<'q2> <DB as sqlx::Database>::Arguments<'q2>: sqlx::IntoArguments<'q2, DB>,
-    Bind: Fn(
-        sqlx::query::Query<'q, DB, <DB as sqlx::Database>::Arguments<'q>>,
-        &'q Value,
-    ) -> Result<sqlx::query::Query<'q, DB, <DB as sqlx::Database>::Arguments<'q>>>,
+    <DB as sqlx::Database>::Arguments: sqlx::IntoArguments<DB>,
+    Bind: Fn(SqlxQuery<DB>, &Value) -> Result<SqlxQuery<DB>>,
 {
-    let mut query = sqlx::query(sql_text).persistent(persistent);
+    let mut query = sqlx::query(sqlx::AssertSqlSafe(sql_text)).persistent(persistent);
     for param in params {
         query = bind(query, param)?;
     }
@@ -48,18 +45,12 @@ where
     Tx: DerefMut<Target = DB::Connection> + Send + 'static,
     DB: sqlx::Database + sqlx::database::HasStatementCache + Send + 'static,
     for<'c> &'c mut <DB as sqlx::Database>::Connection: sqlx::Executor<'c, Database = DB>,
-    for<'q> <DB as sqlx::Database>::Arguments<'q>: sqlx::IntoArguments<'q, DB>,
-    for<'q> Bind: Fn(
-            sqlx::query::Query<'q, DB, <DB as sqlx::Database>::Arguments<'q>>,
-            &'q Value,
-        ) -> Result<sqlx::query::Query<'q, DB, <DB as sqlx::Database>::Arguments<'q>>>
-        + Copy
-        + Send
-        + 'static,
+    <DB as sqlx::Database>::Arguments: sqlx::IntoArguments<DB>,
+    Bind: Fn(SqlxQuery<DB>, &Value) -> Result<SqlxQuery<DB>> + Copy + Send + 'static,
     RowsAffected: Fn(<DB as sqlx::Database>::QueryResult) -> u64 + Copy + Send + 'static,
 {
     Box::pin(async move {
-        let query = bind_query::<DB, Bind>(&sql_text, &params, persistent, bind)?;
+        let query = bind_query::<DB, Bind>(sql_text, &params, persistent, bind)?;
         let mut guard = tx_arc.lock().await;
         let tx = guard
             .as_mut()
@@ -87,18 +78,12 @@ where
     Tx: DerefMut<Target = DB::Connection> + Send + 'static,
     DB: sqlx::Database + sqlx::database::HasStatementCache + Send + 'static,
     for<'c> &'c mut <DB as sqlx::Database>::Connection: sqlx::Executor<'c, Database = DB>,
-    for<'q> <DB as sqlx::Database>::Arguments<'q>: sqlx::IntoArguments<'q, DB>,
-    for<'q> Bind: Fn(
-            sqlx::query::Query<'q, DB, <DB as sqlx::Database>::Arguments<'q>>,
-            &'q Value,
-        ) -> Result<sqlx::query::Query<'q, DB, <DB as sqlx::Database>::Arguments<'q>>>
-        + Copy
-        + Send
-        + 'static,
+    <DB as sqlx::Database>::Arguments: sqlx::IntoArguments<DB>,
+    Bind: Fn(SqlxQuery<DB>, &Value) -> Result<SqlxQuery<DB>> + Copy + Send + 'static,
     Decode: Fn(&[<DB as sqlx::Database>::Row]) -> Result<Vec<Row>> + Send + 'static,
 {
     Box::pin(async move {
-        let query = bind_query::<DB, Bind>(&sql_text, &params, persistent, bind)?;
+        let query = bind_query::<DB, Bind>(sql_text, &params, persistent, bind)?;
         let mut guard = tx_arc.lock().await;
         let tx = guard
             .as_mut()
@@ -128,19 +113,13 @@ where
     Tx: DerefMut<Target = DB::Connection> + Send + 'static,
     DB: sqlx::Database + sqlx::database::HasStatementCache + Send + 'static,
     for<'c> &'c mut <DB as sqlx::Database>::Connection: sqlx::Executor<'c, Database = DB>,
-    for<'q> <DB as sqlx::Database>::Arguments<'q>: sqlx::IntoArguments<'q, DB>,
-    for<'q> Bind: Fn(
-            sqlx::query::Query<'q, DB, <DB as sqlx::Database>::Arguments<'q>>,
-            &'q Value,
-        ) -> Result<sqlx::query::Query<'q, DB, <DB as sqlx::Database>::Arguments<'q>>>
-        + Copy
-        + Send
-        + 'static,
+    <DB as sqlx::Database>::Arguments: sqlx::IntoArguments<DB>,
+    Bind: Fn(SqlxQuery<DB>, &Value) -> Result<SqlxQuery<DB>> + Copy + Send + 'static,
     Decode: Fn(&[<DB as sqlx::Database>::Row]) -> Result<Vec<Row>> + Send + 'static,
 {
     Box::pin(async move {
-        let mutation_query = bind_query::<DB, Bind>(&mutation_text, &mutation_params, true, bind)?;
-        let fetch_query = bind_query::<DB, Bind>(&fetch_text, &fetch_params, true, bind)?;
+        let mutation_query = bind_query::<DB, Bind>(mutation_text, &mutation_params, true, bind)?;
+        let fetch_query = bind_query::<DB, Bind>(fetch_text, &fetch_params, true, bind)?;
         let mut guard = tx_arc.lock().await;
         let tx = guard
             .as_mut()
@@ -175,14 +154,8 @@ where
     Tx: DerefMut<Target = DB::Connection> + Send + 'static,
     DB: sqlx::Database + Send + 'static,
     for<'c> &'c mut <DB as sqlx::Database>::Connection: sqlx::Executor<'c, Database = DB>,
-    for<'q> <DB as sqlx::Database>::Arguments<'q>: sqlx::IntoArguments<'q, DB>,
-    for<'q> Bind: Fn(
-            sqlx::query::Query<'q, DB, <DB as sqlx::Database>::Arguments<'q>>,
-            &'q Value,
-        ) -> Result<sqlx::query::Query<'q, DB, <DB as sqlx::Database>::Arguments<'q>>>
-        + Copy
-        + Send
-        + 'static,
+    <DB as sqlx::Database>::Arguments: sqlx::IntoArguments<DB>,
+    Bind: Fn(SqlxQuery<DB>, &Value) -> Result<SqlxQuery<DB>> + Copy + Send + 'static,
     Decode: Fn(<DB as sqlx::Database>::Row) -> Result<Row> + Copy + Send + 'static,
 {
     Box::pin(async move {
@@ -193,7 +166,7 @@ where
 
         fetch_single_row::<DB, _, _, _>(
             &mut **tx,
-            &sql_text,
+            sqlx::AssertSqlSafe(sql_text),
             &params,
             bind,
             decode,

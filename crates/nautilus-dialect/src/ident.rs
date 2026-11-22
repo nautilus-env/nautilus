@@ -73,14 +73,22 @@ fn push_json_path_key(sql: &mut String, key: &str) {
     sql.push('"');
 }
 
-/// Render a single-quoted JSON object path literal for a schema-known key.
-pub(crate) fn push_json_object_path_literal(sql: &mut String, key: &str) {
+/// Render a JSON object path literal for a schema-known key, written with the
+/// dialect's string literal renderer.
+pub(crate) fn push_json_object_path_literal(
+    sql: &mut String,
+    key: &str,
+    push_literal: fn(&mut String, &str),
+) {
     let mut path = String::with_capacity(key.len() + 4);
     push_json_path_key(&mut path, key);
-    push_sql_string_literal(sql, &path);
+    push_literal(sql, &path);
 }
 
 /// Render a single-quoted SQL string literal directly into the SQL buffer.
+///
+/// Only a quote needs escaping on PostgreSQL and SQLite; MySQL goes through
+/// [`push_mysql_string_literal`].
 pub(crate) fn push_sql_string_literal(sql: &mut String, value: &str) {
     sql.push('\'');
     for ch in value.chars() {
@@ -88,6 +96,26 @@ pub(crate) fn push_sql_string_literal(sql: &mut String, value: &str) {
             sql.push('\'');
         }
         sql.push(ch);
+    }
+    sql.push('\'');
+}
+
+/// Render a string literal that MySQL reads the same way in every `sql_mode`.
+///
+/// A backslash starts an escape unless `NO_BACKSLASH_ESCAPES` is set, so no
+/// quoting of it is right in both modes: a value holding one is written as a
+/// hex literal with a character set introducer instead.
+pub(crate) fn push_mysql_string_literal(sql: &mut String, value: &str) {
+    if !value.contains('\\') {
+        push_sql_string_literal(sql, value);
+        return;
+    }
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    sql.reserve(value.len() * 2 + 12);
+    sql.push_str("_utf8mb4 X'");
+    for byte in value.bytes() {
+        sql.push(char::from(HEX[usize::from(byte >> 4)]));
+        sql.push(char::from(HEX[usize::from(byte & 0x0F)]));
     }
     sql.push('\'');
 }

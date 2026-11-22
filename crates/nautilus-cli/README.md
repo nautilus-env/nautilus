@@ -84,6 +84,9 @@ nautilus migrate status --schema schema.nautilus
 nautilus engine serve --migrate
 ```
 
+`--migrate` only creates the tables, indexes and types the database is missing;
+it never alters an existing one. Use `migrate` or `db push` for schema changes.
+
 ### Plain Java bundle generation
 
 ```bash

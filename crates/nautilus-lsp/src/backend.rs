@@ -6,17 +6,17 @@
 //! [`crate::documents`] holds the cache and the assembly, and
 //! [`crate::diagnostics`] decides which file each squiggle belongs to.
 
-use tower_lsp::jsonrpc::Result as LspResult;
-use tower_lsp::lsp_types::{
+use tower_lsp_server::jsonrpc::Result as LspResult;
+use tower_lsp_server::ls_types::{
     CompletionItem, CompletionParams, CompletionResponse, DidChangeTextDocumentParams,
     DidChangeWatchedFilesParams, DidChangeWatchedFilesRegistrationOptions,
     DidCloseTextDocumentParams, DidOpenTextDocumentParams, DidSaveTextDocumentParams,
     DocumentFormattingParams, FileSystemWatcher, GlobPattern, GotoDefinitionParams,
     GotoDefinitionResponse, Hover, HoverParams, InitializeParams, InitializeResult,
     InitializedParams, Location, MessageType, Registration, SemanticTokens, SemanticTokensParams,
-    SemanticTokensResult, ServerInfo, TextEdit, Url,
+    SemanticTokensResult, ServerInfo, TextEdit, Uri,
 };
-use tower_lsp::{Client, LanguageServer};
+use tower_lsp_server::{Client, LanguageServer};
 
 use crate::capabilities::server_capabilities;
 use crate::convert::{
@@ -55,7 +55,7 @@ impl Backend {
     ///
     /// A newer edit of `uri` stored meanwhile refreshes those documents itself,
     /// so this one stops.
-    async fn reanalyze(&self, uri: Url, source: String, version: Option<i32>) {
+    async fn reanalyze(&self, uri: Uri, source: String, version: Option<i32>) {
         if self.documents.keep_if_current(&uri, &source, version) {
             return;
         }
@@ -72,7 +72,7 @@ impl Backend {
     /// Analyze one document, store it and publish its diagnostics, without
     /// touching the documents that share its schema; returns the generation
     /// the analysis was stored as.
-    async fn reanalyze_only(&self, uri: Url, source: String, version: Option<i32>) -> u64 {
+    async fn reanalyze_only(&self, uri: Uri, source: String, version: Option<i32>) -> u64 {
         let state = self.documents.analyze(&uri, source, version);
         let batches = Diagnostics::batches(&uri, &state, &self.documents);
         let generation = self.documents.store(uri.clone(), state);
@@ -87,7 +87,7 @@ impl Backend {
     /// The text is read here rather than when the caller listed the document,
     /// because an edit to it may have arrived while earlier diagnostics were
     /// being sent.
-    async fn reanalyze_current(&self, uri: Url) {
+    async fn reanalyze_current(&self, uri: Uri) {
         let Some((source, version)) = self.documents.text(&uri) else {
             return;
         };
@@ -103,10 +103,10 @@ impl Backend {
     }
 }
 
-#[tower_lsp::async_trait]
 impl LanguageServer for Backend {
     async fn initialize(&self, _params: InitializeParams) -> LspResult<InitializeResult> {
         Ok(InitializeResult {
+            offset_encoding: None,
             capabilities: server_capabilities(),
             server_info: Some(ServerInfo {
                 name: "nautilus-lsp".to_string(),
@@ -308,8 +308,8 @@ impl LanguageServer for Backend {
         }
 
         let edit = TextEdit {
-            range: tower_lsp::lsp_types::Range {
-                start: tower_lsp::lsp_types::Position::new(0, 0),
+            range: tower_lsp_server::ls_types::Range {
+                start: tower_lsp_server::ls_types::Position::new(0, 0),
                 end: offset_to_position_with_index(
                     &state.source,
                     &state.line_index,
@@ -326,14 +326,14 @@ impl LanguageServer for Backend {
 #[cfg(test)]
 mod tests {
     use futures::StreamExt;
-    use tower_lsp::lsp_types::PublishDiagnosticsParams;
-    use tower_lsp::lsp_types::{
+    use tower_lsp_server::ls_types::PublishDiagnosticsParams;
+    use tower_lsp_server::ls_types::{
         CompletionParams, DidChangeTextDocumentParams, DidOpenTextDocumentParams,
         DidSaveTextDocumentParams, DocumentFormattingParams, GotoDefinitionParams, Position, Range,
         TextDocumentContentChangeEvent, TextDocumentIdentifier, TextDocumentItem,
         TextDocumentPositionParams, VersionedTextDocumentIdentifier,
     };
-    use tower_lsp::LanguageServer;
+    use tower_lsp_server::LanguageServer;
 
     use crate::test_support::{
         file_uri, initialized_service, schema_dir, service, vscode_file_uri, within,
@@ -389,7 +389,8 @@ mod tests {
             .await
             .expect("definition result")
             .expect("definition payload");
-        let tower_lsp::lsp_types::GotoDefinitionResponse::Scalar(location) = definition else {
+        let tower_lsp_server::ls_types::GotoDefinitionResponse::Scalar(location) = definition
+        else {
             panic!("expected a single definition location");
         };
         assert_eq!(
@@ -412,7 +413,7 @@ mod tests {
             .await
             .expect("completion result")
             .expect("completion payload");
-        let tower_lsp::lsp_types::CompletionResponse::Array(items) = completion else {
+        let tower_lsp_server::ls_types::CompletionResponse::Array(items) = completion else {
             panic!("expected completion array");
         };
         assert!(
@@ -458,17 +459,17 @@ mod tests {
             .await
             .expect("completion result")
             .expect("completion payload");
-        let tower_lsp::lsp_types::CompletionResponse::Array(items) = completion else {
+        let tower_lsp_server::ls_types::CompletionResponse::Array(items) = completion else {
             panic!("expected completion array");
         };
 
         assert!(items.iter().any(|item| {
             item.label == "domain/"
-                && item.kind == Some(tower_lsp::lsp_types::CompletionItemKind::FOLDER)
+                && item.kind == Some(tower_lsp_server::ls_types::CompletionItemKind::FOLDER)
         }));
         assert!(items.iter().any(|item| {
             item.label == "enums.nautilus"
-                && item.kind == Some(tower_lsp::lsp_types::CompletionItemKind::FILE)
+                && item.kind == Some(tower_lsp_server::ls_types::CompletionItemKind::FILE)
         }));
         assert!(!items.iter().any(|item| item.label == "notes.txt"));
     }
@@ -580,7 +581,9 @@ mod tests {
     async fn untitled_documents_are_cached_and_serve_requests() {
         let (service, _socket) = service();
         let backend = service.inner();
-        let uri = tower_lsp::lsp_types::Url::parse("untitled:Untitled-1").expect("valid uri");
+        let uri = "untitled:Untitled-1"
+            .parse::<tower_lsp_server::ls_types::Uri>()
+            .expect("valid uri");
 
         backend
             .did_open(DidOpenTextDocumentParams {
@@ -613,7 +616,7 @@ mod tests {
             .await
             .expect("completion result")
             .expect("completion payload");
-        let tower_lsp::lsp_types::CompletionResponse::Array(items) = completion else {
+        let tower_lsp_server::ls_types::CompletionResponse::Array(items) = completion else {
             panic!("expected completion array");
         };
         assert!(
@@ -665,7 +668,7 @@ mod tests {
             .await
             .expect("completion result after save")
             .expect("completion payload after save");
-        let tower_lsp::lsp_types::CompletionResponse::Array(items) = completion else {
+        let tower_lsp_server::ls_types::CompletionResponse::Array(items) = completion else {
             panic!("expected completion array");
         };
         assert!(

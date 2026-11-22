@@ -496,10 +496,7 @@ fn normalize_row_with_hints_parses_schema_aware_values() {
     assert_eq!(
         normalized.get("created_at"),
         Some(&Value::DateTime(
-            chrono::NaiveDate::from_ymd_opt(2026, 3, 30)
-                .unwrap()
-                .and_hms_opt(12, 34, 56)
-                .unwrap()
+            time::macros::datetime!(2026-03-30 12:34:56)
         ))
     );
 }

@@ -16,12 +16,19 @@ workspace = true
 [lib]
 name = "nautilus_migrate"
 
+[features]
+default = ["tls-rustls"]
+## TLS through rustls with the Mozilla root certificates.
+tls-rustls = ["sqlx/tls-rustls-ring-webpki"]
+## TLS through the platform library (OpenSSL, Secure Transport, SChannel).
+tls-native-tls = ["sqlx/tls-native-tls"]
+
 [dependencies]
 nautilus-schema = { workspace = true }
 nautilus-core = { workspace = true }
-sqlx = { workspace = true, features = ["runtime-tokio-rustls", "any"] }
+sqlx = { workspace = true, features = ["any"] }
 serde = { workspace = true }
-chrono = { workspace = true, default-features = true, features = ["serde"] }
+time = { workspace = true, features = ["serde-well-known"] }
 thiserror = { workspace = true }
 sha2 = "0.11.0"
 

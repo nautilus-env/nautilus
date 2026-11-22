@@ -8,6 +8,7 @@ use nautilus_core::Value;
 use sqlx::postgres::types::PgHstore;
 
 use crate::error::{ConnectorError as Error, Result};
+use crate::SqlxQuery;
 
 #[derive(Debug, Clone, PartialEq)]
 enum PgArrayBinding {
@@ -21,7 +22,7 @@ enum PgArrayBinding {
     Bools(Vec<bool>),
     Decimals(Vec<rust_decimal::Decimal>),
     Uuids(Vec<uuid::Uuid>),
-    DateTimes(Vec<chrono::NaiveDateTime>),
+    DateTimes(Vec<time::PrimitiveDateTime>),
 }
 
 /// Collect a homogeneous slice of [`Value`]s into a typed vector for array binding.
@@ -142,10 +143,10 @@ fn collect_pg_enum_array(items: &[Value]) -> Result<Vec<String>> {
 /// values and as array elements. Array values are bound as typed slices when the
 /// element type is known; unknown or mixed-type arrays fall back to JSON string
 /// serialization.
-pub(crate) fn bind_value<'q>(
-    query: sqlx::query::Query<'q, sqlx::Postgres, sqlx::postgres::PgArguments>,
-    value: &'q Value,
-) -> Result<sqlx::query::Query<'q, sqlx::Postgres, sqlx::postgres::PgArguments>> {
+pub(crate) fn bind_value(
+    query: SqlxQuery<sqlx::Postgres>,
+    value: &Value,
+) -> Result<SqlxQuery<sqlx::Postgres>> {
     match value {
         Value::Null => Ok(query.bind(None::<String>)),
         Value::Bool(b) => Ok(query.bind(b)),
@@ -229,7 +230,11 @@ fn composite_field_text(value: &Value) -> Result<Option<String>> {
         Value::I64(i) => i.to_string(),
         Value::F64(f) => f.to_string(),
         Value::Decimal(d) => d.to_string(),
-        Value::DateTime(dt) => dt.format("%Y-%m-%d %H:%M:%S%.f").to_string(),
+        Value::DateTime(dt) => format!(
+            "{} {}",
+            nautilus_core::IsoDate(dt.date()),
+            nautilus_core::IsoTime(dt.time())
+        ),
         Value::Uuid(u) => u.to_string(),
         Value::String(s) => s.clone(),
         Value::Extension { value, .. } | Value::Enum { value, .. } => value.clone(),
@@ -378,10 +383,7 @@ mod tests {
     fn bindable_pg_array_binds_decimals_uuids_and_datetimes_as_their_own_types() {
         let price = rust_decimal::Decimal::new(150, 2);
         let id = uuid::Uuid::from_u128(7);
-        let at = chrono::NaiveDate::from_ymd_opt(2026, 1, 2)
-            .unwrap()
-            .and_hms_opt(3, 4, 5)
-            .unwrap();
+        let at = time::macros::datetime!(2026-01-02 03:04:05);
 
         assert_eq!(
             bindable_pg_array(&[Value::Decimal(price)]).unwrap(),

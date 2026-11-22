@@ -29,6 +29,8 @@ pub enum SqlxErrorKind {
     LockNotAvailable,
     /// Serialization failure — transaction must be retried.
     SerializationFailure,
+    /// The table, index, type or schema being created already exists.
+    DuplicateObject,
     /// I/O error during communication.
     Io,
     /// TLS handshake failure.
@@ -89,6 +91,8 @@ impl SqlxErrorKind {
                         || msg.to_ascii_lowercase().contains("could not serialize")
                     {
                         SqlxErrorKind::SerializationFailure
+                    } else if is_duplicate_object(db_err.as_ref(), state) {
+                        SqlxErrorKind::DuplicateObject
                     } else {
                         SqlxErrorKind::Database
                     }
@@ -124,6 +128,22 @@ fn is_mysql_lock_not_available(db_err: &dyn sqlx::error::DatabaseError) -> bool 
         .is_some_and(|err| matches!(err.number(), 3572 | 1205))
 }
 
+/// PostgreSQL reports an existing table, schema or other object through its
+/// own SQLSTATEs; MySQL uses 1050 (table) and 1061 (index name) under the
+/// generic `42S01`/`42000`; SQLite only says so in the message.
+fn is_duplicate_object(db_err: &dyn sqlx::error::DatabaseError, state: &str) -> bool {
+    if matches!(state, "42P07" | "42P06" | "42710") {
+        return true;
+    }
+    if let Some(err) = db_err.try_downcast_ref::<sqlx::mysql::MySqlDatabaseError>() {
+        return matches!(err.number(), 1050 | 1061);
+    }
+    db_err
+        .try_downcast_ref::<sqlx::sqlite::SqliteError>()
+        .is_some()
+        && db_err.message().ends_with("already exists")
+}
+
 /// Error type for database connector operations.
 ///
 /// This covers everything that can go wrong at *runtime* when talking to a
@@ -149,6 +169,27 @@ pub enum ConnectorError {
     Core(#[from] nautilus_core::Error),
 }
 
+/// The start of sqlx's message when a MySQL server asks for the password to be
+/// RSA-encrypted on a plaintext connection: Nautilus builds sqlx without
+/// `mysql-rsa`, whose `rsa` crate carries an unfixed advisory (RUSTSEC-2023-0071).
+const MYSQL_RSA_DISABLED: &str = "RSA auth backend disabled";
+
+/// What to tell the user instead of sqlx's advice to enable a Cargo feature.
+const MYSQL_RSA_NEEDS_TLS: &str = "MySQL asked for the password to be sent RSA-encrypted, \
+     which Nautilus only does over TLS: enable TLS on the server and add `ssl-mode=required` \
+     to the connection URL";
+
+/// Replace sqlx's message about the missing MySQL RSA backend with one that
+/// says how to connect; any other message is returned unchanged.
+pub fn explain_mysql_rsa(message: &str) -> std::borrow::Cow<'_, str> {
+    match message.find(MYSQL_RSA_DISABLED) {
+        Some(start) => {
+            std::borrow::Cow::Owned(format!("{}{MYSQL_RSA_NEEDS_TLS}", &message[..start]))
+        }
+        None => std::borrow::Cow::Borrowed(message),
+    }
+}
+
 impl ConnectorError {
     /// Create a `Database` error from a sqlx error with a context message.
     pub fn database(e: sqlx::Error, context: &str) -> Self {
@@ -157,7 +198,11 @@ impl ConnectorError {
 
     /// Create a `Connection` error from a sqlx error with a context message.
     pub fn connection(e: sqlx::Error, context: &str) -> Self {
-        ConnectorError::Connection(SqlxErrorKind::from_sqlx(&e), format!("{}: {}", context, e))
+        let message = format!("{}: {}", context, e);
+        ConnectorError::Connection(
+            SqlxErrorKind::from_sqlx(&e),
+            explain_mysql_rsa(&message).into_owned(),
+        )
     }
 
     /// Create a `RowDecode` error from a sqlx error with a context message.
@@ -221,6 +266,27 @@ mod tests {
 
         let err = ConnectorError::Database(SqlxErrorKind::PoolTimedOut, "timeout".to_string());
         assert_eq!(err.sqlx_kind(), SqlxErrorKind::PoolTimedOut);
+    }
+
+    #[test]
+    fn the_missing_mysql_rsa_backend_is_explained_in_terms_of_tls() {
+        let sqlx_error = sqlx::Error::Configuration(
+            "RSA auth backend disabled; enable feature `mysql-rsa` (or `rsa` if using sqlx-mysql directly) or use TLS."
+                .into(),
+        );
+        let err = ConnectorError::connection(sqlx_error, "Failed to connect to MySQL");
+        let message = err.to_string();
+        assert!(
+            message.starts_with("Connection error: Failed to connect to MySQL: error with configuration: MySQL asked"),
+            "{message}"
+        );
+        assert!(message.contains("ssl-mode=required"), "{message}");
+        assert!(!message.contains("mysql-rsa"), "{message}");
+
+        assert_eq!(
+            explain_mysql_rsa("password authentication failed"),
+            "password authentication failed"
+        );
     }
 
     #[test]

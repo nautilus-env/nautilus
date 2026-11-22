@@ -33,6 +33,19 @@ nautilus engine serve --migrate
 If `--schema` is omitted, the engine auto-detects the first `.nautilus` file
 in the current directory.
 
+### What `--migrate` does
+
+`--migrate` is a convenience for development and tests, not a migration tool.
+Before serving, it creates whatever the schema declares and the database does
+not have yet: schemas, extensions, enum and composite types, tables and their
+`@@index`es. It is safe to pass on every start: objects that already exist are
+skipped, including MySQL indexes, which have no `CREATE INDEX IF NOT EXISTS`.
+
+It never changes an existing object. A new column, a changed type, a dropped
+field or a changed index definition under the same name are left as they are,
+and the queries that rely on them fail at runtime. Use `nautilus migrate` (or
+`nautilus db push` during development) for those.
+
 ## Embedding it from Rust
 
 The generated Rust client runs the engine in-process through this surface:

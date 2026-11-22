@@ -2,7 +2,7 @@
 //! of these entry points, which pick the pooled, direct or transaction-scoped
 //! connection and time what they run.
 
-use nautilus_connector::{execute_all, Executor, Row, RowStream};
+use nautilus_connector::{execute_all, ConnectorError, Executor, Row, RowStream, SqlxErrorKind};
 use nautilus_dialect::Sql;
 use nautilus_protocol::ProtocolError;
 
@@ -40,6 +40,32 @@ impl EngineState {
                 continue;
             }
             self.client().execute_raw(stmt).await?;
+        }
+        Ok(())
+    }
+
+    /// Execute the `--migrate` DDL, skipping each object that already exists.
+    ///
+    /// Every statement is written `IF NOT EXISTS` (or catches the duplicate)
+    /// except MySQL's `CREATE INDEX`, which has no such clause: without the
+    /// skip, a schema with an `@@index` fails the second time the engine starts.
+    pub(crate) async fn create_missing_schema_objects(
+        &self,
+        statements: Vec<String>,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        for stmt in &statements {
+            if stmt.trim().is_empty() {
+                continue;
+            }
+            if let Err(err) = self.client().execute_raw(stmt).await {
+                let exists = err
+                    .downcast_ref::<ConnectorError>()
+                    .is_some_and(|e| e.sqlx_kind() == SqlxErrorKind::DuplicateObject);
+                if !exists {
+                    return Err(err);
+                }
+                tracing::debug!(statement = %stmt, "schema object already exists, skipped");
+            }
         }
         Ok(())
     }

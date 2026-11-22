@@ -5,7 +5,7 @@
 macro_rules! render_expr_common_mut {
     (
         $ctx:expr, $expr:expr,
-        $quote:expr, $render_expr:ident, $render_select_body:ident,
+        $quote:expr, $push_literal:path, $render_expr:ident, $render_select_body:ident,
         { $($specific:tt)* }
     ) => {
         match $expr {
@@ -108,7 +108,7 @@ macro_rules! render_expr_common_mut {
                 $ctx.sql.push_str(" IS NOT NULL)");
             }
             nautilus_core::Expr::Literal(s) => {
-                crate::ident::push_sql_string_literal(&mut $ctx.sql, s.as_str());
+                $push_literal(&mut $ctx.sql, s.as_str());
             }
             nautilus_core::Expr::List(exprs) => {
                 for (i, e) in exprs.iter_mut().enumerate() {

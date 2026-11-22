@@ -1,6 +1,7 @@
 //! Internal database values, with distinct tagged serde and plain JSON representations.
 
 mod conversions;
+mod datetime;
 mod plain;
 mod scalar_text;
 mod tagged;
@@ -11,9 +12,9 @@ mod test_values;
 
 use std::collections::BTreeMap;
 
+pub use datetime::{parse_datetime, IsoDate, IsoDateTime, IsoTime};
 pub(crate) use plain::json_to_value_ref;
 pub use plain::PlainValueRef;
-pub use scalar_text::parse_datetime;
 pub use wrappers::{Geography, Geometry};
 
 /// Database value with a tagged serde representation that preserves its variant.
@@ -36,7 +37,7 @@ pub enum Value {
     /// Fixed-precision decimal number.
     Decimal(rust_decimal::Decimal),
     /// Date and time (without timezone).
-    DateTime(chrono::NaiveDateTime),
+    DateTime(time::PrimitiveDateTime),
     /// UUID.
     Uuid(uuid::Uuid),
     /// JSON value.

@@ -42,7 +42,7 @@ enum SerdeValue {
     },
 }
 
-fn parse_datetime_string(raw: &str) -> std::result::Result<chrono::NaiveDateTime, String> {
+fn parse_datetime_string(raw: &str) -> std::result::Result<time::PrimitiveDateTime, String> {
     parse_datetime(raw).ok_or_else(|| format!("invalid datetime '{}'", raw))
 }
 
@@ -239,7 +239,6 @@ mod tests {
 
     #[test]
     fn test_tagged_serde_round_trip_preserves_typed_variants() {
-        use chrono::NaiveDate;
         use serde_json::json;
         use uuid::Uuid;
 
@@ -252,12 +251,7 @@ mod tests {
             Value::F64(f64::consts::E),
             Value::Decimal(rust_decimal::Decimal::new(314, 2)),
             Value::Decimal("12345678901234567890.123456789".parse().unwrap()),
-            Value::DateTime(
-                NaiveDate::from_ymd_opt(2026, 2, 18)
-                    .unwrap()
-                    .and_hms_opt(10, 30, 45)
-                    .unwrap(),
-            ),
+            Value::DateTime(time::macros::datetime!(2026-02-18 10:30:45)),
             Value::Uuid(Uuid::parse_str("550e8400-e29b-41d4-a716-446655440000").unwrap()),
             Value::Bytes(vec![1, 2, 3, 4]),
             Value::Json(json!({"ok": true})),

@@ -15,7 +15,8 @@ pub enum EngineCommand {
         #[arg(long)]
         database_url: Option<String>,
 
-        /// Run DDL migrations before entering the request loop
+        /// Create the tables, indexes and types the database is missing before
+        /// serving; existing ones are never altered (use `migrate` or `db push` for that)
         #[arg(long)]
         migrate: bool,
 

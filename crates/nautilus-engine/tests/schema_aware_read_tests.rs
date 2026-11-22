@@ -108,14 +108,13 @@ fn decimal_string(value: &serde_json::Value) -> rust_decimal::Decimal {
         .expect("decimal string should parse")
 }
 
-fn parse_wire_datetime(value: &serde_json::Value) -> chrono::NaiveDateTime {
-    chrono::DateTime::parse_from_rfc3339(
+fn parse_wire_datetime(value: &serde_json::Value) -> time::PrimitiveDateTime {
+    nautilus_core::parse_datetime(
         value
             .as_str()
             .expect("datetime values should be serialized as strings"),
     )
-    .expect("datetime string should parse")
-    .naive_utc()
+    .expect("datetime values should be RFC3339 strings")
 }
 
 #[tokio::test]
@@ -762,13 +761,7 @@ async fn sqlite_mutations_fill_updated_at_inside_engine() {
     let refreshed_updated_at = &updated["data"][0]["User__updated_at"];
     assert_ne!(refreshed_updated_at, &json!("2001-01-01T00:00:00Z"));
     let refreshed_timestamp = parse_wire_datetime(refreshed_updated_at);
-    assert!(
-        refreshed_timestamp
-            > chrono::NaiveDate::from_ymd_opt(2001, 1, 1)
-                .unwrap()
-                .and_hms_opt(0, 0, 0)
-                .unwrap()
-    );
+    assert!(refreshed_timestamp > time::macros::datetime!(2001-01-01 00:00:00));
 
     drop(state);
     drop(temp_dir);

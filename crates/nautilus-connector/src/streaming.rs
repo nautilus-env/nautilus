@@ -15,7 +15,7 @@
 
 use crate::error::{ConnectorError as Error, Result};
 use crate::row_stream::RowStream;
-use crate::Row;
+use crate::{Row, SqlxQuery};
 use futures::stream::StreamExt;
 use nautilus_core::Value;
 use sqlx::pool::PoolConnection;
@@ -58,16 +58,9 @@ pub(crate) fn spawn_streaming_query<DB, Bind, Decode>(
 where
     DB: sqlx::Database + sqlx::database::HasStatementCache,
     PoolConnection<DB>: Send,
-    for<'q> <DB as sqlx::Database>::Arguments<'q>: sqlx::IntoArguments<'q, DB>,
+    <DB as sqlx::Database>::Arguments: sqlx::IntoArguments<DB>,
     for<'q> &'q mut <DB as sqlx::Database>::Connection: sqlx::Executor<'q, Database = DB>,
-    Bind: for<'q> Fn(
-            sqlx::query::Query<'q, DB, <DB as sqlx::Database>::Arguments<'q>>,
-            &'q Value,
-        )
-            -> Result<sqlx::query::Query<'q, DB, <DB as sqlx::Database>::Arguments<'q>>>
-        + Copy
-        + Send
-        + 'static,
+    Bind: Fn(SqlxQuery<DB>, &Value) -> Result<SqlxQuery<DB>> + Copy + Send + 'static,
     Decode: FnMut(<DB as sqlx::Database>::Row) -> Result<Row> + Send + 'static,
 {
     let (tx, rx) = mpsc::channel::<Result<Row>>(STREAMING_CHANNEL_CAPACITY);
@@ -90,14 +83,9 @@ async fn run_streaming_query<DB, Bind, Decode>(
 ) where
     DB: sqlx::Database + sqlx::database::HasStatementCache,
     PoolConnection<DB>: Send,
-    for<'q> <DB as sqlx::Database>::Arguments<'q>: sqlx::IntoArguments<'q, DB>,
+    <DB as sqlx::Database>::Arguments: sqlx::IntoArguments<DB>,
     for<'q> &'q mut <DB as sqlx::Database>::Connection: sqlx::Executor<'q, Database = DB>,
-    Bind: for<'q> Fn(
-            sqlx::query::Query<'q, DB, <DB as sqlx::Database>::Arguments<'q>>,
-            &'q Value,
-        )
-            -> Result<sqlx::query::Query<'q, DB, <DB as sqlx::Database>::Arguments<'q>>>
-        + Copy,
+    Bind: Fn(SqlxQuery<DB>, &Value) -> Result<SqlxQuery<DB>> + Copy,
     Decode: FnMut(<DB as sqlx::Database>::Row) -> Result<Row>,
 {
     let StreamingQuery {
@@ -120,7 +108,7 @@ async fn run_streaming_query<DB, Bind, Decode>(
         }
     };
 
-    let mut query = sqlx::query(&sql_text).persistent(persistent);
+    let mut query = sqlx::query(sqlx::AssertSqlSafe(sql_text)).persistent(persistent);
     for param in &params {
         match bind(query, param) {
             Ok(bound) => query = bound,

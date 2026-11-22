@@ -37,7 +37,7 @@ fn input() -> UserCreateInput {
         name: Some(None),
         role: Some(nautilus_client::Role::ADMIN),
         balance: Some("1234.50".parse().unwrap()),
-        joined: Some("2026-09-05T10:20:30".parse().unwrap()),
+        joined: Some(nautilus_core::parse_datetime("2026-09-05T10:20:30").unwrap()),
         metadata: Some(data()["metadata"].clone()),
         ..Default::default()
     }
@@ -59,9 +59,7 @@ fn assert_user(user: &User) {
     assert_eq!(user.balance, "1234.50".parse().unwrap());
     assert_eq!(
         user.joined,
-        "2026-09-05T10:20:30"
-            .parse::<chrono::NaiveDateTime>()
-            .unwrap()
+        nautilus_core::parse_datetime("2026-09-05T10:20:30").unwrap()
     );
     assert_eq!(user.metadata, data()["metadata"]);
 }

@@ -1,4 +1,5 @@
 use crate::error::{ConnectorError as Error, Result};
+use crate::SqlxQuery;
 use futures::TryStreamExt;
 use nautilus_core::Value;
 
@@ -32,8 +33,8 @@ impl SingleRowExpectation {
 
 pub(crate) async fn fetch_single_row<'e, DB, Exec, Bind, Decode>(
     executor: Exec,
-    sql_text: &'e str,
-    params: &'e [Value],
+    sql_text: impl sqlx::SqlSafeStr,
+    params: &[Value],
     bind: Bind,
     decode: Decode,
     query_context: &'static str,
@@ -42,12 +43,8 @@ pub(crate) async fn fetch_single_row<'e, DB, Exec, Bind, Decode>(
 where
     DB: sqlx::Database,
     Exec: sqlx::Executor<'e, Database = DB>,
-    for<'q> <DB as sqlx::Database>::Arguments<'q>: sqlx::IntoArguments<'q, DB>,
-    for<'q> Bind: Fn(
-            sqlx::query::Query<'q, DB, <DB as sqlx::Database>::Arguments<'q>>,
-            &'q Value,
-        ) -> Result<sqlx::query::Query<'q, DB, <DB as sqlx::Database>::Arguments<'q>>>
-        + Copy,
+    <DB as sqlx::Database>::Arguments: sqlx::IntoArguments<DB>,
+    Bind: Fn(SqlxQuery<DB>, &Value) -> Result<SqlxQuery<DB>> + Copy,
     Decode: Fn(<DB as sqlx::Database>::Row) -> Result<crate::Row> + Copy,
 {
     let mut query = sqlx::query(sql_text);

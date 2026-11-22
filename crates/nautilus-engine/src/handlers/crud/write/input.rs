@@ -192,7 +192,8 @@ fn field_assignment(
 }
 
 fn updated_at_now_value() -> Value {
-    Value::DateTime(chrono::Utc::now().naive_utc())
+    let now = time::OffsetDateTime::now_utc();
+    Value::DateTime(time::PrimitiveDateTime::new(now.date(), now.time()))
 }
 
 /// Whether a field is being written by an insert or by an update, which is

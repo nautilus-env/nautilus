@@ -20,6 +20,9 @@ struct MavenJarDependency {
     group_path: &'static str,
     artifact_id: &'static str,
     version: &'static str,
+    /// SHA-256 of the jar at `version`, as Maven Central publishes it; a
+    /// version bump needs the new jar's hash here.
+    sha256: &'static str,
 }
 
 struct JavaTools {
@@ -32,21 +35,25 @@ const JAVA_RUNTIME_DEPS: &[MavenJarDependency] = &[
         group_path: "com/fasterxml/jackson/core",
         artifact_id: "jackson-databind",
         version: JACKSON_VERSION,
+        sha256: "abd1edd2736c764da03fe6cb7a9de70d48dd0a198aed131604c564bff62f9cc1",
     },
     MavenJarDependency {
         group_path: "com/fasterxml/jackson/core",
         artifact_id: "jackson-annotations",
         version: JACKSON_ANNOTATIONS_VERSION,
+        sha256: "e5b60c3088e0887b290ff9226394354589a1dad583743944b7f5538661056b4c",
     },
     MavenJarDependency {
         group_path: "com/fasterxml/jackson/core",
         artifact_id: "jackson-core",
         version: JACKSON_VERSION,
+        sha256: "449798beb4c4ec26de9cc25b39ca2198036883fb905ca968cbef7136d19a25d9",
     },
     MavenJarDependency {
         group_path: "com/fasterxml/jackson/datatype",
         artifact_id: "jackson-datatype-jsr310",
         version: JACKSON_VERSION,
+        sha256: "f348f4de49644afa0ccbff6b018709a5f0f1468c76852e4217051890a0b8528c",
     },
 ];
 
@@ -251,31 +258,26 @@ fn materialize_dependency(
     let file_name = format!("{}-{}.jar", dep.artifact_id, dep.version);
     let destination = lib_dir.join(&file_name);
 
-    if let Some(local_repo) = maven_local_repo() {
-        let local_path = local_repo.join(&relative);
-        if local_path.is_file() {
-            fs::copy(&local_path, &destination).with_context(|| {
-                format!(
-                    "Failed to copy {gav} from {} into {}",
-                    local_path.display(),
-                    destination.display()
-                )
-            })?;
-            return Ok(destination);
-        }
-    }
-
     let cache_path = download_cache_dir().map(|dir| dir.join(&relative));
-    if let Some(cache_path) = cache_path.as_ref() {
-        if cache_path.is_file() {
-            fs::copy(cache_path, &destination).with_context(|| {
-                format!(
-                    "Failed to copy cached {gav} from {} into {}",
-                    cache_path.display(),
-                    destination.display()
-                )
-            })?;
-            return Ok(destination);
+
+    // A copy already on disk is used only when it is the expected jar; a
+    // stale or damaged one is replaced by a fresh download.
+    let local_copies = [
+        maven_local_repo().map(|repo| repo.join(&relative)),
+        cache_path.clone(),
+    ];
+    for local_path in local_copies.iter().flatten() {
+        if let Ok(bytes) = fs::read(local_path) {
+            if sha256_hex(&bytes) == dep.sha256 {
+                fs::write(&destination, &bytes).with_context(|| {
+                    format!(
+                        "Failed to copy {gav} from {} into {}",
+                        local_path.display(),
+                        destination.display()
+                    )
+                })?;
+                return Ok(destination);
+            }
         }
     }
 
@@ -296,6 +298,7 @@ fn materialize_dependency(
     let bytes = response
         .bytes()
         .with_context(|| format!("Failed to read {gav} body from {url}"))?;
+    check_sha256(&gav, &url, &bytes, dep.sha256)?;
     fs::write(&destination, &bytes)
         .with_context(|| format!("Failed to write {gav} to {}", destination.display()))?;
 
@@ -309,6 +312,22 @@ fn materialize_dependency(
     }
 
     Ok(destination)
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+fn check_sha256(gav: &str, url: &str, bytes: &[u8], expected: &str) -> Result<()> {
+    let actual = sha256_hex(bytes);
+    if actual != expected {
+        bail!("{gav} downloaded from {url} has SHA-256 {actual}, not the expected {expected}");
+    }
+    Ok(())
 }
 
 /// Formats a dependency as `group:artifact:version` for diagnostic messages.
@@ -471,8 +490,30 @@ fn clear_dir(path: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::{
-        find_tool_in_dir, infer_java_home_from_path, parse_java_home_from_settings_output,
+        check_sha256, find_tool_in_dir, infer_java_home_from_path,
+        parse_java_home_from_settings_output, JACKSON_ANNOTATIONS_VERSION, JACKSON_VERSION,
+        JAVA_RUNTIME_DEPS,
     };
+
+    #[test]
+    fn pinned_jar_hashes_belong_to_the_pinned_jackson_versions() {
+        // Bumping Jackson needs the new jars' SHA-256 in JAVA_RUNTIME_DEPS.
+        assert_eq!(JACKSON_VERSION, "2.23.0");
+        assert_eq!(JACKSON_ANNOTATIONS_VERSION, "2.23");
+        for dep in JAVA_RUNTIME_DEPS {
+            assert_eq!(dep.sha256.len(), 64, "{}", dep.artifact_id);
+            assert!(dep.sha256.bytes().all(|byte| byte.is_ascii_hexdigit()));
+        }
+    }
+
+    #[test]
+    fn a_jar_is_accepted_only_with_its_expected_hash() {
+        let hello = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824";
+        check_sha256("g:a:1", "https://example.com/a.jar", b"hello", hello).expect("matches");
+        let err = check_sha256("g:a:1", "https://example.com/a.jar", b"hellO", hello)
+            .expect_err("tampered");
+        assert!(err.to_string().contains("not the expected"), "{err}");
+    }
 
     #[test]
     fn parses_java_home_from_launcher_settings_output() {

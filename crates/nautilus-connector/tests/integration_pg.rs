@@ -529,3 +529,39 @@ async fn test_a_lock_that_cannot_be_taken_is_classified() {
         "{err}"
     );
 }
+
+#[tokio::test]
+#[ignore = "requires a running PostgreSQL instance (run `docker-compose up -d` first)"]
+async fn test_creating_an_existing_table_or_index_is_a_duplicate_object() {
+    use nautilus_connector::SqlxErrorKind;
+
+    let executor = pg_common::setup_executor()
+        .await
+        .expect("Failed to create executor");
+    executor
+        .execute_raw("DROP TABLE IF EXISTS test_dup_probe")
+        .await
+        .expect("drop table");
+    executor
+        .execute_raw("CREATE TABLE test_dup_probe (id INT PRIMARY KEY, email TEXT)")
+        .await
+        .expect("create table");
+    executor
+        .execute_raw("CREATE INDEX test_dup_probe_email ON test_dup_probe (email)")
+        .await
+        .expect("create index");
+
+    for stmt in [
+        "CREATE TABLE test_dup_probe (id INT PRIMARY KEY)",
+        "CREATE INDEX test_dup_probe_email ON test_dup_probe (email)",
+        "CREATE TYPE test_dup_probe AS ENUM ('a')",
+    ] {
+        let err = executor.execute_raw(stmt).await.expect_err(stmt);
+        assert_eq!(err.sqlx_kind(), SqlxErrorKind::DuplicateObject, "{err}");
+    }
+
+    executor
+        .execute_raw("DROP TABLE test_dup_probe")
+        .await
+        .expect("drop table");
+}

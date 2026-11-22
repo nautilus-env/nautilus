@@ -104,7 +104,7 @@ impl_vec_from_value!(i64);
 impl_vec_from_value!(f64);
 impl_vec_from_value!(bool);
 impl_vec_from_value!(rust_decimal::Decimal);
-impl_vec_from_value!(chrono::NaiveDateTime);
+impl_vec_from_value!(time::PrimitiveDateTime);
 impl_vec_from_value!(uuid::Uuid);
 impl_vec_from_value!(serde_json::Value);
 impl_vec_from_value!(BTreeMap<String, Option<String>>);
@@ -184,7 +184,7 @@ mod tests {
 
         let decimals: Vec<rust_decimal::Decimal> = Vec::from_value(&decimals).unwrap();
         let uuids: Vec<uuid::Uuid> = Vec::from_value(&uuids).unwrap();
-        let datetimes: Vec<chrono::NaiveDateTime> = Vec::from_value(&datetimes).unwrap();
+        let datetimes: Vec<time::PrimitiveDateTime> = Vec::from_value(&datetimes).unwrap();
         let jsons: Vec<serde_json::Value> = Vec::from_value(&jsons).unwrap();
 
         assert_eq!(decimals.len(), 2);

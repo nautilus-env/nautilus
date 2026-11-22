@@ -148,15 +148,15 @@ mod tests {
 
         let pool = ltree_pool().await;
         let name = format!("route_{}", uuid::Uuid::new_v4().simple());
-        sqlx::query(&format!(
+        sqlx::query(sqlx::AssertSqlSafe(format!(
             "CREATE TYPE \"{name}\" AS (path ltree, note text)"
-        ))
+        )))
         .execute(&pool)
         .await
         .unwrap();
-        let row = sqlx::query(&format!(
+        let row = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT ROW('top.caffè'::ltree, 'fragile')::\"{name}\" AS route"
-        ))
+        )))
         .fetch_one(&pool)
         .await
         .unwrap();
@@ -165,7 +165,7 @@ mod tests {
             row.get("route"),
             Some(&Value::String("(\"top.caffè\",\"fragile\")".into()))
         );
-        sqlx::query(&format!("DROP TYPE \"{name}\""))
+        sqlx::query(sqlx::AssertSqlSafe(format!("DROP TYPE \"{name}\"")))
             .execute(&pool)
             .await
             .unwrap();

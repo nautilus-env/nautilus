@@ -207,11 +207,7 @@ mod tests {
     fn test_value_to_json_plain_special_scalars() {
         use rust_decimal::Decimal;
         let dec = Decimal::new(12345, 2);
-        use chrono::NaiveDate;
-        let dt = NaiveDate::from_ymd_opt(2026, 2, 18)
-            .unwrap()
-            .and_hms_opt(10, 30, 45)
-            .unwrap();
+        let dt = time::macros::datetime!(2026-02-18 10:30:45);
         use uuid::Uuid;
         let id = Uuid::parse_str("550e8400-e29b-41d4-a716-446655440000").unwrap();
         assert_eq!(Value::Decimal(dec).to_json_plain().as_str(), Some("123.45"));

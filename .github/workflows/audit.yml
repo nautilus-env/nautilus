@@ -29,20 +29,33 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Audit dependencies
-        uses: rustsec/audit-check@v2
+        uses: rustsec/audit-check@69366f33c96575abad1ee0dba8212993eecbe998 # v2.0.0
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
-          # rsa is required by SQLx 0.8's MySQL driver and has no patched
-          # release. SQLx 0.9 makes it optional, but requires Rust 1.94 and is
-          # therefore above this workspace's 1.92 MSRV.
           # rkyv 0.7 is an inactive optional dependency of rust_decimal. The
           # unsupported 0.7 series has no patch; the separately locked 0.8
           # series is kept on a fixed release.
-          # libsqlite3-sys bundles SQLite for SQLx's SQLite driver, and the fix
-          # needs 0.39 (SQLite 3.54). No SQLx release accepts it: 0.8 requires
-          # ^0.30.1 and 0.9 caps it below 0.38. Exposure is limited to opening
-          # a database together with a `-wal` file a less trusted party wrote.
-          ignore: RUSTSEC-2023-0071,RUSTSEC-2026-0235,RUSTSEC-2026-0459
+          ignore: RUSTSEC-2026-0235
+
+      # audit-check opens one issue per advisory and never closes it. An
+      # ignored advisory still counts as present, so its issue stays open.
+      - name: Close issues of advisories the lockfile no longer has
+        if: always() && github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cargo install cargo-audit --locked --quiet
+          present=$(cargo audit --json 2>/dev/null | jq -r '
+            [.vulnerabilities.list[].advisory.id,
+             (.warnings // {} | to_entries[] | .value[] | .advisory.id? // empty)]
+            | unique | .[]' || true)
+          gh issue list --state open --limit 200 --json number,title \
+            --jq '.[] | select(.title | test("^RUSTSEC-[0-9]{4}-[0-9]{4}:")) | "\(.number) \(.title | split(":")[0])"' |
+          while read -r number id; do
+            if ! grep -qx "$id" <<<"$present"; then
+              gh issue close "$number" --comment "$id no longer appears in \`Cargo.lock\` on \`main\`."
+            fi
+          done

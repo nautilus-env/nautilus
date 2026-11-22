@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use nautilus_schema::LineIndex;
-use tower_lsp::lsp_types::{
+use tower_lsp_server::ls_types::{
     CompletionItem, CompletionItemKind, CompletionTextEdit, Range, TextEdit,
 };
 
@@ -158,7 +158,7 @@ fn path_separator(prefix: &str) -> char {
 mod tests {
     use super::import_path_completions;
     use nautilus_schema::LineIndex;
-    use tower_lsp::lsp_types::{CompletionItemKind, CompletionTextEdit};
+    use tower_lsp_server::ls_types::{CompletionItemKind, CompletionTextEdit};
 
     fn schema_dir(name: &str) -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!(

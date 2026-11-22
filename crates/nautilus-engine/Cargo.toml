@@ -21,6 +21,13 @@ name = "nautilus_engine"
 name = "nautilus-engine"
 path = "src/main.rs"
 
+[features]
+default = ["tls-rustls"]
+## TLS through rustls with the Mozilla root certificates.
+tls-rustls = ["nautilus-connector/tls-rustls", "nautilus-migrate/tls-rustls"]
+## TLS through the platform library (OpenSSL, Secure Transport, SChannel).
+tls-native-tls = ["nautilus-connector/tls-native-tls", "nautilus-migrate/tls-native-tls"]
+
 [dependencies]
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "time", "io-std", "io-util"] }
 serde = { workspace = true }
@@ -34,7 +41,7 @@ nautilus-core = { workspace = true }
 nautilus-dialect = { workspace = true }
 nautilus-migrate = { workspace = true }
 uuid = { workspace = true, features = ["v4"] }
-chrono = { workspace = true, default-features = true, features = ["serde"] }
+time = { workspace = true }
 rust_decimal = { workspace = true }
 futures = { workspace = true }
 base64 = "0.22"
@@ -45,6 +52,7 @@ tracing-subscriber = { workspace = true }
 workspace = true
 
 [dev-dependencies]
+time = { workspace = true, features = ["macros"] }
 sqlx = { workspace = true }
 tempfile = { workspace = true }
 criterion = { workspace = true }

@@ -1149,3 +1149,9 @@ See [crates/nautilus-cli/README.md](crates/nautilus-cli/README.md) for the comma
   "nautilus.lspPath": "/absolute/path/to/nautilus-lsp"
 }
 ```
+
+## Security
+
+Raw SQL, filters built from request bodies and remote connections each have a
+safe and an unsafe use; [SECURITY.md](SECURITY.md) describes them and how to
+report a vulnerability.

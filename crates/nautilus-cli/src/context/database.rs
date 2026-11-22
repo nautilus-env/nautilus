@@ -123,7 +123,7 @@ impl Connection {
         with_pool!(self, pool => {
             let mut tx = pool.begin().await.context("begin transaction")?;
             for sql in stmts {
-                sqlx::query(sql)
+                sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
                     .persistent(false)
                     .execute(&mut *tx)
                     .await
@@ -140,7 +140,7 @@ impl Connection {
     pub async fn execute_each(&self, stmts: &[String]) -> anyhow::Result<()> {
         with_pool!(self, pool => {
             for sql in stmts {
-                sqlx::query(sql)
+                sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
                     .persistent(false)
                     .execute(pool)
                     .await
@@ -163,7 +163,7 @@ impl Connection {
                 message: format!("begin transaction: {e}"),
             })?;
             for (index, sql) in stmts.iter().enumerate() {
-                sqlx::query(sql)
+                sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
                     .persistent(false)
                     .execute(&mut *tx)
                     .await
@@ -225,7 +225,7 @@ impl Connection {
     pub async fn execute_script_in_transaction(&self, script: &str) -> anyhow::Result<()> {
         with_pool!(self, pool => {
             let mut tx = pool.begin().await.context("begin transaction")?;
-            sqlx::raw_sql(script)
+            sqlx::raw_sql(sqlx::AssertSqlSafe(script))
                 .execute(&mut *tx)
                 .await
                 .context("transaction error")?;

@@ -7,7 +7,6 @@ use super::Value;
 /// non-obvious serialization path (non-finite floats -> null, fractional
 /// datetimes, nested arrays, hstore NULLs, composite fields).
 pub(super) fn plain_equivalence_samples() -> Vec<Value> {
-    use chrono::NaiveDate;
     use serde_json::json;
     use uuid::Uuid;
 
@@ -23,12 +22,7 @@ pub(super) fn plain_equivalence_samples() -> Vec<Value> {
         Value::F64(f64::INFINITY),
         Value::Decimal(rust_decimal::Decimal::new(-12345, 2)),
         Value::Decimal("12345678901234567890.123456789".parse().unwrap()),
-        Value::DateTime(
-            NaiveDate::from_ymd_opt(2026, 2, 18)
-                .unwrap()
-                .and_hms_micro_opt(10, 30, 45, 123456)
-                .unwrap(),
-        ),
+        Value::DateTime(time::macros::datetime!(2026-02-18 10:30:45.123456)),
         Value::Uuid(Uuid::parse_str("550e8400-e29b-41d4-a716-446655440000").unwrap()),
         Value::Json(json!({"nested": {"ok": true}, "list": [1, "two", null]})),
         Value::Hstore(BTreeMap::from([

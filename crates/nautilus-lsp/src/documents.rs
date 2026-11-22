@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use dashmap::mapref::one::Ref;
 use dashmap::DashMap;
-use tower_lsp::lsp_types::Url;
+use tower_lsp_server::ls_types::Uri;
 
 use crate::document::DocumentState;
 use crate::workspace::{canonical, file_path_from_uri, Workspace};
@@ -20,7 +20,7 @@ use crate::workspace::{canonical, file_path_from_uri, Workspace};
 /// The cache of open documents, keyed by URI.
 #[derive(Default)]
 pub(crate) struct Documents {
-    cache: DashMap<Url, DocumentState>,
+    cache: DashMap<Uri, DocumentState>,
     /// Source of the generation each stored state receives.
     stores: AtomicU64,
 }
@@ -31,12 +31,12 @@ impl Documents {
     }
 
     /// The cached state of an open document.
-    pub(crate) fn get(&self, uri: &Url) -> Option<Ref<'_, Url, DocumentState>> {
+    pub(crate) fn get(&self, uri: &Uri) -> Option<Ref<'_, Uri, DocumentState>> {
         self.cache.get(uri)
     }
 
     /// Cache `state` for `uri` and return the generation it was stored as.
-    pub(crate) fn store(&self, uri: Url, mut state: DocumentState) -> u64 {
+    pub(crate) fn store(&self, uri: Uri, mut state: DocumentState) -> u64 {
         let generation = self.stores.fetch_add(1, Ordering::Relaxed) + 1;
         state.generation = generation;
         self.cache.insert(uri, state);
@@ -45,32 +45,32 @@ impl Documents {
 
     /// Whether the state stored as `generation` is still the cached one for
     /// `uri`, rather than replaced by a later analysis or closed.
-    pub(crate) fn is_latest(&self, uri: &Url, generation: u64) -> bool {
+    pub(crate) fn is_latest(&self, uri: &Uri, generation: u64) -> bool {
         self.cache
             .get(uri)
             .is_some_and(|state| state.generation == generation)
     }
 
     /// The cached text of `uri` and the version the client gave it.
-    pub(crate) fn text(&self, uri: &Url) -> Option<(String, Option<i32>)> {
+    pub(crate) fn text(&self, uri: &Uri) -> Option<(String, Option<i32>)> {
         self.cache
             .get(uri)
             .map(|state| (state.source.clone(), state.version))
     }
 
-    pub(crate) fn close(&self, uri: &Url) {
+    pub(crate) fn close(&self, uri: &Uri) {
         self.cache.remove(uri);
     }
 
     /// The version the client gave the cached text of `uri`.
-    pub(crate) fn version(&self, uri: &Url) -> Option<i32> {
+    pub(crate) fn version(&self, uri: &Uri) -> Option<i32> {
         self.cache.get(uri).and_then(|state| state.version)
     }
 
     /// Whether `uri` is already cached with exactly this text, in which case
     /// analysing it again would produce the same state; the cached text then
     /// takes `version`.
-    pub(crate) fn keep_if_current(&self, uri: &Url, source: &str, version: Option<i32>) -> bool {
+    pub(crate) fn keep_if_current(&self, uri: &Uri, source: &str, version: Option<i32>) -> bool {
         let Some(mut existing) = self.cache.get_mut(uri) else {
             return false;
         };
@@ -83,13 +83,13 @@ impl Documents {
 
     /// Build the state for `uri` at `version`, assembling the schema it belongs
     /// to when it names a file on disk.
-    pub(crate) fn analyze(&self, uri: &Url, source: String, version: Option<i32>) -> DocumentState {
+    pub(crate) fn analyze(&self, uri: &Uri, source: String, version: Option<i32>) -> DocumentState {
         let mut state = self.assemble(uri, source);
         state.version = version;
         state
     }
 
-    fn assemble(&self, uri: &Url, source: String) -> DocumentState {
+    fn assemble(&self, uri: &Uri, source: String) -> DocumentState {
         let Some(path) = file_path_from_uri(uri) else {
             return DocumentState::new(source);
         };
@@ -117,8 +117,8 @@ impl Documents {
     /// Editing a file changes the meaning of the files that import it, and of
     /// the files it imports — those documents are now looking at a different
     /// schema, and their squiggles have to move with it.
-    pub(crate) fn related(&self, uri: &Url) -> Vec<Url> {
-        let covered: Vec<Url> = self
+    pub(crate) fn related(&self, uri: &Uri) -> Vec<Uri> {
+        let covered: Vec<Uri> = self
             .cache
             .get(uri)
             .and_then(|state| {
@@ -146,12 +146,12 @@ impl Documents {
 
     /// Every open document, used when a file changed on disk outside the
     /// editor and no single document is the origin of the change.
-    pub(crate) fn open(&self) -> Vec<Url> {
+    pub(crate) fn open(&self) -> Vec<Uri> {
         self.cache.iter().map(|entry| entry.key().clone()).collect()
     }
 
     /// The path of an open document whose schema already includes `uri`.
-    fn importing_root(&self, uri: &Url) -> Option<(PathBuf, Url)> {
+    fn importing_root(&self, uri: &Uri) -> Option<(PathBuf, Uri)> {
         self.cache.iter().find_map(|entry| {
             if entry.key() == uri {
                 return None;
@@ -179,13 +179,13 @@ impl Documents {
 
 #[cfg(test)]
 mod tests {
-    use tower_lsp::lsp_types::{DidOpenTextDocumentParams, TextDocumentItem};
-    use tower_lsp::LanguageServer;
+    use tower_lsp_server::ls_types::{DidOpenTextDocumentParams, TextDocumentItem};
+    use tower_lsp_server::LanguageServer;
 
     use crate::backend::Backend;
     use crate::test_support::{file_uri, schema_dir, service};
 
-    fn opened(uri: &tower_lsp::lsp_types::Url, text: &str) -> DidOpenTextDocumentParams {
+    fn opened(uri: &tower_lsp_server::ls_types::Uri, text: &str) -> DidOpenTextDocumentParams {
         DidOpenTextDocumentParams {
             text_document: TextDocumentItem {
                 uri: uri.clone(),

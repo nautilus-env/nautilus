@@ -24,7 +24,7 @@ fn native_rust_type(scalar: &ScalarType) -> &'static str {
         ScalarType::BigInt => "i64",
         ScalarType::Float => "f64",
         ScalarType::Decimal { .. } => "rust_decimal::Decimal",
-        ScalarType::DateTime => "chrono::NaiveDateTime",
+        ScalarType::DateTime => "time::PrimitiveDateTime",
         ScalarType::Bytes => "Vec<u8>",
         ScalarType::Json => "serde_json::Value",
         ScalarType::Uuid => "uuid::Uuid",

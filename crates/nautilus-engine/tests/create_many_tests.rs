@@ -158,7 +158,7 @@ async fn create_many_populates_updated_at_for_missing_and_null_values() {
         let updated_at = row["User__updated_at"]
             .as_str()
             .expect("updated_at should be returned as a string");
-        chrono::DateTime::parse_from_rfc3339(updated_at)
+        nautilus_core::parse_datetime(updated_at)
             .expect("updated_at should be a valid RFC3339 timestamp");
     }
 

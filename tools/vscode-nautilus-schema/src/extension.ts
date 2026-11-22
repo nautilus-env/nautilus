@@ -1,4 +1,5 @@
 import * as cp from "child_process";
+import * as crypto from "crypto";
 import * as fs from "fs";
 import * as https from "https";
 import * as os from "os";
@@ -19,6 +20,8 @@ const DOWNLOADED_RELEASE_TAG_KEY = "nautilus.downloadedLspReleaseTag";
 interface GitHubReleaseAsset {
   name: string;
   browser_download_url: string;
+  /** `sha256:<hex>`, computed by GitHub when the asset was uploaded. */
+  digest?: string | null;
 }
 
 interface GitHubRelease {
@@ -29,6 +32,16 @@ interface GitHubRelease {
 interface ResolvedReleaseAsset {
   tagName: string;
   downloadUrl: string;
+  /** The SHA-256 GitHub reports for the asset, when it reports one. */
+  sha256?: string;
+  /** The `sha256sum` line the release publishes beside the binary. */
+  checksumUrl: string;
+}
+
+/** What a downloaded binary is checked against. */
+interface ExpectedChecksum {
+  sha256?: string;
+  url: string;
 }
 
 let client: LanguageClient | undefined;
@@ -335,6 +348,10 @@ async function downloadLspToCache(
   }
 
   const url = release?.downloadUrl ?? releaseDownloadUrl(target);
+  const checksum: ExpectedChecksum = {
+    sha256: release?.sha256,
+    url: release?.checksumUrl ?? `${url}.sha256`,
+  };
   const startMessage =
     options.startMessage ?? "Downloading nautilus-lsp binary...";
   const doneMessage =
@@ -353,7 +370,7 @@ async function downloadLspToCache(
     },
     async (progress) => {
       progress.report({ message: startMessage });
-      await downloadBinary(url, dest);
+      await downloadBinary(url, dest, checksum);
       await context.globalState.update(
         DOWNLOADED_RELEASE_TAG_KEY,
         release?.tagName
@@ -379,9 +396,17 @@ async function fetchLatestReleaseAsset(
     );
   }
 
+  const checksum = release.assets.find(
+    (candidate) => candidate.name === `${assetName}.sha256`
+  );
+
+  const digest = asset.digest?.match(/^sha256:([0-9a-fA-F]{64})$/)?.[1]?.toLowerCase();
+
   return {
     tagName: release.tag_name,
     downloadUrl: asset.browser_download_url,
+    sha256: digest,
+    checksumUrl: checksum?.browser_download_url ?? `${asset.browser_download_url}.sha256`,
   };
 }
 
@@ -391,12 +416,21 @@ function ensureDirectory(dirPath: string): void {
   }
 }
 
-async function downloadBinary(url: string, dest: string): Promise<void> {
+/**
+ * Downloads the binary at `url` to `dest`, replacing it only once the
+ * download matches its expected SHA-256.
+ */
+async function downloadBinary(
+  url: string,
+  dest: string,
+  checksum: ExpectedChecksum
+): Promise<void> {
   const tempDest = `${dest}.tmp`;
   removeIfExists(tempDest);
 
   try {
     await httpsDownload(url, tempDest);
+    await verifyChecksum(tempDest, checksum);
     if (process.platform !== "win32") {
       fs.chmodSync(tempDest, 0o755);
     }
@@ -405,6 +439,46 @@ async function downloadBinary(url: string, dest: string): Promise<void> {
     removeIfExists(tempDest);
     throw error;
   }
+}
+
+/**
+ * Rejects unless `filePath` matches the SHA-256 GitHub reports for it or,
+ * when it reports none, the `sha256sum` line published beside it.
+ */
+async function verifyChecksum(filePath: string, checksum: ExpectedChecksum): Promise<void> {
+  const checksumPath = `${filePath}.sha256`;
+  try {
+    let expected = checksum.sha256;
+    if (!expected) {
+      await httpsDownload(checksum.url, checksumPath);
+      expected = fs
+        .readFileSync(checksumPath, "utf8")
+        .trim()
+        .split(/\s+/)[0]
+        ?.toLowerCase();
+    }
+    if (!expected || !/^[0-9a-f]{64}$/.test(expected)) {
+      throw new Error(`${checksum.url} does not hold a SHA-256 checksum.`);
+    }
+    const actual = await sha256File(filePath);
+    if (actual !== expected) {
+      throw new Error(
+        `The downloaded nautilus-lsp does not match its published SHA-256 (expected ${expected}, got ${actual}).`
+      );
+    }
+  } finally {
+    removeIfExists(checksumPath);
+  }
+}
+
+function sha256File(filePath: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const hash = crypto.createHash("sha256");
+    fs.createReadStream(filePath)
+      .on("data", (chunk) => hash.update(chunk))
+      .on("end", () => resolve(hash.digest("hex")))
+      .on("error", reject);
+  });
 }
 
 function replaceFile(source: string, dest: string): void {

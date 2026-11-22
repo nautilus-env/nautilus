@@ -196,15 +196,27 @@ pub fn print_tip(msg: &str) {
 }
 
 /// Render an [`anyhow::Error`] and its causes in a multi-line, user-friendly form.
+///
+/// A cause that only repeats the end of the one before it is left out: sqlx
+/// errors spell their source inside their own message as well.
 pub fn format_error_chain(err: &Error) -> String {
     let mut chain = err.chain();
     let mut lines = Vec::new();
 
+    let explain = |cause: &(dyn std::error::Error + 'static)| {
+        nautilus_connector::error::explain_mysql_rsa(&cause.to_string()).into_owned()
+    };
     if let Some(top) = chain.next() {
-        lines.push(top.to_string());
+        lines.push(explain(top));
     }
 
-    let causes: Vec<String> = chain.map(|cause| cause.to_string()).collect();
+    let mut causes: Vec<String> = Vec::new();
+    for cause in chain.map(explain) {
+        let previous = causes.last().or(lines.first());
+        if !previous.is_some_and(|previous| previous.ends_with(cause.as_str())) {
+            causes.push(cause);
+        }
+    }
     if !causes.is_empty() {
         lines.push("Caused by:".to_string());
         for cause in causes {
@@ -404,6 +416,26 @@ mod tests {
         assert!(rendered.contains("outer failure"));
         assert!(rendered.contains("Caused by:"));
         assert!(rendered.contains("inner failure"));
+    }
+
+    #[test]
+    fn format_error_chain_explains_mysql_rsa_once() {
+        let sqlx_error = sqlx::Error::Configuration(
+            "RSA auth backend disabled; enable feature `mysql-rsa` or use TLS.".into(),
+        );
+        let err = anyhow::Error::new(sqlx_error).context("MySQL connection failed");
+        let rendered = format_error_chain(&err);
+
+        assert!(!rendered.contains("mysql-rsa"), "{rendered}");
+        assert_eq!(
+            rendered.matches("ssl-mode=required").count(),
+            1,
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("error with configuration: MySQL asked"),
+            "{rendered}"
+        );
     }
 
     #[test]

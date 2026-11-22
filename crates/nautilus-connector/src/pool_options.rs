@@ -185,7 +185,7 @@ impl ConnectorPoolOptions {
         options.after_connect(move |connection, _metadata| {
             let set_timeout = set_timeout.clone();
             Box::pin(async move {
-                connection.execute(set_timeout.as_str()).await?;
+                connection.execute(sqlx::AssertSqlSafe(set_timeout)).await?;
                 Ok(())
             })
         })

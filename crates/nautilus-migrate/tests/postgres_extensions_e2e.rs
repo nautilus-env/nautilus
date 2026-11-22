@@ -63,17 +63,20 @@ fn render_extension_name(name: &str) -> String {
 }
 
 async fn create_schema(pool: &PgPool, schema: &str) -> Result<(), sqlx::Error> {
-    sqlx::query(&format!("CREATE SCHEMA {}", quote_ident(schema)))
-        .execute(pool)
-        .await?;
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "CREATE SCHEMA {}",
+        quote_ident(schema)
+    )))
+    .execute(pool)
+    .await?;
     Ok(())
 }
 
 async fn drop_schema(pool: &PgPool, schema: &str) {
-    let _ = sqlx::query(&format!(
+    let _ = sqlx::query(sqlx::AssertSqlSafe(format!(
         "DROP SCHEMA IF EXISTS {} CASCADE",
         quote_ident(schema)
-    ))
+    )))
     .execute(pool)
     .await;
 }
@@ -81,7 +84,7 @@ async fn drop_schema(pool: &PgPool, schema: &str) {
 async fn execute_all(pool: &PgPool, statements: &[String]) -> Result<(), sqlx::Error> {
     let mut tx = pool.begin().await?;
     for statement in statements {
-        sqlx::query(statement)
+        sqlx::query(sqlx::AssertSqlSafe(statement.as_str()))
             .persistent(false)
             .execute(&mut *tx)
             .await?;
@@ -390,7 +393,7 @@ model Embedding {{
         assert_eq!(drop_sql, vec!["DROP EXTENSION IF EXISTS \"vector\""]);
         assert!(!drop_sql[0].contains("CASCADE"));
 
-        let err = sqlx::query(&drop_sql[0])
+        let err = sqlx::query(sqlx::AssertSqlSafe(drop_sql[0].as_str()))
             .persistent(false)
             .execute(&scoped_pool)
             .await
@@ -447,7 +450,7 @@ async fn drop_extension_fails_without_cascade_when_objects_depend_on_it(
         assert_eq!(statements, vec!["DROP EXTENSION IF EXISTS \"citext\""]);
         assert!(!statements[0].contains("CASCADE"));
 
-        let err = sqlx::query(&statements[0])
+        let err = sqlx::query(sqlx::AssertSqlSafe(statements[0].as_str()))
             .persistent(false)
             .execute(&scoped_pool)
             .await
@@ -486,10 +489,10 @@ async fn introspects_extension_installed_outside_public_schema(
     create_schema(&admin_pool, &schema).await?;
 
     let result = async {
-        let create_result = sqlx::query(&format!(
+        let create_result = sqlx::query(sqlx::AssertSqlSafe(format!(
             "CREATE EXTENSION \"btree_gist\" WITH SCHEMA {}",
             quote_ident(&schema)
-        ))
+        )))
         .persistent(false)
         .execute(&admin_pool)
         .await;

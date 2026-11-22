@@ -67,7 +67,7 @@ async fn failed_isolation_preparation_discards_the_connection() {
             .unwrap();
         // Fail after SET has succeeded but before a transaction can consume it.
         sqlx::query("INVALID TRANSACTION STATEMENT")
-            .execute(&mut *tx.connection)
+            .execute(tx.connection_mut())
             .await?;
         Ok(())
     }

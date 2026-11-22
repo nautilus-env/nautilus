@@ -51,7 +51,7 @@ macro_rules! impl_execute_affected {
             &self,
             sql: &nautilus_dialect::Sql,
         ) -> $crate::error::Result<usize> {
-            let mut query = sqlx::query(&sql.text);
+            let mut query = sqlx::query(sqlx::AssertSqlSafe(sql.text.as_str()));
             for param in &sql.params {
                 query = bind_value(query, param)?;
             }
@@ -63,6 +63,12 @@ macro_rules! impl_execute_affected {
         }
     };
 }
+
+/// A statement for backend `DB` that its parameters are bound to.
+///
+/// SQLx 0.9 no longer borrows bound values, so only a prepared statement the
+/// query may reference carries a lifetime, and the connector never uses one.
+pub(crate) type SqlxQuery<DB> = sqlx::query::Query<'static, DB, <DB as sqlx::Database>::Arguments>;
 
 mod address;
 mod client;

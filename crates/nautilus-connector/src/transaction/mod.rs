@@ -77,6 +77,16 @@ impl IsolationLevel {
             IsolationLevel::Serializable => "SERIALIZABLE",
         }
     }
+
+    /// The `SET TRANSACTION ISOLATION LEVEL …` statement for this level.
+    pub(crate) fn set_transaction_sql(&self) -> &'static str {
+        match self {
+            IsolationLevel::ReadUncommitted => "SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED",
+            IsolationLevel::ReadCommitted => "SET TRANSACTION ISOLATION LEVEL READ COMMITTED",
+            IsolationLevel::RepeatableRead => "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ",
+            IsolationLevel::Serializable => "SET TRANSACTION ISOLATION LEVEL SERIALIZABLE",
+        }
+    }
 }
 
 /// An executor that runs queries inside a live database transaction.
@@ -193,10 +203,7 @@ impl TransactionExecutor {
         };
 
         let sql = Sql {
-            text: format!(
-                "SET TRANSACTION ISOLATION LEVEL {}",
-                isolation_level.as_sql()
-            ),
+            text: isolation_level.set_transaction_sql().to_string(),
             params: vec![],
         };
         crate::execute_all(self, &sql).await?;

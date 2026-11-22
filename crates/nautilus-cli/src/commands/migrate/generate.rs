@@ -1,5 +1,4 @@
 use anyhow::Context;
-use chrono::Utc;
 use nautilus_migrate::{Change, SchemaDiff};
 
 use crate::context::MigrateContext;
@@ -54,7 +53,16 @@ pub async fn run(
         }
     }
 
-    let timestamp = Utc::now().format("%Y%m%d%H%M%S");
+    let now = time::OffsetDateTime::now_utc();
+    let timestamp = format!(
+        "{:04}{:02}{:02}{:02}{:02}{:02}",
+        now.year(),
+        u8::from(now.month()),
+        now.day(),
+        now.hour(),
+        now.minute(),
+        now.second()
+    );
     let label_part = sanitize_migration_label(label.as_deref());
     let migration_name = format!("{timestamp}_{label_part}");
 

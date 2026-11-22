@@ -152,6 +152,12 @@ fn format_pg_bytea_hex(bytes: &[u8]) -> String {
     out
 }
 
+/// Day zero of PostgreSQL's binary date and timestamp encodings.
+const PG_EPOCH: time::Date = match time::Date::from_calendar_date(2000, time::Month::January, 1) {
+    Ok(date) => date,
+    Err(_) => panic!("2000-01-01 is a valid date"),
+};
+
 fn decode_pg_timestamp_text(bytes: &[u8]) -> std::result::Result<String, String> {
     let chunk = expect_pg_len(bytes, 8, "timestamp")?;
     let micros = i64::from_be_bytes(chunk.try_into().expect("slice length checked"));
@@ -162,13 +168,15 @@ fn decode_pg_timestamp_text(bytes: &[u8]) -> std::result::Result<String, String>
         return Ok("-infinity".to_string());
     }
 
-    let epoch = chrono::NaiveDate::from_ymd_opt(2000, 1, 1)
-        .expect("PostgreSQL epoch date is valid")
-        .and_hms_opt(0, 0, 0)
-        .expect("PostgreSQL epoch time is valid");
-    Ok((epoch + chrono::Duration::microseconds(micros))
-        .format("%Y-%m-%d %H:%M:%S%.f")
-        .to_string())
+    let value = PG_EPOCH
+        .midnight()
+        .checked_add(time::Duration::microseconds(micros))
+        .ok_or_else(|| format!("timestamp value is out of range: {}", micros))?;
+    Ok(format!(
+        "{} {}",
+        nautilus_core::IsoDate(value.date()),
+        nautilus_core::IsoTime(value.time())
+    ))
 }
 
 fn decode_pg_date_text(bytes: &[u8]) -> std::result::Result<String, String> {
@@ -181,11 +189,10 @@ fn decode_pg_date_text(bytes: &[u8]) -> std::result::Result<String, String> {
         return Ok("-infinity".to_string());
     }
 
-    let epoch =
-        chrono::NaiveDate::from_ymd_opt(2000, 1, 1).expect("PostgreSQL epoch date is valid");
-    Ok((epoch + chrono::Duration::days(i64::from(days)))
-        .format("%Y-%m-%d")
-        .to_string())
+    PG_EPOCH
+        .checked_add(time::Duration::days(i64::from(days)))
+        .map(|date| nautilus_core::IsoDate(date).to_string())
+        .ok_or_else(|| format!("date value is out of range: {}", days))
 }
 
 fn decode_pg_time_text(bytes: &[u8]) -> std::result::Result<String, String> {
@@ -194,11 +201,16 @@ fn decode_pg_time_text(bytes: &[u8]) -> std::result::Result<String, String> {
     if !(0..86_400_000_000).contains(&micros) {
         return Err(format!("time value is out of range: {}", micros));
     }
-    let seconds = (micros / 1_000_000) as u32;
+    let seconds = micros / 1_000_000;
     let nanos = ((micros % 1_000_000) as u32) * 1_000;
-    chrono::NaiveTime::from_num_seconds_from_midnight_opt(seconds, nanos)
-        .map(|time| time.format("%H:%M:%S%.f").to_string())
-        .ok_or_else(|| format!("time value is out of range: {}", micros))
+    time::Time::from_hms_nano(
+        (seconds / 3600) as u8,
+        (seconds / 60 % 60) as u8,
+        (seconds % 60) as u8,
+        nanos,
+    )
+    .map(|time| nautilus_core::IsoTime(time).to_string())
+    .map_err(|_| format!("time value is out of range: {}", micros))
 }
 
 fn decode_pg_json_text(bytes: &[u8], type_name: &str) -> std::result::Result<String, String> {

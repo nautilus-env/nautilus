@@ -454,7 +454,6 @@ async fn test_streaming_drop_mid_iteration_keeps_pool_usable() {
 #[tokio::test]
 #[ignore = "requires a running MySQL instance (run `docker-compose up -d` first)"]
 async fn test_decimal_and_datetime_decoding() {
-    use chrono::NaiveDate;
     use rust_decimal::Decimal;
 
     let executor = mysql_common::setup_executor()
@@ -476,10 +475,7 @@ async fn test_decimal_and_datetime_decoding() {
         .expect("Failed to create typed_values table");
 
     let expected_amount = Decimal::new(12345, 2);
-    let expected_dt = NaiveDate::from_ymd_opt(2026, 3, 30)
-        .unwrap()
-        .and_hms_opt(12, 34, 56)
-        .unwrap();
+    let expected_dt = time::macros::datetime!(2026-03-30 12:34:56);
 
     let insert = Sql {
         text: "REPLACE INTO typed_values (id, amount, created_at) VALUES (?, ?, ?)".to_string(),
@@ -541,4 +537,96 @@ async fn test_a_lock_that_cannot_be_taken_is_classified() {
         SqlxErrorKind::LockNotAvailable,
         "{err}"
     );
+}
+
+#[tokio::test]
+#[ignore = "requires a running MySQL instance (run `docker-compose up -d` first)"]
+async fn test_creating_an_existing_table_or_index_is_a_duplicate_object() {
+    use nautilus_connector::SqlxErrorKind;
+
+    let executor = mysql_common::setup_executor()
+        .await
+        .expect("Failed to create executor");
+    executor
+        .execute_raw("DROP TABLE IF EXISTS test_dup_probe")
+        .await
+        .expect("drop table");
+    executor
+        .execute_raw("CREATE TABLE test_dup_probe (id INT PRIMARY KEY, email VARCHAR(64))")
+        .await
+        .expect("create table");
+    executor
+        .execute_raw("CREATE INDEX test_dup_probe_email ON test_dup_probe (email)")
+        .await
+        .expect("create index");
+
+    for stmt in [
+        "CREATE TABLE test_dup_probe (id INT PRIMARY KEY)",
+        "CREATE INDEX test_dup_probe_email ON test_dup_probe (email)",
+    ] {
+        let err = executor.execute_raw(stmt).await.expect_err(stmt);
+        assert_eq!(err.sqlx_kind(), SqlxErrorKind::DuplicateObject, "{err}");
+    }
+
+    let err = executor
+        .execute_raw("INSERT INTO test_dup_probe (id) VALUES (1), (1)")
+        .await
+        .expect_err("duplicate row");
+    assert_eq!(err.sqlx_kind(), SqlxErrorKind::UniqueConstraint, "{err}");
+
+    executor
+        .execute_raw("DROP TABLE test_dup_probe")
+        .await
+        .expect("drop table");
+}
+
+#[tokio::test]
+#[ignore = "requires a running MySQL instance (run `docker-compose up -d` first)"]
+async fn test_literal_keys_keep_their_backslashes_in_every_sql_mode() {
+    use nautilus_core::{Expr, Select};
+    use nautilus_dialect::{Dialect, MysqlDialect};
+    use sqlx::{Connection, Row};
+
+    let key = r"a\' OR 1=1 -- \b";
+    let select = Select::from_table("test_literal_probe")
+        .computed(
+            Expr::json_build_object(vec![(
+                key.to_string(),
+                Expr::column("test_literal_probe__id"),
+            )]),
+            "obj",
+        )
+        .build()
+        .unwrap();
+    let sql = MysqlDialect.render_select(&select).unwrap().text;
+
+    let mut conn = sqlx::MySqlConnection::connect(&mysql_common::database_url())
+        .await
+        .expect("connection");
+    for stmt in [
+        "DROP TABLE IF EXISTS test_literal_probe",
+        "CREATE TABLE test_literal_probe (id INT PRIMARY KEY)",
+        "INSERT INTO test_literal_probe (id) VALUES (7)",
+    ] {
+        sqlx::query(stmt).execute(&mut conn).await.expect(stmt);
+    }
+
+    for mode in ["", ",NO_BACKSLASH_ESCAPES"] {
+        let set_mode = format!("SET SESSION sql_mode = CONCAT(@@GLOBAL.sql_mode, '{mode}')");
+        sqlx::query(sqlx::AssertSqlSafe(set_mode.as_str()))
+            .execute(&mut conn)
+            .await
+            .expect("set sql_mode");
+        let row = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
+            .fetch_one(&mut conn)
+            .await
+            .unwrap_or_else(|e| panic!("[{mode}] {e}: {sql}"));
+        let obj: serde_json::Value = row.try_get(0).expect("json column");
+        assert_eq!(obj, json!({ key: 7 }), "[{mode}] {sql}");
+    }
+
+    sqlx::query("DROP TABLE test_literal_probe")
+        .execute(&mut conn)
+        .await
+        .expect("drop table");
 }

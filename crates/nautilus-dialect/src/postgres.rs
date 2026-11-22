@@ -235,7 +235,14 @@ fn render_select_body_owned(ctx: &mut RenderContext, select: &mut nautilus_core:
 }
 
 fn render_expr_owned(ctx: &mut RenderContext, expr: &mut Expr) {
-    render_expr_common_mut!(ctx, expr, '"', render_expr_owned, render_select_body_owned, {
+    render_expr_common_mut!(
+        ctx,
+        expr,
+        '"',
+        crate::ident::push_sql_string_literal,
+        render_expr_owned,
+        render_select_body_owned,
+        {
         Expr::CompositeField {
             table,
             column,

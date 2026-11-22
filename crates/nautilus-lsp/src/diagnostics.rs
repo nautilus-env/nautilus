@@ -13,20 +13,20 @@
 
 use dashmap::DashMap;
 use tokio::sync::Mutex;
-use tower_lsp::lsp_types::{Diagnostic, Url};
-use tower_lsp::Client;
+use tower_lsp_server::ls_types::{Diagnostic, Uri};
+use tower_lsp_server::Client;
 
 use crate::convert::nautilus_diagnostic_to_lsp_with_index;
 use crate::document::DocumentState;
 use crate::documents::Documents;
 
 /// The diagnostics for one file and the version of its text they describe.
-pub(crate) type Batch = (Url, Vec<Diagnostic>, Option<i32>);
+pub(crate) type Batch = (Uri, Vec<Diagnostic>, Option<i32>);
 
 pub(crate) struct Diagnostics {
     client: Client,
     /// Files each open document last published diagnostics for.
-    published: DashMap<Url, Vec<Url>>,
+    published: DashMap<Uri, Vec<Uri>>,
     /// Held while one analysis is sent or a document is cleared. The lock is
     /// fair, so turns follow the order in which they were asked for.
     sending: Mutex<()>,
@@ -44,7 +44,7 @@ impl Diagnostics {
     /// The diagnostics of `state`, one batch per file of its schema, each with
     /// the version of the text it was computed from: the analysed document's
     /// own, or the version `documents` holds for another open file.
-    pub(crate) fn batches(uri: &Url, state: &DocumentState, documents: &Documents) -> Vec<Batch> {
+    pub(crate) fn batches(uri: &Uri, state: &DocumentState, documents: &Documents) -> Vec<Batch> {
         let per_file = match &state.workspace {
             Some(workspace) => workspace.diagnostics(),
             None => {
@@ -79,7 +79,7 @@ impl Diagnostics {
     /// document closed, before this one's turn.
     pub(crate) async fn publish(
         &self,
-        uri: &Url,
+        uri: &Uri,
         generation: u64,
         batches: Vec<Batch>,
         documents: &Documents,
@@ -89,7 +89,7 @@ impl Diagnostics {
             return;
         }
 
-        let covered: Vec<Url> = batches.iter().map(|(uri, _, _)| uri.clone()).collect();
+        let covered: Vec<Uri> = batches.iter().map(|(uri, _, _)| uri.clone()).collect();
         for (target, diagnostics, version) in batches {
             self.client
                 .publish_diagnostics(target, diagnostics, version)
@@ -106,7 +106,7 @@ impl Diagnostics {
 
     /// Clear everything a closing document was speaking for, keeping the files
     /// another open document still reports on.
-    pub(crate) async fn clear(&self, uri: &Url) {
+    pub(crate) async fn clear(&self, uri: &Uri) {
         let _turn = self.sending.lock().await;
         let covered = self
             .published
@@ -122,13 +122,13 @@ impl Diagnostics {
         }
     }
 
-    async fn clear_one(&self, uri: Url) {
+    async fn clear_one(&self, uri: Uri) {
         self.client.publish_diagnostics(uri, Vec::new(), None).await;
     }
 
     /// Whether a document other than `except` still reports diagnostics for
     /// `uri`.
-    fn is_covered(&self, uri: &Url, except: &Url) -> bool {
+    fn is_covered(&self, uri: &Uri, except: &Uri) -> bool {
         self.published
             .iter()
             .any(|entry| entry.key() != except && entry.value().contains(uri))
@@ -138,16 +138,16 @@ impl Diagnostics {
 #[cfg(test)]
 mod tests {
     use futures::StreamExt;
-    use tower_lsp::lsp_types::{
+    use tower_lsp_server::ls_types::{
         DidChangeTextDocumentParams, DidCloseTextDocumentParams, DidOpenTextDocumentParams,
         Position, PublishDiagnosticsParams, Range, TextDocumentContentChangeEvent,
         TextDocumentIdentifier, TextDocumentItem, VersionedTextDocumentIdentifier,
     };
-    use tower_lsp::LanguageServer;
+    use tower_lsp_server::LanguageServer;
 
     use crate::test_support::{file_uri, initialized_service, schema_dir, vscode_file_uri, within};
 
-    fn published(request: &tower_lsp::jsonrpc::Request) -> PublishDiagnosticsParams {
+    fn published(request: &tower_lsp_server::jsonrpc::Request) -> PublishDiagnosticsParams {
         assert_eq!(request.method(), "textDocument/publishDiagnostics");
         serde_json::from_value(request.params().cloned().expect("diagnostic params"))
             .expect("valid diagnostic params")
@@ -219,7 +219,7 @@ mod tests {
     /// single message, so the notifications have to be read while the handler
     /// is still sending them.
     async fn collect(
-        socket: &mut tower_lsp::ClientSocket,
+        socket: &mut tower_lsp_server::ClientSocket,
         count: usize,
     ) -> Vec<PublishDiagnosticsParams> {
         let mut batches = Vec::with_capacity(count);

@@ -327,7 +327,11 @@ async fn fetch_current_schema(pool: &PgPool) -> Result<String> {
     Ok(schema_name.unwrap_or_else(|| "public".to_string()))
 }
 
-async fn fetch_relation_names(pool: &PgPool, schema_name: &str, sql: &str) -> Result<Vec<String>> {
+async fn fetch_relation_names(
+    pool: &PgPool,
+    schema_name: &str,
+    sql: &'static str,
+) -> Result<Vec<String>> {
     let rows = pg_query(sql)
         .bind(schema_name)
         .fetch_all(pool)
@@ -350,7 +354,7 @@ async fn fetch_relation_names(pool: &PgPool, schema_name: &str, sql: &str) -> Re
 async fn fetch_grouped(
     pool: &PgPool,
     schema_name: &str,
-    sql: &str,
+    sql: &'static str,
     metadata_label: &str,
 ) -> Result<HashMap<String, Vec<PgRow>>> {
     let rows = pg_query(sql)
@@ -597,7 +601,9 @@ fn split_pg_rows_by_table(
     Ok(grouped)
 }
 
-fn pg_query(sql: &str) -> sqlx::query::Query<'_, sqlx::Postgres, sqlx::postgres::PgArguments> {
+fn pg_query(
+    sql: &'static str,
+) -> sqlx::query::Query<'static, sqlx::Postgres, sqlx::postgres::PgArguments> {
     // PgBouncer transaction pooling and similar proxies can reject named
     // prepared statements. `persistent(false)` keeps these metadata queries on
     // unnamed statements while still letting us bind parameters safely.

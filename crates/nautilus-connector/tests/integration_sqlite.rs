@@ -808,8 +808,6 @@ async fn test_client_sqlite_constructor_with_pool_options() {
 
 #[tokio::test]
 async fn test_datetime_decoding() {
-    use chrono::NaiveDate;
-
     let executor = setup_executor().await.expect("Failed to create executor");
     let create_table = Sql {
         text: r#"
@@ -825,10 +823,7 @@ async fn test_datetime_decoding() {
         .await
         .expect("Failed to create typed_values table");
 
-    let expected_dt = NaiveDate::from_ymd_opt(2026, 3, 30)
-        .unwrap()
-        .and_hms_opt(12, 34, 56)
-        .unwrap();
+    let expected_dt = time::macros::datetime!(2026-03-30 12:34:56);
 
     let insert = Sql {
         text: "INSERT INTO typed_values (id, created_at) VALUES (?, ?)".to_string(),
@@ -850,6 +845,57 @@ async fn test_datetime_decoding() {
     assert_eq!(
         rows[0].get("created_at"),
         Some(&Value::DateTime(expected_dt))
+    );
+}
+
+#[tokio::test]
+async fn datetime_columns_read_every_storage_form_sqlite_tools_write() {
+    let executor = setup_executor().await.expect("Failed to create executor");
+    executor
+        .execute_raw("CREATE TABLE stamps (id INTEGER PRIMARY KEY, at DATETIME)")
+        .await
+        .expect("create table");
+    executor
+        .execute_raw(
+            "INSERT INTO stamps (id, at) VALUES
+                (1, '2026-03-30 12:34:56'),
+                (2, '2026-03-30T12:34:56.250'),
+                (3, '2026-03-30T12:34:56Z'),
+                (4, '2026-03-30T12:34:56+02:00'),
+                (5, 1774874096),
+                (6, julianday('2026-03-30 12:34:56'))",
+        )
+        .await
+        .expect("insert rows");
+
+    let rows = execute_all(
+        &executor,
+        &Sql {
+            text: "SELECT at FROM stamps ORDER BY id".to_string(),
+            params: vec![],
+        },
+    )
+    .await
+    .expect("select rows");
+    let at = |index: usize| match rows[index].get("at") {
+        Some(Value::DateTime(value)) => *value,
+        other => panic!("row {index}: {other:?}"),
+    };
+
+    let expected = time::macros::datetime!(2026-03-30 12:34:56);
+    assert_eq!(at(0), expected);
+    assert_eq!(at(1), time::macros::datetime!(2026-03-30 12:34:56.250));
+    assert_eq!(at(2), expected);
+    assert_eq!(
+        at(3),
+        expected,
+        "an offset keeps the stored wall-clock time"
+    );
+    assert_eq!(at(4), expected);
+    let julian_error = (at(5) - expected).abs();
+    assert!(
+        julian_error < time::Duration::milliseconds(1),
+        "{julian_error}"
     );
 }
 
@@ -915,4 +961,33 @@ async fn test_decimal_and_json_columns_survive_sqlite_null_type_fallback() {
         normalized[0].get("metadata"),
         Some(&Value::Json(json!({"source":"sqlite","retries":0})))
     );
+}
+
+#[tokio::test]
+async fn creating_an_existing_table_or_index_is_a_duplicate_object() {
+    use nautilus_connector::SqlxErrorKind;
+
+    let executor = setup_executor().await.expect("Failed to create executor");
+    executor
+        .execute_raw("CREATE TABLE dup_probe (id INTEGER PRIMARY KEY, email TEXT)")
+        .await
+        .expect("create table");
+    executor
+        .execute_raw("CREATE INDEX dup_probe_email ON dup_probe (email)")
+        .await
+        .expect("create index");
+
+    for stmt in [
+        "CREATE TABLE dup_probe (id INTEGER PRIMARY KEY)",
+        "CREATE INDEX dup_probe_email ON dup_probe (email)",
+    ] {
+        let err = executor.execute_raw(stmt).await.expect_err(stmt);
+        assert_eq!(err.sqlx_kind(), SqlxErrorKind::DuplicateObject, "{err}");
+    }
+
+    let err = executor
+        .execute_raw("CREATE INDEX other ON missing_table (email)")
+        .await
+        .expect_err("missing table");
+    assert_eq!(err.sqlx_kind(), SqlxErrorKind::Database, "{err}");
 }

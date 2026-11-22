@@ -52,7 +52,7 @@ impl SchemaInspector {
 
         for (table_name, create_sql) in tables {
             let pragma_sql = format!("PRAGMA table_xinfo({})", quote_ident(&table_name, '"'));
-            let col_rows = sqlx::query(&pragma_sql)
+            let col_rows = sqlx::query(sqlx::AssertSqlSafe(pragma_sql.as_str()))
                 .fetch_all(&pool)
                 .await
                 .map_err(|e| MigrationError::Database(e.to_string()))?;
@@ -150,7 +150,7 @@ impl SchemaInspector {
             }
 
             let index_list_sql = format!("PRAGMA index_list({})", quote_ident(&table_name, '"'));
-            let idx_list_rows = sqlx::query(&index_list_sql)
+            let idx_list_rows = sqlx::query(sqlx::AssertSqlSafe(index_list_sql.as_str()))
                 .fetch_all(&pool)
                 .await
                 .map_err(|e| MigrationError::Database(e.to_string()))?;
@@ -172,7 +172,7 @@ impl SchemaInspector {
                 }
 
                 let index_info_sql = format!("PRAGMA index_info({})", quote_ident(&idx_name, '"'));
-                let idx_info_rows = sqlx::query(&index_info_sql)
+                let idx_info_rows = sqlx::query(sqlx::AssertSqlSafe(index_info_sql.as_str()))
                     .fetch_all(&pool)
                     .await
                     .map_err(|e| MigrationError::Database(e.to_string()))?;
@@ -201,7 +201,7 @@ impl SchemaInspector {
 
             let fk_pragma_sql =
                 format!("PRAGMA foreign_key_list({})", quote_ident(&table_name, '"'));
-            let fk_pragma_rows = sqlx::query(&fk_pragma_sql)
+            let fk_pragma_rows = sqlx::query(sqlx::AssertSqlSafe(fk_pragma_sql.as_str()))
                 .fetch_all(&pool)
                 .await
                 .map_err(|e| MigrationError::Database(e.to_string()))?;
@@ -234,7 +234,7 @@ impl SchemaInspector {
                 .map_err(|e| MigrationError::Database(e.to_string()))?;
 
             let pragma_sql = format!("PRAGMA table_info({})", quote_ident(&view_name, '"'));
-            let col_rows = sqlx::query(&pragma_sql)
+            let col_rows = sqlx::query(sqlx::AssertSqlSafe(pragma_sql.as_str()))
                 .fetch_all(&pool)
                 .await
                 .map_err(|e| MigrationError::Database(e.to_string()))?;

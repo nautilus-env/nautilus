@@ -13,7 +13,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use nautilus_schema::{analysis::AnalysisResult, LineIndex, SchemaSet, Span};
-use tower_lsp::lsp_types::{Diagnostic, Range, Url};
+use tower_lsp_server::ls_types::{Diagnostic, Range, Uri};
 
 use crate::convert::{nautilus_diagnostic_to_lsp_with_index, span_to_range_with_index};
 
@@ -21,7 +21,7 @@ use crate::convert::{nautilus_diagnostic_to_lsp_with_index, span_to_range_with_i
 /// terms.
 struct WorkspaceFile {
     path: PathBuf,
-    uri: Url,
+    uri: Uri,
     start: usize,
     end: usize,
     source: String,
@@ -53,7 +53,7 @@ impl Workspace {
     /// diagnostics must use the same URI spelling to attach to the document.
     pub fn load_for_uri(
         root: &Path,
-        root_uri: &Url,
+        root_uri: &Uri,
         open: &HashMap<PathBuf, String>,
     ) -> Option<Workspace> {
         Self::load_inner(root, Some(root_uri), open)
@@ -61,7 +61,7 @@ impl Workspace {
 
     fn load_inner(
         root: &Path,
-        root_uri: Option<&Url>,
+        root_uri: Option<&Uri>,
         open: &HashMap<PathBuf, String>,
     ) -> Option<Workspace> {
         let assembled_from = schema_directory(root, open).unwrap_or_else(|| root.to_path_buf());
@@ -77,7 +77,7 @@ impl Workspace {
                 let uri = root_uri
                     .filter(|_| path == root)
                     .cloned()
-                    .or_else(|| Url::from_file_path(&path).ok())?;
+                    .or_else(|| file_uri(&path))?;
                 Some(WorkspaceFile {
                     path,
                     uri,
@@ -107,17 +107,17 @@ impl Workspace {
     }
 
     /// Byte offset at which `uri`'s text starts in the assembled source.
-    pub fn base_of(&self, uri: &Url) -> Option<usize> {
+    pub fn base_of(&self, uri: &Uri) -> Option<usize> {
         self.file_for_uri(uri).map(|file| file.start)
     }
 
     /// Whether `uri` is one of the files this workspace was assembled from.
-    pub fn contains(&self, uri: &Url) -> bool {
+    pub fn contains(&self, uri: &Uri) -> bool {
         self.file_for_uri(uri).is_some()
     }
 
     /// The files this workspace was assembled from.
-    pub fn uris(&self) -> impl Iterator<Item = &Url> {
+    pub fn uris(&self) -> impl Iterator<Item = &Uri> {
         self.files.iter().map(|file| &file.uri)
     }
 
@@ -125,8 +125,8 @@ impl Workspace {
     ///
     /// Every file of the workspace gets an entry, empty ones included, so that
     /// a problem fixed in one file clears the squiggle it left in another.
-    pub fn diagnostics(&self) -> Vec<(Url, Vec<Diagnostic>)> {
-        let mut grouped: Vec<(Url, Vec<Diagnostic>)> = self
+    pub fn diagnostics(&self) -> Vec<(Uri, Vec<Diagnostic>)> {
+        let mut grouped: Vec<(Uri, Vec<Diagnostic>)> = self
             .files
             .iter()
             .map(|file| (file.uri.clone(), Vec::new()))
@@ -153,7 +153,7 @@ impl Workspace {
     }
 
     /// The file and range an assembled-source span points at.
-    pub fn locate(&self, span: Span) -> Option<(Url, Range)> {
+    pub fn locate(&self, span: Span) -> Option<(Uri, Range)> {
         let index = self.index_at(span.start)?;
         let file = &self.files[index];
         let local = self.local_span(file, span);
@@ -169,7 +169,7 @@ impl Workspace {
             .position(|file| offset >= file.start && offset < file.end)
     }
 
-    fn file_for_uri(&self, uri: &Url) -> Option<&WorkspaceFile> {
+    fn file_for_uri(&self, uri: &Uri) -> Option<&WorkspaceFile> {
         if let Some(file) = self.files.iter().find(|file| &file.uri == uri) {
             return Some(file);
         }
@@ -227,40 +227,54 @@ pub fn canonical(path: &Path) -> PathBuf {
     std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
+/// The `file:` URI of a local path.
+///
+/// [`canonical`] returns Windows paths in the verbatim `\\?\C:\` form, which
+/// `Uri::from_file_path` would spell `file://///%3F/C%3A/...`, a URI no editor
+/// opens; the prefix is dropped first so the URI starts at the drive.
+pub fn file_uri(path: &Path) -> Option<Uri> {
+    #[cfg(windows)]
+    let path = &without_verbatim_prefix(path);
+    Uri::from_file_path(path)
+}
+
+/// `\\?\C:\dir` as `C:\dir` and `\\?\UNC\server\share` as `\\server\share`.
+#[cfg(windows)]
+fn without_verbatim_prefix(path: &Path) -> PathBuf {
+    use std::path::{Component, Prefix};
+
+    let mut components = path.components();
+    let head = match components.next() {
+        Some(Component::Prefix(prefix)) => match prefix.kind() {
+            Prefix::VerbatimDisk(disk) => format!("{}:", char::from(disk)),
+            Prefix::VerbatimUNC(server, share) => format!(
+                "\\\\{}\\{}",
+                server.to_string_lossy(),
+                share.to_string_lossy()
+            ),
+            _ => return path.to_path_buf(),
+        },
+        _ => return path.to_path_buf(),
+    };
+    Path::new(&head).components().chain(components).collect()
+}
+
 /// Convert a client document URI into a local path.
 ///
-/// VS Code serializes Windows drive letters as `file:///c%3A/...`, while the
-/// `url` crate's standard file-path conversion expects `file:///c:/...`.
-pub fn file_path_from_uri(uri: &Url) -> Option<PathBuf> {
-    if let Ok(path) = uri.to_file_path() {
-        return Some(path);
+/// Only `file:` URIs name one. The path is percent-decoded, so VS Code's
+/// Windows spelling `file:///c%3A/...` reads as `c:/...` as well.
+pub fn file_path_from_uri(uri: &Uri) -> Option<PathBuf> {
+    if !uri.scheme().as_str().eq_ignore_ascii_case("file") {
+        return None;
     }
-
-    #[cfg(windows)]
-    {
-        let path = uri.path();
-        let encoded_drive = path.get(1..5)?;
-        if uri.scheme() != "file"
-            || !encoded_drive[1..].eq_ignore_ascii_case("%3a")
-            || !encoded_drive.as_bytes()[0].is_ascii_alphabetic()
-        {
-            return None;
-        }
-
-        let decoded_drive = format!("{}:", &encoded_drive[..1]);
-        let normalized = uri.as_str().replacen(encoded_drive, &decoded_drive, 1);
-        Url::parse(&normalized).ok()?.to_file_path().ok()
-    }
-
-    #[cfg(not(windows))]
-    None
+    uri.to_file_path().map(std::borrow::Cow::into_owned)
 }
 
 #[cfg(test)]
 mod tests {
     use super::{canonical, Workspace};
     use std::collections::HashMap;
-    use tower_lsp::lsp_types::DiagnosticSeverity;
+    use tower_lsp_server::ls_types::DiagnosticSeverity;
 
     fn write(dir: &std::path::Path, name: &str, contents: &str) -> std::path::PathBuf {
         let path = dir.join(name);
@@ -276,11 +290,29 @@ mod tests {
         dir
     }
 
+    #[test]
+    fn a_canonical_path_becomes_a_uri_that_names_the_same_file() {
+        let root = write(
+            &temp_dir("canonical-uri"),
+            "schema.nautilus",
+            "model User { id Int @id }",
+        );
+        let path = canonical(&root);
+        let uri = super::file_uri(&path).expect("file uri");
+
+        assert!(uri.as_str().starts_with("file:///"), "{}", uri.as_str());
+        assert!(!uri.as_str().contains("%3F"), "{}", uri.as_str());
+        assert_eq!(
+            super::file_path_from_uri(&uri).map(|path| canonical(&path)),
+            Some(path)
+        );
+    }
+
     #[cfg(windows)]
     #[test]
     fn vscode_percent_encoded_windows_drive_uri_resolves_to_a_path() {
         use super::file_path_from_uri;
-        use tower_lsp::lsp_types::Url;
+        use tower_lsp_server::ls_types::Uri;
 
         let root = write(
             &temp_dir("encoded-uri"),
@@ -288,11 +320,11 @@ mod tests {
             "model User { id Int @id }",
         );
         let expected = canonical(&root);
-        let mut serialized = Url::from_file_path(&expected).unwrap().to_string();
-        let path_start = serialized.find(":///").unwrap() + 4;
-        let drive_colon = path_start + serialized[path_start..].find(':').unwrap();
-        serialized.replace_range(drive_colon..=drive_colon, "%3A");
-        let uri = Url::parse(&serialized).unwrap();
+        let serialized = super::file_uri(&expected).unwrap().as_str().to_string();
+        let uri = crate::test_support::vscode_spelling(&serialized)
+            .parse::<Uri>()
+            .unwrap();
+        assert!(uri.as_str().contains("%3A"), "{}", uri.as_str());
 
         assert_eq!(
             file_path_from_uri(&uri).map(|path| canonical(&path)),
@@ -315,7 +347,7 @@ mod tests {
             assert!(
                 diagnostics.is_empty(),
                 "unexpected diagnostics for {}: {:?}",
-                uri,
+                uri.as_str(),
                 diagnostics
             );
         }
@@ -374,7 +406,7 @@ mod tests {
             assert!(
                 diags.is_empty(),
                 "unexpected diagnostics for {}: {:?}",
-                uri,
+                uri.as_str(),
                 diags
             );
         }
@@ -420,7 +452,7 @@ mod tests {
         let diagnostics = workspace.diagnostics();
         let (_, post_diags) = diagnostics
             .iter()
-            .find(|(uri, _)| uri.path().ends_with("post.nautilus"))
+            .find(|(uri, _)| uri.path().as_str().ends_with("post.nautilus"))
             .expect("post.nautilus is part of the workspace");
         assert_eq!(post_diags.len(), 1, "{:?}", post_diags);
         assert_eq!(post_diags[0].severity, Some(DiagnosticSeverity::ERROR));
@@ -428,7 +460,7 @@ mod tests {
 
         let (_, user_diags) = diagnostics
             .iter()
-            .find(|(uri, _)| uri.path().ends_with("user.nautilus"))
+            .find(|(uri, _)| uri.path().as_str().ends_with("user.nautilus"))
             .expect("the root file is part of the workspace");
         assert!(user_diags.is_empty(), "{:?}", user_diags);
     }
@@ -454,7 +486,7 @@ mod tests {
             assert!(
                 diagnostics.is_empty(),
                 "unexpected diagnostics for {}: {:?}",
-                uri,
+                uri.as_str(),
                 diagnostics
             );
         }

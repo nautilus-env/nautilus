@@ -11,10 +11,7 @@ use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion};
 use nautilus_core::Value;
 
 fn sample_values(n: usize) -> Vec<Value> {
-    let datetime = chrono::NaiveDate::from_ymd_opt(2026, 2, 18)
-        .expect("valid date")
-        .and_hms_opt(10, 30, 45)
-        .expect("valid time");
+    let datetime = time::macros::datetime!(2026-02-18 10:30:45);
 
     (0..n)
         .map(|i| match i % 10 {

@@ -2,25 +2,11 @@
 
 use serde::{Serialize, Serializer};
 
-/// UTC spelling shared by owned and borrowed datetime serialization.
-const DATETIME_FORMAT: &str = "%Y-%m-%dT%H:%M:%S%.fZ";
+use super::datetime::IsoDateTime;
 
-pub(super) fn format_datetime(value: chrono::NaiveDateTime) -> String {
-    value.format(DATETIME_FORMAT).to_string()
-}
-
-/// Parse the datetime spellings accepted across the stack: RFC-3339, or an
-/// ISO-8601 date and time separated by `T` or a space, with an optional
-/// fractional part.
-///
-/// Both the wire codec and the schema-aware row normalizers read the same
-/// spellings, so this is the single place that decides which ones are valid.
-pub fn parse_datetime(raw: &str) -> Option<chrono::NaiveDateTime> {
-    chrono::DateTime::parse_from_rfc3339(raw)
-        .map(|value| value.naive_utc())
-        .or_else(|_| chrono::NaiveDateTime::parse_from_str(raw, "%Y-%m-%dT%H:%M:%S%.f"))
-        .or_else(|_| chrono::NaiveDateTime::parse_from_str(raw, "%Y-%m-%d %H:%M:%S%.f"))
-        .ok()
+/// The wire spelling of a datetime: [`IsoDateTime`] marked as UTC.
+pub(super) fn format_datetime(value: time::PrimitiveDateTime) -> String {
+    format!("{}Z", IsoDateTime(value))
 }
 
 /// Serializes a `Display` value as a JSON string without an intermediate `String`.
@@ -37,14 +23,14 @@ impl<T: std::fmt::Display> Serialize for DisplayString<T> {
 
 /// Serializes a datetime in the wire format of [`format_datetime`] without an
 /// intermediate `String`.
-pub(super) struct DateTimeString(pub(super) chrono::NaiveDateTime);
+pub(super) struct DateTimeString(pub(super) time::PrimitiveDateTime);
 
 impl Serialize for DateTimeString {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
     where
         S: Serializer,
     {
-        serializer.collect_str(&self.0.format(DATETIME_FORMAT))
+        serializer.collect_str(&format_args!("{}Z", IsoDateTime(self.0)))
     }
 }
 

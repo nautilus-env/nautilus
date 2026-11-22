@@ -243,7 +243,11 @@ fn render_json_extract_unquoted(ctx: &mut RenderContext, table: &str, column: &s
     ctx.sql.push_str("JSON_UNQUOTE(JSON_EXTRACT(");
     crate::ident::push_qualified_identifier(&mut ctx.sql, table, column, '`');
     ctx.sql.push_str(", ");
-    crate::ident::push_json_object_path_literal(&mut ctx.sql, key);
+    crate::ident::push_json_object_path_literal(
+        &mut ctx.sql,
+        key,
+        crate::ident::push_mysql_string_literal,
+    );
     ctx.sql.push_str("))");
 }
 
@@ -279,7 +283,14 @@ fn render_expr_owned(ctx: &mut RenderContext, expr: &mut Expr) {
         return;
     }
 
-    render_expr_common_mut!(ctx, expr, '`', render_expr_owned, render_select_body_owned, {
+    render_expr_common_mut!(
+        ctx,
+        expr,
+        '`',
+        crate::ident::push_mysql_string_literal,
+        render_expr_owned,
+        render_select_body_owned,
+        {
         Expr::CompositeField {
             table,
             column,

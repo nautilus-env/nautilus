@@ -21,5 +21,7 @@ install-path = "CARGO_HOME"
 publish-jobs = ["homebrew"]
 # Whether to install an updater program
 install-updater = false
+# Whether to attest the provenance of the release artifacts on GitHub
+github-attestations = true
 # Allow custom jobs in the CI file without failing the dist check
 allow-dirty = ["ci", "msi"]

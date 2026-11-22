@@ -6,7 +6,7 @@ use nautilus_schema::{
     diagnostic::{Diagnostic, Severity},
     LineIndex, Span, Token, TokenKind,
 };
-use tower_lsp::lsp_types::{
+use tower_lsp_server::ls_types::{
     self, CompletionItemKind, CompletionTextEdit, DiagnosticSeverity, InsertTextFormat, Position,
     Range, SemanticToken as LspSemanticToken, TextEdit,
 };
@@ -89,12 +89,12 @@ pub fn nautilus_diagnostic_to_lsp_with_index(
     source: &str,
     line_index: &LineIndex,
     d: &Diagnostic,
-) -> lsp_types::Diagnostic {
+) -> ls_types::Diagnostic {
     let severity = match d.severity {
         Severity::Error => DiagnosticSeverity::ERROR,
         Severity::Warning => DiagnosticSeverity::WARNING,
     };
-    lsp_types::Diagnostic {
+    ls_types::Diagnostic {
         range: span_to_range_with_index(source, line_index, &d.span),
         severity: Some(severity),
         message: d.message.clone(),
@@ -109,7 +109,7 @@ pub fn nautilus_completion_to_lsp(
     tokens: &[Token],
     offset: usize,
     item: &CompletionItem,
-) -> lsp_types::CompletionItem {
+) -> ls_types::CompletionItem {
     let line_index = LineIndex::new(source);
     nautilus_completion_to_lsp_with_index(source, &line_index, tokens, offset, item)
 }
@@ -120,7 +120,7 @@ pub fn nautilus_completion_to_lsp_with_index(
     tokens: &[Token],
     offset: usize,
     item: &CompletionItem,
-) -> lsp_types::CompletionItem {
+) -> ls_types::CompletionItem {
     let kind = match item.kind {
         CompletionKind::Keyword => CompletionItemKind::KEYWORD,
         CompletionKind::Type => CompletionItemKind::CLASS,
@@ -131,7 +131,7 @@ pub fn nautilus_completion_to_lsp_with_index(
         CompletionKind::FieldName => CompletionItemKind::FIELD,
     };
     let (new_text, range) = completion_text_edit(source, line_index, tokens, offset, item);
-    lsp_types::CompletionItem {
+    ls_types::CompletionItem {
         label: item.label.clone(),
         kind: Some(kind),
         detail: item.detail.clone(),
@@ -242,14 +242,14 @@ pub fn hover_info_to_lsp_with_index(
     source: &str,
     line_index: &LineIndex,
     h: &HoverInfo,
-) -> lsp_types::Hover {
+) -> ls_types::Hover {
     let range = h
         .span
         .as_ref()
         .map(|s| span_to_range_with_index(source, line_index, s));
-    lsp_types::Hover {
-        contents: lsp_types::HoverContents::Markup(lsp_types::MarkupContent {
-            kind: lsp_types::MarkupKind::Markdown,
+    ls_types::Hover {
+        contents: ls_types::HoverContents::Markup(ls_types::MarkupContent {
+            kind: ls_types::MarkupKind::Markdown,
             value: h.content.clone(),
         }),
         range,

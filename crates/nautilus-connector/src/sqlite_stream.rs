@@ -121,23 +121,15 @@ fn decode_value(
         }
 
         "DATE" => row
-            .try_get::<chrono::NaiveDate, _>(idx)
-            .map(|d| {
-                Value::DateTime(
-                    d.and_hms_opt(0, 0, 0)
-                        .expect("midnight (0, 0, 0) is always a valid time"),
-                )
-            })
+            .try_get::<time::Date, _>(idx)
+            .map(|d| Value::DateTime(d.midnight()))
             .map_err(|e| Error::row_decode(e, "Failed to decode DATE")),
 
-        "DATETIME" => row
-            .try_get::<chrono::NaiveDateTime, _>(idx)
-            .map(Value::DateTime)
-            .map_err(|e| Error::row_decode(e, "Failed to decode DATETIME")),
+        "DATETIME" => decode_datetime(row, idx).map(Value::DateTime),
 
         "TIME" => row
-            .try_get::<chrono::NaiveTime, _>(idx)
-            .map(|t| Value::String(t.to_string()))
+            .try_get::<time::Time, _>(idx)
+            .map(|t| Value::String(nautilus_core::IsoTime(t).to_string()))
             .map_err(|e| Error::row_decode(e, "Failed to decode TIME")),
 
         "TEXT" | "VARCHAR" | "CHAR" | "CLOB" | "NAME" => row
@@ -173,4 +165,46 @@ fn decode_dynamic_value(row: &SqliteRow, idx: usize, type_name: &str) -> Result<
             type_name, idx
         )))
     }
+}
+
+/// A `DATETIME` in any of the storage forms SQLite tools write: the ISO texts
+/// and unix seconds sqlx reads as `PrimitiveDateTime`, text with an offset,
+/// whose wall-clock time is kept, and a REAL Julian day.
+fn decode_datetime(row: &SqliteRow, idx: usize) -> Result<time::PrimitiveDateTime> {
+    let storage = sqlx::Row::try_get_raw(row, idx)
+        .map_err(|e| Error::row_decode(e, "Failed to decode DATETIME"))?
+        .type_info()
+        .name()
+        .to_string();
+    if storage == "REAL" {
+        let days = row
+            .try_get_unchecked::<f64, _>(idx)
+            .map_err(|e| Error::row_decode(e, "Failed to decode DATETIME"))?;
+        return julian_day(days).ok_or_else(|| {
+            Error::row_decode_msg(format!("Failed to decode DATETIME: Julian day {days}"))
+        });
+    }
+    match row.try_get::<time::PrimitiveDateTime, _>(idx) {
+        Ok(value) => Ok(value),
+        Err(first) => row
+            .try_get::<time::OffsetDateTime, _>(idx)
+            .map(|value| time::PrimitiveDateTime::new(value.date(), value.time()))
+            .map_err(|_| Error::row_decode(first, "Failed to decode DATETIME")),
+    }
+}
+
+/// A Julian day number as a UTC date and time, to the nanosecond.
+fn julian_day(days: f64) -> Option<time::PrimitiveDateTime> {
+    const UNIX_EPOCH_JULIAN_DAY: f64 = 2_440_587.5;
+    let timestamp = (days - UNIX_EPOCH_JULIAN_DAY) * 86_400.0;
+    if !timestamp.is_finite() {
+        return None;
+    }
+    let seconds = timestamp.floor();
+    let nanos = ((timestamp - seconds) * 1e9) as i64;
+    let value = time::OffsetDateTime::from_unix_timestamp_nanos(
+        i128::from(seconds as i64) * 1_000_000_000 + i128::from(nanos),
+    )
+    .ok()?;
+    Some(time::PrimitiveDateTime::new(value.date(), value.time()))
 }

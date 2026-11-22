@@ -235,7 +235,7 @@ impl MigrationExecutor {
             return Ok(());
         }
 
-        sqlx::query(sql)
+        sqlx::query(sqlx::AssertSqlSafe(sql))
             .persistent(false)
             .execute(&mut **tx)
             .await?;
@@ -248,7 +248,7 @@ impl MigrationExecutor {
             return Ok(());
         }
 
-        sqlx::query(sql)
+        sqlx::query(sqlx::AssertSqlSafe(sql))
             .persistent(false)
             .execute(self.pool.as_ref())
             .await?;

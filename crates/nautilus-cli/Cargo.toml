@@ -21,15 +21,23 @@ path = "src/main.rs"
 [lints]
 workspace = true
 
+[features]
+default = ["tls-rustls"]
+## TLS through rustls with the Mozilla root certificates.
+tls-rustls = ["nautilus-engine/tls-rustls", "nautilus-migrate/tls-rustls"]
+## TLS through the platform library (OpenSSL, Secure Transport, SChannel).
+tls-native-tls = ["nautilus-engine/tls-native-tls", "nautilus-migrate/tls-native-tls"]
+
 [dependencies]
 nautilus-schema  = { workspace = true }
 nautilus-migrate = { workspace = true }
 nautilus-engine  = { workspace = true }
+nautilus-connector = { workspace = true }
 nautilus-codegen = { workspace = true }
 
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time"] }
 
-sqlx = { workspace = true, features = ["runtime-tokio-rustls", "any"] }
+sqlx = { workspace = true, features = ["any"] }
 
 clap = { workspace = true }
 
@@ -39,9 +47,10 @@ indicatif = "0.18.4"
 anyhow = { workspace = true }
 ctrlc = "3.4"
 
-chrono = { workspace = true, default-features = true }
+time = { workspace = true }
 reqwest = { workspace = true, features = ["json"] }
 semver = "1.0"
+sha2 = "0.11.0"
 serde = { workspace = true }
 serde_json = { workspace = true }
 zip = { version = "9.5", default-features = false, features = ["deflate"] }

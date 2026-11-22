@@ -52,7 +52,10 @@ async fn connect(url: &str) -> Option<AnyPool> {
 
 async fn drop_quietly(pool: &AnyPool, statements: &[String]) {
     for sql in statements {
-        let _ = sqlx::query(sql).persistent(false).execute(pool).await;
+        let _ = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
+            .persistent(false)
+            .execute(pool)
+            .await;
     }
 }
 
@@ -64,7 +67,7 @@ async fn table_exists(pool: &AnyPool, provider: DatabaseProvider, name: &str) ->
              WHERE table_schema = DATABASE() AND table_name = ?"
         }
     };
-    let row = sqlx::query(sql)
+    let row = sqlx::query(sqlx::AssertSqlSafe(sql))
         .bind(name)
         .persistent(false)
         .fetch_one(pool)
@@ -213,10 +216,12 @@ async fn postgres_failure(generated: bool) -> Result<(), Box<dyn std::error::Err
     )
     .await;
 
-    sqlx::query(&format!("CREATE TYPE \"{enum_name}\" AS ENUM ('red')"))
-        .persistent(false)
-        .execute(&pool)
-        .await?;
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "CREATE TYPE \"{enum_name}\" AS ENUM ('red')"
+    )))
+    .persistent(false)
+    .execute(&pool)
+    .await?;
 
     let executor = MigrationExecutor::new(pool.clone(), DatabaseProvider::Postgres);
     executor.init().await?;

@@ -32,7 +32,10 @@ async fn a_delimiter_in_a_name_survives_creation_and_introspection() {
         .generate_create_tables(&ir)
         .unwrap()
     {
-        sqlx::query(&statement).execute(&pool).await.unwrap();
+        sqlx::query(sqlx::AssertSqlSafe(statement.as_str()))
+            .execute(&pool)
+            .await
+            .unwrap();
     }
     pool.close().await;
 

@@ -9,6 +9,12 @@ use sqlx::postgres::PgRow;
 use sqlx::{Column, Row as SqlxRow, ValueRef};
 use uuid::Uuid;
 
+/// A `TIMESTAMPTZ` as the UTC date and time the wire format carries.
+fn utc_wall_time(value: time::OffsetDateTime) -> time::PrimitiveDateTime {
+    let utc = value.to_offset(time::UtcOffset::UTC);
+    time::PrimitiveDateTime::new(utc.date(), utc.time())
+}
+
 use super::arrays::parse_pg_2d_array;
 use super::composite::decode_pg_composite_literal;
 use super::decode_plan::{PgArrayElem, PgColumnDecode, PgColumnPlan};
@@ -104,28 +110,23 @@ fn decode_value(row: &PgRow, idx: usize, kind: &PgColumnDecode) -> Result<Value>
             .map_err(|e| Error::row_decode(e, "Failed to decode UUID")),
 
         PgColumnDecode::Timestamp => {
-            sqlx::Row::try_get_unchecked::<chrono::NaiveDateTime, _>(row, idx)
+            sqlx::Row::try_get_unchecked::<time::PrimitiveDateTime, _>(row, idx)
                 .map(Value::DateTime)
                 .map_err(|e| Error::row_decode(e, "Failed to decode TIMESTAMP"))
         }
 
         PgColumnDecode::TimestampTz => {
-            sqlx::Row::try_get_unchecked::<chrono::DateTime<chrono::Utc>, _>(row, idx)
-                .map(|dt| Value::DateTime(dt.naive_utc()))
+            sqlx::Row::try_get_unchecked::<time::OffsetDateTime, _>(row, idx)
+                .map(|dt| Value::DateTime(utc_wall_time(dt)))
                 .map_err(|e| Error::row_decode(e, "Failed to decode TIMESTAMPTZ"))
         }
 
-        PgColumnDecode::Date => sqlx::Row::try_get_unchecked::<chrono::NaiveDate, _>(row, idx)
-            .map(|d| {
-                Value::DateTime(
-                    d.and_hms_opt(0, 0, 0)
-                        .expect("midnight (0, 0, 0) is always a valid time"),
-                )
-            })
+        PgColumnDecode::Date => sqlx::Row::try_get_unchecked::<time::Date, _>(row, idx)
+            .map(|d| Value::DateTime(d.midnight()))
             .map_err(|e| Error::row_decode(e, "Failed to decode DATE")),
 
-        PgColumnDecode::Time => sqlx::Row::try_get_unchecked::<chrono::NaiveTime, _>(row, idx)
-            .map(|t| Value::String(t.to_string()))
+        PgColumnDecode::Time => sqlx::Row::try_get_unchecked::<time::Time, _>(row, idx)
+            .map(|t| Value::String(nautilus_core::IsoTime(t).to_string()))
             .map_err(|e| Error::row_decode(e, "Failed to decode TIME")),
 
         PgColumnDecode::Numeric => {
@@ -207,16 +208,16 @@ fn decode_value(row: &PgRow, idx: usize, kind: &PgColumnDecode) -> Result<Value>
                 .map(|vec| Value::Array(vec.into_iter().map(Value::Uuid).collect()))
                 .map_err(|e| Error::row_decode(e, "Failed to decode UUID[]")),
             PgArrayElem::Timestamp => {
-                sqlx::Row::try_get_unchecked::<Vec<chrono::NaiveDateTime>, _>(row, idx)
+                sqlx::Row::try_get_unchecked::<Vec<time::PrimitiveDateTime>, _>(row, idx)
                     .map(|vec| Value::Array(vec.into_iter().map(Value::DateTime).collect()))
                     .map_err(|e| Error::row_decode(e, "Failed to decode TIMESTAMP[]"))
             }
             PgArrayElem::TimestampTz => {
-                sqlx::Row::try_get_unchecked::<Vec<chrono::DateTime<chrono::Utc>>, _>(row, idx)
+                sqlx::Row::try_get_unchecked::<Vec<time::OffsetDateTime>, _>(row, idx)
                     .map(|vec| {
                         Value::Array(
                             vec.into_iter()
-                                .map(|dt| Value::DateTime(dt.naive_utc()))
+                                .map(|dt| Value::DateTime(utc_wall_time(dt)))
                                 .collect(),
                         )
                     })

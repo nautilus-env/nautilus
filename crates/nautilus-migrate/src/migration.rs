@@ -1,5 +1,5 @@
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use time::OffsetDateTime;
 
 /// A database migration
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -17,7 +17,8 @@ pub struct Migration {
     pub checksum: String,
 
     /// When the migration was created
-    pub created_at: DateTime<Utc>,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: OffsetDateTime,
 }
 
 impl Migration {
@@ -29,7 +30,7 @@ impl Migration {
             up_sql,
             down_sql,
             checksum,
-            created_at: Utc::now(),
+            created_at: OffsetDateTime::now_utc(),
         }
     }
 
@@ -99,7 +100,8 @@ pub struct MigrationRecord {
     /// Checksum at time of application
     pub checksum: String,
     /// When it was applied
-    pub applied_at: DateTime<Utc>,
+    #[serde(with = "time::serde::rfc3339")]
+    pub applied_at: OffsetDateTime,
     /// How long it took to apply (milliseconds)
     pub execution_time_ms: i64,
 }

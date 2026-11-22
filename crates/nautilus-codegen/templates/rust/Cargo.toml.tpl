@@ -25,6 +25,6 @@ async-stream = "0.3"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1.0"
 
-chrono = { version = "0.4", default-features = false, features = ["std"] }
+time = { version = "0.3", default-features = false, features = ["std"] }
 uuid = { version = "1.0", features = ["v4"] }
 rust_decimal = "1.35"

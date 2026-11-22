@@ -61,7 +61,7 @@ impl Sandbox {
                 let base = postgres_url();
                 let schema = format!("nautilus_checks_{suffix}");
                 let admin = AnyPool::connect(&base).await.ok()?;
-                sqlx::query(&format!("CREATE SCHEMA \"{schema}\""))
+                sqlx::query(sqlx::AssertSqlSafe(format!("CREATE SCHEMA \"{schema}\"")))
                     .persistent(false)
                     .execute(&admin)
                     .await
@@ -107,7 +107,7 @@ impl Sandbox {
 
     async fn execute(&self, statements: &[String]) -> Result<(), sqlx::Error> {
         for statement in statements {
-            sqlx::query(statement)
+            sqlx::query(sqlx::AssertSqlSafe(statement.as_str()))
                 .persistent(false)
                 .execute(&self.pool)
                 .await?;
@@ -155,7 +155,7 @@ impl Sandbox {
 
     async fn close(self) {
         for statement in &self.cleanup {
-            let _ = sqlx::query(statement)
+            let _ = sqlx::query(sqlx::AssertSqlSafe(statement.as_str()))
                 .persistent(false)
                 .execute(&self.pool)
                 .await;

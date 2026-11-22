@@ -130,7 +130,14 @@ fn render_select_body_owned(ctx: &mut RenderContext, select: &mut nautilus_core:
 }
 
 fn render_expr_owned(ctx: &mut RenderContext, expr: &mut Expr) {
-    render_expr_common_mut!(ctx, expr, '"', render_expr_owned, render_select_body_owned, {
+    render_expr_common_mut!(
+        ctx,
+        expr,
+        '"',
+        crate::ident::push_sql_string_literal,
+        render_expr_owned,
+        render_select_body_owned,
+        {
         Expr::CompositeField {
             table,
             column,
@@ -140,7 +147,11 @@ fn render_expr_owned(ctx: &mut RenderContext, expr: &mut Expr) {
             ctx.sql.push_str("json_extract(");
             crate::ident::push_qualified_identifier(&mut ctx.sql, table, column, '"');
             ctx.sql.push_str(", ");
-            crate::ident::push_json_object_path_literal(&mut ctx.sql, json_key);
+            crate::ident::push_json_object_path_literal(
+                &mut ctx.sql,
+                json_key,
+                crate::ident::push_sql_string_literal,
+            );
             ctx.sql.push(')');
         }
         Expr::Param(value) => {

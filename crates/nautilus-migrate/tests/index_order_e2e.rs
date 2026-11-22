@@ -87,7 +87,7 @@ impl Sandbox {
                 let base = postgres_url();
                 let schema = format!("nautilus_index_order_{suffix}");
                 let admin = AnyPool::connect(&base).await.ok()?;
-                sqlx::query(&format!("CREATE SCHEMA \"{schema}\""))
+                sqlx::query(sqlx::AssertSqlSafe(format!("CREATE SCHEMA \"{schema}\"")))
                     .persistent(false)
                     .execute(&admin)
                     .await
@@ -128,7 +128,7 @@ impl Sandbox {
     async fn execute(&self, statements: &[String]) -> Result<(), sqlx::Error> {
         let mut conn = self.pool.acquire().await?;
         for statement in statements {
-            sqlx::query(statement)
+            sqlx::query(sqlx::AssertSqlSafe(statement.as_str()))
                 .persistent(false)
                 .execute(&mut *conn)
                 .await?;
@@ -137,11 +137,14 @@ impl Sandbox {
     }
 
     async fn count_rows(&self) -> Result<i64, sqlx::Error> {
-        sqlx::query(&format!("SELECT COUNT(*) FROM {}", self.table))
-            .persistent(false)
-            .fetch_one(&self.pool)
-            .await?
-            .try_get(0)
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "SELECT COUNT(*) FROM {}",
+            self.table
+        )))
+        .persistent(false)
+        .fetch_one(&self.pool)
+        .await?
+        .try_get(0)
     }
 
     /// The live schema reduced to the sandbox table, so tables of other tests
@@ -181,7 +184,7 @@ impl Sandbox {
 
     async fn close(self) {
         for statement in &self.cleanup {
-            let _ = sqlx::query(statement)
+            let _ = sqlx::query(sqlx::AssertSqlSafe(statement.as_str()))
                 .persistent(false)
                 .execute(&self.pool)
                 .await;

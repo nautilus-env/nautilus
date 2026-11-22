@@ -82,32 +82,41 @@ impl PgExecutor {
     /// Create a new PostgreSQL executor with explicit pool overrides.
     ///
     /// Any override not provided keeps the same default used by [`Self::new`].
-    pub async fn new_with_options(url: &str, pool_options: ConnectorPoolOptions) -> Result<Self> {
-        let connect_options = with_reachable_host(
-            pool_options.apply_to_postgres_connect_options(
-                url.parse::<PgConnectOptions>()
-                    .map_err(|e| Error::connection(e, "Invalid PostgreSQL connection options"))?,
-            ),
-        )
-        .await;
-        let pool = pool_options
-            .apply_to(
-                PgPoolOptions::new()
-                    .max_connections(10)
-                    .min_connections(1)
-                    .acquire_timeout(Duration::from_secs(10))
-                    .idle_timeout(Duration::from_secs(300))
-                    .test_before_acquire(true),
-            )
-            .connect_with(connect_options.clone())
-            .await;
+    ///
+    /// The future is boxed: SQLx's connection setup nests deep enough that,
+    /// inlined, it pushes a caller's future past the compiler's default
+    /// recursion limit (128) when the caller computes its layout.
+    pub fn new_with_options(
+        url: &str,
+        pool_options: ConnectorPoolOptions,
+    ) -> BoxFuture<'_, Result<Self>> {
+        Box::pin(async move {
+            let connect_options =
+                with_reachable_host(pool_options.apply_to_postgres_connect_options(
+                    url.parse::<PgConnectOptions>().map_err(|e| {
+                        Error::connection(e, "Invalid PostgreSQL connection options")
+                    })?,
+                ))
+                .await;
+            let pool = pool_options
+                .apply_to(
+                    PgPoolOptions::new()
+                        .max_connections(10)
+                        .min_connections(1)
+                        .acquire_timeout(Duration::from_secs(10))
+                        .idle_timeout(Duration::from_secs(300))
+                        .test_before_acquire(true),
+                )
+                .connect_with(connect_options.clone())
+                .await;
 
-        let pool = match pool {
-            Ok(pool) => pool,
-            Err(error) => return Err(Self::connect_error(error, &connect_options).await),
-        };
+            let pool = match pool {
+                Ok(pool) => pool,
+                Err(error) => return Err(Self::connect_error(error, &connect_options).await),
+            };
 
-        Ok(Self { pool })
+            Ok(Self { pool })
+        })
     }
 
     /// Turn a pool-creation failure into an error that names the real cause.
@@ -149,7 +158,7 @@ impl PgExecutor {
 
     /// Execute a raw SQL statement with no result rows (e.g., DDL).
     pub async fn execute_raw(&self, sql: &str) -> Result<()> {
-        sqlx::query(sql)
+        sqlx::query(sqlx::AssertSqlSafe(sql))
             .persistent(false)
             .execute(&self.pool)
             .await
@@ -169,7 +178,8 @@ impl PgExecutor {
                 .await
                 .map_err(|e| Error::connection(e, "Failed to acquire connection"))?;
 
-            let mut query = sqlx::query(&sql.text).persistent(persistent);
+            let mut query =
+                sqlx::query(sqlx::AssertSqlSafe(sql.text.as_str())).persistent(persistent);
             for param in &sql.params {
                 query = bind_value(query, param)?;
             }
@@ -222,7 +232,7 @@ impl PgExecutor {
                 .await
                 .map_err(|e| Error::connection(e, "Failed to acquire connection"))?;
 
-            let mut mutation_query = sqlx::query(&mutation.text);
+            let mut mutation_query = sqlx::query(sqlx::AssertSqlSafe(mutation.text.as_str()));
             for param in &mutation.params {
                 mutation_query = bind_value(mutation_query, param)?;
             }
@@ -232,7 +242,7 @@ impl PgExecutor {
                 .await
                 .map_err(|e| Error::database(e, "Mutation failed"))?;
 
-            let mut fetch_query = sqlx::query(&fetch.text);
+            let mut fetch_query = sqlx::query(sqlx::AssertSqlSafe(fetch.text.as_str()));
             for param in &fetch.params {
                 fetch_query = bind_value(fetch_query, param)?;
             }
@@ -328,7 +338,7 @@ impl Executor for PgExecutor {
 
             let row = fetch_single_row::<sqlx::Postgres, _, _, _>(
                 &mut *conn,
-                &sql.text,
+                sqlx::AssertSqlSafe(sql.text.as_str()),
                 &sql.params,
                 bind_value,
                 crate::postgres::decode_row_internal,
@@ -360,7 +370,7 @@ impl Executor for PgExecutor {
 
             let row = fetch_single_row::<sqlx::Postgres, _, _, _>(
                 &mut *conn,
-                &sql.text,
+                sqlx::AssertSqlSafe(sql.text.as_str()),
                 &sql.params,
                 bind_value,
                 crate::postgres::decode_row_internal,

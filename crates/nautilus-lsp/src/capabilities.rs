@@ -1,6 +1,6 @@
 //! What the server advertises to the editor at `initialize`.
 
-use tower_lsp::lsp_types::{
+use tower_lsp_server::ls_types::{
     CompletionOptions, HoverProviderCapability, OneOf, SaveOptions, SemanticTokenType,
     SemanticTokensFullOptions, SemanticTokensLegend, SemanticTokensOptions,
     SemanticTokensServerCapabilities, ServerCapabilities, TextDocumentSyncCapability,
@@ -66,16 +66,16 @@ mod tests {
         let triggers = completion.trigger_characters.expect("trigger characters");
         assert_eq!(triggers, vec!["@", "=", "\"", "/", "\\"]);
         let sync = caps.text_document_sync.expect("text sync");
-        let tower_lsp::lsp_types::TextDocumentSyncCapability::Options(sync) = sync else {
+        let tower_lsp_server::ls_types::TextDocumentSyncCapability::Options(sync) = sync else {
             panic!("expected text sync options");
         };
         assert_eq!(
             sync.change,
-            Some(tower_lsp::lsp_types::TextDocumentSyncKind::INCREMENTAL)
+            Some(tower_lsp_server::ls_types::TextDocumentSyncKind::INCREMENTAL)
         );
         assert_eq!(
             caps.document_formatting_provider,
-            Some(tower_lsp::lsp_types::OneOf::Left(true))
+            Some(tower_lsp_server::ls_types::OneOf::Left(true))
         );
     }
 }

@@ -100,38 +100,14 @@ pub async fn run_engine(
     let schema_ir = validated_ir.without_ignored();
 
     if migrate {
-        tracing::info!("running schema migrations (--migrate)");
-
-        let datasource = schema_ir
-            .datasource
-            .as_ref()
-            .ok_or("No datasource found in schema")?;
-
-        let db_provider =
-            DatabaseProvider::from_schema_provider(&datasource.provider).ok_or_else(|| {
-                format!(
-                    "Unsupported provider for migration: {}",
-                    datasource.provider
-                )
-            })?;
-
-        let migration_url = resolve_engine_migration_url(
-            database_url.as_deref(),
+        create_schema_on_start(
+            &validated_ir,
             &schema_ir,
+            database_url.as_deref(),
             env_database_url.as_deref(),
-        )?;
-        let generator = DdlGenerator::new(db_provider);
-        let statements = generator.generate_create_tables(&validated_ir)?;
-        let migration_state = EngineState::new_with_engine_pool_options(
-            schema_ir.clone(),
-            migration_url,
-            None,
             pool_options,
         )
         .await?;
-        migration_state.execute_ddl_sql(statements).await?;
-
-        tracing::info!("migrations applied successfully");
     }
 
     let runtime_url = resolve_engine_runtime_url(
@@ -179,6 +155,48 @@ pub async fn run_engine(
     transport::run_request_loop(state).await?;
 
     tracing::info!("shutting down gracefully");
+    Ok(())
+}
+
+/// `--migrate`: create the tables, indexes, types and schemas the schema
+/// declares that the database does not have yet. Nothing is altered or dropped.
+async fn create_schema_on_start(
+    validated_ir: &SchemaIr,
+    schema_ir: &SchemaIr,
+    database_url: Option<&str>,
+    env_database_url: Option<&str>,
+    pool_options: EnginePoolOptions,
+) -> Result<(), Box<dyn std::error::Error>> {
+    tracing::info!("running schema migrations (--migrate)");
+
+    let datasource = schema_ir
+        .datasource
+        .as_ref()
+        .ok_or("No datasource found in schema")?;
+
+    let db_provider =
+        DatabaseProvider::from_schema_provider(&datasource.provider).ok_or_else(|| {
+            format!(
+                "Unsupported provider for migration: {}",
+                datasource.provider
+            )
+        })?;
+
+    let migration_url = resolve_engine_migration_url(database_url, schema_ir, env_database_url)?;
+    let generator = DdlGenerator::new(db_provider);
+    let statements = generator.generate_create_tables(validated_ir)?;
+    let migration_state = EngineState::new_with_engine_pool_options(
+        schema_ir.clone(),
+        migration_url,
+        None,
+        pool_options,
+    )
+    .await?;
+    migration_state
+        .create_missing_schema_objects(statements)
+        .await?;
+
+    tracing::info!("migrations applied successfully");
     Ok(())
 }
 
@@ -256,8 +274,8 @@ fn resolve_datasource_url(raw: &str) -> Result<String, Box<dyn std::error::Error
 #[cfg(test)]
 mod tests {
     use super::{
-        resolve_datasource_url, resolve_engine_migration_url, resolve_engine_runtime_url,
-        resolve_schema_path_arg_in,
+        create_schema_on_start, resolve_datasource_url, resolve_engine_migration_url,
+        resolve_engine_runtime_url, resolve_schema_path_arg_in, EnginePoolOptions, EngineState,
     };
     use nautilus_schema::validate_schema_source;
     use std::path::Path;
@@ -388,5 +406,99 @@ model User {
             direct, None,
             "unresolvable env() should produce None, not an error"
         );
+    }
+
+    fn indexed_schema(provider: &str, table: &str) -> nautilus_schema::ir::SchemaIr {
+        parse_schema_ir(&format!(
+            r#"
+datasource db {{
+  provider = "{provider}"
+  url      = "unused"
+}}
+
+model Account {{
+  id    Int    @id @default(autoincrement())
+  email String @unique
+  name  String
+
+  @@index([name])
+  @@index([email, name], map: "{table}_email_name")
+  @@map("{table}")
+}}
+"#
+        ))
+    }
+
+    /// Runs the `--migrate` step twice, as two engine starts would, and
+    /// returns a state on the same database for the caller to inspect.
+    async fn start_twice_with_migrate(provider: &str, url: &str, table: &str) -> EngineState {
+        let schema = indexed_schema(provider, table);
+        for start in ["first", "second"] {
+            create_schema_on_start(&schema, &schema, Some(url), None, EnginePoolOptions::new())
+                .await
+                .unwrap_or_else(|e| panic!("{start} start with --migrate failed: {e}"));
+        }
+        EngineState::new(schema, url.to_string(), None)
+            .await
+            .expect("engine state")
+    }
+
+    fn sqlite_file_url(dir: &TempDir) -> String {
+        let path = dir.path().join("migrate.db");
+        std::fs::File::create(&path).expect("sqlite file");
+        format!("sqlite:///{}", path.to_string_lossy().replace('\\', "/"))
+    }
+
+    #[tokio::test]
+    async fn migrate_on_start_is_repeatable_on_sqlite() {
+        let dir = TempDir::new().expect("temp dir");
+        let state = start_twice_with_migrate("sqlite", &sqlite_file_url(&dir), "accounts").await;
+        state
+            .execute_ddl_sql(vec![
+                r#"INSERT INTO "accounts" ("email", "name") VALUES ('a@x', 'a')"#.to_string(),
+            ])
+            .await
+            .expect("table is usable");
+    }
+
+    #[tokio::test]
+    async fn migrate_on_start_still_reports_other_failures() {
+        let dir = TempDir::new().expect("temp dir");
+        let state = start_twice_with_migrate("sqlite", &sqlite_file_url(&dir), "accounts").await;
+
+        let err = state
+            .create_missing_schema_objects(vec![
+                r#"CREATE INDEX "orphan" ON "missing_table" ("name")"#.to_string(),
+            ])
+            .await
+            .expect_err("only an existing object may be skipped");
+        assert!(err.to_string().contains("missing_table"), "{err}");
+    }
+
+    #[tokio::test]
+    #[ignore = "requires MySQL; set NAUTILUS_TEST_MYSQL_URL"]
+    async fn migrate_on_start_is_repeatable_on_mysql() {
+        let url = std::env::var("NAUTILUS_TEST_MYSQL_URL").expect("set NAUTILUS_TEST_MYSQL_URL");
+        let table = format!("migrate_start_{}", uuid::Uuid::new_v4().simple());
+
+        let state = start_twice_with_migrate("mysql", &url, &table).await;
+        state
+            .execute_ddl_sql(vec![format!("DROP TABLE `{table}`")])
+            .await
+            .expect("drop table");
+    }
+
+    #[tokio::test]
+    #[ignore = "requires PostgreSQL; set NAUTILUS_TEST_POSTGRES_URL"]
+    async fn migrate_on_start_is_repeatable_on_postgres() {
+        let url =
+            std::env::var("NAUTILUS_TEST_POSTGRES_URL").expect("set NAUTILUS_TEST_POSTGRES_URL");
+        let table = format!("migrate_start_{}", uuid::Uuid::new_v4().simple());
+
+        let state = start_twice_with_migrate("postgresql", &url, &table).await;
+        state
+            .execute_ddl_sql(vec![format!("DROP TABLE \"{table}\"")])
+            .await
+            .expect("drop table");
     }
 }

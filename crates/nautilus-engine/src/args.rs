@@ -10,7 +10,8 @@ pub struct CliArgs {
     /// If `None`, the engine resolves runtime/admin URLs from `DATABASE_URL`
     /// and the schema datasource (`url` / `direct_url`).
     pub database_url: Option<String>,
-    /// If true, run CREATE TABLE migrations before entering the request loop.
+    /// If true, create the schema objects the database is missing before
+    /// entering the request loop (see the crate README for what that covers).
     pub migrate: bool,
     /// Engine-level connection-pool overrides for the runtime database client.
     pub pool_options: EnginePoolOptions,

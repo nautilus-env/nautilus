@@ -145,7 +145,7 @@ impl FromValue for rust_decimal::Decimal {
     }
 }
 
-impl FromValue for chrono::NaiveDateTime {
+impl FromValue for time::PrimitiveDateTime {
     fn from_value(value: &Value) -> Result<Self> {
         match value {
             Value::DateTime(v) => Ok(*v),

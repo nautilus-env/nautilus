@@ -36,6 +36,51 @@ Query rendering separates a table from its column with `__`, so a model mapped t
 ordering or `explain` failed with `no such column: app.accounts__email`. Such a
 name is now a validation error that names the model.
 
+### ⚠️ Breaking — Rust 1.94 and SQLx 0.9
+
+The crates need Rust 1.94 and are built on SQLx 0.9.1. What changes for a
+running application:
+
+- **MySQL passwords over RSA.** A MySQL server asks for the password
+  RSA-encrypted when `caching_sha2_password` has to do a full authentication
+  (the first login after a restart, or after `FLUSH PRIVILEGES`) or the user
+  has `sha256_password`, and the connection is not TLS. Nautilus no longer
+  includes the RSA code, whose `rsa` crate has an unfixed advisory, and says to
+  connect over TLS instead: enable TLS on the server and add
+  `ssl-mode=required` to the URL. Connections that already use TLS, and users
+  with `mysql_native_password`, are not affected.
+- **MySQL connection collation.** Connections send `SET NAMES utf8mb4` and get
+  the server's default collation (`utf8mb4_0900_ai_ci` on MySQL 8) instead of
+  `utf8mb4_general_ci`. Columns keep their own collation; to compare literals
+  and parameters as before, add `collation=utf8mb4_general_ci` to the URL.
+- **PostgreSQL `hostaddr`.** `hostaddr` and `PGHOSTADDR` now behave as in
+  `libpq`: they skip DNS, while `host` still names the server for TLS.
+
+### ⚠️ Breaking — `time` instead of chrono
+
+chrono is unmaintained (RUSTSEC-2026-0543), so dates and times are `time` 0.3
+types: `Value::DateTime` and the `DateTime` fields of generated Rust clients
+hold a `time::PrimitiveDateTime`, and `Migration::created_at` and
+`MigrationRecord::applied_at` an `OffsetDateTime`. A `PrimitiveDateTime` has no
+`FromStr`; build one with `time::macros::datetime!` or read text with
+`nautilus_core::parse_datetime`, and print it as Nautilus does with
+`nautilus_core::IsoDateTime`. Regenerate Rust clients, whose `Cargo.toml` now
+depends on `time`.
+
+The text on the wire and in the database is unchanged: the engine writes and
+accepts the same spellings as before. Two values chrono could hold no longer
+exist: a leap second (`23:59:60`) is rejected, and so is a year outside
+-9999..=9999, which a PostgreSQL `timestamp` can store but now fails to decode.
+
+For crates that depend on Nautilus directly:
+
+- TLS is a feature of `nautilus-orm-connector`, `nautilus-orm-migrate`,
+  `nautilus-orm-engine` and `nautilus-orm`: `tls-rustls` (default, with the
+  Mozilla roots) or `tls-native-tls`. The connector used to have TLS only when
+  another crate in the build happened to enable it.
+- `SqlxErrorKind` has a `DuplicateObject` variant, for creating a table, index,
+  type or schema that already exists.
+
 ### Security
 
 - The CLI no longer prints the database password. A failed connection in the
@@ -53,6 +98,30 @@ name is now a validation error that names the model.
   the workspace is trusted. Restricted Mode keeps highlighting and snippets.
 - Generated Java clients depend on Jackson 2.23.0 (annotations 2.23) instead of
   2.17.2, which CVE-2026-18401 and CVE-2026-68494 affect.
+- The bundled SQLite comes from `libsqlite3-sys` 0.40 instead of 0.30.1
+  (RUSTSEC-2026-0459), and the `rsa` crate (RUSTSEC-2023-0071) is no longer
+  built.
+- On MySQL, a string literal written into the SQL text — the keys of
+  `Expr::json_build_object`, the JSON paths of composite fields — could end
+  early at a backslash, which MySQL reads as an escape unless
+  `NO_BACKSLASH_ESCAPES` is set. Such a literal is now written as
+  `_utf8mb4 X'…'`, which reads the same in every `sql_mode`. Nautilus itself
+  only puts schema names there, but `json_build_object` is public.
+- Downloads are checked. `nautilus studio` compares the release archive with
+  the SHA-256 GitHub reports for it, streams it to disk with a size limit and
+  timeouts instead of holding it in memory, bounds the entries and unpacked
+  size of the zip, installs its npm dependencies without running their
+  scripts, and replaces the existing installation only once the new one is
+  complete; it used to delete the old one before downloading. The VS Code
+  extension checks the `nautilus-lsp` binary it downloads, which releases now
+  publish with a `.sha256` beside it. `mode = "jar"` Java bundles check each
+  Jackson jar against a SHA-256 in the generator, and replace a cached or local
+  copy that does not match.
+- Release artifacts carry GitHub build provenance attestations, and PyPI, npm
+  and crates.io packages are published with trusted publishing (OIDC) instead
+  of stored tokens; npm packages carry provenance.
+- `SECURITY.md` says how to report a vulnerability and what the engine, raw SQL
+  and filters built from request bodies expect of the application.
 
 ### Fixed
 
@@ -101,6 +170,18 @@ name is now a validation error that names the model.
   listed when `db` appeared anywhere in the file, and the new member could land
   in `default-members`. The file is now edited as TOML and replaced atomically.
 - Install hints name the `nautilus-orm` package instead of `nautilus-cli`.
+- **`engine serve --migrate` on MySQL.** The second start of an engine whose
+  schema has an `@@index` failed with `Duplicate key name`, because MySQL has no
+  `CREATE INDEX IF NOT EXISTS`. Objects that already exist are now skipped on
+  every provider. `--migrate` is documented as what it is: it creates what is
+  missing and never alters a table.
+- The VS Code extension's `npm test` ran a grammar test that was never
+  committed; it exists now and runs in CI.
+- The language server moved from the unmaintained `tower-lsp` to
+  `tower-lsp-server`.
+- A SQLite `DATETIME` written by another tool with an offset
+  (`…T12:00:00+02:00`) or as a Julian day number reads as before, keeping the
+  written wall-clock time.
 
 ## Version 1.4.2
 

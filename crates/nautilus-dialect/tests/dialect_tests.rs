@@ -1931,3 +1931,49 @@ mod qualified_table_names {
         }
     }
 }
+
+fn json_object_select(key: &str) -> Select {
+    Select::from_table("users")
+        .computed(
+            Expr::json_build_object(vec![(key.to_string(), Expr::column("users__id"))]),
+            "obj",
+        )
+        .build()
+        .unwrap()
+}
+
+#[test]
+fn literal_keys_with_a_backslash_cannot_end_the_mysql_string() {
+    let key = r"a\' OR 1=1 -- ";
+    let sql = MysqlDialect
+        .render_select(&json_object_select(key))
+        .unwrap()
+        .text;
+    let hex: String = key.bytes().map(|b| format!("{b:02X}")).collect();
+    assert!(
+        sql.contains(&format!("JSON_OBJECT(_utf8mb4 X'{hex}', ")),
+        "{sql}"
+    );
+    assert!(!sql.contains("OR 1=1"), "{sql}");
+
+    for h in [Harness::pg(), Harness::sqlite()] {
+        let sql = h
+            .dialect
+            .render_select(&json_object_select(key))
+            .unwrap()
+            .text;
+        assert!(sql.contains(r"'a\'' OR 1=1 -- '"), "[{}] {sql}", h.name);
+    }
+}
+
+#[test]
+fn plain_literal_keys_stay_quoted_strings_on_every_dialect() {
+    for h in all_harnesses() {
+        let sql = h
+            .dialect
+            .render_select(&json_object_select("it's"))
+            .unwrap()
+            .text;
+        assert!(sql.contains("('it''s', "), "[{}] {sql}", h.name);
+    }
+}

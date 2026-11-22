@@ -131,23 +131,20 @@ fn decode_value(
             .map_err(|e| Error::row_decode(e, "Failed to decode DECIMAL")),
 
         "DATE" => row
-            .try_get::<chrono::NaiveDate, _>(idx)
-            .map(|d| {
-                Value::DateTime(
-                    d.and_hms_opt(0, 0, 0)
-                        .expect("midnight (0, 0, 0) is always a valid time"),
-                )
-            })
+            .try_get::<time::Date, _>(idx)
+            .map(|d| Value::DateTime(d.midnight()))
             .map_err(|e| Error::row_decode(e, "Failed to decode DATE")),
 
+        // `OffsetDateTime` is the type sqlx lets read both; the session runs
+        // in UTC, so its date and time are the stored ones.
         "DATETIME" | "TIMESTAMP" => row
-            .try_get::<chrono::NaiveDateTime, _>(idx)
-            .map(Value::DateTime)
+            .try_get::<time::OffsetDateTime, _>(idx)
+            .map(|dt| Value::DateTime(time::PrimitiveDateTime::new(dt.date(), dt.time())))
             .map_err(|e| Error::row_decode(e, "Failed to decode DATETIME")),
 
         "TIME" => row
-            .try_get::<chrono::NaiveTime, _>(idx)
-            .map(|t| Value::String(t.to_string()))
+            .try_get::<time::Time, _>(idx)
+            .map(|t| Value::String(nautilus_core::IsoTime(t).to_string()))
             .map_err(|e| Error::row_decode(e, "Failed to decode TIME")),
 
         "VARCHAR" | "TEXT" | "CHAR" | "LONGTEXT" | "MEDIUMTEXT" | "TINYTEXT" | "ENUM" | "SET" => {

@@ -2,7 +2,7 @@
 
 use crate::error::{ConnectorError as Error, Result};
 use crate::single_row::{fetch_single_row, SingleRowExpectation};
-use crate::{ConnectorPoolOptions, Executor, Row, SqliteRowStream};
+use crate::{ConnectorPoolOptions, Executor, Row, SqliteRowStream, SqlxQuery};
 use futures::future::BoxFuture;
 use nautilus_core::Value;
 use nautilus_dialect::Sql;
@@ -45,18 +45,27 @@ impl SqliteExecutor {
     /// Create a new SQLite executor with explicit pool overrides.
     ///
     /// Any override not provided keeps the same default used by [`Self::new`].
-    pub async fn new_with_options(url: &str, pool_options: ConnectorPoolOptions) -> Result<Self> {
-        let connect_options = pool_options.apply_to_sqlite_connect_options(
-            url.parse::<SqliteConnectOptions>()
-                .map_err(|e| Error::connection(e, "Invalid SQLite connection options"))?,
-        );
-        let pool = pool_options
-            .apply_to(SqlitePoolOptions::new().max_connections(5))
-            .connect_with(connect_options)
-            .await
-            .map_err(|e| Error::connection(e, "Failed to connect to SQLite"))?;
+    ///
+    /// The future is boxed: SQLx's connection setup nests deep enough that,
+    /// inlined, it pushes a caller's future past the compiler's default
+    /// recursion limit (128) when the caller computes its layout.
+    pub fn new_with_options(
+        url: &str,
+        pool_options: ConnectorPoolOptions,
+    ) -> BoxFuture<'_, Result<Self>> {
+        Box::pin(async move {
+            let connect_options = pool_options.apply_to_sqlite_connect_options(
+                url.parse::<SqliteConnectOptions>()
+                    .map_err(|e| Error::connection(e, "Invalid SQLite connection options"))?,
+            );
+            let pool = pool_options
+                .apply_to(SqlitePoolOptions::new().max_connections(5))
+                .connect_with(connect_options)
+                .await
+                .map_err(|e| Error::connection(e, "Failed to connect to SQLite"))?;
 
-        Ok(Self { pool })
+            Ok(Self { pool })
+        })
     }
 
     /// Get a reference to the underlying connection pool.
@@ -66,7 +75,7 @@ impl SqliteExecutor {
 
     /// Execute a raw SQL statement with no result rows (e.g., DDL).
     pub async fn execute_raw(&self, sql: &str) -> Result<()> {
-        sqlx::query(sql)
+        sqlx::query(sqlx::AssertSqlSafe(sql))
             .persistent(false)
             .execute(&self.pool)
             .await
@@ -85,7 +94,7 @@ impl SqliteExecutor {
                 .await
                 .map_err(|e| Error::connection(e, "Failed to acquire connection"))?;
 
-            let mut query = sqlx::query(&sql.text);
+            let mut query = sqlx::query(sqlx::AssertSqlSafe(sql.text.as_str()));
             for param in &sql.params {
                 query = bind_value(query, param)?;
             }
@@ -115,7 +124,7 @@ impl SqliteExecutor {
                 .await
                 .map_err(|e| Error::connection(e, "Failed to acquire connection"))?;
 
-            let mut mutation_query = sqlx::query(&mutation.text);
+            let mut mutation_query = sqlx::query(sqlx::AssertSqlSafe(mutation.text.as_str()));
             for param in &mutation.params {
                 mutation_query = bind_value(mutation_query, param)?;
             }
@@ -125,7 +134,7 @@ impl SqliteExecutor {
                 .await
                 .map_err(|e| Error::database(e, "Mutation failed"))?;
 
-            let mut fetch_query = sqlx::query(&fetch.text);
+            let mut fetch_query = sqlx::query(sqlx::AssertSqlSafe(fetch.text.as_str()));
             for param in &fetch.params {
                 fetch_query = bind_value(fetch_query, param)?;
             }
@@ -221,7 +230,7 @@ impl Executor for SqliteExecutor {
 
             let row = fetch_single_row::<sqlx::Sqlite, _, _, _>(
                 &mut *conn,
-                &sql.text,
+                sqlx::AssertSqlSafe(sql.text.as_str()),
                 &sql.params,
                 bind_value,
                 crate::sqlite_stream::decode_row_internal,
@@ -253,7 +262,7 @@ impl Executor for SqliteExecutor {
 
             let row = fetch_single_row::<sqlx::Sqlite, _, _, _>(
                 &mut *conn,
-                &sql.text,
+                sqlx::AssertSqlSafe(sql.text.as_str()),
                 &sql.params,
                 bind_value,
                 crate::sqlite_stream::decode_row_internal,
@@ -272,13 +281,10 @@ impl Executor for SqliteExecutor {
 ///
 /// `Decimal`, `DateTime`, and `Uuid` are serialized to strings because SQLite
 /// has no native support for those types.  Arrays are serialized as JSON strings.
-/// Note: `SqliteArguments` carries a lifetime parameter `'q`, unlike the PG/MySQL
-/// argument types, which is why this function cannot be made generic across all
-/// three backends with a single signature.
-pub(crate) fn bind_value<'q>(
-    query: sqlx::query::Query<'q, sqlx::Sqlite, sqlx::sqlite::SqliteArguments<'q>>,
-    value: &'q Value,
-) -> Result<sqlx::query::Query<'q, sqlx::Sqlite, sqlx::sqlite::SqliteArguments<'q>>> {
+pub(crate) fn bind_value(
+    query: SqlxQuery<sqlx::Sqlite>,
+    value: &Value,
+) -> Result<SqlxQuery<sqlx::Sqlite>> {
     match value {
         Value::Null => Ok(query.bind(None::<String>)),
         Value::Bool(b) => Ok(query.bind(b)),
@@ -286,7 +292,7 @@ pub(crate) fn bind_value<'q>(
         Value::I64(i) => Ok(query.bind(i)),
         Value::F64(f) => Ok(query.bind(f)),
         Value::Decimal(d) => Ok(query.bind(d.to_string())),
-        Value::DateTime(dt) => Ok(query.bind(dt.format("%Y-%m-%dT%H:%M:%S%.f").to_string())),
+        Value::DateTime(dt) => Ok(query.bind(nautilus_core::IsoDateTime(*dt).to_string())),
         Value::Uuid(u) => Ok(query.bind(u.to_string())),
         Value::String(s) => Ok(query.bind(s.as_str())),
         Value::Geometry(raw) | Value::Geography(raw) => Ok(query.bind(raw.as_str())),

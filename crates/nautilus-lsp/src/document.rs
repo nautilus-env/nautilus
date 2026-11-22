@@ -23,8 +23,8 @@ use nautilus_schema::{
     },
     format_schema, LineIndex, Span,
 };
-use tower_lsp::lsp_types::{
-    SemanticToken as LspSemanticToken, TextDocumentContentChangeEvent, Url,
+use tower_lsp_server::ls_types::{
+    SemanticToken as LspSemanticToken, TextDocumentContentChangeEvent, Uri,
 };
 
 /// Snapshot of a single `.nautilus` document.
@@ -70,7 +70,7 @@ impl DocumentState {
     ///
     /// `uri` names this document inside `workspace`; a document the workspace
     /// does not contain falls back to seeing only itself.
-    pub fn with_workspace(source: String, uri: &Url, workspace: Arc<Workspace>) -> Self {
+    pub fn with_workspace(source: String, uri: &Uri, workspace: Arc<Workspace>) -> Self {
         let Some(base) = workspace.base_of(uri) else {
             return Self::new(source);
         };
@@ -184,7 +184,7 @@ impl DocumentState {
 #[cfg(test)]
 mod tests {
     use super::DocumentState;
-    use tower_lsp::lsp_types::{Position, Range, TextDocumentContentChangeEvent};
+    use tower_lsp_server::ls_types::{Position, Range, TextDocumentContentChangeEvent};
 
     #[test]
     fn cached_analysis_serves_completion_hover_and_definition() {

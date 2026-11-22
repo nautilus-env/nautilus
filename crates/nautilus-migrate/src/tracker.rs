@@ -1,9 +1,18 @@
 use crate::ddl::DatabaseProvider;
 use crate::error::{MigrationError, Result};
 use crate::migration::{Migration, MigrationRecord};
-use chrono::Utc;
 use sqlx::{AnyPool, Row};
 use std::sync::Arc;
+
+/// The current UTC time in the RFC-3339 spelling earlier releases stored, so
+/// the history column reads the same across versions.
+fn applied_at_now() -> String {
+    let now = time::OffsetDateTime::now_utc();
+    format!(
+        "{}+00:00",
+        nautilus_core::IsoDateTime(time::PrimitiveDateTime::new(now.date(), now.time()))
+    )
+}
 
 /// Tracks applied migrations in the database
 pub struct MigrationTracker {
@@ -21,7 +30,7 @@ impl MigrationTracker {
     pub async fn init(&self) -> Result<()> {
         let create_table_sql = self.create_migrations_table_sql();
 
-        sqlx::query(&create_table_sql)
+        sqlx::query(sqlx::AssertSqlSafe(create_table_sql.as_str()))
             .persistent(false)
             .execute(self.pool.as_ref())
             .await?;
@@ -84,9 +93,11 @@ CREATE TABLE IF NOT EXISTS _nautilus_migrations (
             let applied_at_str: String = row.try_get("applied_at")?;
             let execution_time_ms: i64 = row.try_get("execution_time_ms")?;
 
-            let applied_at = applied_at_str
-                .parse()
-                .map_err(|e| MigrationError::Other(format!("Invalid timestamp: {}", e)))?;
+            let applied_at = nautilus_core::parse_datetime(&applied_at_str)
+                .ok_or_else(|| {
+                    MigrationError::Other(format!("Invalid timestamp: {applied_at_str}"))
+                })?
+                .assume_utc();
 
             records.push(MigrationRecord {
                 name,
@@ -105,7 +116,7 @@ CREATE TABLE IF NOT EXISTS _nautilus_migrations (
             "SELECT COUNT(*) as count FROM _nautilus_migrations WHERE name = {}",
             self.provider.placeholder(1)
         );
-        let row = sqlx::query(&sql)
+        let row = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
             .persistent(false)
             .bind(name)
             .fetch_one(self.pool.as_ref())
@@ -121,13 +132,13 @@ CREATE TABLE IF NOT EXISTS _nautilus_migrations (
         migration: &Migration,
         execution_time_ms: i64,
     ) -> Result<()> {
-        let applied_at = Utc::now().to_rfc3339();
+        let applied_at = applied_at_now();
 
         let sql = format!(
             "INSERT INTO _nautilus_migrations (name, checksum, applied_at, execution_time_ms) VALUES ({})",
             self.provider.placeholders(4)
         );
-        sqlx::query(&sql)
+        sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
             .persistent(false)
             .bind(&migration.name)
             .bind(&migration.checksum)
@@ -146,13 +157,13 @@ CREATE TABLE IF NOT EXISTS _nautilus_migrations (
         migration: &Migration,
         execution_time_ms: i64,
     ) -> Result<()> {
-        let applied_at = Utc::now().to_rfc3339();
+        let applied_at = applied_at_now();
 
         let sql = format!(
             "INSERT INTO _nautilus_migrations (name, checksum, applied_at, execution_time_ms) VALUES ({})",
             self.provider.placeholders(4)
         );
-        sqlx::query(&sql)
+        sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
             .persistent(false)
             .bind(&migration.name)
             .bind(&migration.checksum)
@@ -170,7 +181,7 @@ CREATE TABLE IF NOT EXISTS _nautilus_migrations (
             "DELETE FROM _nautilus_migrations WHERE name = {}",
             self.provider.placeholder(1)
         );
-        sqlx::query(&sql)
+        sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
             .persistent(false)
             .bind(name)
             .execute(self.pool.as_ref())
@@ -189,7 +200,7 @@ CREATE TABLE IF NOT EXISTS _nautilus_migrations (
             "DELETE FROM _nautilus_migrations WHERE name = {}",
             self.provider.placeholder(1)
         );
-        sqlx::query(&sql)
+        sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
             .persistent(false)
             .bind(name)
             .execute(&mut **tx)

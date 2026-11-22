@@ -40,8 +40,8 @@ impl From<rust_decimal::Decimal> for Value {
     }
 }
 
-impl From<chrono::NaiveDateTime> for Value {
-    fn from(v: chrono::NaiveDateTime) -> Self {
+impl From<time::PrimitiveDateTime> for Value {
+    fn from(v: time::PrimitiveDateTime) -> Self {
         Value::DateTime(v)
     }
 }
@@ -134,7 +134,7 @@ impl_vec_from!(
     BTreeMap<String, Option<String>>,
     rust_decimal::Decimal,
     uuid::Uuid,
-    chrono::NaiveDateTime,
+    time::PrimitiveDateTime,
     serde_json::Value,
 );
 
@@ -183,11 +183,7 @@ mod tests {
         let dec = Decimal::new(12345, 2);
         assert_eq!(Value::Decimal(dec), Value::from(dec));
 
-        use chrono::NaiveDate;
-        let dt = NaiveDate::from_ymd_opt(2024, 1, 1)
-            .unwrap()
-            .and_hms_opt(12, 0, 0)
-            .unwrap();
+        let dt = time::macros::datetime!(2024-01-01 12:00:00);
         assert_eq!(Value::DateTime(dt), Value::from(dt));
 
         use uuid::Uuid;

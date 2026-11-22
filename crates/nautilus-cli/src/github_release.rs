@@ -22,6 +22,10 @@ pub(crate) struct GitHubRelease {
 pub(crate) struct GitHubReleaseAsset {
     pub(crate) name: String,
     pub(crate) browser_download_url: String,
+    /// The digest GitHub computed when the asset was uploaded, as
+    /// `sha256:<hex>`; absent only for assets uploaded before GitHub kept one.
+    #[serde(default)]
+    pub(crate) digest: Option<String>,
 }
 
 #[derive(Debug)]

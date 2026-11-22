@@ -5,6 +5,7 @@
 //! rows instead of serialized JSON where the method allows it. Both still fold
 //! their timing into the counters `engine.metrics` reports.
 
+use futures::future::BoxFuture;
 use nautilus_connector::Row;
 use nautilus_core::{FindManyArgs, FindUniqueArgs};
 use nautilus_protocol::{
@@ -30,10 +31,17 @@ pub enum EmbeddedResponse {
 /// The typed and embedded entry points bypass [`super::dispatch`], so without this the
 /// counters would only ever see requests that arrived over the wire and
 /// `engine.metrics` would read as empty for an embedded Rust client.
-async fn recorded<T, F>(state: &EngineState, method: &str, call: F) -> Result<T, ProtocolError>
-where
-    F: std::future::Future<Output = Result<T, ProtocolError>>,
-{
+///
+/// The handler arrives boxed so a caller's future does not nest the whole
+/// planning and execution path: inlined, a client call alone comes close to
+/// the compiler's default recursion limit (128) for computing its layout. It
+/// must be boxed where it is created, since this function's own future stores
+/// its arguments.
+async fn recorded<T>(
+    state: &EngineState,
+    method: &str,
+    call: BoxFuture<'_, Result<T, ProtocolError>>,
+) -> Result<T, ProtocolError> {
     let started = std::time::Instant::now();
     let result = call.await;
     state.record_request(method, started.elapsed(), result.is_err());
@@ -50,7 +58,7 @@ pub async fn handle_request_embedded(
 ) -> Result<EmbeddedResponse, ProtocolError> {
     let started = std::time::Instant::now();
     let method = request.method.clone();
-    let result = handle_request_embedded_inner(state, request).await;
+    let result = Box::pin(handle_request_embedded_inner(state, request)).await;
     state.record_request(&method, started.elapsed(), result.is_err());
     result
 }
@@ -98,7 +106,12 @@ pub async fn handle_find_many_typed(
     recorded(
         state,
         QUERY_FIND_MANY,
-        crud::handle_find_many_typed(state, model_name, args, transaction_id),
+        Box::pin(crud::handle_find_many_typed(
+            state,
+            model_name,
+            args,
+            transaction_id,
+        )),
     )
     .await
 }
@@ -113,7 +126,12 @@ pub async fn handle_find_unique_typed(
     recorded(
         state,
         QUERY_FIND_UNIQUE,
-        crud::handle_find_unique_typed(state, model_name, args, transaction_id),
+        Box::pin(crud::handle_find_unique_typed(
+            state,
+            model_name,
+            args,
+            transaction_id,
+        )),
     )
     .await
 }
@@ -126,7 +144,7 @@ pub async fn handle_create_typed(
     recorded(
         state,
         QUERY_CREATE,
-        crud::handle_create_typed(state, params),
+        Box::pin(crud::handle_create_typed(state, params)),
     )
     .await
 }
@@ -139,7 +157,7 @@ pub async fn handle_create_many_typed(
     recorded(
         state,
         QUERY_CREATE_MANY,
-        crud::handle_create_many_typed(state, params),
+        Box::pin(crud::handle_create_many_typed(state, params)),
     )
     .await
 }
@@ -152,7 +170,7 @@ pub async fn handle_update_typed(
     recorded(
         state,
         QUERY_UPDATE,
-        crud::handle_update_typed(state, params),
+        Box::pin(crud::handle_update_typed(state, params)),
     )
     .await
 }
@@ -165,7 +183,7 @@ pub async fn handle_upsert_typed(
     recorded(
         state,
         QUERY_UPSERT,
-        crud::handle_upsert_typed(state, params),
+        Box::pin(crud::handle_upsert_typed(state, params)),
     )
     .await
 }
@@ -183,7 +201,7 @@ pub async fn handle_update_many_typed(
     recorded(
         state,
         QUERY_UPDATE_MANY,
-        crud::handle_update_many_typed(state, params),
+        Box::pin(crud::handle_update_many_typed(state, params)),
     )
     .await
 }
@@ -196,7 +214,7 @@ pub async fn handle_delete_many_typed(
     recorded(
         state,
         QUERY_DELETE_MANY,
-        crud::handle_delete_many_typed(state, params),
+        Box::pin(crud::handle_delete_many_typed(state, params)),
     )
     .await
 }
@@ -209,7 +227,7 @@ pub async fn handle_aggregate_typed(
     recorded(
         state,
         QUERY_AGGREGATE,
-        crud::handle_aggregate_typed(state, params),
+        Box::pin(crud::handle_aggregate_typed(state, params)),
     )
     .await
 }
@@ -225,7 +243,13 @@ pub async fn handle_explain_typed(
     recorded(
         state,
         QUERY_EXPLAIN,
-        crud::handle_explain_typed(state, model_name, args, analyze, transaction_id),
+        Box::pin(crud::handle_explain_typed(
+            state,
+            model_name,
+            args,
+            analyze,
+            transaction_id,
+        )),
     )
     .await
 }
@@ -235,7 +259,12 @@ pub async fn handle_count_typed(
     state: &EngineState,
     params: CountParams,
 ) -> Result<i64, ProtocolError> {
-    recorded(state, QUERY_COUNT, crud::handle_count_typed(state, params)).await
+    recorded(
+        state,
+        QUERY_COUNT,
+        Box::pin(crud::handle_count_typed(state, params)),
+    )
+    .await
 }
 
 /// Handle a typed Rust `groupBy` request in-process without an RPC envelope.
@@ -246,7 +275,7 @@ pub async fn handle_group_by_typed(
     recorded(
         state,
         QUERY_GROUP_BY,
-        crud::handle_group_by_typed(state, params),
+        Box::pin(crud::handle_group_by_typed(state, params)),
     )
     .await
 }

@@ -13,10 +13,7 @@ use nautilus_engine::conversion::rows_to_raw_json;
 /// Build `rows` rows with a 10-column shape representative of a typical model
 /// (ints, uuid, strings, bool, float, decimal, datetime, array, json).
 fn build_rows(rows: usize) -> Vec<Row> {
-    let datetime = chrono::NaiveDate::from_ymd_opt(2026, 2, 18)
-        .expect("valid date")
-        .and_hms_opt(10, 30, 45)
-        .expect("valid time");
+    let datetime = time::macros::datetime!(2026-02-18 10:30:45);
 
     (0..rows)
         .map(|r| {
