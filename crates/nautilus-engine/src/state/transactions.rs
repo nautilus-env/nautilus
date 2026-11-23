@@ -43,7 +43,7 @@ struct ImplicitTransactionGuard<'a> {
 
 impl Drop for ImplicitTransactionGuard<'_> {
     fn drop(&mut self) {
-        if let Ok(mut registry) = self.state.transaction_registry().try_lock() {
+        if let Ok(mut registry) = self.state.transactions.try_lock() {
             if registry.remove(self.id).is_some() {
                 tracing::debug!(
                     transaction_id = %self.id,
@@ -133,7 +133,7 @@ impl EngineState {
         };
 
         self.expired_transactions.lock().await.remove(&id);
-        self.transaction_registry().lock().await.insert(id, active);
+        self.transactions.lock().await.insert(id, active);
         Ok(())
     }
 
@@ -155,7 +155,7 @@ impl EngineState {
         };
 
         self.expired_transactions.lock().await.remove(&id);
-        self.transaction_registry().lock().await.insert(id, active);
+        self.transactions.lock().await.insert(id, active);
     }
 
     /// Remove a previously registered external transaction without committing it.
@@ -163,7 +163,7 @@ impl EngineState {
     /// The caller remains responsible for committing or rolling back the actual
     /// database transaction.
     pub async fn unregister_external_transaction(&self, id: &str) {
-        self.transaction_registry().lock().await.remove(id);
+        self.transactions.lock().await.remove(id);
         self.expired_transactions.lock().await.remove(id);
     }
 
@@ -200,7 +200,7 @@ impl EngineState {
     /// Expire (rollback + remove) a timed-out transaction.
     async fn expire_transaction(&self, id: &str) {
         // Not inlined into `if let`: the guard would then be held across the rollback.
-        let removed = self.transaction_registry().lock().await.remove(id);
+        let removed = self.transactions.lock().await.remove(id);
         if let Some(active) = removed {
             self.expire_active_transaction(id, active).await;
         }
@@ -209,7 +209,7 @@ impl EngineState {
     /// Reap all timed-out transactions. Called periodically by the engine.
     pub async fn reap_expired_transactions(&self) {
         let expired: Vec<(String, ActiveTransaction)> = {
-            let mut txs = self.transaction_registry().lock().await;
+            let mut txs = self.transactions.lock().await;
             let expired_ids: Vec<String> = txs
                 .iter()
                 .filter(|(_, tx)| tx.created_at.elapsed() > tx.timeout)
@@ -255,7 +255,7 @@ impl EngineState {
         }
 
         let lookup = {
-            let txs = self.transaction_registry().lock().await;
+            let txs = self.transactions.lock().await;
             match txs.get(id) {
                 Some(active) if active.created_at.elapsed() > active.timeout => {
                     TransactionLookup::TimedOut
@@ -276,7 +276,7 @@ impl EngineState {
     }
 
     async fn take_transaction(&self, id: &str) -> Result<ActiveTransaction, ProtocolError> {
-        let removed = self.transaction_registry().lock().await.remove(id);
+        let removed = self.transactions.lock().await.remove(id);
         match removed {
             Some(active) => Ok(active),
             None => Err(self.transaction_lookup_error(id).await),

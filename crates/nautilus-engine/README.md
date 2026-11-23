@@ -60,10 +60,8 @@ The generated Rust client runs the engine in-process through this surface:
   an interactive transaction; `register_external_transaction` and
   `unregister_external_transaction` lend the engine one the caller opened.
 
-The public fields `schema`, `dialect`, `client` and `transactions` are
-deprecated in favour of these methods and will become private. The remaining
-public modules stay public for compatibility, and `bench` exists only for the
-criterion benchmarks.
+The remaining public modules stay public for compatibility, and `bench` exists
+only for the criterion benchmarks.
 
 ## Runtime notes
 

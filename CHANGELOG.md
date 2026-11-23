@@ -106,6 +106,20 @@ For crates that depend on Nautilus directly:
 - `SqlxErrorKind` has a `DuplicateObject` variant, for creating a table, index,
   type or schema that already exists.
 
+### ⚠️ Breaking — deprecated APIs removed
+
+For crates that depend on Nautilus directly:
+
+- The `EngineState` fields `schema`, `dialect`, `client` and `transactions` are
+  private. Read the first three through `EngineState::schema()`, `dialect()`
+  and `client()`; open and close transactions through `begin_transaction`,
+  `commit_transaction`, `rollback_transaction` and
+  `register_external_transaction` / `unregister_external_transaction`.
+- `ScalarType::rust_type` is gone. The Rust type of a field belongs to the Rust
+  generator: use `nautilus_codegen::type_helpers::field_to_rust_type`.
+
+Generated clients already used the accessors and need no change.
+
 ### Security
 
 - The CLI no longer prints the database password. A failed connection in the
