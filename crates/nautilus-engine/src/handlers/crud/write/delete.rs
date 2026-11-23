@@ -7,12 +7,13 @@
 
 use nautilus_core::{Delete, DeleteCapacity};
 use nautilus_protocol::{
-    DeleteManyParams, DeleteParams, ProtocolError, RpcRequest, check_protocol_version,
+    DeleteManyParams, DeleteParams, ProtocolError, ResultJson, RpcRequest, check_protocol_version,
 };
 
+use crate::conversion::{count_result, mutation_result};
 use crate::handlers::crud::common::{
     MutationResultData, ensure_single_record_filter, execute_mutation_result,
-    parse_optional_model_filter, wrap_count_result, wrap_mutation_result,
+    parse_optional_model_filter,
 };
 use crate::handlers::crud::read::find_rows_by_expr;
 use crate::handlers::{get_writable_model_or_error, parse_params};
@@ -82,13 +83,13 @@ pub(in crate::handlers::crud) async fn execute_delete(
 pub(in crate::handlers) async fn handle_delete(
     state: &EngineState,
     request: RpcRequest,
-) -> Result<Box<serde_json::value::RawValue>, ProtocolError> {
+) -> Result<ResultJson, ProtocolError> {
     let params: DeleteParams = parse_params(&request, "delete")?;
     ensure_single_record_filter("delete", &params.filter)?;
 
     match execute_delete(state, params).await? {
-        MutationResultData::Rows(rows) => wrap_mutation_result(&rows, "delete result"),
-        MutationResultData::Count(count) => wrap_count_result(count, "delete result"),
+        MutationResultData::Rows(rows) => mutation_result(&rows),
+        MutationResultData::Count(count) => count_result(count),
     }
 }
 
@@ -96,13 +97,10 @@ pub(in crate::handlers) async fn handle_delete(
 pub(in crate::handlers) async fn handle_delete_many(
     state: &EngineState,
     request: RpcRequest,
-) -> Result<Box<serde_json::value::RawValue>, ProtocolError> {
+) -> Result<ResultJson, ProtocolError> {
     let params: DeleteManyParams = parse_params(&request, "deleteMany")?;
 
-    wrap_count_result(
-        execute_delete_many(state, params).await?,
-        "deleteMany result",
-    )
+    count_result(execute_delete_many(state, params).await?)
 }
 
 pub(in crate::handlers) async fn handle_delete_many_typed(

@@ -1,28 +1,18 @@
 //! Transaction handlers: start, commit, rollback, batch.
 
 use nautilus_protocol::{
-    BatchOperation, ProtocolError, RpcId, RpcRequest, TransactionBatchParams,
+    BatchOperation, ProtocolError, ResultJson, RpcId, RpcRequest, TransactionBatchParams,
     TransactionBatchResult, TransactionCommitParams, TransactionCommitResult,
     TransactionRollbackParams, TransactionRollbackResult, TransactionStartParams,
     TransactionStartResult, check_protocol_version,
 };
 
 use super::{dispatch, parse_params};
+use crate::conversion::result_json;
 use crate::state::EngineState;
 
 /// Prefix of the only methods a batch may run.
 const BATCHABLE_METHOD_PREFIX: &str = "query.";
-
-/// Serialize a transaction result with `serde_json`, the only serializer that
-/// writes the `RawValue`s of [`TransactionBatchResult`] verbatim (`sonic_rs`
-/// wraps each one in an object).
-fn serialize_result<T: serde::Serialize>(
-    result: &T,
-    context: &str,
-) -> Result<Box<serde_json::value::RawValue>, ProtocolError> {
-    serde_json::value::to_raw_value(result)
-        .map_err(|e| ProtocolError::Internal(format!("Failed to serialize {context}: {}", e)))
-}
 
 /// Handle `transaction.start`.
 ///
@@ -31,7 +21,7 @@ fn serialize_result<T: serde::Serialize>(
 pub(super) async fn handle_transaction_start(
     state: &EngineState,
     request: RpcRequest,
-) -> Result<Box<serde_json::value::RawValue>, ProtocolError> {
+) -> Result<ResultJson, ProtocolError> {
     let params: TransactionStartParams = parse_params(&request, "transactionStart")?;
     check_protocol_version(params.protocol_version)?;
 
@@ -44,17 +34,14 @@ pub(super) async fn handle_transaction_start(
         .begin_transaction(tx_id.clone(), timeout, params.isolation_level)
         .await?;
 
-    serialize_result(
-        &TransactionStartResult { id: tx_id },
-        "transaction.start result",
-    )
+    result_json(&TransactionStartResult { id: tx_id })
 }
 
 /// Handle `transaction.commit` — commits the transaction identified by `id`.
 pub(super) async fn handle_transaction_commit(
     state: &EngineState,
     request: RpcRequest,
-) -> Result<Box<serde_json::value::RawValue>, ProtocolError> {
+) -> Result<ResultJson, ProtocolError> {
     let params: TransactionCommitParams = parse_params(&request, "transactionCommit")?;
     check_protocol_version(params.protocol_version)?;
 
@@ -62,14 +49,14 @@ pub(super) async fn handle_transaction_commit(
 
     state.commit_transaction(&params.id).await?;
 
-    serialize_result(&TransactionCommitResult {}, "transaction.commit result")
+    result_json(&TransactionCommitResult {})
 }
 
 /// Handle `transaction.rollback` — rolls back the transaction identified by `id`.
 pub(super) async fn handle_transaction_rollback(
     state: &EngineState,
     request: RpcRequest,
-) -> Result<Box<serde_json::value::RawValue>, ProtocolError> {
+) -> Result<ResultJson, ProtocolError> {
     let params: TransactionRollbackParams = parse_params(&request, "transactionRollback")?;
     check_protocol_version(params.protocol_version)?;
 
@@ -77,7 +64,7 @@ pub(super) async fn handle_transaction_rollback(
 
     state.rollback_transaction(&params.id).await?;
 
-    serialize_result(&TransactionRollbackResult {}, "transaction.rollback result")
+    result_json(&TransactionRollbackResult {})
 }
 
 /// Refuse an operation that would escape the batch transaction: anything but a
@@ -107,7 +94,7 @@ fn ensure_batchable(index: usize, operation: &BatchOperation) -> Result<(), Prot
 pub(super) async fn handle_transaction_batch(
     state: &EngineState,
     request: RpcRequest,
-) -> Result<Box<serde_json::value::RawValue>, ProtocolError> {
+) -> Result<ResultJson, ProtocolError> {
     let params: TransactionBatchParams = parse_params(&request, "transactionBatch")?;
     check_protocol_version(params.protocol_version)?;
 
@@ -128,8 +115,7 @@ pub(super) async fn handle_transaction_batch(
         .begin_transaction(tx_id.clone(), timeout, params.isolation_level)
         .await?;
 
-    let mut results: Vec<Box<serde_json::value::RawValue>> =
-        Vec::with_capacity(params.operations.len());
+    let mut results: Vec<ResultJson> = Vec::with_capacity(params.operations.len());
 
     for (i, op) in params.operations.into_iter().enumerate() {
         let BatchOperation { method, mut params } = op;
@@ -168,8 +154,5 @@ pub(super) async fn handle_transaction_batch(
 
     state.commit_transaction(&tx_id).await?;
 
-    serialize_result(
-        &TransactionBatchResult { results },
-        "transaction.batch result",
-    )
+    Ok(TransactionBatchResult { results }.to_result_json())
 }

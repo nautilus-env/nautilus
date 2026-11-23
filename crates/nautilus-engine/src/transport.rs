@@ -24,6 +24,7 @@ use nautilus_protocol::{
 };
 
 use crate::EngineError;
+use crate::conversion::result_json;
 use crate::handlers;
 use crate::state::EngineState;
 
@@ -175,13 +176,53 @@ async fn handle_cancel_request(
         handle.abort();
     }
 
-    response_id.map(|id| {
-        ok(
-            Some(id),
-            serde_json::value::to_raw_value(&RequestCancelResult { cancelled })
-                .expect("cancel result should serialize"),
-        )
+    let id = response_id?;
+    Some(match result_json(&RequestCancelResult { cancelled }) {
+        Ok(result) => ok(Some(id), result),
+        Err(e) => err(Some(id), e.code(), e.to_string(), None),
     })
+}
+
+/// Write one response, sending its result straight from the handler's buffer.
+///
+/// Only the envelope around the result goes through `scratch`; a large result
+/// bypasses the buffered writer, so neither copies nor keeps it.
+async fn write_response<W>(
+    out: &mut W,
+    response: &RpcResponse,
+    scratch: &mut Vec<u8>,
+) -> std::io::Result<()>
+where
+    W: tokio::io::AsyncWrite + Unpin,
+{
+    scratch.clear();
+    let envelope = response.write_head(scratch).and_then(|()| {
+        let tail_start = scratch.len();
+        response.write_tail(scratch).map(|()| tail_start)
+    });
+    let tail_start = match envelope {
+        Ok(tail_start) => tail_start,
+        Err(e) => {
+            tracing::error!(error = %e, "failed to serialize response");
+            scratch.clear();
+            let fallback = err(
+                response.id.clone(),
+                -32603,
+                format!("Failed to serialize response: {}", e),
+                None,
+            );
+            if fallback.write_line(scratch).is_err() {
+                return Ok(());
+            }
+            return out.write_all(scratch).await;
+        }
+    };
+
+    out.write_all(&scratch[..tail_start]).await?;
+    if let Some(result) = &response.result {
+        out.write_all(result.as_bytes()).await?;
+    }
+    out.write_all(&scratch[tail_start..]).await
 }
 
 /// Run the main request loop: read JSON-RPC requests from stdin, dispatch handlers, write responses to stdout
@@ -203,7 +244,7 @@ pub async fn run_request_loop(state: EngineState) -> Result<(), EngineError> {
         // so chunked findMany partials still reach the client promptly.
         let mut stdout = tokio_io::BufWriter::with_capacity(64 * 1024, stdout);
         let mut batch: Vec<RpcResponse> = Vec::with_capacity(32);
-        let mut serialized: Vec<u8> = Vec::with_capacity(8 * 1024);
+        let mut scratch: Vec<u8> = Vec::with_capacity(1024);
 
         loop {
             let received = rx.recv_many(&mut batch, 32).await;
@@ -213,22 +254,7 @@ pub async fn run_request_loop(state: EngineState) -> Result<(), EngineError> {
 
             let mut write_failed = false;
             for response in batch.drain(..) {
-                serialized.clear();
-                if let Err(e) = serde_json::to_writer(&mut serialized, &response) {
-                    tracing::error!(error = %e, "failed to serialize response");
-                    serialized.clear();
-                    let fallback = err(
-                        response.id.clone(),
-                        -32603,
-                        format!("Failed to serialize response: {}", e),
-                        None,
-                    );
-                    if serde_json::to_writer(&mut serialized, &fallback).is_err() {
-                        continue; // truly unrecoverable
-                    }
-                }
-                serialized.push(b'\n');
-                if let Err(e) = stdout.write_all(&serialized).await {
+                if let Err(e) = write_response(&mut stdout, &response, &mut scratch).await {
                     tracing::error!(error = %e, "failed to write response");
                     write_failed = true;
                     break;

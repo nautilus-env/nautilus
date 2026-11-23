@@ -12,8 +12,8 @@ use nautilus_protocol::{
     AggregateParams, CountParams, CreateManyParams, CreateParams, DeleteManyParams,
     EngineMetricsResult, ExplainResult, GroupByParams, ProtocolError, QUERY_AGGREGATE, QUERY_COUNT,
     QUERY_CREATE, QUERY_CREATE_MANY, QUERY_DELETE_MANY, QUERY_EXPLAIN, QUERY_FIND_MANY,
-    QUERY_FIND_UNIQUE, QUERY_GROUP_BY, QUERY_UPDATE, QUERY_UPDATE_MANY, QUERY_UPSERT, RpcRequest,
-    UpdateManyParams, UpdateParams, UpsertParams,
+    QUERY_FIND_UNIQUE, QUERY_GROUP_BY, QUERY_UPDATE, QUERY_UPDATE_MANY, QUERY_UPSERT, ResultJson,
+    RpcRequest, UpdateManyParams, UpdateParams, UpsertParams,
 };
 
 use super::{crud, dispatch_inner};
@@ -23,7 +23,7 @@ use crate::state::EngineState;
 pub enum EmbeddedResponse {
     Rows(Vec<Row>),
     Count(i64),
-    Json(Box<serde_json::value::RawValue>),
+    Json(ResultJson),
 }
 
 /// Time one in-process call and fold it into the per-method counters.

@@ -95,7 +95,10 @@ benchmark for the path actually changed.
    behavior in the relevant `handlers/crud/read/`, `write/`, `aggregation.rs`
    or `raw.rs` owner. `filter/json_args.rs` and `filter/typed_args.rs` adapt
    inputs, with common checks in `filter/validate.rs`. Keep both adapters on
-   the same operation and preserve logical/physical field mapping.
+   the same operation and preserve logical/physical field mapping. The wire
+   handler answers through `conversion/serialize.rs` (`data_result`,
+   `mutation_result`, `count_result`, `result_json`), which writes the result
+   once into the bytes the transport sends.
 3. **Reuse planning and execution.** Reads share `read/plan.rs`; streaming has
    its own consumer in `read/stream.rs`. Add SQL-independent query structure in
    [core](crates/nautilus-core/src/) and rendering in

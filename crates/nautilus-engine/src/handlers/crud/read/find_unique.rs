@@ -12,18 +12,17 @@ use std::sync::Arc;
 use nautilus_connector::Row;
 use nautilus_core::{Expr, Select, SelectCapacity, SelectItem};
 use nautilus_dialect::{Sql, SqlOutput};
-use nautilus_protocol::{FindUniqueParams, ProtocolError, RpcRequest, check_protocol_version};
+use nautilus_protocol::{
+    FindUniqueParams, ProtocolError, ResultJson, RpcRequest, check_protocol_version,
+};
 use nautilus_schema::ir::ModelIr;
 use serde_json::Value as JsonValue;
-use serde_json::value::RawValue;
 
 use super::find_many::execute_find_many_typed;
 use super::plan::find_unique_plan_key;
-use crate::conversion::{ValueHint, normalize_rows_with_hints};
+use crate::conversion::{ValueHint, data_result, normalize_rows_with_hints};
 use crate::filter::qualify_filter_columns;
-use crate::handlers::crud::common::{
-    ensure_unique_filter, parse_and_qualify_model_filter, wrap_data_result,
-};
+use crate::handlers::crud::common::{ensure_unique_filter, parse_and_qualify_model_filter};
 use crate::handlers::{get_model_or_error, parse_params};
 use crate::plan_cache::{CachedReadPlan, extract_simple_eq_filter};
 use crate::state::EngineState;
@@ -201,14 +200,12 @@ pub(in crate::handlers) async fn execute_find_unique_typed(
     .await
 }
 
-/// Handle `query.findUnique`.
-///
-/// Builds a SELECT with the provided unique filter and `LIMIT 1`. Does not support
-/// relation includes or cursor pagination.
-pub(in crate::handlers) async fn handle_find_unique(
+/// The rows of a `findUnique`: a SELECT with the unique filter and `LIMIT 1`.
+/// Relation includes and cursor pagination are not supported.
+async fn find_unique_rows(
     state: &EngineState,
     request: RpcRequest,
-) -> Result<Box<RawValue>, ProtocolError> {
+) -> Result<Vec<Row>, ProtocolError> {
     let params: FindUniqueParams = parse_params(&request, "findUnique")?;
 
     check_protocol_version(params.protocol_version)?;
@@ -223,35 +220,36 @@ pub(in crate::handlers) async fn handle_find_unique(
         metadata.field_types(),
         metadata.logical_to_db(),
     )?;
-    let rows = execute_find_unique_rows(
+    execute_find_unique_rows(
         state,
         model,
         qualified_filter,
         &HashSet::new(),
         tx_id.as_deref(),
     )
-    .await?;
-    wrap_data_result(&rows, "findUnique result")
+    .await
+}
+
+/// Handle `query.findUnique`.
+pub(in crate::handlers) async fn handle_find_unique(
+    state: &EngineState,
+    request: RpcRequest,
+) -> Result<ResultJson, ProtocolError> {
+    data_result(&find_unique_rows(state, request).await?)
 }
 
 /// Handle `query.findUniqueOrThrow`.
 pub(in crate::handlers) async fn handle_find_unique_or_throw(
     state: &EngineState,
     request: RpcRequest,
-) -> Result<Box<RawValue>, ProtocolError> {
-    let raw = handle_find_unique(state, request).await?;
-    let parsed: serde_json::Value = serde_json::from_str(raw.get())
-        .map_err(|e| ProtocolError::Internal(format!("Failed to parse result: {}", e)))?;
-    let is_empty = parsed
-        .get("data")
-        .and_then(|value| value.as_array())
-        .is_none_or(|array| array.is_empty());
-    if is_empty {
+) -> Result<ResultJson, ProtocolError> {
+    let rows = find_unique_rows(state, request).await?;
+    if rows.is_empty() {
         return Err(ProtocolError::RecordNotFound(
             "findUniqueOrThrow: no record found matching the given filter".to_string(),
         ));
     }
-    Ok(raw)
+    data_result(&rows)
 }
 
 /// Load up to `limit` rows of `model` matching `filter`, projecting every

@@ -842,7 +842,7 @@ model Post {
     let result = response
         .result
         .unwrap_or_else(|| panic!("{:?}", response.error));
-    let body: serde_json::Value = serde_json::from_str(result.get()).unwrap();
+    let body: serde_json::Value = serde_json::from_slice(result.as_bytes()).unwrap();
     let rows = body["data"].as_array().expect("rows");
     assert_eq!(rows.len(), 33_000);
     let with_posts: Vec<_> = rows

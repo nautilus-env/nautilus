@@ -251,6 +251,36 @@ What changes for existing schemas and code:
 Regenerate clients to use the new types; Python clients also export `Interval`
 from the package root, JavaScript clients from `index.js`.
 
+### ⚠️ Breaking — results are written once
+
+The engine now serializes a result once, straight into the bytes it writes on
+stdout. It used to serialize the rows, check that text by parsing it, copy it
+into the `{"data":…}` wrapper and parse that again, and its writer copied the
+whole line once more; `findFirstOrThrow` and `findUniqueOrThrow` also parsed
+their own result to see whether it was empty. Clients receive the same bytes
+as before, sooner: on SQLite a `findMany` of 4,000 rows with 2 KB of text each
+(10 MB) now answers in 52 ms instead of 63, and one of 20,000 short rows in
+111 ms instead of 117.
+
+For crates that depend on Nautilus directly:
+
+- `RpcResponse::result` is an `Option<ResultJson>`, the JSON text of the
+  result: read it with `as_bytes()`, for example
+  `serde_json::from_slice(result.as_bytes())` where
+  `serde_json::from_str(result.get())` was used. `wire::ok` and
+  `wire::ok_partial` take a `ResultJson`; `ResultJson::from_serialized` wraps
+  the bytes a serializer wrote, without checking them.
+- `RpcResponse` no longer implements `Serialize`, because a serializer would
+  have to parse the result again: `RpcResponse::write_line` writes the
+  response and its newline, and `write_head` / `write_tail` write what comes
+  before and after the result for a writer that sends the result on its own.
+  `Deserialize` is unchanged.
+- `TransactionBatchResult::results` holds `ResultJson`s, and the type only
+  implements `Deserialize`; `to_result_json` writes it.
+- `handlers::EmbeddedResponse::Json` holds a `ResultJson`.
+- `conversion::rows_to_raw_json` is replaced by `conversion::data_result`,
+  which returns the whole `{"data":[…]}` result.
+
 ### Security
 
 - The CLI no longer prints the database password. A failed connection in the

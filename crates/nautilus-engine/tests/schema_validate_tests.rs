@@ -79,7 +79,7 @@ model User {
         "unexpected rpc error: {response:?}"
     );
     let payload: serde_json::Value =
-        serde_json::from_str(response.result.expect("missing rpc result").get())
+        serde_json::from_slice(response.result.expect("missing rpc result").as_bytes())
             .expect("failed to parse rpc result");
     assert_eq!(payload["valid"], json!(true));
     assert!(payload.get("errors").is_none() || payload["errors"].is_null());
@@ -108,7 +108,7 @@ model User {
         "unexpected rpc error: {response:?}"
     );
     let payload: serde_json::Value =
-        serde_json::from_str(response.result.expect("missing rpc result").get())
+        serde_json::from_slice(response.result.expect("missing rpc result").as_bytes())
             .expect("failed to parse rpc result");
     assert_eq!(payload["valid"], json!(false));
     let errors = payload["errors"]

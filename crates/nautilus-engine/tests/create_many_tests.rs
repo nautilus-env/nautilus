@@ -100,7 +100,7 @@ async fn create_many_treats_null_function_defaults_like_omitted_fields() {
     }
 
     let payload: serde_json::Value =
-        serde_json::from_str(response.result.expect("missing rpc result").get())
+        serde_json::from_slice(response.result.expect("missing rpc result").as_bytes())
             .expect("failed to parse rpc result");
 
     assert_eq!(payload["count"], json!(2));
@@ -146,7 +146,7 @@ async fn create_many_populates_updated_at_for_missing_and_null_values() {
     }
 
     let payload: serde_json::Value =
-        serde_json::from_str(response.result.expect("missing rpc result").get())
+        serde_json::from_slice(response.result.expect("missing rpc result").as_bytes())
             .expect("failed to parse rpc result");
 
     assert_eq!(payload["count"], json!(2));
@@ -188,7 +188,7 @@ async fn count_rows(state: &nautilus_engine::EngineState) -> u64 {
     )
     .await;
     let result = response.result.expect("count should succeed");
-    let body: serde_json::Value = serde_json::from_str(result.get()).unwrap();
+    let body: serde_json::Value = serde_json::from_slice(result.as_bytes()).unwrap();
     body["count"]
         .as_u64()
         .unwrap_or_else(|| body.as_u64().expect("count"))

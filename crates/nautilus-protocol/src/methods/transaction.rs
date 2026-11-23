@@ -3,7 +3,8 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use serde_json::value::RawValue;
+
+use crate::wire::ResultJson;
 
 /// Start a new interactive transaction.
 pub const TRANSACTION_START: &str = "transaction.start";
@@ -115,8 +116,32 @@ pub struct TransactionBatchParams {
 }
 
 /// Result of a batch transaction.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+///
+/// [`TransactionBatchResult::to_result_json`] writes it; there is no
+/// `Serialize`, since the results must go into the text as they are.
+#[derive(Debug, Clone, Deserialize)]
 pub struct TransactionBatchResult {
     /// One result per operation, in the same order as the input.
-    pub results: Vec<Box<RawValue>>,
+    pub results: Vec<ResultJson>,
+}
+
+impl TransactionBatchResult {
+    /// `{"results":[…]}`, with each result's text copied in unchanged.
+    pub fn to_result_json(&self) -> ResultJson {
+        let length = self
+            .results
+            .iter()
+            .map(|result| result.as_bytes().len() + 1)
+            .sum::<usize>();
+        let mut out = Vec::with_capacity(length + 14);
+        out.extend_from_slice(b"{\"results\":[");
+        for (index, result) in self.results.iter().enumerate() {
+            if index > 0 {
+                out.push(b',');
+            }
+            out.extend_from_slice(result.as_bytes());
+        }
+        out.extend_from_slice(b"]}");
+        ResultJson::from_serialized(out)
+    }
 }

@@ -71,7 +71,9 @@ The exact conversion code is intentionally kept out of this crate so the method/
 
 `src/methods/` owns method names and payloads; `wire.rs` owns request/response
 envelopes, `error.rs` owns stable errors, and `version.rs` owns compatibility
-checks. This crate has no workspace runtime dependencies. Engine conversion
+checks. A response's `result` is a `ResultJson`, the text a serializer wrote:
+`RpcResponse::write_line` copies it into the line without parsing it again, so
+a response is written with `write_line` rather than through `Serialize`. This crate has no workspace runtime dependencies. Engine conversion
 and generated-client codecs implement the values carried by those contracts.
 
 The [query-operation route](../../CONTRIBUTING.md#add-a-query-operation) connects

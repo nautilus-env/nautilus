@@ -2,7 +2,7 @@
 //!
 //! This module defines the base JSON-RPC 2.0 protocol structures.
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use serde_json::value::RawValue;
 
@@ -43,9 +43,48 @@ pub struct RpcRequest {
     pub params: Box<RawValue>,
 }
 
+/// The JSON text of a successful `result`.
+///
+/// It comes from a serializer, so it holds exactly one JSON value and goes into
+/// the response line as is: nothing parses it again on the way out. One read
+/// from a response through `Deserialize` is checked.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ResultJson(Vec<u8>);
+
+impl ResultJson {
+    /// Wrap the bytes a JSON serializer has just written.
+    ///
+    /// They are not checked: anything but exactly one JSON value in UTF-8
+    /// corrupts the response line it is written into.
+    pub fn from_serialized(json: Vec<u8>) -> Self {
+        Self(json)
+    }
+
+    /// The JSON text.
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for ResultJson {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("ResultJson")
+            .field(&String::from_utf8_lossy(&self.0))
+            .finish()
+    }
+}
+
+impl<'de> Deserialize<'de> for ResultJson {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let raw = Box::<RawValue>::deserialize(deserializer)?;
+        Ok(Self(Box::<str>::from(raw).into_boxed_bytes().into_vec()))
+    }
+}
+
 /// JSON-RPC 2.0 response.
 ///
 /// Either contains a `result` (success) or an `error` (failure), but never both.
+/// [`RpcResponse::write_line`] puts one on the wire.
 ///
 /// # Example Success
 ///
@@ -69,16 +108,59 @@ pub struct RpcRequest {
 ///   }
 /// }
 /// ```
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 pub struct RpcResponse {
     pub jsonrpc: String,
     pub id: Option<RpcId>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub result: Option<Box<RawValue>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    pub result: Option<ResultJson>,
     pub error: Option<RpcError>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub partial: Option<bool>,
+}
+
+impl RpcResponse {
+    /// Write the response as one line of JSON, newline included.
+    ///
+    /// An absent `id` is written as `null`, while an absent `result`, `error`
+    /// or `partial` is left out.
+    pub fn write_line(&self, out: &mut Vec<u8>) -> serde_json::Result<()> {
+        self.write_head(out)?;
+        if let Some(result) = &self.result {
+            out.extend_from_slice(result.as_bytes());
+        }
+        self.write_tail(out)
+    }
+
+    /// Write the part of [`write_line`](Self::write_line) that comes before
+    /// the result's text.
+    ///
+    /// With [`write_tail`](Self::write_tail), a writer can send a large result
+    /// straight from its [`ResultJson`] instead of copying it into the line.
+    pub fn write_head(&self, out: &mut Vec<u8>) -> serde_json::Result<()> {
+        out.extend_from_slice(b"{\"jsonrpc\":");
+        serde_json::to_writer(&mut *out, &self.jsonrpc)?;
+        out.extend_from_slice(b",\"id\":");
+        serde_json::to_writer(&mut *out, &self.id)?;
+        if self.result.is_some() {
+            out.extend_from_slice(b",\"result\":");
+        }
+        Ok(())
+    }
+
+    /// Write the part of [`write_line`](Self::write_line) that comes after
+    /// the result's text, newline included.
+    pub fn write_tail(&self, out: &mut Vec<u8>) -> serde_json::Result<()> {
+        if let Some(error) = &self.error {
+            out.extend_from_slice(b",\"error\":");
+            serde_json::to_writer(&mut *out, error)?;
+        }
+        match self.partial {
+            Some(true) => out.extend_from_slice(b",\"partial\":true"),
+            Some(false) => out.extend_from_slice(b",\"partial\":false"),
+            None => {}
+        }
+        out.extend_from_slice(b"}\n");
+        Ok(())
+    }
 }
 
 /// JSON-RPC 2.0 error object.
@@ -97,7 +179,7 @@ pub const INVALID_PARAMS: i32 = -32602;
 pub const INTERNAL_ERROR: i32 = -32603;
 
 /// Create a successful JSON-RPC response.
-pub fn ok(id: Option<RpcId>, result: Box<RawValue>) -> RpcResponse {
+pub fn ok(id: Option<RpcId>, result: ResultJson) -> RpcResponse {
     RpcResponse {
         jsonrpc: "2.0".to_string(),
         id,
@@ -123,7 +205,7 @@ pub fn err(id: Option<RpcId>, code: i32, message: String, data: Option<Value>) -
 }
 
 /// Create a partial (chunked) JSON-RPC response. Used for streaming large result sets.
-pub fn ok_partial(id: Option<RpcId>, result: Box<RawValue>) -> RpcResponse {
+pub fn ok_partial(id: Option<RpcId>, result: ResultJson) -> RpcResponse {
     RpcResponse {
         jsonrpc: "2.0".to_string(),
         id,
@@ -182,20 +264,90 @@ mod tests {
         assert_eq!(parsed.params.get(), r#"{"key":"value"}"#);
     }
 
+    fn result(value: serde_json::Value) -> ResultJson {
+        ResultJson::from_serialized(serde_json::to_vec(&value).unwrap())
+    }
+
+    fn line(response: &RpcResponse) -> String {
+        let mut out = Vec::new();
+        response.write_line(&mut out).unwrap();
+        String::from_utf8(out).unwrap()
+    }
+
     #[test]
     fn test_response_ok() {
-        let raw = serde_json::value::to_raw_value(&json!({"status": "ok"})).unwrap();
-        let response = ok(Some(RpcId::Number(1)), raw);
+        let response = ok(Some(RpcId::Number(1)), result(json!({"status": "ok"})));
 
         assert_eq!(response.jsonrpc, "2.0");
         assert_eq!(response.id, Some(RpcId::Number(1)));
         assert!(response.result.is_some());
         assert!(response.error.is_none());
 
-        let serialized = serde_json::to_string(&response).unwrap();
-        let json: serde_json::Value = serde_json::from_str(&serialized).unwrap();
+        let json: serde_json::Value = serde_json::from_str(&line(&response)).unwrap();
         assert_eq!(json["result"]["status"], "ok");
         assert!(json.get("error").is_none());
+    }
+
+    #[test]
+    fn a_response_line_has_the_fields_in_order_and_leaves_out_the_absent_ones() {
+        assert_eq!(
+            line(&ok(Some(RpcId::Number(1)), result(json!({"data": []})))),
+            "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"data\":[]}}\n"
+        );
+        assert_eq!(
+            line(&ok_partial(
+                Some(RpcId::String("a\"b".to_string())),
+                result(json!({"data": [1]}))
+            )),
+            "{\"jsonrpc\":\"2.0\",\"id\":\"a\\\"b\",\"result\":{\"data\":[1]},\"partial\":true}\n"
+        );
+        assert_eq!(
+            line(&err(None, PARSE_ERROR, "Parse error".to_string(), None)),
+            "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32700,\"message\":\"Parse error\"}}\n"
+        );
+        assert_eq!(
+            line(&err(
+                Some(RpcId::Null),
+                INVALID_PARAMS,
+                "bad".to_string(),
+                Some(json!({"field": "x"}))
+            )),
+            "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32602,\"message\":\"bad\",\"data\":{\"field\":\"x\"}}}\n"
+        );
+    }
+
+    #[test]
+    fn head_result_and_tail_make_up_the_line() {
+        let response = ok_partial(Some(RpcId::Number(9)), result(json!({"count": 3})));
+        let mut parts = Vec::new();
+        response.write_head(&mut parts).unwrap();
+        parts.extend_from_slice(response.result.as_ref().unwrap().as_bytes());
+        response.write_tail(&mut parts).unwrap();
+
+        assert_eq!(String::from_utf8(parts).unwrap(), line(&response));
+    }
+
+    #[test]
+    fn a_written_line_reads_back_with_the_same_result_text() {
+        let text = r#"{"data":[{"User__name":"é \"q\"","n":1.5}]}"#.as_bytes();
+        let response = ok(
+            Some(RpcId::Number(4)),
+            ResultJson::from_serialized(text.to_vec()),
+        );
+
+        let read: RpcResponse = serde_json::from_str(&line(&response)).unwrap();
+
+        assert_eq!(read.id, Some(RpcId::Number(4)));
+        assert_eq!(read.result.unwrap().as_bytes(), text);
+        assert!(read.error.is_none());
+        assert!(read.partial.is_none());
+    }
+
+    #[test]
+    fn reading_a_result_rejects_text_that_is_not_json() {
+        let read =
+            serde_json::from_str::<RpcResponse>(r#"{"jsonrpc":"2.0","id":1,"result":{"data":[}"#);
+        assert!(read.is_err());
     }
 
     #[test]

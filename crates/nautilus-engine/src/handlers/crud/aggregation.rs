@@ -5,15 +5,14 @@ use std::collections::HashMap;
 
 use nautilus_core::{Expr, Select, SelectCapacity, SelectItem, Value};
 use nautilus_protocol::{
-    AggregateParams, GroupByParams, ProtocolError, RpcRequest, check_protocol_version,
+    AggregateParams, GroupByParams, ProtocolError, ResultJson, RpcRequest, check_protocol_version,
 };
 use nautilus_schema::ir::{FieldIr, ModelIr, ResolvedFieldType, ScalarType};
 use serde_json::Value as JsonValue;
 
 use nautilus_connector::Row;
 
-use super::common::wrap_data_result;
-use crate::conversion::ValueHint;
+use crate::conversion::{ValueHint, data_result};
 use crate::filter::{
     aggregate_call, parse_group_by_order_by, parse_having, qualify_filter_columns,
 };
@@ -504,10 +503,10 @@ fn shape_group_row(row: Row, table: &str, db_to_logical: &HashMap<String, String
 pub(in crate::handlers) async fn handle_aggregate(
     state: &EngineState,
     request: RpcRequest,
-) -> Result<Box<serde_json::value::RawValue>, ProtocolError> {
+) -> Result<ResultJson, ProtocolError> {
     let params: AggregateParams = parse_params(&request, "aggregate")?;
     let rows = execute_aggregate_rows(state, params).await?;
-    wrap_data_result(&rows, "aggregate result")
+    data_result(&rows)
 }
 
 pub(in crate::handlers) async fn handle_aggregate_typed(
@@ -590,10 +589,10 @@ async fn execute_aggregate_rows(
 pub(in crate::handlers) async fn handle_group_by(
     state: &EngineState,
     request: RpcRequest,
-) -> Result<Box<serde_json::value::RawValue>, ProtocolError> {
+) -> Result<ResultJson, ProtocolError> {
     let params: GroupByParams = parse_params(&request, "groupBy")?;
     let rows = execute_group_by_rows(state, params).await?;
-    wrap_data_result(&rows, "groupBy result")
+    data_result(&rows)
 }
 
 pub(in crate::handlers) async fn handle_group_by_embedded(

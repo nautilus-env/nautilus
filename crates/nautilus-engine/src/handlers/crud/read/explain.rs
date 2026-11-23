@@ -9,15 +9,14 @@ use nautilus_connector::Row;
 use nautilus_dialect::Sql;
 use nautilus_migrate::DatabaseProvider;
 use nautilus_protocol::{
-    ExplainParams, ExplainResult, ProtocolError, RpcRequest, check_protocol_version,
+    ExplainParams, ExplainResult, ProtocolError, ResultJson, RpcRequest, check_protocol_version,
 };
 use nautilus_schema::ir::ModelIr;
 use serde_json::Value as JsonValue;
-use serde_json::value::RawValue;
 
 use super::plan::build_find_many_plan;
+use crate::conversion::result_json;
 use crate::filter::{QueryArgs, SchemaContext};
-use crate::handlers::crud::common::wrap_result;
 use crate::handlers::{get_model_or_error, parse_params};
 use crate::state::EngineState;
 
@@ -55,7 +54,7 @@ fn row_to_json_object(row: Row) -> JsonValue {
 pub(in crate::handlers) async fn handle_explain(
     state: &EngineState,
     request: RpcRequest,
-) -> Result<Box<RawValue>, ProtocolError> {
+) -> Result<ResultJson, ProtocolError> {
     let params: ExplainParams = parse_params(&request, "explain")?;
     check_protocol_version(params.protocol_version)?;
 
@@ -78,10 +77,7 @@ pub(in crate::handlers) async fn handle_explain(
     )
     .await?;
 
-    let body = sonic_rs::to_string(&result).map_err(|e| {
-        ProtocolError::Internal(format!("Failed to serialize explain result: {}", e))
-    })?;
-    wrap_result(body, "explain result")
+    result_json(&result)
 }
 
 /// Typed `explain` entry point for embedded callers holding

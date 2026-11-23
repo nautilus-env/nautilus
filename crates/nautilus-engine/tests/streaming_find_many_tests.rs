@@ -20,7 +20,7 @@ fn parse_result(response: RpcResponse) -> serde_json::Value {
         );
     }
 
-    serde_json::from_str(response.result.expect("missing rpc result").get())
+    serde_json::from_slice(response.result.expect("missing rpc result").as_bytes())
         .expect("failed to parse rpc result")
 }
 

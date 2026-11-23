@@ -7,15 +7,17 @@
 
 use nautilus_connector::Row;
 use nautilus_core::{Assignment, Expr, Insert, InsertCapacity, OnConflict};
-use nautilus_protocol::{ProtocolError, RpcRequest, UpsertParams, check_protocol_version};
+use nautilus_protocol::{
+    ProtocolError, ResultJson, RpcRequest, UpsertParams, check_protocol_version,
+};
 use nautilus_schema::ir::{FieldIr, ModelIr};
 use serde_json::Value as JsonValue;
 
 use super::input::{insert_columns, update_assignments};
 use super::read_back::read_back_upserted_row;
+use crate::conversion::{count_result, mutation_result};
 use crate::handlers::crud::common::{
     MutationResultData, execute_mutation_result, matching_unique_constraint, protocol_filter_body,
-    wrap_count_result, wrap_mutation_result,
 };
 use crate::handlers::{field_marker, get_writable_model_or_error, parse_params};
 use crate::state::EngineState;
@@ -176,12 +178,12 @@ async fn execute_upsert(
 pub(in crate::handlers) async fn handle_upsert(
     state: &EngineState,
     request: RpcRequest,
-) -> Result<Box<serde_json::value::RawValue>, ProtocolError> {
+) -> Result<ResultJson, ProtocolError> {
     let params: UpsertParams = parse_params(&request, "upsert")?;
 
     match execute_upsert(state, params).await? {
-        MutationResultData::Rows(rows) => wrap_mutation_result(&rows, "upsert result"),
-        MutationResultData::Count(count) => wrap_count_result(count, "upsert result"),
+        MutationResultData::Rows(rows) => mutation_result(&rows),
+        MutationResultData::Count(count) => count_result(count),
     }
 }
 

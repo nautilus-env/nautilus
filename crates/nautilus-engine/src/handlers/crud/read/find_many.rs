@@ -9,18 +9,16 @@ use std::sync::Arc;
 use nautilus_connector::Row;
 use nautilus_dialect::{Sql, SqlOutput};
 use nautilus_protocol::{
-    FindFirstParams, FindManyParams, ProtocolError, RpcId, RpcRequest, RpcResponse,
+    FindFirstParams, FindManyParams, ProtocolError, ResultJson, RpcRequest, RpcResponse,
     check_protocol_version,
 };
 use nautilus_schema::ir::ModelIr;
-use serde_json::value::RawValue;
 use tokio::sync::mpsc;
 
 use super::plan::{build_find_many_plan, find_many_cache_request};
 use super::stream;
-use crate::conversion::normalize_rows_with_hints;
+use crate::conversion::{data_result, normalize_rows_with_hints};
 use crate::filter::{QueryArgs, SchemaContext};
-use crate::handlers::crud::common::wrap_data_result;
 use crate::handlers::crud::include::hydrate_rows_with_includes;
 use crate::handlers::{get_model_or_error, parse_params};
 use crate::plan_cache::CachedReadPlan;
@@ -129,21 +127,10 @@ pub(in crate::handlers) async fn handle_find_many(
     state: &EngineState,
     request: RpcRequest,
     sender: Option<mpsc::Sender<RpcResponse>>,
-) -> Result<Box<RawValue>, ProtocolError> {
+) -> Result<ResultJson, ProtocolError> {
     let params: FindManyParams = parse_params(&request, "findMany")?;
+    let request_id = request.id;
 
-    find_many_with_params(state, params, request.id, sender).await
-}
-
-/// Typed `findMany` entry point shared by [`handle_find_many`] and
-/// [`handle_find_first`], so callers that already hold a [`FindManyParams`]
-/// skip the JSON round-trip through a synthetic [`RpcRequest`].
-async fn find_many_with_params(
-    state: &EngineState,
-    params: FindManyParams,
-    request_id: Option<RpcId>,
-    sender: Option<mpsc::Sender<RpcResponse>>,
-) -> Result<Box<RawValue>, ProtocolError> {
     if params.chunk_size == Some(0) {
         return Err(ProtocolError::InvalidParams(
             "chunkSize must be at least 1".to_string(),
@@ -186,7 +173,7 @@ async fn find_many_with_params(
         return Ok(last);
     }
 
-    wrap_data_result(&rows, "findMany result")
+    data_result(&rows)
 }
 
 pub(in crate::handlers) async fn handle_find_many_embedded(
@@ -197,11 +184,11 @@ pub(in crate::handlers) async fn handle_find_many_embedded(
     execute_find_many_params(state, params).await
 }
 
-/// Handle `query.findFirst` and delegate to [`find_many_with_params`] with `take=1`.
-pub(in crate::handlers) async fn handle_find_first(
+/// The rows of a `findFirst`: a `findMany` with `take` set to 1.
+async fn find_first_rows(
     state: &EngineState,
     request: RpcRequest,
-) -> Result<Box<RawValue>, ProtocolError> {
+) -> Result<Vec<Row>, ProtocolError> {
     let params: FindFirstParams = parse_params(&request, "findFirst")?;
 
     let find_many_params = FindManyParams {
@@ -220,25 +207,27 @@ pub(in crate::handlers) async fn handle_find_first(
         chunk_size: None,
     };
 
-    find_many_with_params(state, find_many_params, request.id, None).await
+    execute_find_many_params(state, find_many_params).await
+}
+
+/// Handle `query.findFirst`.
+pub(in crate::handlers) async fn handle_find_first(
+    state: &EngineState,
+    request: RpcRequest,
+) -> Result<ResultJson, ProtocolError> {
+    data_result(&find_first_rows(state, request).await?)
 }
 
 /// Handle `query.findFirstOrThrow`.
 pub(in crate::handlers) async fn handle_find_first_or_throw(
     state: &EngineState,
     request: RpcRequest,
-) -> Result<Box<RawValue>, ProtocolError> {
-    let raw = handle_find_first(state, request).await?;
-    let parsed: serde_json::Value = serde_json::from_str(raw.get())
-        .map_err(|e| ProtocolError::Internal(format!("Failed to parse result: {}", e)))?;
-    let is_empty = parsed
-        .get("data")
-        .and_then(|value| value.as_array())
-        .is_none_or(|array| array.is_empty());
-    if is_empty {
+) -> Result<ResultJson, ProtocolError> {
+    let rows = find_first_rows(state, request).await?;
+    if rows.is_empty() {
         return Err(ProtocolError::RecordNotFound(
             "findFirstOrThrow: no record found matching the given filter".to_string(),
         ));
     }
-    Ok(raw)
+    data_result(&rows)
 }

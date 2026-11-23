@@ -10,16 +10,17 @@
 use nautilus_connector::Row;
 use nautilus_core::{Update, UpdateCapacity};
 use nautilus_protocol::{
-    ProtocolError, RpcRequest, UpdateManyParams, UpdateParams, check_protocol_version,
+    ProtocolError, ResultJson, RpcRequest, UpdateManyParams, UpdateParams, check_protocol_version,
 };
 use nautilus_schema::ir::ModelIr;
 use serde_json::Value as JsonValue;
 
 use super::input::{ensure_known_data_keys, update_assignments};
 use super::read_back::updated_rows_filter;
+use crate::conversion::{count_result, mutation_result};
 use crate::handlers::crud::common::{
     MutationResultData, ensure_single_record_filter, execute_mutation_result,
-    parse_optional_model_filter, wrap_count_result, wrap_mutation_result,
+    parse_optional_model_filter,
 };
 use crate::handlers::crud::nested;
 use crate::handlers::crud::read::{find_rows_by_expr, find_rows_by_filter};
@@ -186,13 +187,13 @@ pub(in crate::handlers::crud) async fn execute_update(
 pub(in crate::handlers) async fn handle_update(
     state: &EngineState,
     request: RpcRequest,
-) -> Result<Box<serde_json::value::RawValue>, ProtocolError> {
+) -> Result<ResultJson, ProtocolError> {
     let params: UpdateParams = parse_params(&request, "update")?;
     ensure_single_record_filter("update", &params.filter)?;
 
     match execute_update(state, params).await? {
-        MutationResultData::Rows(rows) => wrap_mutation_result(&rows, "update result"),
-        MutationResultData::Count(count) => wrap_count_result(count, "update result"),
+        MutationResultData::Rows(rows) => mutation_result(&rows),
+        MutationResultData::Count(count) => count_result(count),
     }
 }
 
@@ -221,13 +222,10 @@ pub(in crate::handlers) async fn handle_update_typed(
 pub(in crate::handlers) async fn handle_update_many(
     state: &EngineState,
     request: RpcRequest,
-) -> Result<Box<serde_json::value::RawValue>, ProtocolError> {
+) -> Result<ResultJson, ProtocolError> {
     let params: UpdateManyParams = parse_params(&request, "updateMany")?;
 
-    wrap_count_result(
-        execute_update_many(state, params).await?,
-        "updateMany result",
-    )
+    count_result(execute_update_many(state, params).await?)
 }
 
 pub(in crate::handlers) async fn handle_update_many_typed(

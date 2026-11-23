@@ -157,14 +157,14 @@ async fn transaction_batch_returns_each_result_as_plain_json() {
     .await;
 
     let result = response.result.expect("batch should succeed");
+    let text = std::str::from_utf8(result.as_bytes()).expect("batch result should be UTF-8");
     // On the text: serde_json silently unwraps the RawValue wrapper that other clients receive.
     assert!(
-        !result.get().contains("$serde_json::private::RawValue"),
-        "batch results must be written as plain JSON: {}",
-        result.get()
+        !text.contains("$serde_json::private::RawValue"),
+        "batch results must be written as plain JSON: {text}"
     );
     let body: serde_json::Value =
-        serde_json::from_str(result.get()).expect("batch result should be JSON");
+        serde_json::from_slice(result.as_bytes()).expect("batch result should be JSON");
     let results = body["results"]
         .as_array()
         .expect("batch result should hold a results array");

@@ -9,7 +9,7 @@ use nautilus_protocol::ProtocolError;
 use nautilus_schema::ir::ModelIr;
 use serde_json::Value as JsonValue;
 
-use crate::conversion::{ValueHint, normalize_rows_with_hints, rows_to_raw_json};
+use crate::conversion::{ValueHint, normalize_rows_with_hints};
 use crate::filter::qualify_filter_columns;
 use crate::metadata::PrimaryKeyFieldMetadata;
 use crate::state::EngineState;
@@ -212,55 +212,6 @@ pub(super) fn parse_and_qualify_model_filter(
 ) -> Result<Expr, ProtocolError> {
     parse_optional_model_filter(model, filter, field_types, logical_to_db)?
         .ok_or_else(|| ProtocolError::InvalidFilter("where cannot be empty".to_string()))
-}
-
-pub(super) fn wrap_result(
-    result_str: String,
-    context: &str,
-) -> Result<Box<serde_json::value::RawValue>, ProtocolError> {
-    serde_json::value::RawValue::from_string(result_str)
-        .map_err(|e| ProtocolError::Internal(format!("Failed to wrap {}: {}", context, e)))
-}
-
-pub(super) fn wrap_data_result(
-    rows: &[Row],
-    context: &str,
-) -> Result<Box<serde_json::value::RawValue>, ProtocolError> {
-    let data_raw = rows_to_raw_json(rows)?;
-    let data_str = data_raw.get();
-    let mut buf = String::with_capacity(data_str.len() + 9);
-    buf.push_str("{\"data\":");
-    buf.push_str(data_str);
-    buf.push('}');
-    wrap_result(buf, context)
-}
-
-pub(super) fn wrap_count_result(
-    count: impl std::fmt::Display,
-    context: &str,
-) -> Result<Box<serde_json::value::RawValue>, ProtocolError> {
-    use std::fmt::Write;
-    let mut buf = String::with_capacity(32);
-    buf.push_str("{\"count\":");
-    let _ = write!(buf, "{}", count);
-    buf.push('}');
-    wrap_result(buf, context)
-}
-
-pub(super) fn wrap_mutation_result(
-    rows: &[Row],
-    context: &str,
-) -> Result<Box<serde_json::value::RawValue>, ProtocolError> {
-    use std::fmt::Write;
-    let data_raw = rows_to_raw_json(rows)?;
-    let data_str = data_raw.get();
-    let mut buf = String::with_capacity(data_str.len() + 32);
-    buf.push_str("{\"count\":");
-    let _ = write!(buf, "{}", rows.len());
-    buf.push_str(",\"data\":");
-    buf.push_str(data_str);
-    buf.push('}');
-    wrap_result(buf, context)
 }
 
 pub(super) async fn execute_mutation_result(

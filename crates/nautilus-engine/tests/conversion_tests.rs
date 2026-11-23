@@ -1,8 +1,8 @@
 use nautilus_connector::Row;
 use nautilus_core::Value;
 use nautilus_engine::conversion::{
-    ValueHint, check_protocol_version, ensure_scalar_input, holds_structured_json, json_to_value,
-    json_to_value_field, normalize_row_with_hints, normalize_rows_with_hints, rows_to_raw_json,
+    ValueHint, check_protocol_version, data_result, ensure_scalar_input, holds_structured_json,
+    json_to_value, json_to_value_field, normalize_row_with_hints, normalize_rows_with_hints,
     to_snake_case,
 };
 use nautilus_schema::ir::{ResolvedFieldType, ScalarType};
@@ -403,41 +403,46 @@ fn json_to_value_field_postgis_spatial_array() {
     );
 }
 
-#[test]
-fn rows_to_raw_json_empty() {
-    let raw = rows_to_raw_json(&[]).unwrap();
-    let parsed: Vec<serde_json::Value> = serde_json::from_str(raw.get()).unwrap();
-    assert!(parsed.is_empty());
+fn data_rows(rows: &[Row]) -> Vec<serde_json::Value> {
+    let result = data_result(rows).unwrap();
+    let mut body: serde_json::Value = serde_json::from_slice(result.as_bytes()).unwrap();
+    match body["data"].take() {
+        serde_json::Value::Array(rows) => rows,
+        other => panic!("data should be an array: {other}"),
+    }
 }
 
 #[test]
-fn rows_to_raw_json_single_row() {
+fn data_result_empty() {
+    assert_eq!(data_result(&[]).unwrap().as_bytes(), br#"{"data":[]}"#);
+}
+
+#[test]
+fn data_result_single_row() {
     let row = Row::new(vec![
         ("id".to_string(), Value::I64(1)),
         ("name".to_string(), Value::String("Alice".to_string())),
     ]);
-    let raw = rows_to_raw_json(&[row]).unwrap();
-    let parsed: Vec<serde_json::Value> = serde_json::from_str(raw.get()).unwrap();
+    let parsed = data_rows(&[row]);
     assert_eq!(parsed.len(), 1);
     assert_eq!(parsed[0]["id"], json!(1));
     assert_eq!(parsed[0]["name"], json!("Alice"));
 }
 
 #[test]
-fn rows_to_raw_json_multiple_rows() {
+fn data_result_multiple_rows() {
     let rows = vec![
         Row::new(vec![("x".to_string(), Value::I32(10))]),
         Row::new(vec![("x".to_string(), Value::I32(20))]),
     ];
-    let raw = rows_to_raw_json(&rows).unwrap();
-    let parsed: Vec<serde_json::Value> = serde_json::from_str(raw.get()).unwrap();
-    assert_eq!(parsed.len(), 2);
-    assert_eq!(parsed[0]["x"], json!(10));
-    assert_eq!(parsed[1]["x"], json!(20));
+    assert_eq!(
+        data_result(&rows).unwrap().as_bytes(),
+        br#"{"data":[{"x":10},{"x":20}]}"#
+    );
 }
 
 #[test]
-fn rows_to_raw_json_uses_plain_json_for_enum_values() {
+fn data_result_uses_plain_json_for_enum_values() {
     let row = Row::new(vec![(
         "role".to_string(),
         Value::Enum {
@@ -445,9 +450,7 @@ fn rows_to_raw_json_uses_plain_json_for_enum_values() {
             type_name: "role".to_string(),
         },
     )]);
-    let raw = rows_to_raw_json(&[row]).unwrap();
-    let parsed: Vec<serde_json::Value> = serde_json::from_str(raw.get()).unwrap();
-    assert_eq!(parsed, vec![json!({ "role": "USER" })]);
+    assert_eq!(data_rows(&[row]), vec![json!({ "role": "USER" })]);
 }
 
 #[test]

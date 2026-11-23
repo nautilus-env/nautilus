@@ -88,6 +88,6 @@ pub async fn call_rpc_json(
         panic!("RPC {method} failed ({}): {}", error.code, error.message);
     }
 
-    serde_json::from_str(response.result.expect("missing rpc result").get())
+    serde_json::from_slice(response.result.expect("missing rpc result").as_bytes())
         .expect("failed to parse rpc result")
 }

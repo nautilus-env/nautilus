@@ -3,18 +3,19 @@
 
 use nautilus_protocol::{
     EngineMetricsParams, HandshakeParams, HandshakeResult, PROTOCOL_VERSION, ProtocolError,
-    RpcRequest, SchemaValidateParams, SchemaValidateResult, check_protocol_version,
+    ResultJson, RpcRequest, SchemaValidateParams, SchemaValidateResult, check_protocol_version,
 };
 use nautilus_schema::{Severity, analyze};
 
 use super::request::parse_params;
+use crate::conversion::result_json;
 use crate::state::EngineState;
 
 /// Handle engine.handshake
 pub(super) async fn handle_handshake(
     _state: &EngineState,
     request: RpcRequest,
-) -> Result<Box<serde_json::value::RawValue>, ProtocolError> {
+) -> Result<ResultJson, ProtocolError> {
     let params: HandshakeParams = parse_params(&request, "handshake")?;
 
     check_protocol_version(params.protocol_version)?;
@@ -24,28 +25,25 @@ pub(super) async fn handle_handshake(
         protocol_version: PROTOCOL_VERSION,
     };
 
-    serialize_result(&result, "handshake result")
+    result_json(&result)
 }
 
 /// Handle `engine.metrics`.
 pub(super) async fn handle_engine_metrics(
     state: &EngineState,
     request: RpcRequest,
-) -> Result<Box<serde_json::value::RawValue>, ProtocolError> {
+) -> Result<ResultJson, ProtocolError> {
     let params: EngineMetricsParams = parse_params(&request, "engine.metrics")?;
 
     check_protocol_version(params.protocol_version)?;
 
-    serialize_result(
-        &state.metrics_snapshot(params.reset).await,
-        "engine.metrics result",
-    )
+    result_json(&state.metrics_snapshot(params.reset).await)
 }
 
 pub(super) async fn handle_schema_validate(
     _state: &EngineState,
     request: RpcRequest,
-) -> Result<Box<serde_json::value::RawValue>, ProtocolError> {
+) -> Result<ResultJson, ProtocolError> {
     let params: SchemaValidateParams = parse_params(&request, "schema.validate")?;
 
     check_protocol_version(params.protocol_version)?;
@@ -63,15 +61,5 @@ pub(super) async fn handle_schema_validate(
         errors: (!errors.is_empty()).then_some(errors),
     };
 
-    serialize_result(&result, "schema.validate result")
-}
-
-fn serialize_result<T: serde::Serialize>(
-    result: &T,
-    context: &str,
-) -> Result<Box<serde_json::value::RawValue>, ProtocolError> {
-    let s = sonic_rs::to_string(result)
-        .map_err(|e| ProtocolError::Internal(format!("Failed to serialize {context}: {}", e)))?;
-    serde_json::value::RawValue::from_string(s)
-        .map_err(|e| ProtocolError::Internal(format!("Failed to wrap {context}: {}", e)))
+    result_json(&result)
 }

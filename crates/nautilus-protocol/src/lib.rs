@@ -59,4 +59,4 @@ pub use methods::{
 pub use version::{
     MIN_PROTOCOL_VERSION, PROTOCOL_VERSION, ProtocolVersion, check_protocol_version,
 };
-pub use wire::{RpcError, RpcId, RpcRequest, RpcResponse};
+pub use wire::{ResultJson, RpcError, RpcId, RpcRequest, RpcResponse};

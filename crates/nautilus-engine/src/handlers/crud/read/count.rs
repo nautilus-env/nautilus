@@ -7,11 +7,13 @@
 
 use nautilus_core::{Expr, Select, SelectCapacity, SelectItem, Value};
 use nautilus_dialect::Sql;
-use nautilus_protocol::{CountParams, ProtocolError, RpcRequest, check_protocol_version};
-use serde_json::value::RawValue;
+use nautilus_protocol::{
+    CountParams, ProtocolError, ResultJson, RpcRequest, check_protocol_version,
+};
 
+use crate::conversion::count_result;
 use crate::filter::{QueryArgs, SchemaContext};
-use crate::handlers::crud::common::{cursor_predicate, qualify_model_filter, wrap_count_result};
+use crate::handlers::crud::common::{cursor_predicate, qualify_model_filter};
 use crate::handlers::{get_model_or_error, parse_params};
 use crate::metadata::model_table;
 use crate::state::EngineState;
@@ -23,11 +25,11 @@ use crate::state::EngineState;
 pub(in crate::handlers) async fn handle_count(
     state: &EngineState,
     request: RpcRequest,
-) -> Result<Box<RawValue>, ProtocolError> {
+) -> Result<ResultJson, ProtocolError> {
     let params: CountParams = parse_params(&request, "count")?;
 
     let count = execute_count_params(state, params).await?;
-    wrap_count_result(count, "count result")
+    count_result(count)
 }
 
 async fn execute_count_params(

@@ -1,10 +1,9 @@
 //! The `rawQuery` and `rawStmtQuery` methods: SQL the caller wrote, run as
 //! given.
 
-use nautilus_protocol::{ProtocolError, RpcRequest, check_protocol_version};
+use nautilus_protocol::{ProtocolError, ResultJson, RpcRequest, check_protocol_version};
 
-use super::common::wrap_data_result;
-use crate::conversion::json_to_value;
+use crate::conversion::{data_result, json_to_value};
 use crate::handlers::parse_params;
 use crate::state::EngineState;
 
@@ -12,7 +11,7 @@ use crate::state::EngineState;
 pub(in crate::handlers) async fn handle_raw_query(
     state: &EngineState,
     request: RpcRequest,
-) -> Result<Box<serde_json::value::RawValue>, ProtocolError> {
+) -> Result<ResultJson, ProtocolError> {
     use nautilus_protocol::RawQueryParams;
 
     let params: RawQueryParams = parse_params(&request, "rawQuery")?;
@@ -27,14 +26,14 @@ pub(in crate::handlers) async fn handle_raw_query(
     let rows = state
         .execute_direct_query_on(&sql, "rawQuery", params.transaction_id.as_deref())
         .await?;
-    wrap_data_result(&rows, "rawQuery result")
+    data_result(&rows)
 }
 
 /// Handle `query.rawStmtQuery`.
 pub(in crate::handlers) async fn handle_raw_stmt_query(
     state: &EngineState,
     request: RpcRequest,
-) -> Result<Box<serde_json::value::RawValue>, ProtocolError> {
+) -> Result<ResultJson, ProtocolError> {
     use nautilus_protocol::RawStmtQueryParams;
 
     let params: RawStmtQueryParams = parse_params(&request, "rawStmtQuery")?;
@@ -55,5 +54,5 @@ pub(in crate::handlers) async fn handle_raw_stmt_query(
     let rows = state
         .execute_direct_query_on(&sql, "rawStmtQuery", params.transaction_id.as_deref())
         .await?;
-    wrap_data_result(&rows, "rawStmtQuery result")
+    data_result(&rows)
 }

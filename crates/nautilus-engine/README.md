@@ -60,8 +60,10 @@ The generated Rust client runs the engine in-process through this surface:
   the connector error behind a failed connection. A failure inside a request
   is a JSON-RPC error on that request instead, and the engine keeps serving.
 - `handlers::handle_request`, `handle_request_inline` and
-  `handle_request_embedded` answer a JSON-RPC request; the `handlers::*_typed`
-  functions take typed parameters and return rows without a JSON round trip.
+  `handle_request_embedded` answer a JSON-RPC request, with the result as the
+  JSON text the engine would write (`ResultJson::as_bytes`); the
+  `handlers::*_typed` functions take typed parameters and return rows without a
+  JSON round trip.
 - `begin_transaction`, `commit_transaction` and `rollback_transaction` manage
   an interactive transaction; `register_external_transaction` and
   `unregister_external_transaction` lend the engine one the caller opened.

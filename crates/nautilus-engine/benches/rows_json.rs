@@ -1,14 +1,15 @@
 //! Benchmark for the engine row -> JSON wire serialization.
 //!
-//! `rows_to_raw_json` is the hottest serialization path: every `findMany` /
-//! `findUnique` response flows through it.
+//! `data_result` is the hottest serialization path: every `findMany` /
+//! `findUnique` response flows through it, and what it returns is the text
+//! the transport writes.
 
 use std::hint::black_box;
 
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 use nautilus_connector::Row;
 use nautilus_core::Value;
-use nautilus_engine::conversion::rows_to_raw_json;
+use nautilus_engine::conversion::data_result;
 
 /// Build `rows` rows with a 10-column shape representative of a typical model
 /// (ints, uuid, strings, bool, float, decimal, datetime, array, json).
@@ -56,18 +57,18 @@ fn build_rows(rows: usize) -> Vec<Row> {
         .collect()
 }
 
-fn bench_rows_to_raw_json(c: &mut Criterion) {
-    let mut group = c.benchmark_group("rows_to_raw_json");
+fn bench_data_result(c: &mut Criterion) {
+    let mut group = c.benchmark_group("data_result");
     for &rows in &[1_000usize, 10_000] {
         let data = build_rows(rows);
         // Criterion reports per-iteration time; one iteration = one full
         // result-set serialization.
         group.bench_with_input(BenchmarkId::from_parameter(rows), &data, |b, data| {
-            b.iter(|| black_box(rows_to_raw_json(black_box(data)).expect("serialize")));
+            b.iter(|| black_box(data_result(black_box(data)).expect("serialize")));
         });
     }
     group.finish();
 }
 
-criterion_group!(benches, bench_rows_to_raw_json);
+criterion_group!(benches, bench_data_result);
 criterion_main!(benches);

@@ -7,14 +7,12 @@
 use futures::stream::StreamExt;
 use nautilus_connector::Row;
 use nautilus_protocol::wire::ok_partial;
-use nautilus_protocol::{ProtocolError, RpcId, RpcResponse};
-use serde_json::value::RawValue;
+use nautilus_protocol::{ProtocolError, ResultJson, RpcId, RpcResponse};
 use tokio::sync::mpsc;
 
 use super::plan::FindManyPlan;
-use crate::conversion::normalize_row_with_hints;
+use crate::conversion::{data_result, normalize_row_with_hints};
 use crate::filter::QueryArgs;
-use crate::handlers::crud::common::wrap_data_result;
 use crate::state::{EngineState, connector_to_protocol};
 
 /// Whether a parsed request can be answered as rows arrive.
@@ -33,10 +31,10 @@ pub(super) fn is_streamable(state: &EngineState, query_args: &QueryArgs) -> bool
 async fn send_partial(
     sender: &mpsc::Sender<RpcResponse>,
     request_id: &Option<RpcId>,
-    raw: Box<RawValue>,
+    chunk_json: ResultJson,
 ) -> Result<(), ProtocolError> {
     sender
-        .send(ok_partial(request_id.clone(), raw))
+        .send(ok_partial(request_id.clone(), chunk_json))
         .await
         .map_err(|_| ProtocolError::Internal("Channel closed during chunked response".to_string()))
 }
@@ -51,15 +49,15 @@ pub(super) async fn emit_buffered_chunks(
     chunk_size: usize,
     request_id: Option<RpcId>,
     sender: mpsc::Sender<RpcResponse>,
-) -> Result<Option<Box<RawValue>>, ProtocolError> {
+) -> Result<Option<ResultJson>, ProtocolError> {
     let mut chunks = rows.chunks(chunk_size).peekable();
 
     while let Some(chunk) = chunks.next() {
-        let raw = wrap_data_result(chunk, "findMany chunk")?;
+        let chunk_json = data_result(chunk)?;
         if chunks.peek().is_none() {
-            return Ok(Some(raw));
+            return Ok(Some(chunk_json));
         }
-        send_partial(&sender, &request_id, raw).await?;
+        send_partial(&sender, &request_id, chunk_json).await?;
     }
 
     Ok(None)
@@ -80,7 +78,7 @@ pub(super) async fn stream_find_many_chunked(
     chunk_size: usize,
     request_id: Option<RpcId>,
     sender: mpsc::Sender<RpcResponse>,
-) -> Result<Box<RawValue>, ProtocolError> {
+) -> Result<ResultJson, ProtocolError> {
     let result_aliases = plan.sql.aliases;
     let mut row_stream = state
         .execute_query_stream_on(plan.sql.sql, tx_id)
@@ -105,9 +103,9 @@ pub(super) async fn stream_find_many_chunked(
         accum.push(row);
         if accum.len() >= chunk_size {
             if !pending.is_empty() {
-                let raw = wrap_data_result(&pending, "findMany chunk")?;
+                let chunk_json = data_result(&pending)?;
                 pending.clear();
-                send_partial(&sender, &request_id, raw).await?;
+                send_partial(&sender, &request_id, chunk_json).await?;
             }
             std::mem::swap(&mut pending, &mut accum);
         }
@@ -121,11 +119,11 @@ pub(super) async fn stream_find_many_chunked(
         pending
     } else {
         if !pending.is_empty() {
-            let raw = wrap_data_result(&pending, "findMany chunk")?;
-            send_partial(&sender, &request_id, raw).await?;
+            let chunk_json = data_result(&pending)?;
+            send_partial(&sender, &request_id, chunk_json).await?;
         }
         accum
     };
 
-    wrap_data_result(&final_chunk, "findMany result")
+    data_result(&final_chunk)
 }

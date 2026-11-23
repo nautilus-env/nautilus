@@ -32,7 +32,7 @@ fn embedded_json(response: EmbeddedResponse) -> Value {
     match response {
         EmbeddedResponse::Rows(rows) => rows_json(&rows),
         EmbeddedResponse::Count(count) => json!({"count": count}),
-        EmbeddedResponse::Json(value) => serde_json::from_str(value.get()).unwrap(),
+        EmbeddedResponse::Json(value) => serde_json::from_slice(value.as_bytes()).unwrap(),
     }
 }
 

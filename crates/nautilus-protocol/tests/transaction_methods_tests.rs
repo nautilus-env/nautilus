@@ -130,7 +130,28 @@ fn test_batch_result_answers_one_raw_result_per_operation_in_order() {
     .unwrap();
 
     assert_eq!(result.results.len(), 2);
-    let json = serde_json::to_value(&result).unwrap();
-    assert_eq!(json["results"][0]["count"], 1);
-    assert_eq!(json["results"][1]["data"][0]["id"], 2);
+    assert_eq!(
+        result.to_result_json().as_bytes(),
+        br#"{"results":[{"count":1},{"data":[{"id":2}]}]}"#
+    );
+}
+
+#[test]
+fn test_batch_result_writes_each_result_text_unchanged() {
+    let results = [r#"{"count":1.50}"#, r#"{"data":[{"name":"é"}]}"#]
+        .map(|text| ResultJson::from_serialized(text.as_bytes().to_vec()));
+    let result = TransactionBatchResult {
+        results: results.to_vec(),
+    };
+
+    assert_eq!(
+        result.to_result_json().as_bytes(),
+        r#"{"results":[{"count":1.50},{"data":[{"name":"é"}]}]}"#.as_bytes()
+    );
+    assert_eq!(
+        TransactionBatchResult { results: vec![] }
+            .to_result_json()
+            .as_bytes(),
+        br#"{"results":[]}"#
+    );
 }

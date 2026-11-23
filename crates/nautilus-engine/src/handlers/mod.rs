@@ -13,7 +13,7 @@ use nautilus_protocol::{
     QUERY_CREATE_MANY, QUERY_DELETE, QUERY_DELETE_MANY, QUERY_EXPLAIN, QUERY_FIND_FIRST,
     QUERY_FIND_FIRST_OR_THROW, QUERY_FIND_MANY, QUERY_FIND_UNIQUE, QUERY_FIND_UNIQUE_OR_THROW,
     QUERY_GROUP_BY, QUERY_RAW, QUERY_RAW_STMT, QUERY_UPDATE, QUERY_UPDATE_MANY, QUERY_UPSERT,
-    RpcError, RpcId, RpcRequest, RpcResponse, SCHEMA_VALIDATE, TRANSACTION_BATCH,
+    ResultJson, RpcError, RpcId, RpcRequest, RpcResponse, SCHEMA_VALIDATE, TRANSACTION_BATCH,
     TRANSACTION_COMMIT, TRANSACTION_ROLLBACK, TRANSACTION_START,
 };
 use tokio::sync::mpsc;
@@ -106,7 +106,7 @@ impl std::fmt::Display for WireId<'_> {
 
 fn response_from_result(
     id: Option<nautilus_protocol::RpcId>,
-    result: Result<Box<serde_json::value::RawValue>, ProtocolError>,
+    result: Result<ResultJson, ProtocolError>,
 ) -> RpcResponse {
     match result {
         Ok(value) => ok(id, value),
@@ -124,7 +124,7 @@ fn response_from_result(
 pub(super) async fn dispatch(
     state: &EngineState,
     request: RpcRequest,
-) -> Result<Box<serde_json::value::RawValue>, ProtocolError> {
+) -> Result<ResultJson, ProtocolError> {
     let started = std::time::Instant::now();
     let method = request.method.clone();
     let result = dispatch_inner(state, request).await;
@@ -135,7 +135,7 @@ pub(super) async fn dispatch(
 pub(super) async fn dispatch_inner(
     state: &EngineState,
     request: RpcRequest,
-) -> Result<Box<serde_json::value::RawValue>, ProtocolError> {
+) -> Result<ResultJson, ProtocolError> {
     match request.method.as_str() {
         ENGINE_HANDSHAKE => service::handle_handshake(state, request).await,
         SCHEMA_VALIDATE => service::handle_schema_validate(state, request).await,
