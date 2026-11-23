@@ -1,6 +1,8 @@
 use nautilus_codegen::{GenerateOptions, InstallMode, generate_command};
 use std::{fs, path::Path, process::Command};
 
+mod common;
+
 const SCHEMA: &str = include_str!("fixtures/path_equivalence/schema.nautilus");
 
 #[test]
@@ -36,6 +38,7 @@ fn generated_rust_client_and_engine_paths_agree() {
          nautilus-migrate = { path = \"../crates/nautilus-migrate\", package = \"nautilus-orm-migrate\" }\n\
          tempfile = \"3\"\n",
     );
+    manifest.push_str(&common::local_nautilus_patch(root));
     fs::write(&manifest_path, manifest).unwrap();
     fs::copy(root.join("Cargo.lock"), fixture.path().join("Cargo.lock")).unwrap();
     let tests = fixture.path().join("tests");

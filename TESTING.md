@@ -39,6 +39,11 @@ their respective parsing and database setup. Engine fixtures create an isolated
 SQLite database and apply the schema's DDL. The generated Rust equivalence
 consumer also includes that engine helper; its scenario modules and shared
 schema live in [path_equivalence](crates/nautilus-codegen/tests/fixtures/path_equivalence/).
+A generated Rust crate asks crates.io for the Nautilus crates, so every test
+that builds one appends the `[patch.crates-io]` table from codegen's
+[tests/common](crates/nautilus-codegen/tests/common/mod.rs) to the manifest at
+the root of its build; [rust_workspace_tests](crates/nautilus-codegen/tests/rust_workspace_tests.rs)
+builds one as a member of a user workspace.
 
 Codegen's reusable input schemas live in
 [fixtures/schemas](crates/nautilus-codegen/tests/fixtures/schemas/).

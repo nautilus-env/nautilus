@@ -79,8 +79,9 @@ graph LR
 
 `nautilus-events-macros` has no workspace dependencies. Generated Rust clients
 depend on it for attribute expansion and on the runtime crates listed in their
-[manifest template](crates/nautilus-codegen/templates/rust/Cargo.toml.tpl).
-Those emitted dependencies are separate from the generator's own dependencies.
+[manifest template](crates/nautilus-codegen/templates/rust/Cargo.toml.tpl),
+all taken from crates.io at the generator's version. Those emitted dependencies
+are separate from the generator's own dependencies.
 
 ## Installation
 
@@ -779,7 +780,15 @@ instead of `CompletableFuture`, so you can drop `.join()`.
 
 #### Rust
 
-Assume `provider = "nautilus-client-rs"` and `interface = "async"` in the generator block.
+Assume `provider = "nautilus-client-rs"`, `interface = "async"` and
+`output = "db"` in the generator block. `nautilus generate` writes a crate named
+`nautilus-client` to `db/` and adds it to the members of the Cargo workspace
+that contains it; the crates that use it depend on it by path:
+
+```toml
+[dependencies]
+db = { package = "nautilus-client", path = "../db" }
+```
 
 ```rust
 use db::{
@@ -1115,7 +1124,7 @@ async fn main() -> anyhow::Result<()> {
 
 | Generator provider | Output | Notes |
 | --- | --- | --- |
-| `nautilus-client-rs` | Rust source tree | `nautilus generate --standalone` also emits a `Cargo.toml`; by default generation integrates the output with the nearest Cargo workspace unless `--no-install` is used |
+| `nautilus-client-rs` | Rust crate | Its `Cargo.toml` depends on the Nautilus crates on crates.io at the version of the generator. By default the crate joins the Cargo workspace that contains `output` (`--no-install` leaves the workspace alone); `--standalone` makes it a workspace of its own |
 | `nautilus-client-py` | Python package | Default workflow: import the generated `output` package directly. `install = true` copies the same generated files into Python `site-packages/nautilus` for local convenience; it does not publish anything to PyPI. Supports `interface = "sync"` or `interface = "async"`; `recursive_type_depth` is currently Python-only |
 | `nautilus-client-js` | JS runtime + `.d.ts` typings | Default workflow: import from the generated `output` directory. `install = true` copies the same generated files into the nearest `node_modules/nautilus`; it does not publish an npm package |
 | `nautilus-client-java` | Generated Maven module or plain jar bundle | Default workflow: depend on the generated `output` module from your Java build. Set `mode = "jar"` to also build `output/dist/{artifactId}.jar` plus `output/dist/lib/*.jar` for plain Java usage; temporary build artifacts are cleaned before `generate` returns. `install = true` is currently ignored for Java |

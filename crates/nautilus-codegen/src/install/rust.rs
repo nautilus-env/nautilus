@@ -5,55 +5,38 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use toml_edit::DocumentMut;
 
-/// Add the generated crate to the workspace `Cargo.toml` `[members]` array
-/// (analogous to installing the Python package for the Python provider).
+/// Add the generated crate at `output_path` to the `[workspace] members` of the
+/// Cargo workspace that contains it (the Rust counterpart of installing the
+/// Python or JavaScript package).
 ///
-/// Walks up from `schema_path` until it finds a `Cargo.toml` that declares
-/// `[workspace]`. The member entry is expressed as a path relative to that
-/// workspace root so the result stays portable.
-pub(crate) fn integrate_package(output_path: &str, schema_path: &Path) -> Result<()> {
-    let workspace_toml_path = find_workspace_cargo_toml(schema_path).ok_or_else(|| {
-        anyhow!(
-            "No workspace Cargo.toml found in '{}' or any parent directory.\n\
-            Make sure you run 'nautilus generate' from within a Cargo workspace.",
-            schema_path.display()
-        )
-    })?;
+/// That workspace is the one Cargo itself finds for the crate: the nearest
+/// `Cargo.toml` declaring `[workspace]` above the output directory. The member
+/// is written relative to its root. Returns `false`, changing nothing, when no
+/// workspace contains the output directory.
+pub(crate) fn join_workspace(output_path: &str) -> Result<bool> {
+    // Resolved on disk, so `..` and the working directory are already applied
+    // and the workspace found is a real ancestor of the crate.
+    let output = fs::canonicalize(output_path)
+        .with_context(|| format!("Failed to resolve output directory: {output_path}"))?;
+    let Some(workspace_toml_path) = output.parent().and_then(find_workspace_cargo_toml) else {
+        return Ok(false);
+    };
+    let workspace_dir = workspace_toml_path
+        .parent()
+        .ok_or_else(|| anyhow!("workspace Cargo.toml has no parent directory"))?;
+    let member = output
+        .strip_prefix(workspace_dir)
+        .context("the workspace root is not an ancestor of the output directory")?
+        .to_string_lossy()
+        .replace('\\', "/");
 
     let content =
         fs::read_to_string(&workspace_toml_path).context("Failed to read workspace Cargo.toml")?;
-
-    let workspace_dir = workspace_toml_path.parent().unwrap();
-
-    let output_absolute = if Path::new(output_path).is_absolute() {
-        PathBuf::from(output_path)
-    } else {
-        std::env::current_dir()
-            .context("Failed to get current directory")?
-            .join(output_path)
-    };
-    // Strip the Windows \\?\ UNC prefix when present.
-    let cleaned_output = {
-        let s = output_absolute.to_string_lossy();
-        if let Some(stripped) = s.strip_prefix(r"\\?\") {
-            PathBuf::from(stripped)
-        } else {
-            output_absolute.clone()
-        }
-    };
-
-    let member_path: String = if let Ok(rel) = cleaned_output.strip_prefix(workspace_dir) {
-        rel.to_string_lossy().replace('\\', "/")
-    } else {
-        // An output outside the workspace: keep it absolute rather than panic.
-        cleaned_output.to_string_lossy().replace('\\', "/")
-    };
-
-    if let Some(updated) = add_workspace_member(&content, &member_path)? {
+    if let Some(updated) = add_workspace_member(&content, &member)? {
         write_atomically(&workspace_toml_path, &updated)?;
     }
 
-    Ok(())
+    Ok(true)
 }
 
 /// The manifest with `member` added to `[workspace] members`, or `None` when

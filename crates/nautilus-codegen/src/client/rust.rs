@@ -19,9 +19,7 @@ pub(super) fn generate(ctx: &GenerationContext<'_>) -> Result<GeneratedClient> {
     let composite_types_code = generate_all_composite_types_with_registry(ctx.ir, &ctx.registry)?;
     let extension_files = generate_rust_extension_files(&ctx.registry)?;
 
-    // Rust integration always needs a persistent output path because
-    // integrating adds a Cargo path-dependency pointing to the generated crate
-    // on disk.
+    // A crate is built where it lies, so there is always an output path.
     let output_path = ctx
         .output_path
         .as_deref()
@@ -29,7 +27,6 @@ pub(super) fn generate(ctx: &GenerationContext<'_>) -> Result<GeneratedClient> {
         .to_string();
 
     let mut package = writer::rust::package(
-        &output_path,
         &models.facades,
         enums_code,
         composite_types_code,
@@ -44,7 +41,11 @@ pub(super) fn generate(ctx: &GenerationContext<'_>) -> Result<GeneratedClient> {
         package: package.sorted(),
         delivery: Delivery::RustCrate {
             path: output_path,
-            integrate: ctx.options.install != InstallMode::Never,
+            join_workspace: if ctx.options.standalone {
+                InstallMode::Never
+            } else {
+                ctx.options.install
+            },
         },
         warnings: Vec::new(),
     })

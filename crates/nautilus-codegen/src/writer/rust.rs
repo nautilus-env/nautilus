@@ -3,7 +3,6 @@
 use anyhow::{Context, Result};
 use heck::ToSnakeCase;
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
 use tera::Context as TeraContext;
 
 use crate::GeneratedFile;
@@ -13,19 +12,17 @@ use crate::package::GeneratedPackage;
 /// Lay out the generated Rust client.
 ///
 /// Produces:
+/// - `Cargo.toml`           — the crate's manifest
 /// - `src/lib.rs`           — module declarations and re-exports
 /// - `src/{model_snake}.rs` — model code for each model
 /// - `src/enums.rs`         — all enum types (if any)
 /// - `src/types.rs`         — composite types (if any)
 /// - `src/runtime.rs`, `src/events.rs` — the runtime the models call into
-/// - `Cargo.toml`           — **only** when `standalone == true`
 ///
-/// When `standalone` is `false` (the default) the output is a plain directory
-/// of `.rs` source files ready to be included in an existing Cargo workspace
-/// without any generated `Cargo.toml`. `output_path` is where the package is
-/// headed, which the standalone manifest needs to point back at the workspace.
+/// The manifest depends on the Nautilus crates published under this
+/// generator's version. A `standalone` crate is its own Cargo workspace root;
+/// otherwise it is meant to become a member of the workspace around it.
 pub(crate) fn package(
-    output_path: &str,
     models: &HashMap<String, String>,
     enums_code: Option<String>,
     composite_types_code: Option<String>,
@@ -69,78 +66,25 @@ pub(crate) fn package(
         "src/events.rs",
         include_str!("../../templates/rust/events.rs.tpl"),
     );
-
-    if standalone {
-        package.add(
-            "Cargo.toml",
-            generate_rust_cargo_toml(&workspace_root_path(output_path)?),
-        );
-    }
+    package.add("Cargo.toml", generate_rust_cargo_toml(standalone));
 
     Ok(package.sorted())
 }
 
-/// How many `..` hops separate the output directory from the workspace root,
-/// as the generated `Cargo.toml` has to spell them.
+/// The generated crate's `Cargo.toml`.
 ///
-/// The search starts above the output directory: the manifest generated in
-/// standalone mode declares a `[workspace]` of its own, so a directory that has
-/// been generated into before would otherwise answer as its own workspace root
-/// and leave every path dependency pointing at the filesystem root.
-fn workspace_root_path(output_path: &str) -> Result<String> {
-    let output = Path::new(output_path);
-    let absolute = if output.is_absolute() {
-        output.to_path_buf()
-    } else {
-        std::env::current_dir()
-            .context("Failed to get current directory")?
-            .join(output)
-    };
-
-    let mut hops = PathBuf::new();
-    let mut candidate = absolute.clone();
-    let workspace_toml = absolute
-        .parent()
-        .and_then(crate::install::rust::find_workspace_cargo_toml);
-
-    if let Some(workspace_toml) = workspace_toml {
-        let workspace_dir = workspace_toml.parent().unwrap();
-        while candidate != workspace_dir {
-            hops.push("..");
-            match candidate.parent() {
-                Some(parent) => candidate = parent.to_path_buf(),
-                None => break,
-            }
-        }
-    } else {
-        // Fallback: legacy upward walk (shouldn't normally be reached).
-        loop {
-            candidate = match candidate.parent() {
-                Some(parent) => parent.to_path_buf(),
-                None => break,
-            };
-            hops.push("..");
-            let Ok(manifest) = std::fs::read_to_string(candidate.join("Cargo.toml")) else {
-                continue;
-            };
-            if crate::install::rust::is_workspace_manifest(&manifest) {
-                break;
-            }
-        }
-    }
-
-    Ok(hops.to_string_lossy().replace('\\', "/"))
-}
-
-/// Generate Cargo.toml for the generated Rust package.
-///
-/// `workspace_root_path` is the relative path from the output directory back
-/// to the Cargo workspace root, e.g. `"../../../.."` when the output sits
-/// four directory levels below the workspace root.
-fn generate_rust_cargo_toml(workspace_root_path: &str) -> String {
+/// The Nautilus crates are required at the generator's own version: they are
+/// released together with it, and the generated code calls the API of that
+/// release. Only a `standalone` crate declares a `[workspace]` of its own,
+/// since a crate that does cannot also be a member of the workspace around it.
+fn generate_rust_cargo_toml(standalone: bool) -> String {
     include_str!("../../templates/rust/Cargo.toml.tpl")
-        .replace("{{ workspace_root_path }}", workspace_root_path)
+        .replace("{{ nautilus_version }}", env!("CARGO_PKG_VERSION"))
         .replace("{{ rust_version }}", env!("CARGO_PKG_RUST_VERSION"))
+        .replace(
+            "{{ workspace_table }}",
+            if standalone { "\n[workspace]\n" } else { "" },
+        )
 }
 
 /// Generate the lib.rs file content with module declarations and re-exports.

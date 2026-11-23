@@ -62,6 +62,7 @@ jobs:
             --test type_helpers_tests \
             --test writer_tests \
             --test path_equivalence_tests \
+            --test rust_workspace_tests \
             --test parse_schema_tests \
             --test readme_contract_tests
 
@@ -134,7 +135,7 @@ jobs:
       - name: Test codegen portability
         env:
           INSTA_UPDATE: 'no'
-        run: cargo test --locked -p nautilus-orm-codegen --test snapshot_tests --test writer_tests --test path_equivalence_tests
+        run: cargo test --locked -p nautilus-orm-codegen --test snapshot_tests --test writer_tests --test path_equivalence_tests --test rust_workspace_tests
 
       - name: Test Studio lifecycle
         run: 'cargo test --locked -p nautilus-orm commands::studio::'

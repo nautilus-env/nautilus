@@ -49,8 +49,8 @@ enum Command {
         /// Verbose output
         #[arg(short, long)]
         verbose: bool,
-        /// (Rust only) Also generate a Cargo.toml for the output crate.
-        /// Default mode assumes integration into an existing Cargo workspace.
+        /// (Rust only) Generate the client as a crate of its own Cargo workspace
+        /// instead of adding it to the workspace that contains the output.
         #[arg(long)]
         standalone: bool,
     },

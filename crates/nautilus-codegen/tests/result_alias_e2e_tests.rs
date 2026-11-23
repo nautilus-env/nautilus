@@ -1,6 +1,8 @@
 use nautilus_codegen::{GenerateOptions, InstallMode, generate_command};
 use std::{fs, path::Path, process::Command};
 
+mod common;
+
 #[test]
 #[ignore = "requires PostgreSQL; set NAUTILUS_TEST_POSTGRES_URL"]
 fn generated_rust_postgres_result_aliases() {
@@ -46,6 +48,13 @@ model Order {{
                 install: InstallMode::Never,
                 ..Default::default()
             },
+        )
+        .unwrap();
+        let manifest_path = fixture.path().join("Cargo.toml");
+        let manifest = fs::read_to_string(&manifest_path).unwrap();
+        fs::write(
+            &manifest_path,
+            manifest + &common::local_nautilus_patch(root),
         )
         .unwrap();
         fs::copy(root.join("Cargo.lock"), fixture.path().join("Cargo.lock")).unwrap();

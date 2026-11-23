@@ -8,7 +8,7 @@ It is used both by the standalone `nautilus-codegen` binary and by the main `nau
 
 | Provider | Output | Install behavior |
 | --- | --- | --- |
-| `nautilus-client-rs` | Rust model files, delegates, runtime helpers | `install = true` adds the output directory to the nearest Cargo workspace; `--standalone` also emits a generated `Cargo.toml` |
+| `nautilus-client-rs` | Rust crate (`nautilus-client`) with model files, delegates, runtime helpers | The crate is added to the members of the Cargo workspace that contains `output`, unless `--no-install` is given; a crate no workspace contains is left on its own (an error with `--install`). `--standalone` makes it a workspace root of its own instead. See [The Rust crate](#the-rust-crate) |
 | `nautilus-client-py` | Python package with generated models and runtime files | Default workflow: import the generated `output` package directly. `install = true` copies the same generated files into Python `site-packages/nautilus`; it is a local install convenience, not a PyPI publish step |
 | `nautilus-client-js` | JavaScript runtime plus TypeScript declaration files | Default workflow: import from the generated `output` directory. `install = true` copies the same generated files into the nearest `node_modules/nautilus`; it is a local install convenience, not an npm publish step |
 | `nautilus-client-java` | Java Maven module with generated client, models, DSL, and runtime helpers | Default workflow: import the generated `output` Maven module from your build. Set `mode = "jar"` to also build a plain Java bundle under `output/dist/`. `install = true` is ignored for Java v1 |
@@ -63,12 +63,32 @@ two, so:
 An `output` path that is empty, names a filesystem root, or names an existing
 file is refused rather than replaced.
 
+## The Rust crate
+
+The Rust client is always a complete crate: `Cargo.toml` plus `src/`. Its
+manifest depends on `nautilus-orm-core`, `-connector`, `-dialect`, `-engine`,
+`-protocol`, `-schema` and `nautilus-events-macros` from crates.io, at the
+version of the generator that wrote it (for example `"2.0.0"`, which Cargo
+reads as `^2.0.0`). Regenerate after upgrading the CLI so the two stay in step.
+
+Where the crate goes:
+
+| Mode | `[workspace]` in the generated manifest | Workspace `Cargo.toml` |
+| --- | --- | --- |
+| default | no | the output directory is added to `members` of the nearest workspace above it, as a relative path; with none, the crate stands alone (`--install` makes that an error) |
+| `--no-install` | no | left untouched |
+| `--standalone` | yes | left untouched; the crate builds on its own and cannot be a member of another workspace |
+
+To build a generated client against a Nautilus checkout instead of crates.io,
+add a `[patch.crates-io]` entry for each of those crates to the `Cargo.toml` at
+the root of the build, pointing at `crates/<name>` in the checkout. The
+repository's own tests do this (`tests/common/mod.rs`).
+
 ## Current target notes
 
 - The generator target is chosen entirely from the schema's `generator` block.
 - Python supports `interface = "sync"` and `interface = "async"`.
 - `recursive_type_depth` is currently validated only for the Python target.
-- Rust generation can still emit bare sources for embedding into an existing workspace instead of forcing a standalone crate.
 - JS generation writes both runtime files and `.d.ts` declarations so the generated package works in plain JS and TS projects.
 - Java generation writes a Maven module rooted at the configured `output` path and requires Java-specific generator fields: `package`, `group_id`, and `artifact_id`. Java also supports `mode = "jar"`, which compiles the generated sources, writes `output/dist/{artifact_id}.jar` plus `output/dist/lib/*.jar` for plain `javac` / `java` workflows, and removes its temporary `.nautilus-build` directory before returning.
 - The checked-in examples show the intended consumption pattern today: JS imports from `./generated/...`, Python imports from the generated output package on `sys.path`, Java imports from the generated Maven module or from the generated jar bundle, and `install = true` is optional.
@@ -263,7 +283,9 @@ cargo test -p nautilus-orm-codegen
 (including JS declarations) with the checked-in files in `tests/snapshots/` on
 every run. Line endings are normalized to LF, file selection uses logical names,
 and fixtures use fixed paths. The suite also checks individual API contracts;
-`writer_tests` compiles a generated Rust client and an events macro consumer.
+`writer_tests` compiles a generated Rust client and an events macro consumer,
+and `rust_workspace_tests` builds a generated crate as a member of a user
+workspace; they build against this checkout through `tests/common/mod.rs`.
 
 The `snapshot_tests` target loads feature modules from `tests/snapshot/`:
 models, clients, inputs, queries, relations, writes, streaming, runtime options,

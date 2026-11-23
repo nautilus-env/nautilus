@@ -11,7 +11,7 @@ pub(crate) mod js;
 pub(crate) mod python;
 pub(crate) mod rust;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -22,10 +22,16 @@ use crate::package::GeneratedPackage;
 
 /// What has to happen to a generated package.
 pub(crate) enum Delivery {
-    /// A Rust crate written to `path`, added to the nearest Cargo workspace
-    /// when `integrate` — which is local, so it is not gated on the install
-    /// mode being explicit.
-    RustCrate { path: String, integrate: bool },
+    /// A Rust crate written to `path` and, unless `join_workspace` is
+    /// [`InstallMode::Never`], added to the members of the Cargo workspace that
+    /// contains it. That workspace is local, so joining it is not gated on the
+    /// install mode being explicit; the mode only decides whether a crate no
+    /// workspace contains is left on its own ([`InstallMode::Auto`]) or is an
+    /// error ([`InstallMode::Always`]).
+    RustCrate {
+        path: String,
+        join_workspace: InstallMode,
+    },
     /// A package that can also be installed into the machine-wide location its
     /// language imports from. Without a `path` there is nowhere to import it
     /// from, so installing is the only way to reach it.
@@ -80,14 +86,27 @@ pub(crate) struct Delivered {
 /// Write `client` where its delivery says, installing when it asks.
 pub(crate) fn deliver(client: &GeneratedClient, schema_path: &Path) -> Result<Delivered> {
     match &client.delivery {
-        Delivery::RustCrate { path, integrate } => {
+        Delivery::RustCrate {
+            path,
+            join_workspace,
+        } => {
             client.package.publish(path)?;
-            if *integrate {
-                rust::integrate_package(path, schema_path)?;
+            let mut warnings = Vec::new();
+            if *join_workspace != InstallMode::Never && !rust::join_workspace(path)? {
+                if *join_workspace == InstallMode::Always {
+                    bail!(
+                        "No Cargo workspace contains '{path}', so the generated crate cannot be added to one.\n\
+                        Generate into a directory inside the workspace, or pass --standalone \
+                        to build the client as a crate of its own."
+                    );
+                }
+                warnings.push(format!(
+                    "no Cargo workspace contains {path}; depend on the generated crate through a `path` dependency"
+                ));
             }
             Ok(Delivered {
                 output: Some(path.clone()),
-                warnings: Vec::new(),
+                warnings,
             })
         }
         Delivery::Installable {

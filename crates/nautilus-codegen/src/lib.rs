@@ -60,9 +60,9 @@ pub struct GenerateOptions {
     pub install: InstallMode,
     /// Print verbose progress and IR debug output.
     pub verbose: bool,
-    /// (Rust only) Also emit a `Cargo.toml` for the generated crate.
-    /// Default mode produces bare source files that integrate into an existing
-    /// Cargo workspace. Pass `true` when you want a self-contained crate.
+    /// (Rust only) Make the generated crate a Cargo workspace root of its own,
+    /// never added to another workspace. By default it becomes a member of the
+    /// workspace that contains the output directory.
     pub standalone: bool,
 }
 
@@ -74,10 +74,13 @@ pub struct GenerateOptions {
 /// only happens when the generator block names no `output` to import from,
 /// which is the only case where it is the sole way to reach the client.
 ///
-/// The Rust client is unaffected by the distinction: "installing" it means
-/// adding the generated crate to the nearest Cargo workspace, which is local.
+/// "Installing" the Rust client means adding the generated crate to the Cargo
+/// workspace that contains it, which is local, so it happens under [`Auto`]
+/// too. The mode only decides what a crate no workspace contains is: left on
+/// its own under [`Auto`], an error under [`Always`].
 ///
 /// [`Auto`]: InstallMode::Auto
+/// [`Always`]: InstallMode::Always
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum InstallMode {
     /// Install only when there is no `output` path to import from.
@@ -91,9 +94,9 @@ pub enum InstallMode {
 
 /// Parse, validate, and if successful generate client code for the given schema.
 ///
-/// `options.standalone` (Rust provider only): also write a `Cargo.toml` for the output crate.
-/// When `false` (default) the code is written without a Cargo.toml so it can be
-/// included directly in an existing Cargo workspace.
+/// The Rust client is a crate whose `Cargo.toml` depends on the Nautilus crates
+/// released with this generator; `options.standalone` decides whether it is a
+/// workspace root of its own or joins the workspace around it.
 pub fn generate_command(schema_path: &Path, options: GenerateOptions) -> Result<()> {
     let start = std::time::Instant::now();
 

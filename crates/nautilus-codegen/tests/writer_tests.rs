@@ -14,6 +14,8 @@ use nautilus_codegen::{
 };
 use nautilus_schema::validate_schema_source;
 
+mod common;
+
 fn validate(source: &str) -> nautilus_schema::ir::SchemaIr {
     validate_schema_source(source)
         .expect("validation failed")
@@ -89,7 +91,8 @@ model User {
 }
 "#;
 
-/// Non-standalone mode creates src/lib.rs and src/<model>.rs but no Cargo.toml.
+/// The default mode writes the crate's sources and a manifest meant for a
+/// member of the workspace around it.
 #[test]
 fn test_write_rust_code_creates_model_and_lib_files() {
     let ir = validate(USER_SCHEMA);
@@ -116,15 +119,19 @@ fn test_write_rust_code_creates_model_and_lib_files() {
         tmp.path().join("src").join("events.rs").exists(),
         "src/events.rs not created"
     );
+    let manifest =
+        std::fs::read_to_string(tmp.path().join("Cargo.toml")).expect("Cargo.toml not created");
     assert!(
-        !tmp.path().join("Cargo.toml").exists(),
-        "Cargo.toml should not be created in non-standalone mode"
+        !manifest.contains("[workspace]"),
+        "a crate meant to join a workspace cannot be a workspace root:\n{manifest}"
     );
 }
 
-/// Standalone mode additionally creates a Cargo.toml at the output root.
+/// The manifest asks crates.io for every Nautilus crate at the generator's
+/// version, so the client builds outside this repository; a standalone crate
+/// is also a workspace root of its own.
 #[test]
-fn test_write_rust_code_standalone_creates_cargo_toml() {
+fn test_write_rust_code_manifest_depends_on_published_crates() {
     let ir = validate(USER_SCHEMA);
     let models = generate_all_models(&ir, false).expect("models should generate");
     let tmp = tempfile::TempDir::new().expect("failed to create temp dir");
@@ -133,36 +140,43 @@ fn test_write_rust_code_standalone_creates_cargo_toml() {
     write_rust_code(path, &models, None, None, &[], USER_SCHEMA, true)
         .expect("write_rust_code (standalone) failed");
 
-    assert!(
-        tmp.path().join("Cargo.toml").exists(),
-        "Cargo.toml not created in standalone mode"
-    );
-    let cargo_content = std::fs::read_to_string(tmp.path().join("Cargo.toml")).unwrap();
-    assert!(
-        cargo_content.contains("[package]"),
-        "Cargo.toml missing [package] section:\n{cargo_content}"
-    );
-    assert!(
-        cargo_content.contains(&format!(
-            "rust-version = \"{}\"",
-            env!("CARGO_PKG_RUST_VERSION")
-        )),
-        "Cargo.toml must declare the generator's MSRV:\n{cargo_content}"
-    );
-    assert!(
-        cargo_content.contains("nautilus-events-macros = { path = "),
-        "Cargo.toml missing generated events proc-macro dependency:\n{cargo_content}"
-    );
-
-    // The manifest just written declares a `[workspace]` of its own, so a
-    // second generation must still look past the output directory for the
-    // workspace its path dependencies point back to.
-    write_rust_code(path, &models, None, None, &[], USER_SCHEMA, true)
-        .expect("write_rust_code (standalone, again) failed");
+    let manifest: toml_edit::DocumentMut = std::fs::read_to_string(tmp.path().join("Cargo.toml"))
+        .expect("Cargo.toml not created")
+        .parse()
+        .expect("the generated Cargo.toml is not valid TOML");
     assert_eq!(
-        std::fs::read_to_string(tmp.path().join("Cargo.toml")).unwrap(),
-        cargo_content,
-        "generating twice into the same directory changed the manifest"
+        manifest["package"]["rust-version"].as_str(),
+        Some(env!("CARGO_PKG_RUST_VERSION"))
+    );
+    assert_eq!(manifest["package"]["edition"].as_str(), Some("2024"));
+    assert!(manifest["workspace"].is_table(), "{manifest}");
+
+    let dependencies = manifest["dependencies"].as_table().unwrap();
+    for (name, package) in [
+        ("nautilus-core", "nautilus-orm-core"),
+        ("nautilus-connector", "nautilus-orm-connector"),
+        ("nautilus-dialect", "nautilus-orm-dialect"),
+        ("nautilus-engine", "nautilus-orm-engine"),
+        ("nautilus-protocol", "nautilus-orm-protocol"),
+        ("nautilus-schema", "nautilus-orm-schema"),
+    ] {
+        let dependency = &dependencies[name];
+        assert_eq!(dependency["package"].as_str(), Some(package), "{name}");
+        assert_eq!(
+            dependency["version"].as_str(),
+            Some(env!("CARGO_PKG_VERSION")),
+            "{name}"
+        );
+    }
+    assert_eq!(
+        dependencies["nautilus-events-macros"].as_str(),
+        Some(env!("CARGO_PKG_VERSION"))
+    );
+    assert!(
+        dependencies
+            .iter()
+            .all(|(_, dependency)| dependency.get("path").is_none()),
+        "no dependency may point into the Nautilus repository:\n{manifest}"
     );
 }
 
@@ -532,6 +546,12 @@ fn seed_workspace_lockfile(crate_dir: &std::path::Path, workspace_root: &std::pa
     .expect("failed to seed the generated crate with the workspace lockfile");
 }
 
+fn append_local_nautilus_patch(manifest_path: &std::path::Path, workspace_root: &std::path::Path) {
+    let mut manifest = std::fs::read_to_string(manifest_path).expect("failed to read Cargo.toml");
+    manifest.push_str(&common::local_nautilus_patch(workspace_root));
+    std::fs::write(manifest_path, manifest).expect("failed to write Cargo.toml");
+}
+
 fn cargo_manifest_path(path: &std::path::Path) -> String {
     path.to_string_lossy().replace('\\', "/")
 }
@@ -552,6 +572,7 @@ fn test_write_rust_code_standalone_generated_client_compiles() {
 
     write_rust_code(path, &models, None, None, &[], RELATION_SCHEMA, true)
         .expect("write_rust_code failed");
+    append_local_nautilus_patch(&tmp.path().join("Cargo.toml"), &workspace_root);
     seed_workspace_lockfile(tmp.path(), &workspace_root);
 
     let status = std::process::Command::new("cargo")
@@ -606,10 +627,11 @@ edition = "2021"
 
 [dependencies]
 db = {{ package = "nautilus-client", path = "{}" }}
-nautilus-events-macros = {{ path = "{}/crates/nautilus-events-macros" }}
-"#,
+nautilus-events-macros = "{}"
+{}"#,
             cargo_manifest_path(&generated_dir),
-            cargo_manifest_path(&workspace_root)
+            env!("CARGO_PKG_VERSION"),
+            common::local_nautilus_patch(&workspace_root)
         ),
     )
     .expect("failed to write consumer Cargo.toml");

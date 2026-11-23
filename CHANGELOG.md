@@ -150,6 +150,33 @@ read the schema at …`), and the OS error as its cause. The standalone
 debug value. When reading stdin fails, the engine now exits with that error
 instead of exiting successfully.
 
+### ⚠️ Breaking — the generated Rust crate
+
+A generated Rust client now builds outside the Nautilus repository. Its
+`Cargo.toml` used `path` dependencies on `crates/…` of the nearest Cargo
+workspace, which exist only in this repository. Nor could the crate join a
+user's workspace: the default mode added a member without writing a
+`Cargo.toml` for it, and `--standalone` wrote one that declared a `[workspace]`
+of its own, which Cargo rejects in a member (`multiple workspace roots found`).
+
+- Every generation writes the `Cargo.toml`. It depends on `nautilus-orm-core`,
+  `-connector`, `-dialect`, `-engine`, `-protocol`, `-schema` and
+  `nautilus-events-macros` from crates.io at the generator's version, and uses
+  the 2024 edition.
+- By default the crate joins the workspace that contains the output directory,
+  as a `members` entry relative to the workspace root. The entry used to be an
+  absolute path when `--schema` was relative, and kept any `..` of the output
+  path. When no workspace contains the crate, the command now warns and leaves
+  the crate on its own instead of failing; with `--install` that is still an
+  error.
+- `--standalone` makes the crate its own workspace root: it declares
+  `[workspace]` and is never added to another workspace.
+- A crate that compiled the sources of the default mode through a manifest of
+  its own (`[lib] path = …`) can depend on the generated crate instead.
+
+To build a client against a Nautilus checkout, patch those crates with
+`[patch.crates-io]` (see the codegen README). Regenerate Rust clients.
+
 ### Security
 
 - The CLI no longer prints the database password. A failed connection in the

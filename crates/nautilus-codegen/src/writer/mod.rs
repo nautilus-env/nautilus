@@ -19,6 +19,9 @@ use crate::GeneratedFile;
 pub use js::JsOutput;
 
 /// Assemble and publish the generated Rust client at `output_path`.
+///
+/// A `standalone` crate declares a `[workspace]` of its own; otherwise its
+/// manifest expects to be a member of the Cargo workspace around it.
 pub fn write_rust_code(
     output_path: &str,
     models: &HashMap<String, String>,
@@ -29,7 +32,6 @@ pub fn write_rust_code(
     standalone: bool,
 ) -> Result<()> {
     rust::package(
-        output_path,
         models,
         enums_code,
         composite_types_code,
