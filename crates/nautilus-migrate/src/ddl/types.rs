@@ -7,8 +7,10 @@ use nautilus_schema::ir::{CompositeFieldIr, FieldIr, ResolvedFieldType, ScalarTy
 impl DdlGenerator {
     /// Render the provider's column type and array/composite storage strategy.
     ///
-    /// SQLite's DECIMAL, DATETIME and CHAR(36) spellings preserve type information
-    /// for pull. MySQL DATETIME(6) preserves fractional seconds; its native ENUM
+    /// SQLite's DECIMAL, DATETIME, TIMESTAMPTZ, FLOAT4 and CHAR(36) spellings
+    /// preserve type information for pull; FLOAT4 also keeps a `Float4` apart
+    /// from the `REAL` of a `Float`, on SQLite and PostgreSQL alike. MySQL
+    /// DATETIME(6) and TIME(6) preserve fractional seconds; its native ENUM
     /// supports defaults and indexes without TEXT's restrictions. PostgreSQL enum
     /// names stay lowercase and unquoted to match introspection.
     pub(super) fn generate_column_type(
@@ -79,10 +81,15 @@ impl DdlGenerator {
                     DatabaseProvider::Sqlite => "INTEGER",
                     DatabaseProvider::Mysql => "BIGINT",
                 },
+                ScalarType::SmallInt => "SMALLINT",
                 ScalarType::Float => match self.provider {
                     DatabaseProvider::Postgres => "DOUBLE PRECISION",
                     DatabaseProvider::Sqlite => "REAL",
                     DatabaseProvider::Mysql => "DOUBLE",
+                },
+                ScalarType::Float4 => match self.provider {
+                    DatabaseProvider::Mysql => "FLOAT",
+                    DatabaseProvider::Postgres | DatabaseProvider::Sqlite => "FLOAT4",
                 },
                 ScalarType::Decimal { precision, scale } => match self.provider {
                     DatabaseProvider::Postgres => &format!("DECIMAL({}, {})", precision, scale),
@@ -94,6 +101,18 @@ impl DdlGenerator {
                     DatabaseProvider::Sqlite => "DATETIME",
                     DatabaseProvider::Mysql => "DATETIME(6)",
                 },
+                ScalarType::DateTimeTz => match self.provider {
+                    DatabaseProvider::Mysql => "DATETIME(6)",
+                    DatabaseProvider::Postgres | DatabaseProvider::Sqlite => "TIMESTAMPTZ",
+                },
+                ScalarType::Date => "DATE",
+                ScalarType::Time => match self.provider {
+                    DatabaseProvider::Mysql => "TIME(6)",
+                    DatabaseProvider::Postgres | DatabaseProvider::Sqlite => "TIME",
+                },
+                ScalarType::Interval => "INTERVAL",
+                ScalarType::Inet => "INET",
+                ScalarType::Cidr => "CIDR",
                 ScalarType::Bytes => match self.provider {
                     DatabaseProvider::Postgres => "BYTEA",
                     DatabaseProvider::Sqlite => "BLOB",
@@ -187,11 +206,19 @@ impl DdlGenerator {
             ScalarType::Boolean => "BOOLEAN",
             ScalarType::Int => "INTEGER",
             ScalarType::BigInt => "BIGINT",
+            ScalarType::SmallInt => "SMALLINT",
             ScalarType::Float => "DOUBLE PRECISION",
+            ScalarType::Float4 => "FLOAT4",
             ScalarType::Decimal { precision, scale } => {
                 return Ok(format!("DECIMAL({}, {})", precision, scale));
             }
             ScalarType::DateTime => "TIMESTAMP",
+            ScalarType::DateTimeTz => "TIMESTAMPTZ",
+            ScalarType::Date => "DATE",
+            ScalarType::Time => "TIME",
+            ScalarType::Interval => "INTERVAL",
+            ScalarType::Inet => "INET",
+            ScalarType::Cidr => "CIDR",
             ScalarType::Bytes => "BYTEA",
             ScalarType::Json => "JSONB",
             ScalarType::Uuid => "UUID",

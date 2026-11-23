@@ -11,12 +11,18 @@ impl LanguageBackend for PythonBackend {
     fn scalar_to_type(&self, scalar: &ScalarType) -> &'static str {
         match scalar {
             ScalarType::String => "str",
-            ScalarType::Int => "int",
-            ScalarType::BigInt => "int",
-            ScalarType::Float => "float",
+            ScalarType::Int | ScalarType::BigInt | ScalarType::SmallInt => "int",
+            ScalarType::Float | ScalarType::Float4 => "float",
             ScalarType::Decimal { .. } => "Decimal",
             ScalarType::Boolean => "bool",
-            ScalarType::DateTime => "datetime",
+            ScalarType::DateTime | ScalarType::DateTimeTz => "datetime",
+            // `date` and `time` are imported under these names: a field named
+            // `date` would otherwise shadow its own annotation in the model.
+            ScalarType::Date => "Date",
+            ScalarType::Time => "Time",
+            ScalarType::Interval => "Interval",
+            ScalarType::Inet => "IPvAnyInterface",
+            ScalarType::Cidr => "IPvAnyNetwork",
             ScalarType::Bytes => "bytes",
             ScalarType::Json => "JsonValue",
             ScalarType::Uuid => "UUID",

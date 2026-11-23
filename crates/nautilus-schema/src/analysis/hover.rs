@@ -564,29 +564,7 @@ fn composite_type_hover_content(type_decl: &crate::ast::TypeDecl) -> String {
 }
 
 fn field_type_name(ft: &FieldType) -> String {
-    match ft {
-        FieldType::String => "String".to_string(),
-        FieldType::Boolean => "Boolean".to_string(),
-        FieldType::Int => "Int".to_string(),
-        FieldType::BigInt => "BigInt".to_string(),
-        FieldType::Float => "Float".to_string(),
-        FieldType::Decimal { precision, scale } => format!("Decimal({}, {})", precision, scale),
-        FieldType::DateTime => "DateTime".to_string(),
-        FieldType::Bytes => "Bytes".to_string(),
-        FieldType::Json => "Json".to_string(),
-        FieldType::Uuid => "Uuid".to_string(),
-        FieldType::Citext => "Citext".to_string(),
-        FieldType::Hstore => "Hstore".to_string(),
-        FieldType::Ltree => "Ltree".to_string(),
-        FieldType::Geometry => "Geometry".to_string(),
-        FieldType::Geography => "Geography".to_string(),
-        FieldType::Vector { dimension } => format!("Vector({})", dimension),
-        FieldType::Jsonb => "Jsonb".to_string(),
-        FieldType::Xml => "Xml".to_string(),
-        FieldType::Char { length } => format!("Char({})", length),
-        FieldType::VarChar { length } => format!("VarChar({})", length),
-        FieldType::UserType(name) => name.clone(),
-    }
+    ft.to_string()
 }
 
 fn field_type_description(ft: &FieldType) -> String {

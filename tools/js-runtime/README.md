@@ -1,6 +1,6 @@
 # JavaScript runtime maintenance
 
-The six `.ts` files in
+The seven `.ts` files in
 [`templates/js/runtime`](../../crates/nautilus-codegen/templates/js/runtime)
 are the source for the static client runtime. Edit those files, then regenerate
 the adjacent `.js` and `.d.ts` files with the pinned TypeScript compiler:

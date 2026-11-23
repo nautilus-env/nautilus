@@ -1069,3 +1069,93 @@ fn required_computed_column_is_not_null_on_every_provider() {
         );
     }
 }
+
+#[test]
+fn the_new_scalars_get_a_column_type_per_provider() {
+    let portable = r#"
+model Shift {
+  id        Int        @id
+  seats     SmallInt   @default(2)
+  ratio     Float4
+  startsAt  DateTimeTz @default(now())
+  touchedAt DateTimeTz @updatedAt
+  day       Date
+  clock     Time
+}
+"#;
+    let ir = common::parse(portable).unwrap();
+    for (provider, expected) in [
+        (
+            DatabaseProvider::Postgres,
+            [
+                "\"seats\" SMALLINT NOT NULL DEFAULT 2",
+                "\"ratio\" FLOAT4 NOT NULL",
+                "\"startsAt\" TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP",
+                "\"touchedAt\" TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP",
+                "\"day\" DATE NOT NULL",
+                "\"clock\" TIME NOT NULL",
+            ],
+        ),
+        (
+            DatabaseProvider::Mysql,
+            [
+                "`seats` SMALLINT NOT NULL DEFAULT 2",
+                "`ratio` FLOAT NOT NULL",
+                "`startsAt` DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6)",
+                "`touchedAt` DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6)",
+                "`day` DATE NOT NULL",
+                "`clock` TIME(6) NOT NULL",
+            ],
+        ),
+        (
+            DatabaseProvider::Sqlite,
+            [
+                "\"seats\" SMALLINT NOT NULL DEFAULT 2",
+                "\"ratio\" FLOAT4 NOT NULL",
+                "\"startsAt\" TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP",
+                "\"touchedAt\" TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP",
+                "\"day\" DATE NOT NULL",
+                "\"clock\" TIME NOT NULL",
+            ],
+        ),
+    ] {
+        let sql = DdlGenerator::new(provider)
+            .generate_create_tables(&ir)
+            .unwrap()
+            .join("\n");
+        for column in expected {
+            assert!(
+                sql.contains(column),
+                "{provider:?}: expected `{column}` in\n{sql}"
+            );
+        }
+    }
+
+    let postgres_only = r#"
+model Host {
+  id      Int        @id
+  uptime  Interval
+  address Inet
+  network Cidr?
+  windows Interval[]
+  ratios  Float4[]
+  days    Date[]
+  seen    DateTimeTz[]
+}
+"#;
+    let sql = DdlGenerator::new(DatabaseProvider::Postgres)
+        .generate_create_tables(&common::parse(postgres_only).unwrap())
+        .unwrap()
+        .join("\n");
+    for column in [
+        "\"uptime\" INTERVAL NOT NULL",
+        "\"address\" INET NOT NULL",
+        "\"network\" CIDR",
+        "\"windows\" INTERVAL[]",
+        "\"ratios\" FLOAT4[]",
+        "\"days\" DATE[]",
+        "\"seen\" TIMESTAMPTZ[]",
+    ] {
+        assert!(sql.contains(column), "expected `{column}` in\n{sql}");
+    }
+}

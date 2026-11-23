@@ -581,6 +581,88 @@ fn generated_js_enum_filters_compile() {
     );
 }
 
+const JS_SCALAR_SCHEMA: &str = r#"
+datasource db { provider = "postgresql" url = env("DATABASE_URL") }
+model Host {
+  id      Int        @id
+  day     Date
+  clock   Time?
+  at      DateTimeTz
+  address Inet
+  network Cidr?
+  uptime  Interval
+  windows Interval[]
+  seats   SmallInt
+  ratio   Float4
+  @@map("__TABLE__")
+}
+"#;
+
+#[test]
+fn generated_js_scalar_types_compile() {
+    let Some(dependencies) = typescript_dependencies() else {
+        return;
+    };
+    check_typescript_consumer(
+        &dependencies,
+        &validate(JS_SCALAR_SCHEMA),
+        include_str!("fixtures/stream_runtime_e2e/js_scalar_consumer.ts"),
+        "generated TypeScript date, time, interval and network types",
+    );
+}
+
+/// A generated JavaScript client against PostgreSQL: dates and times stay
+/// text, an instant becomes a `Date`, an interval an `Interval`, in rows,
+/// projections, filters and updates.
+#[test]
+#[ignore = "requires PostgreSQL and Node; set NAUTILUS_TEST_POSTGRES_URL"]
+fn generated_js_postgres_interval_and_network_types() {
+    let database = env::var("NAUTILUS_TEST_POSTGRES_URL").expect("PostgreSQL test URL");
+    if !commands_available(&["node"]) {
+        return;
+    }
+    let table = format!(
+        "js_scalar_client_{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    );
+    let dir = tempfile::tempdir_in(workspace_root()).unwrap();
+    let root = dir.path();
+    let schema_source = JS_SCALAR_SCHEMA.replace("__TABLE__", &table);
+    let schema_path = root.join("schema.nautilus");
+    fs::write(&schema_path, &schema_source).unwrap();
+    fs::write(root.join(".env"), format!("DATABASE_URL={database}\n")).unwrap();
+    fs::write(root.join("package.json"), JS_PACKAGE_JSON).unwrap();
+    write_js_client(
+        &validate(&schema_source),
+        &root.join("jsclient"),
+        &schema_path.to_string_lossy().replace('\\', "/"),
+    );
+    let runner = root.join("run_js_postgres_scalars.mjs");
+    fs::write(
+        &runner,
+        include_str!("fixtures/stream_runtime_e2e/run_js_postgres_scalars.mjs")
+            .replace("__TABLE__", &table),
+    )
+    .unwrap();
+    let binary = ensure_nautilus_binary();
+    let output = run_checked(
+        Command::new("node")
+            .arg(&runner)
+            .current_dir(root)
+            .env("PATH", prefixed_path(binary.parent().unwrap())),
+        "JavaScript PostgreSQL interval and network types",
+    );
+    assert_eq!(
+        parse_key_values(&output)
+            .get("postgres_scalars")
+            .map(String::as_str),
+        Some("ok")
+    );
+}
+
 #[test]
 fn generated_js_xml_inputs_compile() {
     let Some(dependencies) = typescript_dependencies() else {
@@ -1031,6 +1113,86 @@ model Product {
         return;
     };
     assert_eq!(values.get("value_types").map(String::as_str), Some("ok"));
+}
+
+/// `Date`, `Time` and `DateTimeTz` fields hold `date`, `time` and aware
+/// `datetime` values in full reads, projections and aggregates; a `Float4`
+/// keeps the digits it was written with and matches them in a filter.
+#[test]
+fn generated_python_decodes_temporal_and_narrow_numeric_types() {
+    let Some(values) = run_generated_python(
+        r#"
+datasource db { provider = "sqlite" url = env("DATABASE_URL") }
+generator client { provider = "nautilus-client-py" interface = "async" output = "./pyclient" }
+model Shift {
+  id       Int        @id
+  day      Date
+  starts   Time
+  startsAt DateTimeTz @map("starts_at")
+  seats    SmallInt
+  ratio    Float4
+  holidays Date[]     @store(json)
+  @@map("shifts")
+}
+"#,
+        "temporal_types.sqlite",
+        (
+            "run_python_temporal_types.py",
+            include_str!("fixtures/stream_runtime_e2e/run_python_temporal_types.py"),
+        ),
+        "Python temporal types",
+    ) else {
+        return;
+    };
+    assert_eq!(values.get("temporal_types").map(String::as_str), Some("ok"));
+}
+
+/// With Pydantic itself validating the rows: `Interval`, `Inet` and `Cidr`
+/// fields become `Interval` and `ipaddress` values, inputs take `timedelta`
+/// and `ipaddress` objects, and a field named `date` keeps its `date` type.
+#[test]
+#[ignore = "requires PostgreSQL and Pydantic; set NAUTILUS_TEST_POSTGRES_URL"]
+fn generated_python_postgres_interval_and_network_types() {
+    let database = env::var("NAUTILUS_TEST_POSTGRES_URL").expect("PostgreSQL test URL");
+    let table = format!(
+        "scalar_client_{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    );
+    let source = format!(
+        r#"
+datasource db {{ provider = "postgresql" url = env("DATABASE_URL") }}
+generator client {{ provider = "nautilus-client-py" interface = "async" output = "./pyclient" }}
+model Host {{
+  id      Int        @id
+  date    Date
+  time    Time?
+  at      DateTimeTz
+  address Inet
+  network Cidr?
+  uptime  Interval
+  windows Interval[]
+  seats   SmallInt
+  ratio   Float4
+  @@map("{table}")
+}}
+"#
+    );
+    let runner = include_str!("fixtures/stream_runtime_e2e/run_python_postgres_scalars.py")
+        .replace("__TABLE__", &table);
+    let values = run_generated_python(
+        &source,
+        &database,
+        ("run_python_postgres_scalars.py", &runner),
+        "Python PostgreSQL interval and network types",
+    )
+    .expect("Python prerequisites");
+    assert_eq!(
+        values.get("postgres_scalars").map(String::as_str),
+        Some("ok")
+    );
 }
 
 /// The elements of an enum array field become members of the enum in the
@@ -1485,6 +1647,112 @@ public final class JavaCudEventsE2e {
 
 /// Java uses generated sources plus Jackson jars on the compile/runtime classpath.
 /// Missing prerequisites are reported as skips locally and failures in CI.
+/// A generated Java client against PostgreSQL: `LocalDate`, `LocalTime`,
+/// `OffsetDateTime`, `Short`, `Float` and `JsonSupport.Interval` values
+/// round-trip through writes, reads and filters.
+#[test]
+#[ignore = "requires PostgreSQL and a JDK; set NAUTILUS_TEST_POSTGRES_URL"]
+fn generated_java_postgres_interval_and_network_types() {
+    let database = env::var("NAUTILUS_TEST_POSTGRES_URL").expect("PostgreSQL test URL");
+    if !commands_available(&["javac", "java"]) {
+        return;
+    }
+    let Some(classpath) = java_test_classpath() else {
+        skip_missing_prerequisite(&format!(
+            "set NAUTILUS_JAVA_TEST_CLASSPATH or cache Jackson jars under target/test-jars/jackson-{JAVA_JACKSON_VERSION}"
+        ));
+        return;
+    };
+    let table = format!(
+        "java_scalar_client_{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    );
+    let dir = tempfile::tempdir_in(workspace_root()).unwrap();
+    let root = dir.path();
+    let schema_source = format!(
+        r#"
+datasource db {{ provider = "postgresql" url = env("DATABASE_URL") }}
+generator client {{
+  provider    = "nautilus-client-java"
+  output      = "./javaclient"
+  package     = "com.acme.db"
+  group_id    = "com.acme"
+  artifact_id = "db-client"
+  interface   = "sync"
+}}
+model Host {{
+  id      Int        @id
+  day     Date
+  clock   Time?
+  at      DateTimeTz
+  address Inet
+  network Cidr?
+  uptime  Interval
+  windows Interval[]
+  seats   SmallInt
+  ratio   Float4
+  @@map("{table}")
+}}
+"#
+    );
+    let schema_path = root.join("schema.nautilus");
+    fs::write(&schema_path, &schema_source).unwrap();
+    fs::write(root.join(".env"), format!("DATABASE_URL={database}\n")).unwrap();
+    let output_dir = root.join("javaclient");
+    let files = generate_java_client(
+        &validate(&schema_source),
+        &schema_path.to_string_lossy().replace('\\', "/"),
+        false,
+    )
+    .expect("failed to generate Java client");
+    write_java_code(output_dir.to_str().unwrap(), &files)
+        .expect("failed to write generated Java client");
+    let runner_path = output_dir.join("src/main/java/com/acme/db/e2e/ScalarTypesE2e.java");
+    fs::create_dir_all(runner_path.parent().unwrap()).unwrap();
+    fs::write(
+        &runner_path,
+        include_str!("fixtures/stream_runtime_e2e/ScalarTypesE2e.java.tpl")
+            .replace("__TABLE__", &table),
+    )
+    .unwrap();
+
+    let classes_dir = root.join("javaclient-classes");
+    fs::create_dir_all(&classes_dir).unwrap();
+    let mut javac = Command::new("javac");
+    javac
+        .args(["--release", "21", "-cp"])
+        .arg(&classpath)
+        .arg("-d")
+        .arg(&classes_dir);
+    for source in collect_java_sources(&output_dir.join("src/main/java")) {
+        javac.arg(source);
+    }
+    run_checked(&mut javac, "javac scalar types e2e");
+
+    let runtime_classpath =
+        env::join_paths(std::iter::once(classes_dir.clone()).chain(env::split_paths(&classpath)))
+            .unwrap();
+    let binary = ensure_nautilus_binary();
+    let stdout = run_checked(
+        Command::new("java")
+            .arg("-cp")
+            .arg(runtime_classpath)
+            .arg("com.acme.db.e2e.ScalarTypesE2e")
+            .current_dir(root)
+            .env("NAUTILUS_BIN", &binary),
+        "java scalar types e2e",
+    );
+    assert_eq!(
+        parse_key_values(&stdout)
+            .get("postgres_scalars")
+            .map(String::as_str),
+        Some("ok")
+    );
+}
+
 #[test]
 fn generated_java_stream_many_early_break_cleans_up() {
     if !commands_available(&["javac", "java", "sqlite3"]) {

@@ -122,14 +122,14 @@ fn decode_value(
 
         "DATE" => row
             .try_get::<time::Date, _>(idx)
-            .map(|d| Value::DateTime(d.midnight()))
+            .map(Value::Date)
             .map_err(|e| Error::row_decode(e, "Failed to decode DATE")),
 
         "DATETIME" => decode_datetime(row, idx).map(Value::DateTime),
 
         "TIME" => row
             .try_get::<time::Time, _>(idx)
-            .map(|t| Value::String(nautilus_core::IsoTime(t).to_string()))
+            .map(Value::Time)
             .map_err(|e| Error::row_decode(e, "Failed to decode TIME")),
 
         "TEXT" | "VARCHAR" | "CHAR" | "CLOB" | "NAME" => row

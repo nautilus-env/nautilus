@@ -7,7 +7,7 @@
 
 use std::str::FromStr;
 
-use nautilus_core::{Value, parse_datetime};
+use nautilus_core::{Interval, Value, parse_date, parse_datetime, parse_datetime_tz, parse_time};
 use uuid::Uuid;
 
 /// Schema-aware coercion hint for a single projected column.
@@ -17,6 +17,21 @@ pub enum ValueHint {
     Decimal,
     /// Parse textual values into [`Value::DateTime`].
     DateTime,
+    /// Read a stored UTC date and time, or text, as [`Value::DateTimeTz`].
+    ///
+    /// MySQL and SQLite have no zoned timestamp: the column holds UTC.
+    DateTimeTz,
+    /// Parse textual values into [`Value::Date`].
+    Date,
+    /// Parse textual values into [`Value::Time`].
+    Time,
+    /// Parse textual values into [`Value::Interval`].
+    Interval,
+    /// Narrow a float to [`Value::F32`].
+    ///
+    /// SQLite stores every float with 64 bits, so the `real` it hands back is
+    /// the widened 32-bit value written to it.
+    Float4,
     /// Parse JSON text (or wrap scalar backend values) into [`Value::Json`].
     Json,
     /// Parse textual values into [`Value::Uuid`].
@@ -56,6 +71,11 @@ pub fn normalize_scalar(value: Value, hint: ValueHint) -> Result<Value, HintMism
     match hint {
         ValueHint::Decimal => normalize_decimal(value),
         ValueHint::DateTime => normalize_datetime(value),
+        ValueHint::DateTimeTz => normalize_datetime_tz(value),
+        ValueHint::Date => normalize_date(value),
+        ValueHint::Time => normalize_time(value),
+        ValueHint::Interval => normalize_interval(value),
+        ValueHint::Float4 => normalize_float4(value),
         ValueHint::Json => normalize_json(value),
         ValueHint::Uuid => normalize_uuid(value),
         ValueHint::Geometry => normalize_geometry(value),
@@ -68,6 +88,11 @@ pub fn hint_name(hint: ValueHint) -> &'static str {
     match hint {
         ValueHint::Decimal => "Decimal",
         ValueHint::DateTime => "DateTime",
+        ValueHint::DateTimeTz => "DateTimeTz",
+        ValueHint::Date => "Date",
+        ValueHint::Time => "Time",
+        ValueHint::Interval => "Interval",
+        ValueHint::Float4 => "Float4",
         ValueHint::Json => "Json",
         ValueHint::Uuid => "Uuid",
         ValueHint::Geometry => "Geometry",
@@ -92,6 +117,62 @@ fn normalize_datetime(value: Value) -> Result<Value, HintMismatch> {
         Value::String(raw) => parse_datetime(&raw)
             .map(Value::DateTime)
             .ok_or(HintMismatch::Parse(raw)),
+        other => Err(HintMismatch::Incompatible(other)),
+    }
+}
+
+fn normalize_datetime_tz(value: Value) -> Result<Value, HintMismatch> {
+    match value {
+        Value::DateTimeTz(dt) => Ok(Value::DateTimeTz(dt)),
+        Value::DateTime(dt) => Ok(Value::DateTimeTz(dt.assume_utc())),
+        Value::String(raw) => parse_datetime_tz(&raw)
+            .map(Value::DateTimeTz)
+            .ok_or(HintMismatch::Parse(raw)),
+        other => Err(HintMismatch::Incompatible(other)),
+    }
+}
+
+fn normalize_date(value: Value) -> Result<Value, HintMismatch> {
+    match value {
+        Value::Date(date) => Ok(Value::Date(date)),
+        Value::String(raw) => parse_date(&raw)
+            .map(Value::Date)
+            .ok_or(HintMismatch::Parse(raw)),
+        other => Err(HintMismatch::Incompatible(other)),
+    }
+}
+
+fn normalize_time(value: Value) -> Result<Value, HintMismatch> {
+    match value {
+        Value::Time(time) => Ok(Value::Time(time)),
+        Value::String(raw) => parse_time(&raw)
+            .map(Value::Time)
+            .ok_or(HintMismatch::Parse(raw)),
+        other => Err(HintMismatch::Incompatible(other)),
+    }
+}
+
+fn normalize_interval(value: Value) -> Result<Value, HintMismatch> {
+    match value {
+        Value::Interval(interval) => Ok(Value::Interval(interval)),
+        Value::String(raw) => raw
+            .parse::<Interval>()
+            .map(Value::Interval)
+            .map_err(|_| HintMismatch::Parse(raw)),
+        other => Err(HintMismatch::Incompatible(other)),
+    }
+}
+
+fn normalize_float4(value: Value) -> Result<Value, HintMismatch> {
+    match value {
+        Value::F32(n) => Ok(Value::F32(n)),
+        Value::F64(n) => Ok(Value::F32(n as f32)),
+        Value::I32(n) => Ok(Value::F32(n as f32)),
+        Value::I64(n) => Ok(Value::F32(n as f32)),
+        Value::String(raw) => raw
+            .parse::<f32>()
+            .map(Value::F32)
+            .map_err(|_| HintMismatch::Parse(raw)),
         other => Err(HintMismatch::Incompatible(other)),
     }
 }

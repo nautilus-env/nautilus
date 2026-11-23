@@ -177,6 +177,80 @@ of its own, which Cargo rejects in a member (`multiple workspace roots found`).
 To build a client against a Nautilus checkout, patch those crates with
 `[patch.crates-io]` (see the codegen README). Regenerate Rust clients.
 
+### ⚠️ Breaking — date, time, interval, network and narrow numeric types
+
+Eight scalar types join the schema language:
+
+| Type         | PostgreSQL    | MySQL         | SQLite         | Python                     | JavaScript | Java                   | Rust                      |
+| ------------ | ------------- | ------------- | -------------- | -------------------------- | ---------- | ---------------------- | ------------------------- |
+| `SmallInt`   | `SMALLINT`    | `SMALLINT`    | `SMALLINT`     | `int`                      | `number`   | `Short`                | `i16`                     |
+| `Float4`     | `FLOAT4`      | `FLOAT`       | `FLOAT4`       | `float`                    | `number`   | `Float`                | `f32`                     |
+| `DateTimeTz` | `TIMESTAMPTZ` | `DATETIME(6)` | `TIMESTAMPTZ`  | `datetime` (aware)         | `Date`     | `OffsetDateTime`       | `time::OffsetDateTime`    |
+| `Date`       | `DATE`        | `DATE`        | `DATE`         | `datetime.date`            | `string`   | `LocalDate`            | `time::Date`              |
+| `Time`       | `TIME`        | `TIME(6)`     | `TIME`         | `datetime.time`            | `string`   | `LocalTime`            | `time::Time`              |
+| `Interval`   | `INTERVAL`    | —             | —              | `Interval`                 | `Interval` | `JsonSupport.Interval` | `nautilus_core::Interval` |
+| `Inet`       | `INET`        | —             | —              | `IPv4Interface`/`IPv6Interface` | `string` | `String`             | `nautilus_core::Inet`     |
+| `Cidr`       | `CIDR`        | —             | —              | `IPv4Network`/`IPv6Network` | `string`  | `String`               | `nautilus_core::Cidr`     |
+
+- **`DateTimeTz`** is an instant. On PostgreSQL the column is a `timestamptz`,
+  which stores the instant whatever offset it was written with; the engine
+  accepts any RFC 3339 offset and answers in UTC (`…Z`). MySQL has no zoned
+  timestamp, so there the column is a `DATETIME(6)` holding UTC and `db pull`
+  reads it back as `DateTime`. `DateTime` itself is unchanged: a `timestamp`
+  without time zone. `@default(now())` and `@updatedAt` accept both.
+- **`Date` and `Time`** travel as `YYYY-MM-DD` and `HH:MM:SS[.ffffff]`. The
+  JavaScript client keeps them as that text: a `Date` would put the calendar day
+  in the reader's time zone. A full timestamp is not accepted for a `Date`.
+- **`Interval`** keeps months, days and microseconds apart, as PostgreSQL does,
+  because one month is not thirty days. It travels as the ISO 8601 duration
+  PostgreSQL prints (`P1Y2M3DT4H5M6.5S`). Each client has an `Interval` class
+  that reads and writes that text; the Python one also takes a `timedelta` and
+  converts to one when it has no months, the Java one takes a `Duration` or a
+  `Period`, and the JavaScript one holds the microseconds as a `bigint`.
+- **`Float4`** values are bound as 32-bit floats, so `where: { ratio: 0.1 }`
+  finds the `0.1` that was written to a `real` or MySQL `FLOAT` column (as a
+  64-bit parameter it compared against `0.10000000149011612` and matched
+  nothing), and they come back in the digits they were written with.
+- **`Inet` and `Cidr`** are the text PostgreSQL prints (`192.168.1.5/24`,
+  `::1`, `10.0.0.0/8`) and take equality, `in` and `notIn` filters.
+- The engine rejects a malformed value of these types with an error that names
+  the expected spelling, and an out-of-range `SmallInt` or `Float4`, instead of
+  passing it to the database. The elements of a `@store(json)` list are checked
+  the same way.
+- `Interval`, `Inet` and `Cidr` are PostgreSQL only. `Date`, `Time`, `Interval`,
+  `Inet` and `Cidr` take a string `@default`, which the database parses.
+
+What changes for existing schemas and code:
+
+- The eight names are reserved: a model, enum or composite type called `Date`,
+  `Time`, `Interval`, `Inet`, `Cidr`, `SmallInt`, `Float4` or `DateTimeTz` is
+  now an error (`'Date' is a built-in scalar type and cannot name a model`).
+  The check covers every built-in scalar name: a declaration named `String`
+  could never be referenced either. Rename it.
+- `db pull` reads `smallint`, `real`/`float4`, `timestamptz`, `date`, `time`,
+  `interval`, `inet` and `cidr` columns as the new types. They used to become
+  `Int`, `Float` and `DateTime`, so the next `db push` proposed turning a
+  `smallint` into an `integer`, a `real` into a `double precision` and a
+  `timestamptz` into a `timestamp`; `date`, `time`, `interval`, `inet` and
+  `cidr` columns were marked `@ignore`. Pull again, or change those fields by
+  hand, before the next push.
+- Raw queries (`rawQuery`, and decoding through `nautilus-orm-connector`)
+  return a PostgreSQL, MySQL or SQLite `date` as `2026-01-02` instead of
+  `2026-01-02T00:00:00Z`, a `timestamptz` as a `Value::DateTimeTz`, a `time` as
+  a `Value::Time`, a `real` as a `Value::F32`, and an `interval`, `inet` or
+  `cidr` instead of failing to decode it.
+- For crates that depend on Nautilus directly: `Value` has the variants `F32`,
+  `DateTimeTz`, `Date`, `Time` and `Interval`; `ScalarType` and `FieldType`
+  have `SmallInt`, `Float4`, `DateTimeTz`, `Date`, `Time`, `Interval`, `Inet`
+  and `Cidr`. `From<f32> for Value` now gives `Value::F32` (it gave a
+  `Value::F64`), and `Value::float4_list` builds a `real[]` list, since a
+  `Vec<f32>` stays a pgvector `Value::Vector`. `nautilus_core` exports
+  `Interval`, `Inet`, `Cidr`, `parse_date`, `parse_time`, `parse_datetime_tz`
+  and `utc_wall_time`.
+
+Regenerate clients to use the new types; Python clients also export `Interval`
+from the package root, JavaScript clients from `index.js`.
+
 ### Security
 
 - The CLI no longer prints the database password. A failed connection in the
@@ -244,6 +318,12 @@ To build a client against a Nautilus checkout, patch those crates with
   until the 30-second reaper; it is now rolled back at once. Expiring a
   transaction no longer holds the transaction registry, and so every other
   request in a transaction, while the rollback reaches the database.
+- **`DateTime` fields on Python 3.9 and 3.10.** Reading a row with a
+  `DateTime` field raised `ValueError`: the engine sends the value with a
+  trailing `Z`, which `datetime.fromisoformat` reads only from Python 3.11. On
+  SQLite an `@updatedAt` value was also stored with nine fractional digits,
+  which those versions do not read either; the engine now writes it to the
+  microsecond, as PostgreSQL and MySQL store it.
 - **Reused request ids.** A request reusing the id of one still in flight
   replaced it, so the first could no longer be cancelled; it is now refused.
 - **Changed migrations.** `migrate apply` and `migrate status` now point out an

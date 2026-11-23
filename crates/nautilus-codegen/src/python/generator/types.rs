@@ -83,6 +83,9 @@ pub(super) fn input_base_python_type(
     }
 
     match &field.field_type {
+        ResolvedFieldType::Scalar(nautilus_schema::ir::ScalarType::Interval) => {
+            "Union[Interval, timedelta]".to_string()
+        }
         ResolvedFieldType::Scalar(scalar) => {
             crate::python::type_mapper::scalar_to_python_type(scalar).to_string()
         }

@@ -77,6 +77,7 @@ pub(super) fn build_relation_fields(
                 is_updated_at: false,
                 is_computed: false,
                 accepts_arithmetic: false,
+                value_ctor: "from",
                 doc_comment: crate::schema_docs::field_modifier_doc(view.model, field),
             }
         })

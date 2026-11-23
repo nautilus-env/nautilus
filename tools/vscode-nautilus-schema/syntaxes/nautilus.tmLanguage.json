@@ -342,7 +342,7 @@
     },
     "scalar-types": {
       "comment": "Built-in scalar field types",
-      "match": "\\b(String|Boolean|Int|BigInt|Float|Decimal|DateTime|Bytes|Json|Uuid|Jsonb|Xml|Char|VarChar|Citext|Hstore|Ltree|Geometry|Geography|Vector)\\b",
+      "match": "\\b(String|Boolean|Int|BigInt|SmallInt|Float|Float4|Decimal|DateTimeTz|DateTime|Date|Time|Interval|Bytes|Json|Uuid|Jsonb|Xml|Inet|Cidr|Char|VarChar|Citext|Hstore|Ltree|Geometry|Geography|Vector)\\b",
       "name": "support.type.primitive.nautilus"
     },
     "builtin-functions": {

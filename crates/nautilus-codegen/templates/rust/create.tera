@@ -40,7 +40,7 @@ where
 {%- for field in create_fields %}
         if let Some(value) = self.{{ field.name }} {
             columns.push(ColumnMarker::from_static("{{ table_name }}", "{{ field.db_name }}"));
-            values.push(Value::from(value));
+            values.push(Value::{{ field.value_ctor }}(value));
         }
 {%- endfor %}
 

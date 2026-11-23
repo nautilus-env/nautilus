@@ -350,8 +350,16 @@ pub(crate) fn bind_value(
         Value::I32(i) => Ok(query.bind(i)),
         Value::I64(i) => Ok(query.bind(i)),
         Value::F64(f) => Ok(query.bind(f)),
+        Value::F32(f) => Ok(query.bind(f)),
         Value::Decimal(d) => Ok(query.bind(d.to_string())),
         Value::DateTime(dt) => Ok(query.bind(nautilus_core::IsoDateTime(*dt).to_string())),
+        Value::DateTimeTz(dt) => {
+            Ok(query
+                .bind(nautilus_core::IsoDateTime(nautilus_core::utc_wall_time(*dt)).to_string()))
+        }
+        Value::Date(d) => Ok(query.bind(nautilus_core::IsoDate(*d).to_string())),
+        Value::Time(t) => Ok(query.bind(nautilus_core::IsoTime(*t).to_string())),
+        Value::Interval(i) => Ok(query.bind(i.to_string())),
         Value::Uuid(u) => Ok(query.bind(u.to_string())),
         Value::String(s) => Ok(query.bind(s.as_str())),
         Value::Geometry(raw) | Value::Geography(raw) => Ok(query.bind(raw.as_str())),

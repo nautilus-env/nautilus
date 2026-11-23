@@ -42,6 +42,9 @@ pub(super) fn input_base_ts_type(
     }
 
     match &field.field_type {
+        ResolvedFieldType::Scalar(nautilus_schema::ir::ScalarType::Interval) => {
+            "Interval | string".to_string()
+        }
         ResolvedFieldType::Scalar(scalar) => scalar_to_ts_type(scalar).to_string(),
         ResolvedFieldType::Enum { enum_name, .. } => enum_name.clone(),
         ResolvedFieldType::CompositeType { type_name, .. } => type_name.clone(),
@@ -66,7 +69,9 @@ pub(super) fn exact_input_ts_type(
     field: &nautilus_schema::ir::FieldIr,
     base_type: String,
 ) -> String {
-    if field.is_array {
+    if field.is_array && base_type.contains('|') {
+        format!("({})[]", base_type)
+    } else if field.is_array {
         format!("{}[]", base_type)
     } else if !field.is_required {
         format!("{} | null", base_type)

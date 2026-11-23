@@ -23,6 +23,13 @@ pub(super) fn plain_equivalence_samples() -> Vec<Value> {
         Value::Decimal(rust_decimal::Decimal::new(-12345, 2)),
         Value::Decimal("12345678901234567890.123456789".parse().unwrap()),
         Value::DateTime(time::macros::datetime!(2026-02-18 10:30:45.123456)),
+        Value::DateTimeTz(time::macros::datetime!(2026-02-18 12:30:45.123456 +02:00)),
+        Value::Date(time::macros::date!(-0044 - 03 - 15)),
+        Value::Time(time::macros::time!(23:59:59.5)),
+        Value::Interval(super::Interval::new(14, -3, -90_000_001)),
+        Value::F32(0.1),
+        Value::F32(f32::NAN),
+        Value::F32(f32::MAX),
         Value::Uuid(Uuid::parse_str("550e8400-e29b-41d4-a716-446655440000").unwrap()),
         Value::Json(json!({"nested": {"ok": true}, "list": [1, "two", null]})),
         Value::Hstore(BTreeMap::from([

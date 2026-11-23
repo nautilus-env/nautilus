@@ -98,6 +98,16 @@ test("fields, scalar types, modifiers and relation arguments", () => {
   expectScope(tokens, "Cascade", "constant.language.nautilus");
 });
 
+test("date, time, network and narrow numeric scalars", () => {
+  const types = ["SmallInt", "Float4", "DateTimeTz", "DateTime", "Date", "Time", "Interval", "Inet", "Cidr"];
+  const tokens = tokenize(
+    ["model Sample {", ...types.map((type, index) => `  f${index} ${type}?`), "}"].join("\n"),
+  );
+  for (const type of types) {
+    expectScope(tokens, type, "support.type.primitive.nautilus");
+  }
+});
+
 test("the type: argument of @@index is not a block keyword", () => {
   const tokens = tokenize('  @@index([embedding], type: Hnsw, opclass: vector_cosine_ops, map: "idx")');
   expectScope(tokens, "@@index", "entity.name.function.nautilus");

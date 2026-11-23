@@ -373,7 +373,16 @@ fn mysql_default_literal(
         .to_ascii_lowercase();
     let quoted = matches!(
         base_type.as_str(),
-        "char" | "varchar" | "tinytext" | "text" | "mediumtext" | "longtext" | "enum" | "set"
+        "char"
+            | "varchar"
+            | "tinytext"
+            | "text"
+            | "mediumtext"
+            | "longtext"
+            | "enum"
+            | "set"
+            | "date"
+            | "time"
     );
 
     if quoted {

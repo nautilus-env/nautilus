@@ -2,11 +2,17 @@
 
 use std::collections::BTreeMap;
 
-use super::{Geography, Geometry, Value};
+use super::{Geography, Geometry, Interval, Value};
 
 impl From<bool> for Value {
     fn from(v: bool) -> Self {
         Value::Bool(v)
+    }
+}
+
+impl From<i16> for Value {
+    fn from(v: i16) -> Self {
+        Value::I32(i32::from(v))
     }
 }
 
@@ -30,7 +36,7 @@ impl From<f64> for Value {
 
 impl From<f32> for Value {
     fn from(v: f32) -> Self {
-        Value::F64(v as f64)
+        Value::F32(v)
     }
 }
 
@@ -43,6 +49,30 @@ impl From<rust_decimal::Decimal> for Value {
 impl From<time::PrimitiveDateTime> for Value {
     fn from(v: time::PrimitiveDateTime) -> Self {
         Value::DateTime(v)
+    }
+}
+
+impl From<time::OffsetDateTime> for Value {
+    fn from(v: time::OffsetDateTime) -> Self {
+        Value::DateTimeTz(v)
+    }
+}
+
+impl From<time::Date> for Value {
+    fn from(v: time::Date) -> Self {
+        Value::Date(v)
+    }
+}
+
+impl From<time::Time> for Value {
+    fn from(v: time::Time) -> Self {
+        Value::Time(v)
+    }
+}
+
+impl From<Interval> for Value {
+    fn from(v: Interval) -> Self {
+        Value::Interval(v)
     }
 }
 
@@ -100,6 +130,16 @@ impl From<Vec<u8>> for Value {
     }
 }
 
+impl Value {
+    /// A `Float4[]` list, each element a [`Value::F32`].
+    ///
+    /// `Vec<f32>` itself converts into a pgvector [`Value::Vector`], so a list
+    /// of 32-bit floats needs this constructor to bind as `real[]`.
+    pub fn float4_list(values: Vec<f32>) -> Value {
+        Value::Array(values.into_iter().map(Value::F32).collect())
+    }
+}
+
 /// Array conversions exclude `Vec<u8>`, which represents bytes.
 macro_rules! impl_vec_from {
     ($($t:ty),* $(,)?) => {
@@ -124,6 +164,7 @@ macro_rules! impl_vec_from {
 }
 
 impl_vec_from!(
+    i16,
     i32,
     i64,
     f64,
@@ -135,6 +176,10 @@ impl_vec_from!(
     rust_decimal::Decimal,
     uuid::Uuid,
     time::PrimitiveDateTime,
+    time::OffsetDateTime,
+    time::Date,
+    time::Time,
+    Interval,
     serde_json::Value,
 );
 

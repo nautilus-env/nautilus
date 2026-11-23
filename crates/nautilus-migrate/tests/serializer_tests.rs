@@ -1951,7 +1951,7 @@ fn pull_marks_an_unmodellable_nullable_column_ignored() {
                 self_updating: false,
             },
             unmodellable_column("name", "text", false),
-            unmodellable_column("uptime", "interval", true),
+            unmodellable_column("uptime", "money", true),
         ],
         primary_key: vec!["id".to_string()],
         indexes: vec![LiveIndex {
@@ -2004,7 +2004,7 @@ fn pull_marks_a_table_with_a_required_unmodellable_column_ignored() {
                 auto_increment: false,
                 self_updating: false,
             },
-            unmodellable_column("span", "interval", false),
+            unmodellable_column("span", "money", false),
         ],
         primary_key: vec!["id".to_string()],
         indexes: vec![],

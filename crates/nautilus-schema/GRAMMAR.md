@@ -328,8 +328,14 @@ ScalarType ::= 'String'
              | 'Boolean'
              | 'Int'
              | 'BigInt'
+             | 'SmallInt'
              | 'Float'
+             | 'Float4'
              | 'DateTime'
+             | 'DateTimeTz'
+             | 'Date'
+             | 'Time'
+             | 'Interval'
              | 'Bytes'
              | 'Json'
              | 'Citext'
@@ -341,6 +347,8 @@ ScalarType ::= 'String'
              | 'Jsonb'
              | 'Uuid'
              | 'Xml'
+             | 'Inet'
+             | 'Cidr'
              | 'Char' '(' Number ')'
              | 'VarChar' '(' Number ')'
 
@@ -348,6 +356,9 @@ DecimalType ::= 'Decimal' '(' Number ',' Number ')'
 
 UserType ::= Ident  // Reference to model or enum
 ```
+
+A model, enum or composite type cannot take the name of a scalar type: the
+name would always read as the scalar.
 
 **Examples:**
 ```prisma
@@ -366,7 +377,43 @@ field12 Ltree         // PostgreSQL ltree extension
 field13 Geometry      // PostgreSQL PostGIS geometry
 field14 Geography     // PostgreSQL PostGIS geography
 field15 Vector(1536)  // PostgreSQL pgvector extension
+field16 DateTimeTz    // Instant: TIMESTAMPTZ on PostgreSQL
+field17 Date          // Calendar date
+field18 Time          // Time of day without a time zone
+field19 Interval      // PostgreSQL interval
+field20 Inet          // PostgreSQL IP address with optional netmask
+field21 SmallInt      // 16-bit integer
+field22 Float4        // 32-bit float
 ```
+
+#### Dates, times, intervals and networks
+
+| Type | PostgreSQL | MySQL | SQLite | On the wire |
+| --- | --- | --- | --- | --- |
+| `DateTime` | `TIMESTAMP` | `DATETIME(6)` | `DATETIME` | `2026-01-02T03:04:05Z` |
+| `DateTimeTz` | `TIMESTAMPTZ` | `DATETIME(6)` | `TIMESTAMPTZ` | `2026-01-02T03:04:05Z` |
+| `Date` | `DATE` | `DATE` | `DATE` | `2026-01-02` |
+| `Time` | `TIME` | `TIME(6)` | `TIME` | `03:04:05.25` |
+| `Interval` | `INTERVAL` | — | — | `P1M2DT3H` |
+| `Inet` | `INET` | — | — | `192.168.1.5/24` |
+| `Cidr` | `CIDR` | — | — | `10.0.0.0/8` |
+| `SmallInt` | `SMALLINT` | `SMALLINT` | `SMALLINT` | number |
+| `Float4` | `FLOAT4` | `FLOAT` | `FLOAT4` | number |
+
+`DateTime` is a date and time without a zone, which the engine reads and
+writes as UTC. `DateTimeTz` is an instant: written with any RFC 3339 offset and
+read back in UTC. Only PostgreSQL stores it in a zoned type; MySQL and SQLite
+hold UTC, and `db pull` on MySQL cannot tell it from a `DateTime`.
+
+An `Interval` keeps months, days and microseconds apart, as PostgreSQL does:
+one month is not thirty days. It is written as the ISO 8601 duration
+PostgreSQL prints with `IntervalStyle = iso_8601`. `Interval`, `Inet` and
+`Cidr` are PostgreSQL only.
+
+A `Float4` is bound at 32-bit precision, so an equality filter matches the
+value that was written. `Date`, `Time`, `Interval`, `Inet` and `Cidr` take a
+string `@default` in the spelling the database parses, such as
+`@default("2026-01-01")`; `DateTimeTz` takes `@default(now())`.
 
 ## Attributes
 
@@ -445,7 +492,7 @@ profile Address  @store(json)
 - `native` — use the provider's native array/composite representation when supported
 
 #### @updatedAt
-Marks a `DateTime` field to be automatically set to the current timestamp on every CREATE and UPDATE operation. The framework manages this value — it is excluded from all user-input types.
+Marks a `DateTime` or `DateTimeTz` field to be automatically set to the current timestamp on every CREATE and UPDATE operation. The framework manages this value — it is excluded from all user-input types.
 
 ```prisma
 updatedAt DateTime @updatedAt

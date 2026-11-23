@@ -106,15 +106,7 @@ fn atomic_operator<'a>(
 /// Whether an arithmetic operator can be applied to the field's type.
 fn accepts_arithmetic(field: &FieldIr) -> bool {
     !field.is_array
-        && matches!(
-            &field.field_type,
-            ResolvedFieldType::Scalar(
-                ScalarType::Int
-                    | ScalarType::BigInt
-                    | ScalarType::Float
-                    | ScalarType::Decimal { .. }
-            )
-        )
+        && matches!(&field.field_type, ResolvedFieldType::Scalar(scalar) if scalar.is_numeric())
 }
 
 /// Resolve one field's update input into the right-hand side of a `SET` entry.
@@ -191,9 +183,16 @@ fn field_assignment(
     })))
 }
 
-fn updated_at_now_value() -> Value {
+/// The current time to the microsecond, the precision PostgreSQL and MySQL
+/// store: SQLite keeps the text as written, and nine fractional digits are
+/// more than Python 3.9 and 3.10 read.
+fn updated_at_now_value(field: &FieldIr) -> Value {
     let now = time::OffsetDateTime::now_utc();
-    Value::DateTime(time::PrimitiveDateTime::new(now.date(), now.time()))
+    let now = now.replace_microsecond(now.microsecond()).unwrap_or(now);
+    match field.field_type {
+        ResolvedFieldType::Scalar(ScalarType::DateTimeTz) => Value::DateTimeTz(now),
+        _ => Value::DateTime(time::PrimitiveDateTime::new(now.date(), now.time())),
+    }
 }
 
 /// Whether a field is being written by an insert or by an update, which is
@@ -221,7 +220,7 @@ pub(super) fn field_input_value(
             // `updatedAt` older than `createdAt` on every row.
             _ => match mode {
                 FieldInputMode::Create => Ok(None),
-                FieldInputMode::Update => Ok(Some(updated_at_now_value())),
+                FieldInputMode::Update => Ok(Some(updated_at_now_value(field))),
             },
         };
     }

@@ -2323,7 +2323,7 @@ fn device_table_with_unmanaged_column(indexes: Vec<LiveIndex>) -> LiveTable {
         columns: vec![
             column("id", "integer"),
             column("name", "text"),
-            column("uptime", "interval"),
+            column("uptime", "money"),
         ],
         primary_key: vec!["id".to_string()],
         indexes,

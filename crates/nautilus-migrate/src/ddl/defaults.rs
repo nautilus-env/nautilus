@@ -143,10 +143,13 @@ impl DdlGenerator {
         }
     }
 
-    /// MySQL's `CURRENT_TIMESTAMP` at the precision a `DateTime` column carries.
+    /// MySQL's `CURRENT_TIMESTAMP` at the precision a `DateTime` or
+    /// `DateTimeTz` column carries.
     pub(super) fn mysql_current_timestamp(&self, field_type: &ResolvedFieldType) -> String {
         match field_type {
-            ResolvedFieldType::Scalar(ScalarType::DateTime) => "CURRENT_TIMESTAMP(6)".to_string(),
+            ResolvedFieldType::Scalar(ScalarType::DateTime | ScalarType::DateTimeTz) => {
+                "CURRENT_TIMESTAMP(6)".to_string()
+            }
             _ => "CURRENT_TIMESTAMP".to_string(),
         }
     }

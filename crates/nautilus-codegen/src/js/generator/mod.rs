@@ -4,7 +4,7 @@ use crate::extension_types::ExtensionRegistry;
 use crate::model_view::ModelView;
 use crate::{GeneratedFile, GeneratedJsFiles};
 use anyhow::{Context as _, Result};
-use nautilus_schema::ir::{ModelIr, SchemaIr};
+use nautilus_schema::ir::{ModelIr, ResolvedFieldType, ScalarType, SchemaIr};
 use serde::Serialize;
 use tera::Context;
 
@@ -76,6 +76,27 @@ fn generate_js_model_with_registry(
     for (flag, value) in extensions.template_flags() {
         context.insert(&flag, &value);
     }
+    let scalar_type_used = |wanted: &[ScalarType], single_only: bool| {
+        view.scalars.iter().any(|scalar| {
+            (!single_only || !scalar.field.is_array)
+                && matches!(scalar.field.field_type, ResolvedFieldType::Scalar(s) if wanted.contains(&s))
+        })
+    };
+    context.insert(
+        "has_interval",
+        &scalar_type_used(&[ScalarType::Interval], false),
+    );
+    context.insert(
+        "has_comparable_filter",
+        &scalar_type_used(
+            &[ScalarType::Date, ScalarType::Time, ScalarType::Interval],
+            true,
+        ),
+    );
+    context.insert(
+        "has_equality_filter",
+        &scalar_type_used(&[ScalarType::Inet, ScalarType::Cidr], true),
+    );
     context.insert("has_enums", &!view.enum_imports.is_empty());
     context.insert("enum_imports", &view.enum_imports);
     context.insert(

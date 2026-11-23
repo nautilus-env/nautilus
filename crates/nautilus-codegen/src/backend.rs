@@ -154,21 +154,21 @@ pub trait LanguageBackend {
             | ScalarType::Geometry
             | ScalarType::Geography
             | ScalarType::Vector { .. } => {}
-            ScalarType::Int | ScalarType::BigInt => {
+            ScalarType::Int
+            | ScalarType::BigInt
+            | ScalarType::SmallInt
+            | ScalarType::Float
+            | ScalarType::Float4
+            | ScalarType::Decimal { .. }
+            | ScalarType::DateTime
+            | ScalarType::DateTimeTz
+            | ScalarType::Date
+            | ScalarType::Time
+            | ScalarType::Interval => {
                 ops.extend(self.numeric_operators(self.scalar_to_type(scalar)));
             }
-            ScalarType::Float => {
-                ops.extend(self.numeric_operators(self.scalar_to_type(scalar)));
-            }
-            ScalarType::Decimal { .. } => {
-                ops.extend(self.numeric_operators(self.scalar_to_type(scalar)));
-            }
-            ScalarType::DateTime => {
-                ops.extend(self.numeric_operators(self.scalar_to_type(scalar)));
-            }
-            ScalarType::Uuid => {
-                let uuid_t = self.scalar_to_type(&ScalarType::Uuid);
-                let arr = self.array_type(uuid_t);
+            ScalarType::Uuid | ScalarType::Inet | ScalarType::Cidr => {
+                let arr = self.array_type(self.scalar_to_type(scalar));
                 ops.push(FilterOperator {
                     suffix: "in".to_string(),
                     type_name: arr.clone(),

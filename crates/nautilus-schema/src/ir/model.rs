@@ -139,9 +139,17 @@ impl FieldIr {
                 scalar,
                 ScalarType::Int
                     | ScalarType::BigInt
+                    | ScalarType::SmallInt
                     | ScalarType::Float
+                    | ScalarType::Float4
                     | ScalarType::Decimal { .. }
                     | ScalarType::DateTime
+                    | ScalarType::DateTimeTz
+                    | ScalarType::Date
+                    | ScalarType::Time
+                    | ScalarType::Interval
+                    | ScalarType::Inet
+                    | ScalarType::Cidr
                     | ScalarType::String
                     | ScalarType::Citext
                     | ScalarType::Char { .. }

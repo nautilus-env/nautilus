@@ -6,11 +6,26 @@ from .._internal.codec import (
 {%- if has_bytes %}
     coerce_bytes_value as _coerce_bytes_value,
 {%- endif %}
+{%- if has_cidr %}
+    coerce_cidr_value as _coerce_cidr_value,
+{%- endif %}
+{%- if has_date %}
+    coerce_date_value as _coerce_date_value,
+{%- endif %}
 {%- if has_datetime %}
     coerce_datetime_value as _coerce_datetime_value,
 {%- endif %}
 {%- if has_decimal %}
     coerce_decimal_value as _coerce_decimal_value,
+{%- endif %}
+{%- if has_inet %}
+    coerce_inet_value as _coerce_inet_value,
+{%- endif %}
+{%- if has_interval %}
+    coerce_interval_value as _coerce_interval_value,
+{%- endif %}
+{%- if has_time %}
+    coerce_time_value as _coerce_time_value,
 {%- endif %}
 {%- if has_uuid %}
     coerce_uuid_value as _coerce_uuid_value,

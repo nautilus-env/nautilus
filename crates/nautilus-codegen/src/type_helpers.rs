@@ -22,9 +22,17 @@ fn native_rust_type(scalar: &ScalarType) -> &'static str {
         ScalarType::Boolean => "bool",
         ScalarType::Int => "i32",
         ScalarType::BigInt => "i64",
+        ScalarType::SmallInt => "i16",
         ScalarType::Float => "f64",
+        ScalarType::Float4 => "f32",
         ScalarType::Decimal { .. } => "rust_decimal::Decimal",
         ScalarType::DateTime => "time::PrimitiveDateTime",
+        ScalarType::DateTimeTz => "time::OffsetDateTime",
+        ScalarType::Date => "time::Date",
+        ScalarType::Time => "time::Time",
+        ScalarType::Interval => "nautilus_core::Interval",
+        ScalarType::Inet => "nautilus_core::Inet",
+        ScalarType::Cidr => "nautilus_core::Cidr",
         ScalarType::Bytes => "Vec<u8>",
         ScalarType::Json => "serde_json::Value",
         ScalarType::Uuid => "uuid::Uuid",
@@ -89,8 +97,10 @@ pub(crate) fn is_orderable_composite_field(field: &CompositeFieldIr) -> bool {
 /// stored as JSON.
 pub(crate) fn json_path_cast_variant(field_type: &ResolvedFieldType) -> &'static str {
     match field_type {
-        ResolvedFieldType::Scalar(ScalarType::Int | ScalarType::BigInt) => "Signed",
-        ResolvedFieldType::Scalar(ScalarType::Float) => "Double",
+        ResolvedFieldType::Scalar(ScalarType::Int | ScalarType::BigInt | ScalarType::SmallInt) => {
+            "Signed"
+        }
+        ResolvedFieldType::Scalar(ScalarType::Float | ScalarType::Float4) => "Double",
         ResolvedFieldType::Scalar(ScalarType::Decimal { .. }) => "Decimal",
         _ => "None",
     }
@@ -118,8 +128,10 @@ pub fn field_to_rust_type(field: &FieldIr, extensions: &ExtensionRegistry) -> St
 /// Get the Rust type used by `SUM()` outputs for a numeric field.
 pub(crate) fn field_to_rust_sum_type(field: &FieldIr, extensions: &ExtensionRegistry) -> String {
     match &field.field_type {
-        ResolvedFieldType::Scalar(ScalarType::Int | ScalarType::BigInt) => "i64".to_string(),
-        ResolvedFieldType::Scalar(ScalarType::Float) => "f64".to_string(),
+        ResolvedFieldType::Scalar(ScalarType::Int | ScalarType::BigInt | ScalarType::SmallInt) => {
+            "i64".to_string()
+        }
+        ResolvedFieldType::Scalar(ScalarType::Float | ScalarType::Float4) => "f64".to_string(),
         ResolvedFieldType::Scalar(ScalarType::Decimal { .. }) => {
             "rust_decimal::Decimal".to_string()
         }

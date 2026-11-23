@@ -3,7 +3,10 @@
 use serde::{Serialize, Serializer};
 
 use super::Value;
-use super::scalar_text::{Base64String, DateTimeString, format_datetime};
+use super::datetime::{IsoDate, IsoTime, utc_wall_time};
+use super::scalar_text::{
+    Base64String, DateTimeString, format_datetime, format_datetime_tz, widen_f32,
+};
 
 impl Value {
     /// Convert this value into the plain JSON shape used on transport/wire paths.
@@ -20,8 +23,16 @@ impl Value {
             Value::F64(v) => serde_json::Number::from_f64(*v)
                 .map(serde_json::Value::Number)
                 .unwrap_or(serde_json::Value::Null),
+            Value::F32(v) => widen_f32(*v)
+                .and_then(serde_json::Number::from_f64)
+                .map(serde_json::Value::Number)
+                .unwrap_or(serde_json::Value::Null),
             Value::Decimal(v) => serde_json::Value::String(v.to_string()),
             Value::DateTime(v) => serde_json::Value::String(format_datetime(*v)),
+            Value::DateTimeTz(v) => serde_json::Value::String(format_datetime_tz(*v)),
+            Value::Date(v) => serde_json::Value::String(IsoDate(*v).to_string()),
+            Value::Time(v) => serde_json::Value::String(IsoTime(*v).to_string()),
+            Value::Interval(v) => serde_json::Value::String(v.to_string()),
             Value::Uuid(v) => serde_json::Value::String(v.to_string()),
             Value::Json(v) => v.clone(),
             Value::Hstore(v) => serde_json::Value::Object(
@@ -121,8 +132,13 @@ impl Serialize for PlainValueRef<'_> {
             Value::I32(v) => serializer.serialize_i32(*v),
             Value::I64(v) => serializer.serialize_i64(*v),
             Value::F64(v) => PlainF64(*v).serialize(serializer),
+            Value::F32(v) => PlainF64(widen_f32(*v).unwrap_or(f64::NAN)).serialize(serializer),
             Value::Decimal(v) => serializer.collect_str(v),
             Value::DateTime(v) => DateTimeString(*v).serialize(serializer),
+            Value::DateTimeTz(v) => DateTimeString(utc_wall_time(*v)).serialize(serializer),
+            Value::Date(v) => serializer.collect_str(&IsoDate(*v)),
+            Value::Time(v) => serializer.collect_str(&IsoTime(*v)),
+            Value::Interval(v) => serializer.collect_str(v),
             Value::Uuid(v) => serializer.collect_str(v),
             Value::Json(v) => v.serialize(serializer),
             Value::Hstore(v) => serializer.collect_map(v.iter()),
@@ -227,6 +243,43 @@ mod tests {
                 .to_json_plain()
                 .as_str(),
             Some("SGVsbG8=")
+        );
+    }
+
+    #[test]
+    fn new_scalars_use_the_text_their_columns_print() {
+        let instant = time::macros::datetime!(2026-02-18 12:30:45.5 +02:00);
+        assert_eq!(
+            Value::DateTimeTz(instant).to_json_plain(),
+            serde_json::json!("2026-02-18T10:30:45.500Z")
+        );
+        assert_eq!(
+            Value::Date(time::macros::date!(2026 - 02 - 18)).to_json_plain(),
+            serde_json::json!("2026-02-18")
+        );
+        assert_eq!(
+            Value::Time(time::macros::time!(07:05:00.25)).to_json_plain(),
+            serde_json::json!("07:05:00.250")
+        );
+        assert_eq!(
+            Value::Interval(super::super::Interval::new(14, 3, 1_500_000)).to_json_plain(),
+            serde_json::json!("P1Y2M3DT1.5S")
+        );
+    }
+
+    #[test]
+    fn f32_values_keep_the_digits_that_were_written() {
+        assert_eq!(
+            serde_json::to_string(&Value::F32(0.1).to_json_plain()).unwrap(),
+            "0.1"
+        );
+        assert_eq!(
+            serde_json::to_string(&PlainValueRef(&Value::F32(0.1))).unwrap(),
+            "0.1"
+        );
+        assert_eq!(
+            Value::F32(f32::NAN).to_json_plain(),
+            serde_json::Value::Null
         );
     }
 

@@ -19,6 +19,21 @@ from uuid import UUID
 from decimal import Decimal
 {%- endif %}
 {%- endif %}
+{%- if has_date %}
+from datetime import date as Date
+{%- endif %}
+{%- if has_time %}
+from datetime import time as Time
+{%- endif %}
+{%- if has_interval %}
+from datetime import timedelta
+{%- endif %}
+{%- if has_inet %}
+from pydantic import IPvAnyInterface
+{%- endif %}
+{%- if has_cidr %}
+from pydantic import IPvAnyNetwork
+{%- endif %}
 from .._internal.descriptors import classproperty
 from .._internal.events import (
     CrudEventContext,
@@ -31,7 +46,7 @@ from .._internal.events import (
     run_crud_event_sync,
 )
 from .._internal.protocol import PROTOCOL_VERSION
-from .._internal.codec import HstoreValue, JsonPrimitive, JsonScalarOrArray, JsonValue
+from .._internal.codec import HstoreValue, {% if has_interval %}Interval, {% endif %}JsonPrimitive, JsonScalarOrArray, JsonValue
 {%- if has_hstore_extension %}
 from ..extensions.hstore.types import HstoreInput
 {%- endif %}

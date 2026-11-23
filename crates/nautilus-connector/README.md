@@ -64,7 +64,9 @@ All three backends share one `RowStream<'conn>` struct (`src/row_stream.rs`), a 
 
 ### Value binding
 `bind_value` in `postgres/bind.rs`, `mysql.rs` and `sqlite.rs` maps every `nautilus_core::Value` variant to the appropriate `sqlx` parameter type. Common notes:
-- `DateTime` is bound as ISO 8601 (`%Y-%m-%dT%H:%M:%S%.f`) for all three backends, preserving sub-second precision.
+- `DateTime` is bound natively on PostgreSQL and as ISO 8601 (`%Y-%m-%dT%H:%M:%S%.f`) on MySQL and SQLite, preserving sub-second precision. `DateTimeTz` is bound as an instant on PostgreSQL and as its UTC date and time elsewhere; `Date` and `Time` are bound natively on PostgreSQL and as their ISO text elsewhere.
+- `F32` is bound as a 32-bit float, so it compares equal to the `real` or `FLOAT` value it was written as; `Interval` is bound as a PostgreSQL `interval`.
+- PostgreSQL `inet` and `cidr` columns decode to the text the server prints (`postgres/inet.rs`); they are written as `Value::Extension` text with a `::inet` / `::cidr` cast.
 - `Decimal` is bound as its canonical string representation; all three databases accept it for numeric columns.
 - `Array` and `Array2D` are serialised to JSON via the shared `utils::value_to_json` helper. PostgreSQL's `Array` arm additionally handles homogeneous typed arrays natively (e.g., `Vec<i64>`), and now rejects typed arrays that contain `NULL` or mixed element variants instead of silently dropping them.
 

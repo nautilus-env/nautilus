@@ -126,21 +126,24 @@ pub(super) fn infer_nautilus_type(
         t if t.starts_with("varchar") || t.starts_with("character varying") => "String".to_string(),
         "uuid" | "char(36)" => "Uuid".to_string(),
         t if t.starts_with("char(") && !t.starts_with("char(36") => "String".to_string(),
-        "integer" | "int" | "int4" | "int2" | "smallint" | "tinyint" | "mediumint" => {
-            "Int".to_string()
-        }
+        "integer" | "int" | "int4" | "tinyint" | "mediumint" => "Int".to_string(),
+        "smallint" | "int2" => "SmallInt".to_string(),
         "bigint" | "int8" | "bigserial" | "unsigned bigint" => "BigInt".to_string(),
         "boolean" | "bool" => "Boolean".to_string(),
-        "real" | "float4" | "double precision" | "float8" | "double" | "float" => {
-            "Float".to_string()
-        }
+        // PostgreSQL's `real` is normalised to `float4`, the spelling a
+        // `Float4` column is created with; a bare `real` is SQLite's `Float`.
+        "float4" | "float" => "Float4".to_string(),
+        "real" | "double precision" | "float8" | "double" => "Float".to_string(),
         "decimal" | "numeric" => "Float".to_string(),
-        "timestamp"
-        | "timestamp without time zone"
-        | "timestamp with time zone"
-        | "timestamptz"
-        | "datetime" => "DateTime".to_string(),
+        "timestamp" | "timestamp without time zone" | "datetime" => "DateTime".to_string(),
+        "timestamptz" | "timestamp with time zone" => "DateTimeTz".to_string(),
         t if t.starts_with("datetime(") || t.starts_with("timestamp(") => "DateTime".to_string(),
+        "date" => "Date".to_string(),
+        "time" | "time without time zone" => "Time".to_string(),
+        t if t.starts_with("time(") => "Time".to_string(),
+        "interval" => "Interval".to_string(),
+        "inet" => "Inet".to_string(),
+        "cidr" => "Cidr".to_string(),
         "bytea" | "blob" | "binary" | "varbinary" => "Bytes".to_string(),
         "json" => "Json".to_string(),
         "jsonb" => "Jsonb".to_string(),
@@ -339,6 +342,29 @@ mod tests {
             infer_nautilus_type("char(10)", &no_enums, &no_composites),
             "Char(10)"
         );
+        for (live, expected) in [
+            ("smallint", "SmallInt"),
+            ("float4", "Float4"),
+            ("float", "Float4"),
+            ("real", "Float"),
+            ("double", "Float"),
+            ("timestamptz", "DateTimeTz"),
+            ("timestamp with time zone", "DateTimeTz"),
+            ("date", "Date"),
+            ("time", "Time"),
+            ("time(6)", "Time"),
+            ("interval", "Interval"),
+            ("inet", "Inet"),
+            ("cidr", "Cidr"),
+            ("date[]", "Date[]"),
+        ] {
+            assert_eq!(
+                infer_nautilus_type(live, &no_enums, &no_composites),
+                expected,
+                "{live}"
+            );
+        }
+        assert!(!is_representable_type("timetz", &no_enums, &no_composites));
 
         let mut with_enums = HashMap::new();
         with_enums.insert(

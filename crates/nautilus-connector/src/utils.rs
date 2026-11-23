@@ -15,8 +15,12 @@ pub(crate) fn value_to_json(v: &Value) -> serde_json::Value {
         Value::F64(f) => serde_json::Value::Number(
             serde_json::Number::from_f64(*f).unwrap_or(serde_json::Number::from(0)),
         ),
+        Value::F32(_) => v.to_json_plain(),
         Value::Decimal(d) => serde_json::Value::String(d.to_string()),
-        Value::DateTime(dt) => serde_json::Value::String(dt.to_string()),
+        Value::DateTime(dt) => serde_json::Value::String(stored_datetime_text(*dt)),
+        Value::DateTimeTz(_) | Value::Date(_) | Value::Time(_) | Value::Interval(_) => {
+            v.to_json_plain()
+        }
         Value::Uuid(u) => serde_json::Value::String(u.to_string()),
         Value::Json(j) => j.clone(),
         Value::Hstore(map) => serde_json::Value::Object(
@@ -62,9 +66,41 @@ pub(crate) fn value_to_json(v: &Value) -> serde_json::Value {
     }
 }
 
+/// A `DateTime` inside a JSON-stored list: date and time joined by a space, the
+/// text these lists held before the move from chrono to `time`. The newer
+/// temporal scalars are stored in their wire spelling.
+fn stored_datetime_text(value: time::PrimitiveDateTime) -> String {
+    format!(
+        "{} {}",
+        nautilus_core::IsoDate(value.date()),
+        nautilus_core::IsoTime(value.time())
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn json_stored_lists_keep_the_text_of_each_temporal_value() {
+        let values = Value::Array(vec![
+            Value::DateTime(time::macros::datetime!(2026-01-02 03:04:05)),
+            Value::DateTimeTz(time::macros::datetime!(2026-01-02 05:04:05.5 +02:00)),
+            Value::Date(time::macros::date!(2026 - 01 - 02)),
+            Value::Time(time::macros::time!(03:04:05)),
+            Value::F32(0.1),
+        ]);
+        assert_eq!(
+            value_to_json(&values),
+            serde_json::json!([
+                "2026-01-02 03:04:05",
+                "2026-01-02T03:04:05.500Z",
+                "2026-01-02",
+                "03:04:05",
+                0.1
+            ])
+        );
+    }
 
     #[test]
     fn test_value_to_json_primitives() {

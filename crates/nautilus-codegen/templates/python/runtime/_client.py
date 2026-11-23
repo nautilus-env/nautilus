@@ -28,7 +28,7 @@ _STREAM_END = object()
 _logger = logging.getLogger("nautilus")
 
 from .engine import EnginePoolOptions, EngineProcess
-from .codec import serialize_wire_value
+from .codec import Interval, serialize_wire_value
 from ..errors.errors import HandshakeError, ProtocolError, TransactionError, TransactionTimeoutError
 from .protocol import PROTOCOL_VERSION, JsonRpcRequest, JsonRpcResponse
 from .transaction import IsolationLevel, TransactionClient
@@ -81,8 +81,13 @@ def _json_default(obj: Any) -> Any:
         return str(obj)
     if isinstance(obj, Enum):
         return obj.value
+    if isinstance(obj, Interval):
+        return str(obj)
     if isinstance(obj, (bytes, bytearray, memoryview)):
         return serialize_wire_value(obj)
+    serialized = serialize_wire_value(obj)
+    if serialized is not obj:
+        return serialized
     raise TypeError(f"Object of type {type(obj).__name__} is not JSON serializable")
 
 

@@ -99,12 +99,17 @@ macro_rules! impl_vec_from_value {
 }
 
 impl_vec_from_value!(String);
+impl_vec_from_value!(i16);
 impl_vec_from_value!(i32);
 impl_vec_from_value!(i64);
 impl_vec_from_value!(f64);
 impl_vec_from_value!(bool);
 impl_vec_from_value!(rust_decimal::Decimal);
 impl_vec_from_value!(time::PrimitiveDateTime);
+impl_vec_from_value!(time::OffsetDateTime);
+impl_vec_from_value!(time::Date);
+impl_vec_from_value!(time::Time);
+impl_vec_from_value!(crate::Interval);
 impl_vec_from_value!(uuid::Uuid);
 impl_vec_from_value!(serde_json::Value);
 impl_vec_from_value!(BTreeMap<String, Option<String>>);

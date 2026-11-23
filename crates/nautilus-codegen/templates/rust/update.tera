@@ -52,7 +52,7 @@ where
                 None => nautilus_core::Value::Null,
             });
 {%- else %}
-            let assignment = nautilus_core::Assignment::Value(nautilus_core::Value::from(outer));
+            let assignment = nautilus_core::Assignment::Value(nautilus_core::Value::{{ field.value_ctor }}(outer));
 {%- endif %}
             self.assignments.push((
                 nautilus_core::ColumnMarker::from_static("{{ table_name }}", "{{ field.db_name }}"),

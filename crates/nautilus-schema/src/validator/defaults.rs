@@ -203,12 +203,22 @@ impl SchemaValidator<'_> {
                 | FieldType::VarChar { .. }
                 | FieldType::Citext
                 | FieldType::Ltree
-                | FieldType::Xml,
+                | FieldType::Xml
+                | FieldType::Inet
+                | FieldType::Cidr,
                 Literal::String(_, _),
             ) => {}
+            // The database parses the literal into the column type, so a date,
+            // a time of day or an interval is written in the text it accepts.
+            (FieldType::Date | FieldType::Time | FieldType::Interval, Literal::String(_, _)) => {}
             (FieldType::Boolean, Literal::Boolean(_, _)) => {}
             (
-                FieldType::Int | FieldType::BigInt | FieldType::Float | FieldType::Decimal { .. },
+                FieldType::Int
+                | FieldType::BigInt
+                | FieldType::SmallInt
+                | FieldType::Float
+                | FieldType::Float4
+                | FieldType::Decimal { .. },
                 Literal::Number(_, _),
             ) => {}
             _ => {
@@ -283,10 +293,10 @@ impl SchemaValidator<'_> {
                 }
             }
             "now" => {
-                if !matches!(field_type, FieldType::DateTime) {
+                if !matches!(field_type, FieldType::DateTime | FieldType::DateTimeTz) {
                     self.errors.push_back(SchemaError::Validation(
                         format!(
-                            "now() can only be used with DateTime fields, but field '{}' in model '{}' has type {:?}",
+                            "now() can only be used with DateTime or DateTimeTz fields, but field '{}' in model '{}' has type {:?}",
                             field_name, model_name, field_type
                         ),
                         span,

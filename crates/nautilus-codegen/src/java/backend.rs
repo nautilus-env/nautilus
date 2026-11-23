@@ -16,6 +16,8 @@ impl LanguageBackend for JavaBackend {
             | ScalarType::Geometry
             | ScalarType::Geography
             | ScalarType::Xml
+            | ScalarType::Inet
+            | ScalarType::Cidr
             | ScalarType::Char { .. }
             | ScalarType::VarChar { .. } => "String",
             ScalarType::Hstore => "JsonSupport.Hstore",
@@ -23,9 +25,14 @@ impl LanguageBackend for JavaBackend {
             ScalarType::Boolean => "Boolean",
             ScalarType::Int => "Integer",
             ScalarType::BigInt => "Long",
+            ScalarType::SmallInt => "Short",
             ScalarType::Float => "Double",
+            ScalarType::Float4 => "Float",
             ScalarType::Decimal { .. } => "BigDecimal",
-            ScalarType::DateTime => "OffsetDateTime",
+            ScalarType::DateTime | ScalarType::DateTimeTz => "OffsetDateTime",
+            ScalarType::Date => "LocalDate",
+            ScalarType::Time => "LocalTime",
+            ScalarType::Interval => "JsonSupport.Interval",
             ScalarType::Bytes => "byte[]",
             ScalarType::Json | ScalarType::Jsonb => "JsonNode",
             ScalarType::Uuid => "UUID",

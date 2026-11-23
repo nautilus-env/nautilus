@@ -10,7 +10,12 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import java.io.IOException;
 import java.math.BigDecimal;
+import java.time.Duration;
+import java.time.LocalDate;
+import java.time.LocalTime;
 import java.time.OffsetDateTime;
+import java.time.Period;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashMap;
@@ -18,6 +23,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.function.Function;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 public final class JsonSupport {
     public static final int PROTOCOL_VERSION = {{ protocol_version }};
@@ -40,6 +47,152 @@ public final class JsonSupport {
             if (values != null) {
                 putAll(values);
             }
+        }
+    }
+
+    /**
+     * PostgreSQL interval: months, days and microseconds kept apart, as the server stores them.
+     *
+     * <p>A month has no fixed number of days and a day no fixed number of hours across a
+     * daylight-saving change, so one month is not thirty days. {@link #toString()} writes the
+     * ISO 8601 duration PostgreSQL prints ({@code P1Y2M3DT4H5M6.5S}) and {@link #parse(String)}
+     * reads it back.
+     */
+    public record Interval(int months, int days, long microseconds) implements WireSerializable {
+        private static final long MICROS_PER_SECOND = 1_000_000L;
+        private static final long MICROS_PER_MINUTE = 60 * MICROS_PER_SECOND;
+        private static final long MICROS_PER_HOUR = 60 * MICROS_PER_MINUTE;
+        private static final Pattern PART = Pattern.compile("([+-]?)(\\d+)(?:[.,](\\d+))?([A-Za-z])");
+
+        /** An interval of exactly {@code duration}, held in microseconds. */
+        public static Interval of(Duration duration) {
+            return new Interval(0, 0, Math.addExact(
+                Math.multiplyExact(duration.getSeconds(), MICROS_PER_SECOND),
+                duration.getNano() / 1_000L));
+        }
+
+        /** An interval of whole months and days. */
+        public static Interval of(Period period) {
+            return new Interval(Math.toIntExact(period.toTotalMonths()), period.getDays(), 0);
+        }
+
+        /** The time part as a {@link Duration}; months and days have no fixed length and are left out. */
+        public Duration timePart() {
+            return Duration.of(microseconds, ChronoUnit.MICROS);
+        }
+
+        public static Interval parse(String text) {
+            if (text == null || text.isEmpty() || Character.toUpperCase(text.charAt(0)) != 'P') {
+                throw invalid(text);
+            }
+            String body = text.substring(1);
+            int index = Math.max(body.indexOf('T'), body.indexOf('t'));
+            String datePart = index < 0 ? body : body.substring(0, index);
+            String timePart = index < 0 ? null : body.substring(index + 1);
+            if (datePart.isEmpty() && (timePart == null || timePart.isEmpty())) {
+                throw invalid(text);
+            }
+            long months = 0;
+            long days = 0;
+            long micros = 0;
+            for (int pass = 0; pass < 2; pass++) {
+                String part = pass == 0 ? datePart : timePart;
+                if (part == null) {
+                    continue;
+                }
+                String units = pass == 0 ? "YMWD" : "HMS";
+                if (pass == 1 && part.isEmpty()) {
+                    throw invalid(text);
+                }
+                Matcher matcher = PART.matcher(part);
+                int position = 0;
+                int lastRank = -1;
+                while (position < part.length()) {
+                    if (!matcher.find(position) || matcher.start() != position) {
+                        throw invalid(text);
+                    }
+                    position = matcher.end();
+                    boolean negative = "-".equals(matcher.group(1));
+                    long value = Long.parseLong(matcher.group(2));
+                    String fraction = matcher.group(3);
+                    char unit = Character.toUpperCase(matcher.group(4).charAt(0));
+                    int rank = units.indexOf(unit);
+                    if (rank <= lastRank || (fraction != null && unit != 'S')) {
+                        throw invalid(text);
+                    }
+                    lastRank = rank;
+                    if (pass == 0) {
+                        long scaled = Math.multiplyExact(value, unit == 'Y' ? 12 : unit == 'W' ? 7 : 1);
+                        scaled = negative ? -scaled : scaled;
+                        if (unit == 'Y' || unit == 'M') {
+                            months = Math.addExact(months, scaled);
+                        } else {
+                            days = Math.addExact(days, scaled);
+                        }
+                    } else {
+                        if (fraction != null && fraction.length() > 6) {
+                            throw invalid(text);
+                        }
+                        long factor = unit == 'H' ? MICROS_PER_HOUR : unit == 'M' ? MICROS_PER_MINUTE : MICROS_PER_SECOND;
+                        long scaled = Math.multiplyExact(value, factor);
+                        if (fraction != null) {
+                            scaled = Math.addExact(scaled, Long.parseLong((fraction + "000000").substring(0, 6)));
+                        }
+                        micros = Math.addExact(micros, negative ? -scaled : scaled);
+                    }
+                }
+            }
+            return new Interval(Math.toIntExact(months), Math.toIntExact(days), micros);
+        }
+
+        private static IllegalArgumentException invalid(String text) {
+            return new IllegalArgumentException("'" + text + "' is not an ISO 8601 interval such as P1Y2M3DT4H5M6S");
+        }
+
+        @Override
+        public String toString() {
+            if (months == 0 && days == 0 && microseconds == 0) {
+                return "PT0S";
+            }
+            StringBuilder out = new StringBuilder("P");
+            appendPart(out, months / 12, 'Y');
+            appendPart(out, months % 12, 'M');
+            appendPart(out, days, 'D');
+            if (microseconds != 0) {
+                out.append('T');
+                appendPart(out, microseconds / MICROS_PER_HOUR, 'H');
+                appendPart(out, microseconds % MICROS_PER_HOUR / MICROS_PER_MINUTE, 'M');
+                long seconds = microseconds % MICROS_PER_MINUTE;
+                if (seconds != 0) {
+                    if (seconds < 0) {
+                        out.append('-');
+                    }
+                    long magnitude = Math.abs(seconds);
+                    out.append(magnitude / MICROS_PER_SECOND);
+                    long fraction = magnitude % MICROS_PER_SECOND;
+                    if (fraction != 0) {
+                        String digits = Long.toString(fraction + MICROS_PER_SECOND).substring(1);
+                        int end = digits.length();
+                        while (digits.charAt(end - 1) == '0') {
+                            end--;
+                        }
+                        out.append('.').append(digits, 0, end);
+                    }
+                    out.append('S');
+                }
+            }
+            return out.toString();
+        }
+
+        private static void appendPart(StringBuilder out, long value, char unit) {
+            if (value != 0) {
+                out.append(value).append(unit);
+            }
+        }
+
+        @Override
+        public JsonNode toJsonNode() {
+            return JsonNodeFactory.instance.textNode(toString());
         }
     }
 
@@ -70,6 +223,15 @@ public final class JsonSupport {
         }
         if (value instanceof OffsetDateTime time) {
             return JsonNodeFactory.instance.textNode(time.toString());
+        }
+        if (value instanceof LocalDate date) {
+            return JsonNodeFactory.instance.textNode(date.toString());
+        }
+        if (value instanceof LocalTime time) {
+            return JsonNodeFactory.instance.textNode(time.toString());
+        }
+        if (value instanceof Duration duration) {
+            return Interval.of(duration).toJsonNode();
         }
         if (value instanceof UUID uuid) {
             return JsonNodeFactory.instance.textNode(uuid.toString());
@@ -150,6 +312,13 @@ public final class JsonSupport {
         return node.isNumber() ? node.longValue() : Long.valueOf(node.asText());
     }
 
+    public static Short asShort(JsonNode node) {
+        if (node == null || node.isNull()) {
+            return null;
+        }
+        return node.isNumber() ? node.shortValue() : Short.valueOf(node.asText());
+    }
+
     public static Double asDouble(JsonNode node) {
         if (node == null || node.isNull()) {
             return null;
@@ -176,6 +345,27 @@ public final class JsonSupport {
             return null;
         }
         return OffsetDateTime.parse(node.asText());
+    }
+
+    public static LocalDate asLocalDate(JsonNode node) {
+        if (node == null || node.isNull()) {
+            return null;
+        }
+        return LocalDate.parse(node.asText());
+    }
+
+    public static LocalTime asLocalTime(JsonNode node) {
+        if (node == null || node.isNull()) {
+            return null;
+        }
+        return LocalTime.parse(node.asText());
+    }
+
+    public static Interval asInterval(JsonNode node) {
+        if (node == null || node.isNull()) {
+            return null;
+        }
+        return Interval.parse(node.asText());
     }
 
     public static UUID asUuid(JsonNode node) {

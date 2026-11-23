@@ -810,3 +810,89 @@ fn test_get_base_python_type_relation_returns_target_model() {
     // Base type for a relation is the target model name (no Optional/List wrapper)
     assert_eq!(get_base_python_type(&f, &empty_enums()), "Order");
 }
+
+#[test]
+fn the_new_scalars_map_to_each_language_s_own_types() {
+    use nautilus_codegen::js::type_mapper::scalar_to_ts_type;
+
+    let extensions = ExtensionRegistry::default();
+    for (scalar, rust, python, ts, java) in [
+        (ScalarType::SmallInt, "i16", "int", "number", "Short"),
+        (ScalarType::Float4, "f32", "float", "number", "Float"),
+        (
+            ScalarType::DateTimeTz,
+            "time::OffsetDateTime",
+            "datetime",
+            "Date",
+            "OffsetDateTime",
+        ),
+        (
+            ScalarType::Date,
+            "time::Date",
+            "Date",
+            "string",
+            "LocalDate",
+        ),
+        (
+            ScalarType::Time,
+            "time::Time",
+            "Time",
+            "string",
+            "LocalTime",
+        ),
+        (
+            ScalarType::Interval,
+            "nautilus_core::Interval",
+            "Interval",
+            "Interval",
+            "JsonSupport.Interval",
+        ),
+        (
+            ScalarType::Inet,
+            "nautilus_core::Inet",
+            "IPvAnyInterface",
+            "string",
+            "String",
+        ),
+        (
+            ScalarType::Cidr,
+            "nautilus_core::Cidr",
+            "IPvAnyNetwork",
+            "string",
+            "String",
+        ),
+    ] {
+        let field = scalar_field(scalar, true, false);
+        assert_eq!(field_to_rust_type(&field, &extensions), rust, "{scalar:?}");
+        assert_eq!(scalar_to_python_type(&scalar), python, "{scalar:?}");
+        assert_eq!(scalar_to_ts_type(&scalar), ts, "{scalar:?}");
+        assert_eq!(JavaBackend.scalar_to_type(&scalar), java, "{scalar:?}");
+    }
+}
+
+#[test]
+fn the_new_scalars_take_comparison_or_equality_filters() {
+    let suffixes = |scalar| {
+        get_filter_operators_for_scalar(&scalar)
+            .into_iter()
+            .map(|op| op.suffix)
+            .collect::<Vec<_>>()
+    };
+    for scalar in [
+        ScalarType::SmallInt,
+        ScalarType::Float4,
+        ScalarType::DateTimeTz,
+        ScalarType::Date,
+        ScalarType::Time,
+        ScalarType::Interval,
+    ] {
+        assert_eq!(
+            suffixes(scalar),
+            ["lt", "lte", "gt", "gte", "in", "not_in", "not"],
+            "{scalar:?}"
+        );
+    }
+    for scalar in [ScalarType::Inet, ScalarType::Cidr] {
+        assert_eq!(suffixes(scalar), ["in", "not_in", "not"], "{scalar:?}");
+    }
+}

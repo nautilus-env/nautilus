@@ -6,7 +6,7 @@
 
 use std::fmt;
 
-use time::{Date, Duration, Month, PrimitiveDateTime, Time};
+use time::{Date, Duration, Month, OffsetDateTime, PrimitiveDateTime, Time, UtcOffset};
 
 /// `YYYY-MM-DD`, with a sign before the year only when it is negative.
 #[derive(Debug, Clone, Copy)]
@@ -55,6 +55,18 @@ impl fmt::Display for IsoDateTime {
     }
 }
 
+/// The UTC date and time of an instant.
+pub fn utc_wall_time(value: OffsetDateTime) -> PrimitiveDateTime {
+    let utc = value.to_offset(UtcOffset::UTC);
+    PrimitiveDateTime::new(utc.date(), utc.time())
+}
+
+/// Parse an instant from the spellings [`parse_datetime`] accepts; a value
+/// written without an offset is read as UTC, as it is for a `DateTime`.
+pub fn parse_datetime_tz(raw: &str) -> Option<OffsetDateTime> {
+    parse_datetime(raw).map(PrimitiveDateTime::assume_utc)
+}
+
 /// Parse the datetime spellings accepted across the stack: RFC-3339, or an
 /// ISO-8601 date and time separated by `T` or a space, with an optional
 /// fractional part.
@@ -66,6 +78,66 @@ pub fn parse_datetime(raw: &str) -> Option<PrimitiveDateTime> {
     parse_rfc3339(raw)
         .or_else(|| parse_naive(raw, Separator::T))
         .or_else(|| parse_naive(raw, Separator::Whitespace))
+}
+
+/// Parse a calendar date written `YYYY-MM-DD`, the spelling [`IsoDate`]
+/// writes, including its signed years.
+///
+/// A datetime is not accepted: which day an instant falls on depends on a time
+/// zone the caller never named.
+pub fn parse_date(raw: &str) -> Option<Date> {
+    let (negative, digits) = match raw.strip_prefix('-') {
+        Some(rest) => (true, rest),
+        None => (false, raw),
+    };
+    let bytes = digits.as_bytes();
+    if bytes.len() != 10 || bytes[4] != b'-' || bytes[7] != b'-' {
+        return None;
+    }
+    let number = |range: std::ops::Range<usize>| -> Option<i64> {
+        let part = &digits[range];
+        part.bytes()
+            .all(|byte| byte.is_ascii_digit())
+            .then(|| part.parse().ok())?
+    };
+    let year = number(0..4)?;
+    let month = u8::try_from(number(5..7)?).ok()?;
+    let day = u8::try_from(number(8..10)?).ok()?;
+    calendar_date(if negative { -year } else { year }, month, day)
+}
+
+/// Parse a time of day written `HH:MM`, `HH:MM:SS` or `HH:MM:SS.fraction`,
+/// with up to nine fractional digits.
+pub fn parse_time(raw: &str) -> Option<Time> {
+    let bytes = raw.as_bytes();
+    if bytes.len() < 5 || bytes[2] != b':' {
+        return None;
+    }
+    let pair = |index: usize| -> Option<u8> {
+        let (tens, units) = (*bytes.get(index)?, *bytes.get(index + 1)?);
+        (tens.is_ascii_digit() && units.is_ascii_digit()).then(|| (tens - b'0') * 10 + units - b'0')
+    };
+    let (hour, minute) = (pair(0)?, pair(3)?);
+    let (second, nanos) = match bytes.len() {
+        5 => (0, 0),
+        _ if bytes[5] == b':' && bytes.len() >= 8 => {
+            let second = pair(6)?;
+            match raw[8..].strip_prefix('.') {
+                None if bytes.len() == 8 => (second, 0),
+                None => return None,
+                Some(fraction) => {
+                    let (nanos, consumed, rest) = parse_digits(fraction, 1, 9)?;
+                    if !rest.is_empty() {
+                        return None;
+                    }
+                    let nanos = u32::try_from(nanos).ok()? * 10u32.pow(9 - consumed as u32);
+                    (second, nanos)
+                }
+            }
+        }
+        _ => return None,
+    };
+    Time::from_hms_nano(hour, minute, second, nanos).ok()
 }
 
 /// RFC-3339 as chrono read it: a fixed `YYYY-MM-DD?HH:MM:SS` whose separator is
@@ -269,6 +341,54 @@ mod tests {
             at("2026-01-02   03:04:05.25"),
             at("2026-01-02T03:04:05.250")
         );
+    }
+
+    #[test]
+    fn dates_parse_back_from_their_display() {
+        for text in ["2026-01-02", "0000-01-01", "-0044-03-15", "9999-12-31"] {
+            let date = parse_date(text).unwrap_or_else(|| panic!("{text:?} should parse"));
+            assert_eq!(IsoDate(date).to_string(), text);
+        }
+        for text in [
+            "",
+            "2026-1-02",
+            "2026-02-30",
+            "2026-01-02T00:00:00",
+            "2026-01-02 ",
+            "+2026-01-02",
+            "2026/01/02",
+        ] {
+            assert_eq!(parse_date(text), None, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn times_parse_with_or_without_seconds_and_fraction() {
+        let cases = [
+            ("03:04", "03:04:00"),
+            ("03:04:05", "03:04:05"),
+            ("23:59:59.5", "23:59:59.500"),
+            ("00:00:00.123456", "00:00:00.123456"),
+            ("12:00:00.000000001", "12:00:00.000000001"),
+        ];
+        for (text, display) in cases {
+            let time = parse_time(text).unwrap_or_else(|| panic!("{text:?} should parse"));
+            assert_eq!(IsoTime(time).to_string(), display);
+        }
+        for text in [
+            "",
+            "3:04",
+            "24:00:00",
+            "03:60",
+            "03:04:05.",
+            "03:04:05.1234567890",
+            "03:04:05Z",
+            "03:04:05+01:00",
+            "03:04:5",
+            "2026-01-02T03:04:05",
+        ] {
+            assert_eq!(parse_time(text), None, "{text:?}");
+        }
     }
 
     #[test]

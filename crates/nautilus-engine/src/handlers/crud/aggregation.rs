@@ -37,15 +37,7 @@ impl AggDomain {
         match self {
             Self::Numeric => {
                 !field.is_array
-                    && matches!(
-                        field.field_type,
-                        ResolvedFieldType::Scalar(
-                            ScalarType::Int
-                                | ScalarType::BigInt
-                                | ScalarType::Float
-                                | ScalarType::Decimal { .. }
-                        )
-                    )
+                    && matches!(field.field_type, ResolvedFieldType::Scalar(scalar) if scalar.is_numeric())
             }
             Self::Ordered => field.has_min_and_max(),
         }
@@ -264,8 +256,10 @@ fn aggregate_hint(model: &ModelIr, agg_key: &str, field_name: &str) -> Option<Va
 
     match &field.field_type {
         ResolvedFieldType::Scalar(ScalarType::Decimal { .. }) => Some(ValueHint::Decimal),
-        ResolvedFieldType::Scalar(ScalarType::Float) => Some(ValueHint::Float),
-        ResolvedFieldType::Scalar(ScalarType::Int | ScalarType::BigInt) => Some(ValueHint::Int),
+        ResolvedFieldType::Scalar(ScalarType::Float | ScalarType::Float4) => Some(ValueHint::Float),
+        ResolvedFieldType::Scalar(ScalarType::Int | ScalarType::BigInt | ScalarType::SmallInt) => {
+            Some(ValueHint::Int)
+        }
         _ => None,
     }
 }

@@ -262,6 +262,13 @@ schema files is reported on the `import` line. This is also what tells the
 language server which files belong together — see
 [crates/nautilus-schema/GRAMMAR.md](crates/nautilus-schema/GRAMMAR.md#imports).
 
+Besides `String`, `Int`, `BigInt`, `Float`, `Decimal`, `Boolean`, `DateTime`,
+`Bytes`, `Json` and `Uuid`, the schema has `SmallInt`, `Float4`, `Date`,
+`Time`, `DateTimeTz` (an instant, `timestamptz` on PostgreSQL) and, on
+PostgreSQL, `Interval`, `Inet` and `Cidr`; the full list, with the column type
+each gets on every database, is in
+[crates/nautilus-schema/GRAMMAR.md](crates/nautilus-schema/GRAMMAR.md#field-types).
+
 ### Many-to-many relations
 
 A relation declared as an array on both sides, with neither side naming a

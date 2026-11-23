@@ -5,8 +5,11 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use super::scalar_text::{Base64String, DateTimeString, DisplayString, format_datetime};
-use super::{Value, parse_datetime};
+use super::datetime::{IsoDate, IsoTime, utc_wall_time};
+use super::scalar_text::{
+    Base64String, DateTimeString, DisplayString, format_datetime, format_datetime_tz,
+};
+use super::{Interval, Value, parse_date, parse_datetime, parse_datetime_tz, parse_time};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "value", rename_all = "snake_case")]
@@ -16,8 +19,13 @@ enum SerdeValue {
     I32(i32),
     I64(i64),
     F64(f64),
+    F32(f32),
     Decimal(String),
     DateTime(String),
+    DateTimeTz(String),
+    Date(String),
+    Time(String),
+    Interval(String),
     Uuid(String),
     Json(serde_json::Value),
     Hstore(BTreeMap<String, Option<String>>),
@@ -54,8 +62,13 @@ impl From<&Value> for SerdeValue {
             Value::I32(v) => SerdeValue::I32(*v),
             Value::I64(v) => SerdeValue::I64(*v),
             Value::F64(v) => SerdeValue::F64(*v),
+            Value::F32(v) => SerdeValue::F32(*v),
             Value::Decimal(v) => SerdeValue::Decimal(v.to_string()),
             Value::DateTime(v) => SerdeValue::DateTime(format_datetime(*v)),
+            Value::DateTimeTz(v) => SerdeValue::DateTimeTz(format_datetime_tz(*v)),
+            Value::Date(v) => SerdeValue::Date(IsoDate(*v).to_string()),
+            Value::Time(v) => SerdeValue::Time(IsoTime(*v).to_string()),
+            Value::Interval(v) => SerdeValue::Interval(v.to_string()),
             Value::Uuid(v) => SerdeValue::Uuid(v.to_string()),
             Value::Json(v) => SerdeValue::Json(v.clone()),
             Value::Hstore(v) => SerdeValue::Hstore(v.clone()),
@@ -95,10 +108,24 @@ impl TryFrom<SerdeValue> for Value {
             SerdeValue::I32(v) => Ok(Value::I32(v)),
             SerdeValue::I64(v) => Ok(Value::I64(v)),
             SerdeValue::F64(v) => Ok(Value::F64(v)),
+            SerdeValue::F32(v) => Ok(Value::F32(v)),
             SerdeValue::Decimal(raw) => rust_decimal::Decimal::from_str(&raw)
                 .map(Value::Decimal)
                 .map_err(|e| format!("invalid decimal '{}': {}", raw, e)),
             SerdeValue::DateTime(raw) => parse_datetime_string(&raw).map(Value::DateTime),
+            SerdeValue::DateTimeTz(raw) => parse_datetime_tz(&raw)
+                .map(Value::DateTimeTz)
+                .ok_or_else(|| format!("invalid datetime '{}'", raw)),
+            SerdeValue::Date(raw) => parse_date(&raw)
+                .map(Value::Date)
+                .ok_or_else(|| format!("invalid date '{}'", raw)),
+            SerdeValue::Time(raw) => parse_time(&raw)
+                .map(Value::Time)
+                .ok_or_else(|| format!("invalid time '{}'", raw)),
+            SerdeValue::Interval(raw) => raw
+                .parse::<Interval>()
+                .map(Value::Interval)
+                .map_err(|e| e.to_string()),
             SerdeValue::Uuid(raw) => uuid::Uuid::parse_str(&raw)
                 .map(Value::Uuid)
                 .map_err(|e| format!("invalid uuid '{}': {}", raw, e)),
@@ -139,8 +166,13 @@ enum SerdeValueRef<'a> {
     I32(i32),
     I64(i64),
     F64(f64),
+    F32(f32),
     Decimal(DisplayString<&'a rust_decimal::Decimal>),
     DateTime(DateTimeString),
+    DateTimeTz(DateTimeString),
+    Date(DisplayString<IsoDate>),
+    Time(DisplayString<IsoTime>),
+    Interval(DisplayString<&'a Interval>),
     Uuid(DisplayString<&'a uuid::Uuid>),
     Json(&'a serde_json::Value),
     Hstore(&'a BTreeMap<String, Option<String>>),
@@ -173,8 +205,13 @@ impl<'a> From<&'a Value> for SerdeValueRef<'a> {
             Value::I32(v) => SerdeValueRef::I32(*v),
             Value::I64(v) => SerdeValueRef::I64(*v),
             Value::F64(v) => SerdeValueRef::F64(*v),
+            Value::F32(v) => SerdeValueRef::F32(*v),
             Value::Decimal(v) => SerdeValueRef::Decimal(DisplayString(v)),
             Value::DateTime(v) => SerdeValueRef::DateTime(DateTimeString(*v)),
+            Value::DateTimeTz(v) => SerdeValueRef::DateTimeTz(DateTimeString(utc_wall_time(*v))),
+            Value::Date(v) => SerdeValueRef::Date(DisplayString(IsoDate(*v))),
+            Value::Time(v) => SerdeValueRef::Time(DisplayString(IsoTime(*v))),
+            Value::Interval(v) => SerdeValueRef::Interval(DisplayString(v)),
             Value::Uuid(v) => SerdeValueRef::Uuid(DisplayString(v)),
             Value::Json(v) => SerdeValueRef::Json(v),
             Value::Hstore(v) => SerdeValueRef::Hstore(v),
@@ -252,6 +289,11 @@ mod tests {
             Value::Decimal(rust_decimal::Decimal::new(314, 2)),
             Value::Decimal("12345678901234567890.123456789".parse().unwrap()),
             Value::DateTime(time::macros::datetime!(2026-02-18 10:30:45)),
+            Value::DateTimeTz(time::macros::datetime!(2026-02-18 10:30:45.25 UTC)),
+            Value::Date(time::macros::date!(2026 - 02 - 18)),
+            Value::Time(time::macros::time!(10:30:45.123456)),
+            Value::Interval(crate::Interval::new(-14, 3, 1_500_000)),
+            Value::F32(0.1),
             Value::Uuid(Uuid::parse_str("550e8400-e29b-41d4-a716-446655440000").unwrap()),
             Value::Bytes(vec![1, 2, 3, 4]),
             Value::Json(json!({"ok": true})),

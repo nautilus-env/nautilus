@@ -56,8 +56,14 @@ impl<'a> Parser<'a> {
             "Boolean" => FieldType::Boolean,
             "Int" => FieldType::Int,
             "BigInt" => FieldType::BigInt,
+            "SmallInt" => FieldType::SmallInt,
             "Float" => FieldType::Float,
+            "Float4" => FieldType::Float4,
             "DateTime" => FieldType::DateTime,
+            "DateTimeTz" => FieldType::DateTimeTz,
+            "Date" => FieldType::Date,
+            "Time" => FieldType::Time,
+            "Interval" => FieldType::Interval,
             "Bytes" => FieldType::Bytes,
             "Json" => FieldType::Json,
             "Uuid" => FieldType::Uuid,
@@ -79,6 +85,8 @@ impl<'a> Parser<'a> {
             }
             "Jsonb" => FieldType::Jsonb,
             "Xml" => FieldType::Xml,
+            "Inet" => FieldType::Inet,
+            "Cidr" => FieldType::Cidr,
             "Char" => {
                 self.expect(TokenKind::LParen)?;
                 let length = self.parse_number()?.parse::<u32>().map_err(|_| {

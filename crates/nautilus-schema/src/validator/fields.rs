@@ -56,6 +56,9 @@ impl SchemaValidator<'_> {
                 }),
                 FieldType::Jsonb => Some(ScalarType::Jsonb),
                 FieldType::Xml => Some(ScalarType::Xml),
+                FieldType::Interval => Some(ScalarType::Interval),
+                FieldType::Inet => Some(ScalarType::Inet),
+                FieldType::Cidr => Some(ScalarType::Cidr),
                 FieldType::Char { length } => Some(ScalarType::Char { length: *length }),
                 FieldType::VarChar { length } => Some(ScalarType::VarChar { length: *length }),
                 _ => None,
@@ -126,10 +129,13 @@ impl SchemaValidator<'_> {
                     continue;
                 };
 
-                if field.field_type != FieldType::DateTime {
+                if !matches!(
+                    field.field_type,
+                    FieldType::DateTime | FieldType::DateTimeTz
+                ) {
                     self.errors.push_back(SchemaError::Validation(
                         format!(
-                            "@updatedAt can only be applied to DateTime fields, \
+                            "@updatedAt can only be applied to DateTime or DateTimeTz fields, \
                              but field '{}' in model '{}' has a different type",
                             field.name.value, model.name.value
                         ),

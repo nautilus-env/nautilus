@@ -91,6 +91,11 @@ fn model_context(
     let fields = build_scalar_fields(&view, ir, extensions);
 
     context.insert("has_datetime", &fields.has_datetime);
+    context.insert("has_date", &fields.has_date);
+    context.insert("has_time", &fields.has_time);
+    context.insert("has_interval", &fields.has_interval);
+    context.insert("has_inet", &fields.has_inet);
+    context.insert("has_cidr", &fields.has_cidr);
     context.insert("has_uuid", &fields.has_uuid);
     context.insert("has_decimal", &fields.has_decimal);
     context.insert("has_bytes", &fields.has_bytes);

@@ -64,12 +64,7 @@ impl FieldView<'_> {
             return None;
         }
         match &self.field.field_type {
-            ResolvedFieldType::Scalar(
-                scalar @ (ScalarType::Int
-                | ScalarType::BigInt
-                | ScalarType::Float
-                | ScalarType::Decimal { .. }),
-            ) => Some(scalar),
+            ResolvedFieldType::Scalar(scalar) if scalar.is_numeric() => Some(scalar),
             _ => None,
         }
     }

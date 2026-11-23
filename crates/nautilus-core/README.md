@@ -74,7 +74,9 @@ boundaries.
 
 | Module | Responsibility |
 |--------|----------------|
-| `value/mod.rs`, `value/wrappers.rs` | Internal `Value` variants and textual `Geometry` / `Geography` wrappers; existing public paths are re-exported by the facade |
+| `value/mod.rs`, `value/wrappers.rs` | Internal `Value` variants and the textual `Geometry`, `Geography`, `Inet` and `Cidr` wrappers; existing public paths are re-exported by the facade |
+| `value/datetime.rs` | The text of dates, times and datetimes: `IsoDate`, `IsoTime`, `IsoDateTime` and the `parse_date`, `parse_time`, `parse_datetime` and `parse_datetime_tz` readers |
+| `value/interval.rs` | `Interval` (months, days, microseconds) and its ISO 8601 duration text |
 | `value/conversions.rs` | Rust-to-`Value` conversions, including optional values and arrays |
 | `value/tagged.rs` | Tagged serde encoding by reference and decoding through an owned representation |
 | `value/plain.rs` | Plain JSON trees, borrowed `PlainValueRef` serialization, and internal JSON-to-`Value` inference |

@@ -239,7 +239,9 @@ impl SchemaValidator<'_> {
             FieldType::Boolean => Ok(ResolvedFieldType::Scalar(ScalarType::Boolean)),
             FieldType::Int => Ok(ResolvedFieldType::Scalar(ScalarType::Int)),
             FieldType::BigInt => Ok(ResolvedFieldType::Scalar(ScalarType::BigInt)),
+            FieldType::SmallInt => Ok(ResolvedFieldType::Scalar(ScalarType::SmallInt)),
             FieldType::Float => Ok(ResolvedFieldType::Scalar(ScalarType::Float)),
+            FieldType::Float4 => Ok(ResolvedFieldType::Scalar(ScalarType::Float4)),
             FieldType::Decimal { precision, scale } => {
                 Ok(ResolvedFieldType::Scalar(ScalarType::Decimal {
                     precision: *precision,
@@ -247,6 +249,10 @@ impl SchemaValidator<'_> {
                 }))
             }
             FieldType::DateTime => Ok(ResolvedFieldType::Scalar(ScalarType::DateTime)),
+            FieldType::DateTimeTz => Ok(ResolvedFieldType::Scalar(ScalarType::DateTimeTz)),
+            FieldType::Date => Ok(ResolvedFieldType::Scalar(ScalarType::Date)),
+            FieldType::Time => Ok(ResolvedFieldType::Scalar(ScalarType::Time)),
+            FieldType::Interval => Ok(ResolvedFieldType::Scalar(ScalarType::Interval)),
             FieldType::Bytes => Ok(ResolvedFieldType::Scalar(ScalarType::Bytes)),
             FieldType::Json => Ok(ResolvedFieldType::Scalar(ScalarType::Json)),
             FieldType::Uuid => Ok(ResolvedFieldType::Scalar(ScalarType::Uuid)),
@@ -260,6 +266,8 @@ impl SchemaValidator<'_> {
             })),
             FieldType::Jsonb => Ok(ResolvedFieldType::Scalar(ScalarType::Jsonb)),
             FieldType::Xml => Ok(ResolvedFieldType::Scalar(ScalarType::Xml)),
+            FieldType::Inet => Ok(ResolvedFieldType::Scalar(ScalarType::Inet)),
+            FieldType::Cidr => Ok(ResolvedFieldType::Scalar(ScalarType::Cidr)),
             FieldType::Char { length } => Ok(ResolvedFieldType::Scalar(ScalarType::Char {
                 length: *length,
             })),

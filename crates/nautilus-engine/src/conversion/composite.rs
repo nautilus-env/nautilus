@@ -93,12 +93,13 @@ fn composite_field_to_json(raw: Option<&str>, field: &CompositeFieldIr) -> serde
     }
 
     match &field.field_type {
-        ResolvedFieldType::Scalar(ScalarType::Int | ScalarType::BigInt) => raw
-            .parse::<i64>()
-            .ok()
-            .map(|n| serde_json::Value::Number(n.into()))
-            .unwrap_or_else(|| serde_json::Value::String(raw.to_string())),
-        ResolvedFieldType::Scalar(ScalarType::Float) => raw
+        ResolvedFieldType::Scalar(ScalarType::Int | ScalarType::BigInt | ScalarType::SmallInt) => {
+            raw.parse::<i64>()
+                .ok()
+                .map(|n| serde_json::Value::Number(n.into()))
+                .unwrap_or_else(|| serde_json::Value::String(raw.to_string()))
+        }
+        ResolvedFieldType::Scalar(ScalarType::Float | ScalarType::Float4) => raw
             .parse::<f64>()
             .ok()
             .and_then(serde_json::Number::from_f64)

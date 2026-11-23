@@ -2,6 +2,7 @@
 
 mod conversions;
 mod datetime;
+mod interval;
 mod plain;
 mod scalar_text;
 mod tagged;
@@ -12,10 +13,14 @@ mod test_values;
 
 use std::collections::BTreeMap;
 
-pub use datetime::{IsoDate, IsoDateTime, IsoTime, parse_datetime};
+pub use datetime::{
+    IsoDate, IsoDateTime, IsoTime, parse_date, parse_datetime, parse_datetime_tz, parse_time,
+    utc_wall_time,
+};
+pub use interval::{Interval, ParseIntervalError};
 pub use plain::PlainValueRef;
 pub(crate) use plain::json_to_value_ref;
-pub use wrappers::{Geography, Geometry};
+pub use wrappers::{Cidr, Geography, Geometry, Inet};
 
 /// Database value with a tagged serde representation that preserves its variant.
 ///
@@ -34,10 +39,21 @@ pub enum Value {
     I64(i64),
     /// 64-bit float.
     F64(f64),
+    /// 32-bit float, kept at its own width so that a PostgreSQL `real` or a
+    /// MySQL `FLOAT` compares equal to the value that was written to it.
+    F32(f32),
     /// Fixed-precision decimal number.
     Decimal(rust_decimal::Decimal),
     /// Date and time (without timezone).
     DateTime(time::PrimitiveDateTime),
+    /// An instant with a time zone (PostgreSQL `timestamptz`).
+    DateTimeTz(time::OffsetDateTime),
+    /// Calendar date.
+    Date(time::Date),
+    /// Time of day without a time zone.
+    Time(time::Time),
+    /// PostgreSQL interval.
+    Interval(Interval),
     /// UUID.
     Uuid(uuid::Uuid),
     /// JSON value.

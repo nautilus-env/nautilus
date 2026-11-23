@@ -41,8 +41,10 @@ fn is_orderable_nested_field(field: &CompositeFieldIr) -> bool {
 
 fn json_cast_for_nested_field(field: &CompositeFieldIr) -> JsonPathCast {
     match &field.field_type {
-        ResolvedFieldType::Scalar(ScalarType::Int | ScalarType::BigInt) => JsonPathCast::Signed,
-        ResolvedFieldType::Scalar(ScalarType::Float) => JsonPathCast::Double,
+        ResolvedFieldType::Scalar(ScalarType::Int | ScalarType::BigInt | ScalarType::SmallInt) => {
+            JsonPathCast::Signed
+        }
+        ResolvedFieldType::Scalar(ScalarType::Float | ScalarType::Float4) => JsonPathCast::Double,
         ResolvedFieldType::Scalar(ScalarType::Decimal { .. }) => JsonPathCast::Decimal,
         _ => JsonPathCast::None,
     }

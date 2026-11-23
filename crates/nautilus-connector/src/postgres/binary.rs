@@ -10,6 +10,7 @@ use sqlx::postgres::{PgTypeInfo, PgTypeKind as SqlxPgTypeKind, PgValueFormat};
 use uuid::Uuid;
 
 use super::decode_plan::{PgTypeKind, classify_pg_type, pg_type_is};
+use super::inet::decode_inet;
 use super::ltree::decode_ltree;
 use crate::error::{ConnectorError as Error, Result};
 
@@ -108,6 +109,10 @@ pub(super) fn decode_pg_binary_field_text(
         PgTypeKind::Timestamp | PgTypeKind::TimestampTz => decode_pg_timestamp_text(bytes),
         PgTypeKind::Date => decode_pg_date_text(bytes),
         PgTypeKind::Time => decode_pg_time_text(bytes),
+        PgTypeKind::Interval => decode_pg_interval_text(bytes),
+        PgTypeKind::Inet => {
+            decode_inet(bytes, PgValueFormat::Binary).map_err(|error| error.to_string())
+        }
         PgTypeKind::Numeric => decode_pg_numeric_text(bytes),
         PgTypeKind::Json => decode_pg_json_text(bytes, type_info.name()),
         PgTypeKind::Hstore | PgTypeKind::Array(_) | PgTypeKind::Array2D(_) => Err(format!(
@@ -211,6 +216,16 @@ fn decode_pg_time_text(bytes: &[u8]) -> std::result::Result<String, String> {
     )
     .map(|time| nautilus_core::IsoTime(time).to_string())
     .map_err(|_| format!("time value is out of range: {}", micros))
+}
+
+/// An interval's binary form is its microseconds, days and months, written
+/// back as the ISO 8601 duration [`nautilus_core::Interval`] reads.
+fn decode_pg_interval_text(bytes: &[u8]) -> std::result::Result<String, String> {
+    let chunk = expect_pg_len(bytes, 16, "interval")?;
+    let microseconds = i64::from_be_bytes(chunk[..8].try_into().expect("slice length checked"));
+    let days = i32::from_be_bytes(chunk[8..12].try_into().expect("slice length checked"));
+    let months = i32::from_be_bytes(chunk[12..].try_into().expect("slice length checked"));
+    Ok(nautilus_core::Interval::new(months, days, microseconds).to_string())
 }
 
 fn decode_pg_json_text(bytes: &[u8], type_name: &str) -> std::result::Result<String, String> {

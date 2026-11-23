@@ -244,6 +244,26 @@ fn extension_wire_adapter(
     }
 }
 
+/// The where-input type of a scalar whose TypeScript type alone does not pick
+/// its filter: XML takes only null checks, a date or a time of day is text
+/// compared in order, and a network address is text compared for equality.
+fn scalar_where_ts_type(field: &FieldIr, is_nullable: bool) -> Option<String> {
+    let null = if is_nullable { " | null" } else { "" };
+    match field.field_type {
+        ResolvedFieldType::Scalar(ScalarType::Xml) => Some("NullFilter".to_string()),
+        ResolvedFieldType::Scalar(ScalarType::Date | ScalarType::Time) => {
+            Some(format!("string{null} | ComparableFilter<string>"))
+        }
+        ResolvedFieldType::Scalar(ScalarType::Interval) => Some(format!(
+            "Interval | string{null} | ComparableFilter<Interval | string>"
+        )),
+        ResolvedFieldType::Scalar(ScalarType::Inet | ScalarType::Cidr) => {
+            Some(format!("string{null} | EqualityFilter<string>"))
+        }
+        _ => None,
+    }
+}
+
 fn where_input_field(
     field: &FieldIr,
     ir: &SchemaIr,
@@ -256,8 +276,8 @@ fn where_input_field(
         name: field.logical_name.clone(),
         base_type: raw_base_type.to_string(),
         ts_type: ts_type.to_string(),
-        where_ts_type: if matches!(field.field_type, ResolvedFieldType::Scalar(ScalarType::Xml)) {
-            "NullFilter".to_string()
+        where_ts_type: if let Some(filter) = scalar_where_ts_type(field, is_nullable) {
+            filter
         } else {
             extension_type
                 .map(|ty| {

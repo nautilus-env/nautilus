@@ -36,6 +36,16 @@ model Order {
   footprint Geometry?
   serviceArea Geography?
   embedding Vector(3)?
+  seats SmallInt?
+  ratio Float4?
+  startsAt DateTimeTz?
+  date Date?
+  clock Time?
+  uptime Interval?
+  host Inet?
+  network Cidr?
+  days Date[]
+  windows Interval[]
   status OrderStatus
   previous OrderStatus?
   history OrderStatus[]

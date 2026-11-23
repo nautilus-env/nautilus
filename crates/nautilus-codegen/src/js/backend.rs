@@ -11,12 +11,19 @@ impl LanguageBackend for JsBackend {
     fn scalar_to_type(&self, scalar: &ScalarType) -> &'static str {
         match scalar {
             ScalarType::String => "string",
-            ScalarType::Int => "number",
-            ScalarType::BigInt => "number",
-            ScalarType::Float => "number",
+            ScalarType::Int
+            | ScalarType::BigInt
+            | ScalarType::SmallInt
+            | ScalarType::Float
+            | ScalarType::Float4 => "number",
             ScalarType::Decimal { .. } => "string", // preserve precision; no decimal.js dependency
             ScalarType::Boolean => "boolean",
-            ScalarType::DateTime => "Date",
+            ScalarType::DateTime | ScalarType::DateTimeTz => "Date",
+            // A JavaScript `Date` is an instant: a calendar date or a time of
+            // day stays the text PostgreSQL writes, with no zone to shift it.
+            ScalarType::Date | ScalarType::Time => "string",
+            ScalarType::Interval => "Interval",
+            ScalarType::Inet | ScalarType::Cidr => "string",
             ScalarType::Bytes => "Buffer",
             ScalarType::Json => "JsonValue",
             ScalarType::Uuid => "string",

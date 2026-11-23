@@ -42,6 +42,8 @@ pub(super) enum PgColumnDecode {
     TimestampTz,
     Date,
     Time,
+    Interval,
+    Inet,
     Numeric,
     Json,
     Array(PgArrayElem),
@@ -67,6 +69,10 @@ pub(super) enum PgArrayElem {
     Uuid,
     Timestamp,
     TimestampTz,
+    Date,
+    Time,
+    Interval,
+    Inet,
     Unsupported(String),
 }
 
@@ -120,6 +126,8 @@ fn plan_column_by_name(type_name: &str) -> PgColumnDecode {
         PgTypeKind::TimestampTz => PgColumnDecode::TimestampTz,
         PgTypeKind::Date => PgColumnDecode::Date,
         PgTypeKind::Time => PgColumnDecode::Time,
+        PgTypeKind::Interval => PgColumnDecode::Interval,
+        PgTypeKind::Inet => PgColumnDecode::Inet,
         PgTypeKind::Numeric => PgColumnDecode::Numeric,
         PgTypeKind::Json => PgColumnDecode::Json,
         PgTypeKind::Array(element_type) => PgColumnDecode::Array(plan_array_elem(element_type)),
@@ -162,6 +170,14 @@ fn plan_array_elem(element_type: &str) -> PgArrayElem {
         PgArrayElem::Timestamp
     } else if pg_type_is(element_type, "TIMESTAMPTZ") {
         PgArrayElem::TimestampTz
+    } else if pg_type_is(element_type, "DATE") {
+        PgArrayElem::Date
+    } else if pg_type_is(element_type, "TIME") {
+        PgArrayElem::Time
+    } else if pg_type_is(element_type, "INTERVAL") {
+        PgArrayElem::Interval
+    } else if matches_pg_type(element_type, &["INET", "CIDR"]) {
+        PgArrayElem::Inet
     } else {
         PgArrayElem::Unsupported(element_type.to_string())
     }
@@ -187,6 +203,8 @@ pub(super) enum PgTypeKind<'a> {
     TimestampTz,
     Date,
     Time,
+    Interval,
+    Inet,
     Numeric,
     Json,
     Array(&'a str),
@@ -216,6 +234,8 @@ const PG_SCALAR_TYPE_ALIASES: &[(&[&str], PgTypeKind<'static>)] = &[
     (&["TIMESTAMPTZ"], PgTypeKind::TimestampTz),
     (&["DATE"], PgTypeKind::Date),
     (&["TIME"], PgTypeKind::Time),
+    (&["INTERVAL"], PgTypeKind::Interval),
+    (&["INET", "CIDR"], PgTypeKind::Inet),
     (&["NUMERIC"], PgTypeKind::Numeric),
     (&["JSON", "JSONB"], PgTypeKind::Json),
 ];
@@ -311,7 +331,16 @@ mod tests {
         );
         assert_eq!(
             plan_column_by_name("interval[]"),
-            PgColumnDecode::Array(PgArrayElem::Unsupported("interval".to_string()))
+            PgColumnDecode::Array(PgArrayElem::Interval)
+        );
+        assert_eq!(plan_column_by_name("CIDR"), PgColumnDecode::Inet);
+        assert_eq!(
+            plan_column_by_name("date[]"),
+            PgColumnDecode::Array(PgArrayElem::Date)
+        );
+        assert_eq!(
+            plan_column_by_name("timetz[]"),
+            PgColumnDecode::Array(PgArrayElem::Unsupported("timetz".to_string()))
         );
     }
 }

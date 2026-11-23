@@ -41,8 +41,12 @@ pub enum ScalarType {
     Int,
     /// 64-bit integer.
     BigInt,
+    /// 16-bit integer.
+    SmallInt,
     /// 64-bit floating point.
     Float,
+    /// 32-bit floating point.
+    Float4,
     /// Fixed-precision decimal number.
     Decimal {
         /// Number of total digits.
@@ -50,8 +54,17 @@ pub enum ScalarType {
         /// Number of digits after decimal point.
         scale: u32,
     },
-    /// Date and time.
+    /// Date and time, without a time zone; the engine reads and writes UTC.
     DateTime,
+    /// An instant: `timestamptz` on PostgreSQL, UTC on the databases without
+    /// a zoned timestamp.
+    DateTimeTz,
+    /// Calendar date.
+    Date,
+    /// Time of day without a time zone.
+    Time,
+    /// Months, days and microseconds (PostgreSQL only).
+    Interval,
     /// Binary data.
     Bytes,
     /// JSON value.
@@ -77,6 +90,10 @@ pub enum ScalarType {
     Jsonb,
     /// XML value (PostgreSQL only).
     Xml,
+    /// IP host address with an optional network mask (PostgreSQL only).
+    Inet,
+    /// IP network (PostgreSQL only).
+    Cidr,
     /// Fixed-length character type.
     Char {
         /// Column length.
@@ -100,7 +117,10 @@ impl ScalarType {
             | ScalarType::Geography
             | ScalarType::Vector { .. }
             | ScalarType::Jsonb
-            | ScalarType::Xml => provider == DatabaseProvider::Postgres,
+            | ScalarType::Xml
+            | ScalarType::Interval
+            | ScalarType::Inet
+            | ScalarType::Cidr => provider == DatabaseProvider::Postgres,
             ScalarType::Char { .. } | ScalarType::VarChar { .. } => {
                 matches!(
                     provider,
@@ -121,10 +141,28 @@ impl ScalarType {
             | ScalarType::Geography
             | ScalarType::Vector { .. }
             | ScalarType::Jsonb
-            | ScalarType::Xml => "PostgreSQL only",
+            | ScalarType::Xml
+            | ScalarType::Interval
+            | ScalarType::Inet
+            | ScalarType::Cidr => "PostgreSQL only",
             ScalarType::Char { .. } | ScalarType::VarChar { .. } => "PostgreSQL and MySQL",
             _ => "all databases",
         }
+    }
+
+    /// Returns `true` for the scalars arithmetic applies to: the integers, the
+    /// floats and `Decimal`. They take `increment`/`decrement` updates and the
+    /// `sum` and `avg` aggregates.
+    pub fn is_numeric(self) -> bool {
+        matches!(
+            self,
+            ScalarType::Int
+                | ScalarType::BigInt
+                | ScalarType::SmallInt
+                | ScalarType::Float
+                | ScalarType::Float4
+                | ScalarType::Decimal { .. }
+        )
     }
 
     /// Returns `true` when this scalar is a pgvector `Vector(dim)`.

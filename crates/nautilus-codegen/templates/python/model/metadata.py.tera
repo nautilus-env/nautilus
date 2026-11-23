@@ -28,6 +28,16 @@ _{{ table_name }}_scalar_coercers: Dict[str, Any] = {
     "{{ f.name }}": _coerce_uuid_value,
 {%- elif f.base_type == "datetime" %}
     "{{ f.name }}": _coerce_datetime_value,
+{%- elif f.base_type == "Date" %}
+    "{{ f.name }}": _coerce_date_value,
+{%- elif f.base_type == "Time" %}
+    "{{ f.name }}": _coerce_time_value,
+{%- elif f.base_type == "Interval" %}
+    "{{ f.name }}": _coerce_interval_value,
+{%- elif f.base_type == "IPvAnyInterface" %}
+    "{{ f.name }}": _coerce_inet_value,
+{%- elif f.base_type == "IPvAnyNetwork" %}
+    "{{ f.name }}": _coerce_cidr_value,
 {%- endif %}
 {%- endfor %}
 }

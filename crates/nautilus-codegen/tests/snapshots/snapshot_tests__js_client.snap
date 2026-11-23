@@ -6,6 +6,7 @@ expression: snapshot_value
 
 import { NautilusClient } from './_internal/_client.js';
 export { EventPhase, StopPropagation } from './_internal/_events.js';
+export { Interval } from './_internal/_interval.js';
 import { IsolationLevel, TransactionClient } from './_internal/_transaction.js';
 import { UserDelegate } from './models/user.js';
 export * from './models/index.js';

@@ -18,6 +18,7 @@ pub(crate) fn normalize_pg_type(
     }
 
     match udt_name.to_lowercase().as_str() {
+        "int2" => "smallint".to_string(),
         "int4" => "integer".to_string(),
         "int8" => "bigint".to_string(),
         "text" => "text".to_string(),
@@ -77,8 +78,12 @@ fn normalize_pgvector_formatted_type(formatted_type: &str) -> Option<String> {
 /// `character varying(n)`) that differ from what the DDL generator emits.
 pub(crate) fn normalize_pg_composite_field_type(s: &str) -> String {
     let t = s.trim().to_lowercase();
-    if t == "timestamp without time zone" || t == "timestamp with time zone" {
-        return "timestamp".to_string();
+    match t.as_str() {
+        "timestamp without time zone" => return "timestamp".to_string(),
+        "timestamp with time zone" => return "timestamptz".to_string(),
+        "time without time zone" => return "time".to_string(),
+        "real" => return "float4".to_string(),
+        _ => {}
     }
     if let Some(vector) = normalize_pgvector_formatted_type(&t) {
         return vector;
@@ -192,6 +197,34 @@ mod tests {
     #[test]
     fn pg_int8() {
         assert_eq!(normalize_pg_type("int8", None, None, None, None), "bigint");
+    }
+
+    #[test]
+    fn pg_int2_is_spelled_as_the_ddl_writes_it() {
+        assert_eq!(
+            normalize_pg_type("int2", None, None, None, None),
+            "smallint"
+        );
+        assert_eq!(
+            normalize_pg_type("_int2", None, None, None, None),
+            "smallint[]"
+        );
+    }
+
+    #[test]
+    fn pg_composite_fields_use_the_ddl_spellings_of_the_new_scalars() {
+        for (formatted, expected) in [
+            ("timestamp with time zone", "timestamptz"),
+            ("timestamp without time zone", "timestamp"),
+            ("time without time zone", "time"),
+            ("real", "float4"),
+            ("smallint", "smallint"),
+            ("date", "date"),
+            ("interval", "interval"),
+            ("inet", "inet"),
+        ] {
+            assert_eq!(normalize_pg_composite_field_type(formatted), expected);
+        }
     }
 
     #[test]

@@ -29,6 +29,16 @@ class {{ model_name }}WhereInput(TypedDict, total=False):
     {{ field.name }}: NotRequired[Union[Decimal{% if field.is_nullable %}, None{% endif %}, DecimalFilter]]
     {% elif field.python_type == "datetime" %}
     {{ field.name }}: NotRequired[Union[datetime{% if field.is_nullable %}, None{% endif %}, DateTimeFilter]]
+    {% elif field.python_type == "Date" %}
+    {{ field.name }}: NotRequired[Union[Date{% if field.is_nullable %}, None{% endif %}, DateFilter]]
+    {% elif field.python_type == "Time" %}
+    {{ field.name }}: NotRequired[Union[Time{% if field.is_nullable %}, None{% endif %}, TimeFilter]]
+    {% elif field.python_type == "Interval" %}
+    {{ field.name }}: NotRequired[Union[Interval, timedelta{% if field.is_nullable %}, None{% endif %}, IntervalFilter]]
+    {% elif field.python_type == "IPvAnyInterface" %}
+    {{ field.name }}: NotRequired[Union[IPvAnyInterface, str{% if field.is_nullable %}, None{% endif %}, InetFilter]]
+    {% elif field.python_type == "IPvAnyNetwork" %}
+    {{ field.name }}: NotRequired[Union[IPvAnyNetwork, str{% if field.is_nullable %}, None{% endif %}, CidrFilter]]
     {% elif field.python_type == "UUID" %}
     {{ field.name }}: NotRequired[Union[UUID{% if field.is_nullable %}, None{% endif %}, UuidFilter]]
     {% elif field.python_type == "bool" %}

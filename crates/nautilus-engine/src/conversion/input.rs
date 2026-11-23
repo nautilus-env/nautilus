@@ -10,7 +10,7 @@ use std::str::FromStr;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use uuid::Uuid;
 
-use nautilus_core::{Value, parse_datetime};
+use nautilus_core::{Interval, Value, parse_date, parse_datetime, parse_datetime_tz, parse_time};
 use nautilus_protocol::ProtocolError;
 use nautilus_schema::ir::{ResolvedFieldType, ScalarType};
 
@@ -152,10 +152,17 @@ pub fn json_to_value_field(
         return Ok(Value::DateTime(dt));
     }
 
-    if let ResolvedFieldType::Scalar(scalar @ (ScalarType::Int | ScalarType::BigInt)) = field_type
+    if let ResolvedFieldType::Scalar(
+        scalar @ (ScalarType::Int | ScalarType::BigInt | ScalarType::SmallInt),
+    ) = field_type
         && let serde_json::Value::Number(number) = json
     {
         return integer_field_value(number, scalar);
+    }
+    if let ResolvedFieldType::Scalar(scalar) = field_type
+        && let Some(value) = temporal_or_network_value(json, *scalar)
+    {
+        return value;
     }
     if let ResolvedFieldType::Scalar(ScalarType::Hstore) = field_type {
         return json_to_hstore_value(json);
@@ -216,15 +223,124 @@ fn integer_field_value(
     });
     let converted = match scalar {
         ScalarType::Int => integer.and_then(|i| i32::try_from(i).ok()).map(Value::I32),
+        ScalarType::SmallInt => integer
+            .and_then(|i| i16::try_from(i).ok())
+            .map(|i| Value::I32(i32::from(i))),
         _ => integer.map(Value::I64),
     };
     converted.ok_or_else(|| {
         let kind = match scalar {
             ScalarType::Int => "Int (32-bit integer)",
+            ScalarType::SmallInt => "SmallInt (16-bit integer)",
             _ => "BigInt (64-bit integer)",
         };
         ProtocolError::InvalidParams(format!("{} is not a valid {} value", number, kind))
     })
+}
+
+/// Convert a value written to one of the date, time, interval or network
+/// scalars, or `None` for any other field type.
+///
+/// Each has one text spelling on the wire, so anything else is rejected here
+/// with that spelling named, rather than bound as text for the database to
+/// refuse with a message about a parameter.
+fn temporal_or_network_value(
+    json: &serde_json::Value,
+    scalar: ScalarType,
+) -> Option<Result<Value, ProtocolError>> {
+    if !matches!(
+        scalar,
+        ScalarType::Float4
+            | ScalarType::DateTimeTz
+            | ScalarType::Date
+            | ScalarType::Time
+            | ScalarType::Interval
+            | ScalarType::Inet
+            | ScalarType::Cidr
+    ) {
+        return None;
+    }
+    // A list stored as JSON reaches this point whole: each of its elements is
+    // a value of the field.
+    if let serde_json::Value::Array(items) = json {
+        return Some(
+            items
+                .iter()
+                .map(|item| temporal_or_network_scalar(item, scalar))
+                .collect::<Result<_, _>>()
+                .map(Value::Array),
+        );
+    }
+    Some(temporal_or_network_scalar(json, scalar))
+}
+
+fn temporal_or_network_scalar(
+    json: &serde_json::Value,
+    scalar: ScalarType,
+) -> Result<Value, ProtocolError> {
+    let (type_name, expected) = match scalar {
+        ScalarType::Float4 => return float4_field_value(json),
+        ScalarType::DateTimeTz => (
+            "DateTimeTz",
+            "an RFC 3339 timestamp such as 2026-01-02T03:04:05Z",
+        ),
+        ScalarType::Date => ("Date", "a date written YYYY-MM-DD"),
+        ScalarType::Time => ("Time", "a time of day written HH:MM:SS"),
+        ScalarType::Interval => ("Interval", "an ISO 8601 duration such as P1DT2H"),
+        ScalarType::Inet => ("Inet", "an IP address such as 192.168.0.1/24"),
+        ScalarType::Cidr => ("Cidr", "an IP network such as 10.0.0.0/8"),
+        other => unreachable!("{other:?} is not a temporal or network scalar"),
+    };
+    let text = match json {
+        serde_json::Value::Null => return Ok(Value::Null),
+        serde_json::Value::String(text) => text,
+        other => {
+            return Err(ProtocolError::InvalidParams(format!(
+                "{} is not a valid {} value; expected {}",
+                other, type_name, expected
+            )));
+        }
+    };
+    let value = match scalar {
+        ScalarType::DateTimeTz => parse_datetime_tz(text).map(Value::DateTimeTz),
+        ScalarType::Date => parse_date(text).map(Value::Date),
+        ScalarType::Time => parse_time(text).map(Value::Time),
+        ScalarType::Interval => text.parse::<Interval>().ok().map(Value::Interval),
+        ScalarType::Inet | ScalarType::Cidr => Some(Value::Extension {
+            value: text.clone(),
+            type_name: type_name.to_lowercase(),
+        }),
+        _ => None,
+    };
+    value.ok_or_else(|| {
+        ProtocolError::InvalidParams(format!(
+            "'{}' is not a valid {} value; expected {}",
+            text, type_name, expected
+        ))
+    })
+}
+
+/// Convert a value written to a `Float4` field into a 32-bit float, so the
+/// parameter compares equal to what a `real` column stores.
+fn float4_field_value(json: &serde_json::Value) -> Result<Value, ProtocolError> {
+    match json {
+        serde_json::Value::Null => Ok(Value::Null),
+        serde_json::Value::Number(number) => number
+            .as_f64()
+            .map(|value| value as f32)
+            .filter(|value| value.is_finite())
+            .map(Value::F32)
+            .ok_or_else(|| {
+                ProtocolError::InvalidParams(format!(
+                    "{} is not a valid Float4 (32-bit float) value",
+                    number
+                ))
+            }),
+        other => Err(ProtocolError::InvalidParams(format!(
+            "{} is not a valid Float4 (32-bit float) value",
+            other
+        ))),
+    }
 }
 
 /// Convert a JSON number written to a `Float` field into a float.

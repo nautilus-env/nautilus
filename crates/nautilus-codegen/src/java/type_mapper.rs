@@ -108,8 +108,14 @@ pub fn imports_for_scalar(scalar: &ScalarType) -> BTreeSet<String> {
         ScalarType::Decimal { .. } => {
             imports.insert("java.math.BigDecimal".to_string());
         }
-        ScalarType::DateTime => {
+        ScalarType::DateTime | ScalarType::DateTimeTz => {
             imports.insert("java.time.OffsetDateTime".to_string());
+        }
+        ScalarType::Date => {
+            imports.insert("java.time.LocalDate".to_string());
+        }
+        ScalarType::Time => {
+            imports.insert("java.time.LocalTime".to_string());
         }
         ScalarType::Json | ScalarType::Jsonb => {
             imports.insert("com.fasterxml.jackson.databind.JsonNode".to_string());

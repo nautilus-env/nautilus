@@ -563,3 +563,73 @@ fn protocol_version_mismatch() {
 fn protocol_version_zero_rejected() {
     assert!(check_protocol_version(0).is_err());
 }
+
+#[test]
+fn the_new_scalars_convert_to_their_own_values() {
+    let scalar = |scalar| ResolvedFieldType::Scalar(scalar);
+    let cases = [
+        (ScalarType::SmallInt, json!(-32768), Value::I32(-32768)),
+        (ScalarType::Float4, json!(0.1), Value::F32(0.1)),
+        (
+            ScalarType::DateTimeTz,
+            json!("2026-01-02T05:04:05+02:00"),
+            Value::DateTimeTz(time::macros::datetime!(2026-01-02 03:04:05 UTC)),
+        ),
+        (
+            ScalarType::Date,
+            json!("2026-01-02"),
+            Value::Date(time::macros::date!(2026 - 01 - 02)),
+        ),
+        (
+            ScalarType::Time,
+            json!("03:04"),
+            Value::Time(time::macros::time!(03:04)),
+        ),
+        (
+            ScalarType::Interval,
+            json!("P1M2DT3H"),
+            Value::Interval(nautilus_core::Interval::new(1, 2, 3 * 3_600_000_000)),
+        ),
+        (
+            ScalarType::Inet,
+            json!("::1"),
+            Value::Extension {
+                value: "::1".into(),
+                type_name: "inet".into(),
+            },
+        ),
+        (
+            ScalarType::Cidr,
+            json!("10.0.0.0/8"),
+            Value::Extension {
+                value: "10.0.0.0/8".into(),
+                type_name: "cidr".into(),
+            },
+        ),
+    ];
+    for (ty, input, expected) in cases {
+        assert_eq!(
+            json_to_value_field(&input, &scalar(ty)).unwrap(),
+            expected,
+            "{ty:?}"
+        );
+        assert_eq!(
+            json_to_value_field(&json!(null), &scalar(ty)).unwrap(),
+            Value::Null
+        );
+    }
+    for (ty, input) in [
+        (ScalarType::SmallInt, json!(32768)),
+        (ScalarType::Float4, json!(1e39)),
+        (ScalarType::Float4, json!("0.1")),
+        (ScalarType::Date, json!(20260102)),
+        (ScalarType::Time, json!("3:04")),
+        (ScalarType::Interval, json!("1 day")),
+        (ScalarType::Inet, json!(true)),
+    ] {
+        assert!(
+            json_to_value_field(&input, &scalar(ty)).is_err(),
+            "{ty:?} should reject {input}"
+        );
+    }
+}

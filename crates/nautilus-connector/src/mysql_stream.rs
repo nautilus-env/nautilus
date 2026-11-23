@@ -112,7 +112,12 @@ fn decode_value(
             }
         }
 
-        "FLOAT" | "DOUBLE" | "REAL" | "FLOAT UNSIGNED" | "DOUBLE UNSIGNED" => {
+        "FLOAT" | "FLOAT UNSIGNED" => row
+            .try_get::<f32, _>(idx)
+            .map(Value::F32)
+            .map_err(|e| Error::row_decode(e, "Failed to decode FLOAT")),
+
+        "DOUBLE" | "REAL" | "DOUBLE UNSIGNED" => {
             if let Ok(val) = row.try_get::<f64, _>(idx) {
                 Ok(Value::F64(val))
             } else if let Ok(val) = row.try_get::<f32, _>(idx) {
@@ -132,7 +137,7 @@ fn decode_value(
 
         "DATE" => row
             .try_get::<time::Date, _>(idx)
-            .map(|d| Value::DateTime(d.midnight()))
+            .map(Value::Date)
             .map_err(|e| Error::row_decode(e, "Failed to decode DATE")),
 
         // `OffsetDateTime` is the type sqlx lets read both; the session runs
@@ -144,7 +149,7 @@ fn decode_value(
 
         "TIME" => row
             .try_get::<time::Time, _>(idx)
-            .map(|t| Value::String(nautilus_core::IsoTime(t).to_string()))
+            .map(Value::Time)
             .map_err(|e| Error::row_decode(e, "Failed to decode TIME")),
 
         "VARCHAR" | "TEXT" | "CHAR" | "LONGTEXT" | "MEDIUMTEXT" | "TINYTEXT" | "ENUM" | "SET" => {

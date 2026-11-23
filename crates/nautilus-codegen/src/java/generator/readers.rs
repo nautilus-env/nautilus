@@ -146,6 +146,8 @@ fn base_java_type_name(
         | ResolvedFieldType::Scalar(ScalarType::Geometry)
         | ResolvedFieldType::Scalar(ScalarType::Geography)
         | ResolvedFieldType::Scalar(ScalarType::Xml)
+        | ResolvedFieldType::Scalar(ScalarType::Inet)
+        | ResolvedFieldType::Scalar(ScalarType::Cidr)
         | ResolvedFieldType::Scalar(ScalarType::Char { .. })
         | ResolvedFieldType::Scalar(ScalarType::VarChar { .. }) => "String",
         ResolvedFieldType::Scalar(ScalarType::Hstore) => "JsonSupport.Hstore",
@@ -153,9 +155,16 @@ fn base_java_type_name(
         ResolvedFieldType::Scalar(ScalarType::Boolean) => "Boolean",
         ResolvedFieldType::Scalar(ScalarType::Int) => "Integer",
         ResolvedFieldType::Scalar(ScalarType::BigInt) => "Long",
+        ResolvedFieldType::Scalar(ScalarType::SmallInt) => "Short",
         ResolvedFieldType::Scalar(ScalarType::Float) => "Double",
+        ResolvedFieldType::Scalar(ScalarType::Float4) => "Float",
         ResolvedFieldType::Scalar(ScalarType::Decimal { .. }) => "BigDecimal",
-        ResolvedFieldType::Scalar(ScalarType::DateTime) => "OffsetDateTime",
+        ResolvedFieldType::Scalar(ScalarType::DateTime | ScalarType::DateTimeTz) => {
+            "OffsetDateTime"
+        }
+        ResolvedFieldType::Scalar(ScalarType::Date) => "LocalDate",
+        ResolvedFieldType::Scalar(ScalarType::Time) => "LocalTime",
+        ResolvedFieldType::Scalar(ScalarType::Interval) => "JsonSupport.Interval",
         ResolvedFieldType::Scalar(ScalarType::Bytes) => "byte[]",
         ResolvedFieldType::Scalar(ScalarType::Json)
         | ResolvedFieldType::Scalar(ScalarType::Jsonb) => "JsonNode",
@@ -172,6 +181,8 @@ pub(super) fn scalar_reader_for_type(scalar: &ScalarType) -> &'static str {
         | ScalarType::Geometry
         | ScalarType::Geography
         | ScalarType::Xml
+        | ScalarType::Inet
+        | ScalarType::Cidr
         | ScalarType::Char { .. }
         | ScalarType::VarChar { .. } => "asString",
         ScalarType::Hstore => "asHstore",
@@ -179,9 +190,14 @@ pub(super) fn scalar_reader_for_type(scalar: &ScalarType) -> &'static str {
         ScalarType::Boolean => "asBoolean",
         ScalarType::Int => "asInteger",
         ScalarType::BigInt => "asLong",
+        ScalarType::SmallInt => "asShort",
         ScalarType::Float => "asDouble",
+        ScalarType::Float4 => "asFloat",
         ScalarType::Decimal { .. } => "asBigDecimal",
-        ScalarType::DateTime => "asOffsetDateTime",
+        ScalarType::DateTime | ScalarType::DateTimeTz => "asOffsetDateTime",
+        ScalarType::Date => "asLocalDate",
+        ScalarType::Time => "asLocalTime",
+        ScalarType::Interval => "asInterval",
         ScalarType::Bytes => "asBytes",
         ScalarType::Json | ScalarType::Jsonb => "asJsonNode",
         ScalarType::Uuid => "asUuid",
@@ -196,6 +212,8 @@ pub(super) fn array_reader_for_scalar(scalar: &ScalarType) -> &'static str {
         | ScalarType::Geometry
         | ScalarType::Geography
         | ScalarType::Xml
+        | ScalarType::Inet
+        | ScalarType::Cidr
         | ScalarType::Char { .. }
         | ScalarType::VarChar { .. } => "JsonSupport::asString",
         ScalarType::Hstore => "JsonSupport::asHstore",
@@ -203,9 +221,14 @@ pub(super) fn array_reader_for_scalar(scalar: &ScalarType) -> &'static str {
         ScalarType::Boolean => "JsonSupport::asBoolean",
         ScalarType::Int => "JsonSupport::asInteger",
         ScalarType::BigInt => "JsonSupport::asLong",
+        ScalarType::SmallInt => "JsonSupport::asShort",
         ScalarType::Float => "JsonSupport::asDouble",
+        ScalarType::Float4 => "JsonSupport::asFloat",
         ScalarType::Decimal { .. } => "JsonSupport::asBigDecimal",
-        ScalarType::DateTime => "JsonSupport::asOffsetDateTime",
+        ScalarType::DateTime | ScalarType::DateTimeTz => "JsonSupport::asOffsetDateTime",
+        ScalarType::Date => "JsonSupport::asLocalDate",
+        ScalarType::Time => "JsonSupport::asLocalTime",
+        ScalarType::Interval => "JsonSupport::asInterval",
         ScalarType::Bytes => "JsonSupport::asBytes",
         ScalarType::Json | ScalarType::Jsonb => "JsonSupport::asJsonNode",
         ScalarType::Uuid => "JsonSupport::asUuid",

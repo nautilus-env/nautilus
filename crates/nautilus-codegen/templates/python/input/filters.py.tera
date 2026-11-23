@@ -101,6 +101,73 @@ class DateTimeFilter(TypedDict, total=False):
     is_null: NotRequired[bool]
 
 
+{% if has_date -%}
+class DateFilter(TypedDict, total=False):
+    """Date field filter operations."""
+    equals: NotRequired[Date]
+    not_: NotRequired[Date]
+    lt: NotRequired[Date]
+    lte: NotRequired[Date]
+    gt: NotRequired[Date]
+    gte: NotRequired[Date]
+    in_: NotRequired[List[Date]]
+    not_in: NotRequired[List[Date]]
+    is_null: NotRequired[bool]
+
+
+{% endif -%}
+{% if has_time -%}
+class TimeFilter(TypedDict, total=False):
+    """Time field filter operations."""
+    equals: NotRequired[Time]
+    not_: NotRequired[Time]
+    lt: NotRequired[Time]
+    lte: NotRequired[Time]
+    gt: NotRequired[Time]
+    gte: NotRequired[Time]
+    in_: NotRequired[List[Time]]
+    not_in: NotRequired[List[Time]]
+    is_null: NotRequired[bool]
+
+
+{% endif -%}
+{% if has_interval -%}
+class IntervalFilter(TypedDict, total=False):
+    """Interval field filter operations; PostgreSQL compares a month as thirty days."""
+    equals: NotRequired[Union[Interval, timedelta]]
+    not_: NotRequired[Union[Interval, timedelta]]
+    lt: NotRequired[Union[Interval, timedelta]]
+    lte: NotRequired[Union[Interval, timedelta]]
+    gt: NotRequired[Union[Interval, timedelta]]
+    gte: NotRequired[Union[Interval, timedelta]]
+    in_: NotRequired[List[Union[Interval, timedelta]]]
+    not_in: NotRequired[List[Union[Interval, timedelta]]]
+    is_null: NotRequired[bool]
+
+
+{% endif -%}
+{% if has_inet -%}
+class InetFilter(TypedDict, total=False):
+    """Inet field filter operations."""
+    equals: NotRequired[Union[IPvAnyInterface, str]]
+    not_: NotRequired[Union[IPvAnyInterface, str]]
+    in_: NotRequired[List[Union[IPvAnyInterface, str]]]
+    not_in: NotRequired[List[Union[IPvAnyInterface, str]]]
+    is_null: NotRequired[bool]
+
+
+{% endif -%}
+{% if has_cidr -%}
+class CidrFilter(TypedDict, total=False):
+    """Cidr field filter operations."""
+    equals: NotRequired[Union[IPvAnyNetwork, str]]
+    not_: NotRequired[Union[IPvAnyNetwork, str]]
+    in_: NotRequired[List[Union[IPvAnyNetwork, str]]]
+    not_in: NotRequired[List[Union[IPvAnyNetwork, str]]]
+    is_null: NotRequired[bool]
+
+
+{% endif -%}
 class UuidFilter(TypedDict, total=False):
     """UUID field filter operations."""
     equals: NotRequired[UUID]

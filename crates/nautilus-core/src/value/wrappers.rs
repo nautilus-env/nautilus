@@ -1,4 +1,4 @@
-//! Textual PostGIS scalar wrappers.
+//! Textual PostGIS and network scalar wrappers.
 
 use serde::{Deserialize, Serialize};
 
@@ -64,3 +64,53 @@ string_newtype!(
     Geography,
     "geography"
 );
+
+string_newtype!(
+    /// PostgreSQL `inet` value: an IP host address with an optional netmask,
+    /// in the text PostgreSQL writes (`192.168.0.1/24`, `::1`).
+    Inet,
+    "inet"
+);
+
+string_newtype!(
+    /// PostgreSQL `cidr` value: an IP network, such as `10.0.0.0/8`.
+    Cidr,
+    "cidr"
+);
+
+/// The network scalars bind as text cast to their own type, as an extension
+/// scalar does: PostgreSQL has no implicit cast from `text` to `inet`.
+macro_rules! network_value {
+    ($name:ident, $type_name:literal) => {
+        impl From<$name> for super::Value {
+            fn from(value: $name) -> Self {
+                super::Value::Extension {
+                    value: value.0,
+                    type_name: $type_name.to_string(),
+                }
+            }
+        }
+
+        impl crate::FromValue for $name {
+            fn from_value(value: &super::Value) -> crate::Result<Self> {
+                match value {
+                    super::Value::String(text) | super::Value::Extension { value: text, .. } => {
+                        Ok(Self(text.clone()))
+                    }
+                    super::Value::Null => Err(crate::Error::TypeError(
+                        concat!("NULL value for ", stringify!($name)).to_string(),
+                    )),
+                    other => Err(crate::Error::TypeError(format!(
+                        concat!("expected ", stringify!($name), ", got {:?}"),
+                        other
+                    ))),
+                }
+            }
+        }
+
+        impl crate::ExtensionScalar for $name {}
+    };
+}
+
+network_value!(Inet, "inet");
+network_value!(Cidr, "cidr");

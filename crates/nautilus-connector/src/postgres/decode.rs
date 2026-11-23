@@ -3,22 +3,39 @@
 //! Every column kind the plan can carry is answered here; the families that
 //! need more than one sqlx call of their own live in the sibling modules.
 
-use nautilus_core::Value;
+use nautilus_core::{Interval, Value};
 use sqlx::postgres::PgRow;
-use sqlx::postgres::types::PgHstore;
+use sqlx::postgres::types::{PgHstore, PgInterval};
 use sqlx::{Column, Row as SqlxRow, ValueRef};
 use uuid::Uuid;
-
-/// A `TIMESTAMPTZ` as the UTC date and time the wire format carries.
-fn utc_wall_time(value: time::OffsetDateTime) -> time::PrimitiveDateTime {
-    let utc = value.to_offset(time::UtcOffset::UTC);
-    time::PrimitiveDateTime::new(utc.date(), utc.time())
-}
 
 use super::arrays::parse_pg_2d_array;
 use super::composite::decode_pg_composite_literal;
 use super::decode_plan::{PgArrayElem, PgColumnDecode, PgColumnPlan};
+use super::inet::PgInet;
 use super::ltree::PgLtree;
+
+fn interval_value(value: PgInterval) -> Value {
+    Value::Interval(Interval::new(value.months, value.days, value.microseconds))
+}
+
+/// Decode an array whose elements may be NULL, mapping each present element.
+fn decode_array<T, F>(row: &PgRow, idx: usize, context: &str, map: F) -> Result<Value>
+where
+    T: for<'r> sqlx::Decode<'r, sqlx::Postgres> + sqlx::Type<sqlx::Postgres>,
+    F: Fn(T) -> Value,
+{
+    sqlx::Row::try_get_unchecked::<Vec<Option<T>>, _>(row, idx)
+        .map(|items| {
+            Value::Array(
+                items
+                    .into_iter()
+                    .map(|item| item.map_or(Value::Null, &map))
+                    .collect(),
+            )
+        })
+        .map_err(|e| Error::row_decode(e, context))
+}
 use super::vector::decode_pg_vector;
 use crate::Row;
 use crate::error::{ConnectorError as Error, Result};
@@ -72,7 +89,7 @@ fn decode_value(row: &PgRow, idx: usize, kind: &PgColumnDecode) -> Result<Value>
             .map_err(|e| Error::row_decode(e, "Failed to decode INT8")),
 
         PgColumnDecode::Float4 => sqlx::Row::try_get_unchecked::<f32, _>(row, idx)
-            .map(|value| Value::F64(value as f64))
+            .map(Value::F32)
             .map_err(|e| Error::row_decode(e, "Failed to decode FLOAT4")),
 
         PgColumnDecode::Float8 => sqlx::Row::try_get_unchecked::<f64, _>(row, idx)
@@ -117,17 +134,25 @@ fn decode_value(row: &PgRow, idx: usize, kind: &PgColumnDecode) -> Result<Value>
 
         PgColumnDecode::TimestampTz => {
             sqlx::Row::try_get_unchecked::<time::OffsetDateTime, _>(row, idx)
-                .map(|dt| Value::DateTime(utc_wall_time(dt)))
+                .map(Value::DateTimeTz)
                 .map_err(|e| Error::row_decode(e, "Failed to decode TIMESTAMPTZ"))
         }
 
         PgColumnDecode::Date => sqlx::Row::try_get_unchecked::<time::Date, _>(row, idx)
-            .map(|d| Value::DateTime(d.midnight()))
+            .map(Value::Date)
             .map_err(|e| Error::row_decode(e, "Failed to decode DATE")),
 
         PgColumnDecode::Time => sqlx::Row::try_get_unchecked::<time::Time, _>(row, idx)
-            .map(|t| Value::String(nautilus_core::IsoTime(t).to_string()))
+            .map(Value::Time)
             .map_err(|e| Error::row_decode(e, "Failed to decode TIME")),
+
+        PgColumnDecode::Interval => sqlx::Row::try_get_unchecked::<PgInterval, _>(row, idx)
+            .map(interval_value)
+            .map_err(|e| Error::row_decode(e, "Failed to decode INTERVAL")),
+
+        PgColumnDecode::Inet => sqlx::Row::try_get_unchecked::<PgInet, _>(row, idx)
+            .map(|address| Value::String(address.0))
+            .map_err(|e| Error::row_decode(e, "Failed to decode INET")),
 
         PgColumnDecode::Numeric => {
             sqlx::Row::try_get_unchecked::<rust_decimal::Decimal, _>(row, idx)
@@ -185,13 +210,7 @@ fn decode_value(row: &PgRow, idx: usize, kind: &PgColumnDecode) -> Result<Value>
                 .map(|vec| Value::Array(vec.into_iter().map(Value::I64).collect()))
                 .map_err(|e| Error::row_decode(e, "Failed to decode BIGINT[]")),
             PgArrayElem::Float4 => sqlx::Row::try_get_unchecked::<Vec<f32>, _>(row, idx)
-                .map(|vec| {
-                    Value::Array(
-                        vec.into_iter()
-                            .map(|item| Value::F64(item as f64))
-                            .collect(),
-                    )
-                })
+                .map(|vec| Value::Array(vec.into_iter().map(Value::F32).collect()))
                 .map_err(|e| Error::row_decode(e, "Failed to decode REAL[]")),
             PgArrayElem::Float8 => sqlx::Row::try_get_unchecked::<Vec<f64>, _>(row, idx)
                 .map(|vec| Value::Array(vec.into_iter().map(Value::F64).collect()))
@@ -214,14 +233,25 @@ fn decode_value(row: &PgRow, idx: usize, kind: &PgColumnDecode) -> Result<Value>
             }
             PgArrayElem::TimestampTz => {
                 sqlx::Row::try_get_unchecked::<Vec<time::OffsetDateTime>, _>(row, idx)
-                    .map(|vec| {
-                        Value::Array(
-                            vec.into_iter()
-                                .map(|dt| Value::DateTime(utc_wall_time(dt)))
-                                .collect(),
-                        )
-                    })
+                    .map(|vec| Value::Array(vec.into_iter().map(Value::DateTimeTz).collect()))
                     .map_err(|e| Error::row_decode(e, "Failed to decode TIMESTAMPTZ[]"))
+            }
+            PgArrayElem::Date => {
+                decode_array::<time::Date, _>(row, idx, "Failed to decode DATE[]", Value::Date)
+            }
+            PgArrayElem::Time => {
+                decode_array::<time::Time, _>(row, idx, "Failed to decode TIME[]", Value::Time)
+            }
+            PgArrayElem::Interval => decode_array::<PgInterval, _>(
+                row,
+                idx,
+                "Failed to decode INTERVAL[]",
+                interval_value,
+            ),
+            PgArrayElem::Inet => {
+                decode_array::<PgInet, _>(row, idx, "Failed to decode INET[]", |address| {
+                    Value::String(address.0)
+                })
             }
             PgArrayElem::Unsupported(element_type) => Err(Error::row_decode_msg(format!(
                 "Unsupported array element type: {}",

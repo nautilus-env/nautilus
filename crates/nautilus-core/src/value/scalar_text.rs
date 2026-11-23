@@ -2,11 +2,28 @@
 
 use serde::{Serialize, Serializer};
 
-use super::datetime::IsoDateTime;
+use super::datetime::{IsoDateTime, utc_wall_time};
 
 /// The wire spelling of a datetime: [`IsoDateTime`] marked as UTC.
 pub(super) fn format_datetime(value: time::PrimitiveDateTime) -> String {
     format!("{}Z", IsoDateTime(value))
+}
+
+/// The wire spelling of an instant: its UTC time, as [`format_datetime`].
+pub(super) fn format_datetime_tz(value: time::OffsetDateTime) -> String {
+    format_datetime(utc_wall_time(value))
+}
+
+/// The `f64` written in the same decimal digits as `value`.
+///
+/// Widening the bits instead turns `0.1f32` into `0.10000000149011612`, a
+/// number nobody wrote. `None` for NaN and the infinities, which JSON cannot
+/// carry.
+pub(super) fn widen_f32(value: f32) -> Option<f64> {
+    if !value.is_finite() {
+        return None;
+    }
+    value.to_string().parse().ok()
 }
 
 /// Serializes a `Display` value as a JSON string without an intermediate `String`.

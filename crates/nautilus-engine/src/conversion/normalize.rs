@@ -38,6 +38,16 @@ pub enum ValueHint {
     Decimal,
     /// Parse textual values into [`Value::DateTime`].
     DateTime,
+    /// Read UTC text or a stored datetime as [`Value::DateTimeTz`].
+    DateTimeTz,
+    /// Parse textual values into [`Value::Date`].
+    Date,
+    /// Parse textual values into [`Value::Time`].
+    Time,
+    /// Parse textual values into [`Value::Interval`].
+    Interval,
+    /// Narrow a float to [`Value::F32`].
+    Float4,
     /// Parse JSON text (or wrap scalar backend values) into [`Value::Json`].
     Json,
     /// Parse textual values into [`Value::Uuid`].
@@ -115,6 +125,13 @@ fn normalize_value_with_hint(
         ValueHint::Float => normalize_float_value(column, index, value),
         ValueHint::Decimal => normalize_shared_value(column, index, value, ScalarHint::Decimal),
         ValueHint::DateTime => normalize_shared_value(column, index, value, ScalarHint::DateTime),
+        ValueHint::DateTimeTz => {
+            normalize_shared_value(column, index, value, ScalarHint::DateTimeTz)
+        }
+        ValueHint::Date => normalize_shared_value(column, index, value, ScalarHint::Date),
+        ValueHint::Time => normalize_shared_value(column, index, value, ScalarHint::Time),
+        ValueHint::Interval => normalize_shared_value(column, index, value, ScalarHint::Interval),
+        ValueHint::Float4 => normalize_shared_value(column, index, value, ScalarHint::Float4),
         ValueHint::Json => normalize_shared_value(column, index, value, ScalarHint::Json),
         ValueHint::Uuid => normalize_shared_value(column, index, value, ScalarHint::Uuid),
         ValueHint::Geometry => normalize_shared_value(column, index, value, ScalarHint::Geometry),

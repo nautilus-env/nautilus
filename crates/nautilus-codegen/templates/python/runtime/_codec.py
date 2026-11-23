@@ -8,8 +8,10 @@ Python-to-column maps — are passed in by the model module that calls into it.
 from __future__ import annotations
 
 import base64
+import ipaddress
+import re
 from dataclasses import asdict, is_dataclass
-from datetime import datetime
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from enum import Enum
 from typing import Any, Callable, Dict, FrozenSet, List, Mapping, Optional, Union
@@ -68,6 +70,164 @@ MISSING = object()
 AGGREGATE_KEYS: FrozenSet[str] = frozenset({"_count", "_avg", "_sum", "_min", "_max"})
 
 
+_MICROS_PER_SECOND = 1_000_000
+_MICROS_PER_MINUTE = 60 * _MICROS_PER_SECOND
+_MICROS_PER_HOUR = 60 * _MICROS_PER_MINUTE
+_INTERVAL_PART = re.compile(r"([+-]?)(\d+)(?:[.,](\d+))?([A-Za-z])")
+
+
+def _truncating_divmod(value: int, divisor: int) -> "tuple[int, int]":
+    """``divmod`` rounding toward zero, as PostgreSQL splits an interval."""
+    quotient = abs(value) // divisor
+    if value < 0:
+        quotient = -quotient
+    return quotient, value - quotient * divisor
+
+
+class Interval:
+    """A PostgreSQL ``interval``: months, days and microseconds kept apart.
+
+    The parts stay separate because a month has no fixed number of days, nor a
+    day a fixed number of hours across a daylight-saving change: one month
+    added to a date is not thirty days added to it. ``str()`` is the ISO 8601
+    duration PostgreSQL prints (``P1Y2M3DT4H5M6.5S``), which :meth:`parse`
+    reads back. Inputs also accept a :class:`datetime.timedelta`, which becomes
+    an interval of microseconds only.
+    """
+
+    __slots__ = ("months", "days", "microseconds")
+    months: int
+    days: int
+    microseconds: int
+
+    def __init__(self, months: int = 0, days: int = 0, microseconds: int = 0) -> None:
+        object.__setattr__(self, "months", int(months))
+        object.__setattr__(self, "days", int(days))
+        object.__setattr__(self, "microseconds", int(microseconds))
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        raise AttributeError("Interval is immutable")
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, Interval):
+            return NotImplemented
+        return (self.months, self.days, self.microseconds) == (
+            other.months,
+            other.days,
+            other.microseconds,
+        )
+
+    def __hash__(self) -> int:
+        return hash((self.months, self.days, self.microseconds))
+
+    def __repr__(self) -> str:
+        return (
+            f"Interval(months={self.months}, days={self.days}, "
+            f"microseconds={self.microseconds})"
+        )
+
+    def __str__(self) -> str:
+        if self.months == 0 and self.days == 0 and self.microseconds == 0:
+            return "PT0S"
+        years, months = _truncating_divmod(self.months, 12)
+        out = ["P"]
+        for value, unit in ((years, "Y"), (months, "M"), (self.days, "D")):
+            if value:
+                out.append(f"{value}{unit}")
+        if self.microseconds:
+            out.append("T")
+            hours, rest = _truncating_divmod(self.microseconds, _MICROS_PER_HOUR)
+            minutes, seconds = _truncating_divmod(rest, _MICROS_PER_MINUTE)
+            for value, unit in ((hours, "H"), (minutes, "M")):
+                if value:
+                    out.append(f"{value}{unit}")
+            if seconds:
+                whole, fraction = divmod(abs(seconds), _MICROS_PER_SECOND)
+                text = str(whole)
+                if fraction:
+                    text += "." + f"{fraction:06d}".rstrip("0")
+                out.append(("-" if seconds < 0 else "") + text + "S")
+        return "".join(out)
+
+    def to_wire(self) -> str:
+        return str(self)
+
+    @classmethod
+    def parse(cls, text: str) -> "Interval":
+        """Read ``P[nY][nM][nW][nD][T[nH][nM][n[.f]S]]``, each number optionally signed."""
+        if not isinstance(text, str) or text[:1] not in ("P", "p"):
+            raise ValueError(f"{text!r} is not an ISO 8601 interval such as P1Y2M3DT4H5M6S")
+        body = text[1:]
+        index = max(body.find("T"), body.find("t"))
+        date_part, time_part = (body, None) if index < 0 else (body[:index], body[index + 1:])
+        if not date_part and not time_part:
+            raise ValueError(f"{text!r} is not an ISO 8601 interval such as P1Y2M3DT4H5M6S")
+        months = days = microseconds = 0
+        for part, units in ((date_part, "YMWD"), (time_part, "HMS")):
+            if part is None:
+                continue
+            position = 0
+            last_rank = -1
+            for match in _INTERVAL_PART.finditer(part):
+                if match.start() != position:
+                    break
+                position = match.end()
+                sign, whole, fraction, unit = match.groups()
+                unit = unit.upper()
+                rank = units.find(unit)
+                if rank <= last_rank or (fraction is not None and unit != "S"):
+                    break
+                last_rank = rank
+                value = int(whole)
+                if units == "YMWD":
+                    factor = {"Y": 12, "M": 1, "W": 7, "D": 1}[unit]
+                    value *= factor
+                    value = -value if sign == "-" else value
+                    if unit in "YM":
+                        months += value
+                    else:
+                        days += value
+                else:
+                    if fraction is not None and (not fraction or len(fraction) > 6):
+                        break
+                    factor = {"H": _MICROS_PER_HOUR, "M": _MICROS_PER_MINUTE, "S": _MICROS_PER_SECOND}[unit]
+                    value = value * factor + (int(fraction.ljust(6, "0")) if fraction else 0)
+                    microseconds += -value if sign == "-" else value
+            if position != len(part) or (units == "HMS" and not part):
+                raise ValueError(f"{text!r} is not an ISO 8601 interval such as P1Y2M3DT4H5M6S")
+        return cls(months, days, microseconds)
+
+    @classmethod
+    def from_timedelta(cls, value: timedelta) -> "Interval":
+        """The exact span of ``value``, in microseconds."""
+        return cls(microseconds=(value.days * 86_400 + value.seconds) * _MICROS_PER_SECOND + value.microseconds)
+
+    def to_timedelta(self) -> timedelta:
+        """The span as a :class:`datetime.timedelta`; an interval with months has none."""
+        if self.months:
+            raise ValueError("an interval with months has no fixed length")
+        return timedelta(days=self.days, microseconds=self.microseconds)
+
+    @classmethod
+    def _validate(cls, value: Any) -> "Interval":
+        if isinstance(value, Interval):
+            return value
+        if isinstance(value, timedelta):
+            return cls.from_timedelta(value)
+        if isinstance(value, str):
+            return cls.parse(value)
+        raise ValueError(f"{value!r} is not an interval")
+
+    @classmethod
+    def __get_pydantic_core_schema__(cls, source: Any, handler: Any) -> Any:
+        from pydantic_core import core_schema
+
+        return core_schema.no_info_plain_validator_function(
+            cls._validate,
+            serialization=core_schema.to_string_ser_schema(),
+        )
+
+
 def coerce_boolean_value(value: Any) -> Any:
     """Read the shapes a driver may use for a boolean column."""
     if isinstance(value, bool):
@@ -93,12 +253,61 @@ def coerce_bytes_value(value: Any) -> Any:
 
 
 def coerce_datetime_value(value: Any) -> Any:
-    """Decode DateTime fields, sent as ISO 8601 text with a ``T`` or a space
-    before the time, including elements of array fields."""
+    """Decode DateTime and DateTimeTz fields, sent as ISO 8601 text with a
+    ``T`` or a space before the time, including elements of array fields."""
     if isinstance(value, str):
-        return datetime.fromisoformat(value.replace(" ", "T"))
+        text = value.replace(" ", "T")
+        # `fromisoformat` reads a trailing `Z` only from Python 3.11.
+        if text.endswith(("Z", "z")):
+            text = text[:-1] + "+00:00"
+        return datetime.fromisoformat(text)
     if isinstance(value, list):
         return [coerce_datetime_value(item) for item in value]
+    return value
+
+
+def coerce_date_value(value: Any) -> Any:
+    """Decode Date fields, sent as ``YYYY-MM-DD``, including elements of array fields."""
+    if isinstance(value, str):
+        return date.fromisoformat(value)
+    if isinstance(value, list):
+        return [coerce_date_value(item) for item in value]
+    return value
+
+
+def coerce_time_value(value: Any) -> Any:
+    """Decode Time fields, sent as ``HH:MM:SS[.ffffff]``, including elements of array fields."""
+    if isinstance(value, str):
+        return time.fromisoformat(value)
+    if isinstance(value, list):
+        return [coerce_time_value(item) for item in value]
+    return value
+
+
+def coerce_interval_value(value: Any) -> Any:
+    """Decode Interval fields, sent as ISO 8601 durations, including elements of array fields."""
+    if isinstance(value, str):
+        return Interval.parse(value)
+    if isinstance(value, list):
+        return [coerce_interval_value(item) for item in value]
+    return value
+
+
+def coerce_inet_value(value: Any) -> Any:
+    """Decode Inet fields into :mod:`ipaddress` interfaces, including elements of array fields."""
+    if isinstance(value, str):
+        return ipaddress.ip_interface(value)
+    if isinstance(value, list):
+        return [coerce_inet_value(item) for item in value]
+    return value
+
+
+def coerce_cidr_value(value: Any) -> Any:
+    """Decode Cidr fields into :mod:`ipaddress` networks, including elements of array fields."""
+    if isinstance(value, str):
+        return ipaddress.ip_network(value)
+    if isinstance(value, list):
+        return [coerce_cidr_value(item) for item in value]
     return value
 
 
@@ -123,12 +332,28 @@ def coerce_uuid_value(value: Any) -> Any:
     return value
 
 
+_IP_VALUE_TYPES = (
+    ipaddress.IPv4Address,
+    ipaddress.IPv6Address,
+    ipaddress.IPv4Interface,
+    ipaddress.IPv6Interface,
+    ipaddress.IPv4Network,
+    ipaddress.IPv6Network,
+)
+
+
 def serialize_wire_value(value: Any) -> Any:
     """Convert generated client values into JSON-RPC-safe payloads."""
     if isinstance(value, Enum):
         return value.value
     if isinstance(value, (bytes, bytearray, memoryview)):
         return base64.b64encode(value).decode("ascii")
+    if isinstance(value, timedelta):
+        return str(Interval.from_timedelta(value))
+    if isinstance(value, _IP_VALUE_TYPES):
+        return str(value)
+    if isinstance(value, (date, time)) and not isinstance(value, datetime):
+        return value.isoformat()
     to_wire = getattr(value, "to_wire", None)
     if callable(to_wire):
         return serialize_wire_value(to_wire())

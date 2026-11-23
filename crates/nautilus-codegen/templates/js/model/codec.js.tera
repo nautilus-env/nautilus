@@ -11,6 +11,9 @@ import {
   runCrudEvent,
 } from '../_internal/_events.js';
 import { PROTOCOL_VERSION } from '../_internal/_protocol.js';
+{%- if has_interval %}
+import { Interval } from '../_internal/_interval.js';
+{%- endif %}
 {%- if has_enums %}
 import { {% for e in enum_imports %}{{ e }}{% if not loop.last %}, {% endif %}{% endfor %} } from '../enums.js';
 {%- endif %}
@@ -246,6 +249,9 @@ export function _coerce{{ model_name }}(row) {
         if (typeof value === 'string') coerced = new Date(value);
 {%- elif f.base_type == "Buffer" %}
         if (typeof value === 'string') coerced = Buffer.from(value, 'base64');
+{%- elif f.base_type == "Interval" %}
+        if (typeof value === 'string') coerced = Interval.parse(value);
+        else if (Array.isArray(value)) coerced = value.map(item => (typeof item === 'string' ? Interval.parse(item) : item));
 {%- elif f.extension_coercer %}
         coerced = ({{ f.extension_coercer }})(value);
 {%- endif %}

@@ -84,7 +84,7 @@ where
         for entry in &self.entries {
             let row = vec![
 {%- for field in create_fields %}
-                Value::from(entry.{{ field.name }}.clone()),
+                Value::{{ field.value_ctor }}(entry.{{ field.name }}.clone()),
 {%- endfor %}
             ];
             rows.push(row);

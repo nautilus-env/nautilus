@@ -3,6 +3,23 @@ use super::*;
 impl SchemaValidator<'_> {
     pub(super) fn collect_names(&mut self) {
         for decl in &self.schema.declarations {
+            let declared = match decl {
+                Declaration::Model(model) => Some((&model.name, "model")),
+                Declaration::Enum(enum_decl) => Some((&enum_decl.name, "enum")),
+                Declaration::Type(type_decl) => Some((&type_decl.name, "type")),
+                _ => None,
+            };
+            if let Some((name, kind)) = declared
+                && FieldType::is_builtin_scalar_name(&name.value)
+            {
+                self.errors.push_back(SchemaError::Validation(
+                    format!(
+                        "'{}' is a built-in scalar type and cannot name a {}; rename the {}",
+                        name.value, kind, kind
+                    ),
+                    name.span,
+                ));
+            }
             match decl {
                 Declaration::Model(model) => {
                     let name = model.name.value.clone();

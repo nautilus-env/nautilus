@@ -84,7 +84,7 @@ only for the criterion benchmarks.
   renders as `SET "views" = ("views" + $1)`, so the database derives the new
   value from the row's current one and two concurrent updates both land.
   `decrement`, `multiply` and `divide` work the same way and take `Int`,
-  `BigInt`, `Float` and `Decimal` columns. `set` writes its operand as given and
+  `BigInt`, `SmallInt`, `Float`, `Float4` and `Decimal` columns. `set` writes its operand as given and
   is accepted on `create` too. An arithmetic operator is refused on `create`
   (there is no current value), on a primary-key column (the new key is unknown
   until the statement has run, and the read-back on a backend without

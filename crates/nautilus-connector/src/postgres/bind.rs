@@ -5,7 +5,7 @@
 //! as the literal text the server parses back.
 
 use nautilus_core::Value;
-use sqlx::postgres::types::PgHstore;
+use sqlx::postgres::types::{PgHstore, PgInterval};
 
 use crate::SqlxQuery;
 use crate::error::{ConnectorError as Error, Result};
@@ -19,10 +19,15 @@ enum PgArrayBinding {
     I32s(Vec<i32>),
     I64s(Vec<i64>),
     F64s(Vec<f64>),
+    F32s(Vec<f32>),
     Bools(Vec<bool>),
     Decimals(Vec<rust_decimal::Decimal>),
     Uuids(Vec<uuid::Uuid>),
     DateTimes(Vec<time::PrimitiveDateTime>),
+    DateTimeTzs(Vec<time::OffsetDateTime>),
+    Dates(Vec<time::Date>),
+    Times(Vec<time::Time>),
+    Intervals(Vec<PgInterval>),
 }
 
 /// Collect a homogeneous slice of [`Value`]s into a typed vector for array binding.
@@ -79,6 +84,7 @@ fn bindable_pg_array(items: &[Value]) -> Result<Option<PgArrayBinding>> {
         Value::I32(_) => PgArrayBinding::I32s(collect_pg_array!(items, I32, v => *v, "I32")),
         Value::I64(_) => PgArrayBinding::I64s(collect_pg_array!(items, I64, v => *v, "I64")),
         Value::F64(_) => PgArrayBinding::F64s(collect_pg_array!(items, F64, v => *v, "F64")),
+        Value::F32(_) => PgArrayBinding::F32s(collect_pg_array!(items, F32, v => *v, "F32")),
         Value::Bool(_) => PgArrayBinding::Bools(collect_pg_array!(items, Bool, v => *v, "Bool")),
         Value::Decimal(_) => {
             PgArrayBinding::Decimals(collect_pg_array!(items, Decimal, v => *v, "Decimal"))
@@ -87,6 +93,14 @@ fn bindable_pg_array(items: &[Value]) -> Result<Option<PgArrayBinding>> {
         Value::DateTime(_) => {
             PgArrayBinding::DateTimes(collect_pg_array!(items, DateTime, v => *v, "DateTime"))
         }
+        Value::DateTimeTz(_) => {
+            PgArrayBinding::DateTimeTzs(collect_pg_array!(items, DateTimeTz, v => *v, "DateTimeTz"))
+        }
+        Value::Date(_) => PgArrayBinding::Dates(collect_pg_array!(items, Date, v => *v, "Date")),
+        Value::Time(_) => PgArrayBinding::Times(collect_pg_array!(items, Time, v => *v, "Time")),
+        Value::Interval(_) => PgArrayBinding::Intervals(
+            collect_pg_array!(items, Interval, v => pg_interval(*v), "Interval"),
+        ),
         _ => return Ok(None),
     };
 
@@ -153,8 +167,13 @@ pub(crate) fn bind_value(
         Value::I32(i) => Ok(query.bind(i)),
         Value::I64(i) => Ok(query.bind(i)),
         Value::F64(f) => Ok(query.bind(f)),
+        Value::F32(f) => Ok(query.bind(f)),
         Value::Decimal(d) => Ok(query.bind(d)),
         Value::DateTime(dt) => Ok(query.bind(*dt)),
+        Value::DateTimeTz(dt) => Ok(query.bind(*dt)),
+        Value::Date(d) => Ok(query.bind(*d)),
+        Value::Time(t) => Ok(query.bind(*t)),
+        Value::Interval(i) => Ok(query.bind(pg_interval(*i))),
         Value::Uuid(u) => Ok(query.bind(*u)),
         Value::String(s) => Ok(query.bind(s.as_str())),
         Value::Hstore(map) => Ok(query.bind(PgHstore(map.clone()))),
@@ -170,10 +189,15 @@ pub(crate) fn bind_value(
             Some(PgArrayBinding::I32s(values)) => Ok(query.bind(values)),
             Some(PgArrayBinding::I64s(values)) => Ok(query.bind(values)),
             Some(PgArrayBinding::F64s(values)) => Ok(query.bind(values)),
+            Some(PgArrayBinding::F32s(values)) => Ok(query.bind(values)),
             Some(PgArrayBinding::Bools(values)) => Ok(query.bind(values)),
             Some(PgArrayBinding::Decimals(values)) => Ok(query.bind(values)),
             Some(PgArrayBinding::Uuids(values)) => Ok(query.bind(values)),
             Some(PgArrayBinding::DateTimes(values)) => Ok(query.bind(values)),
+            Some(PgArrayBinding::DateTimeTzs(values)) => Ok(query.bind(values)),
+            Some(PgArrayBinding::Dates(values)) => Ok(query.bind(values)),
+            Some(PgArrayBinding::Times(values)) => Ok(query.bind(values)),
+            Some(PgArrayBinding::Intervals(values)) => Ok(query.bind(values)),
             None => {
                 let strings: Vec<String> = items
                     .iter()
@@ -196,6 +220,14 @@ pub(crate) fn bind_value(
         // The PG dialect appends `::type_name`; we bind the composite as its
         // record-literal text form and let PostgreSQL parse and cast it.
         Value::Composite { fields, .. } => Ok(query.bind(encode_pg_composite_literal(fields)?)),
+    }
+}
+
+fn pg_interval(interval: nautilus_core::Interval) -> PgInterval {
+    PgInterval {
+        months: interval.months,
+        days: interval.days,
+        microseconds: interval.microseconds,
     }
 }
 
@@ -229,12 +261,24 @@ fn composite_field_text(value: &Value) -> Result<Option<String>> {
         Value::I32(i) => i.to_string(),
         Value::I64(i) => i.to_string(),
         Value::F64(f) => f.to_string(),
+        Value::F32(f) => f.to_string(),
         Value::Decimal(d) => d.to_string(),
         Value::DateTime(dt) => format!(
             "{} {}",
             nautilus_core::IsoDate(dt.date()),
             nautilus_core::IsoTime(dt.time())
         ),
+        Value::DateTimeTz(dt) => {
+            let utc = nautilus_core::utc_wall_time(*dt);
+            format!(
+                "{} {}+00",
+                nautilus_core::IsoDate(utc.date()),
+                nautilus_core::IsoTime(utc.time())
+            )
+        }
+        Value::Date(d) => nautilus_core::IsoDate(*d).to_string(),
+        Value::Time(t) => nautilus_core::IsoTime(*t).to_string(),
+        Value::Interval(i) => i.to_string(),
         Value::Uuid(u) => u.to_string(),
         Value::String(s) => s.clone(),
         Value::Extension { value, .. } | Value::Enum { value, .. } => value.clone(),
@@ -400,6 +444,56 @@ mod tests {
         let err =
             bindable_pg_array(&[Value::Uuid(id), Value::String("text".to_string())]).unwrap_err();
         assert!(err.to_string().contains("expected Uuid"));
+    }
+
+    #[test]
+    fn bindable_pg_array_binds_the_new_scalars_as_their_own_types() {
+        let at = time::macros::datetime!(2026-01-02 03:04:05 UTC);
+        let day = time::macros::date!(2026 - 01 - 02);
+        let clock = time::macros::time!(03:04:05);
+        let span = nautilus_core::Interval::new(1, 2, 3);
+
+        assert_eq!(
+            bindable_pg_array(&[Value::F32(0.5)]).unwrap(),
+            Some(PgArrayBinding::F32s(vec![0.5]))
+        );
+        assert_eq!(
+            bindable_pg_array(&[Value::DateTimeTz(at)]).unwrap(),
+            Some(PgArrayBinding::DateTimeTzs(vec![at]))
+        );
+        assert_eq!(
+            bindable_pg_array(&[Value::Date(day)]).unwrap(),
+            Some(PgArrayBinding::Dates(vec![day]))
+        );
+        assert_eq!(
+            bindable_pg_array(&[Value::Time(clock)]).unwrap(),
+            Some(PgArrayBinding::Times(vec![clock]))
+        );
+        assert_eq!(
+            bindable_pg_array(&[Value::Interval(span)]).unwrap(),
+            Some(PgArrayBinding::Intervals(vec![PgInterval {
+                months: 1,
+                days: 2,
+                microseconds: 3
+            }]))
+        );
+    }
+
+    #[test]
+    fn composite_literal_spells_temporal_fields_as_postgres_reads_them() {
+        let literal = encode_pg_composite_literal(&[
+            Value::DateTimeTz(time::macros::datetime!(2026-01-02 05:04:05.5 +02:00)),
+            Value::Date(time::macros::date!(2026 - 01 - 02)),
+            Value::Time(time::macros::time!(03:04:05)),
+            Value::Interval(nautilus_core::Interval::new(1, 0, 0)),
+            Value::F32(0.1),
+        ])
+        .unwrap();
+
+        assert_eq!(
+            literal,
+            "(\"2026-01-02 03:04:05.500+00\",\"2026-01-02\",\"03:04:05\",\"P1M\",\"0.1\")"
+        );
     }
 
     #[test]

@@ -36,6 +36,10 @@ pub(super) struct FieldContext {
     /// the current one, which is what the `increment` / `decrement` /
     /// `multiply` / `divide` operators need. Mirrors the engine's own rule.
     pub(super) accepts_arithmetic: bool,
+    /// The `Value` constructor the field's Rust value goes through: `from`,
+    /// or `float4_list` for a `Float4[]`, whose `Vec<f32>` would otherwise
+    /// become a pgvector value.
+    pub(super) value_ctor: &'static str,
     pub(super) doc_comment: String,
 }
 
@@ -71,6 +75,17 @@ fn field_read_hint_expr(field: &FieldIr) -> String {
         }
         ResolvedFieldType::Scalar(ScalarType::DateTime) => {
             "Some(crate::ValueHint::DateTime)".to_string()
+        }
+        ResolvedFieldType::Scalar(ScalarType::DateTimeTz) => {
+            "Some(crate::ValueHint::DateTimeTz)".to_string()
+        }
+        ResolvedFieldType::Scalar(ScalarType::Date) => "Some(crate::ValueHint::Date)".to_string(),
+        ResolvedFieldType::Scalar(ScalarType::Time) => "Some(crate::ValueHint::Time)".to_string(),
+        ResolvedFieldType::Scalar(ScalarType::Interval) => {
+            "Some(crate::ValueHint::Interval)".to_string()
+        }
+        ResolvedFieldType::Scalar(ScalarType::Float4) => {
+            "Some(crate::ValueHint::Float4)".to_string()
         }
         ResolvedFieldType::Scalar(ScalarType::Json | ScalarType::Jsonb) => {
             "Some(crate::ValueHint::Json)".to_string()
@@ -162,6 +177,15 @@ pub(super) fn scalar_field_context(
         is_updated_at: field.is_updated_at,
         is_computed: field.computed.is_some(),
         accepts_arithmetic: scalar.accepts_arithmetic(),
+        value_ctor: if field.is_array
+            && matches!(
+                field.field_type,
+                ResolvedFieldType::Scalar(ScalarType::Float4)
+            ) {
+            "float4_list"
+        } else {
+            "from"
+        },
         doc_comment: scalar.doc_comment.clone(),
     }
 }

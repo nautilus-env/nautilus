@@ -107,6 +107,11 @@ pub(super) struct PythonFieldSets {
     pub(super) numeric: Vec<AggregateFieldContext>,
     pub(super) min_max: Vec<AggregateFieldContext>,
     pub(super) has_datetime: bool,
+    pub(super) has_date: bool,
+    pub(super) has_time: bool,
+    pub(super) has_interval: bool,
+    pub(super) has_inet: bool,
+    pub(super) has_cidr: bool,
     pub(super) has_uuid: bool,
     pub(super) has_decimal: bool,
     pub(super) has_bytes: bool,
@@ -159,7 +164,12 @@ pub(super) fn build_scalar_fields(
 
         if let ResolvedFieldType::Scalar(scalar_type) = &field.field_type {
             match scalar_type {
-                ScalarType::DateTime => sets.has_datetime = true,
+                ScalarType::DateTime | ScalarType::DateTimeTz => sets.has_datetime = true,
+                ScalarType::Date => sets.has_date = true,
+                ScalarType::Time => sets.has_time = true,
+                ScalarType::Interval => sets.has_interval = true,
+                ScalarType::Inet => sets.has_inet = true,
+                ScalarType::Cidr => sets.has_cidr = true,
                 ScalarType::Uuid => sets.has_uuid = true,
                 ScalarType::Decimal { .. } => sets.has_decimal = true,
                 ScalarType::Bytes => sets.has_bytes = true,
