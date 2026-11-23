@@ -25,6 +25,7 @@ use nautilus_protocol::{
 
 use crate::handlers;
 use crate::state::EngineState;
+use crate::EngineError;
 
 use futures::FutureExt;
 use std::panic::AssertUnwindSafe;
@@ -184,7 +185,10 @@ async fn handle_cancel_request(
 }
 
 /// Run the main request loop: read JSON-RPC requests from stdin, dispatch handlers, write responses to stdout
-pub async fn run_request_loop(state: EngineState) -> Result<(), Box<dyn std::error::Error>> {
+///
+/// Returns once stdin reaches EOF and every in-flight response is written, or
+/// with [`EngineError::Io`] when reading stdin fails.
+pub async fn run_request_loop(state: EngineState) -> Result<(), EngineError> {
     let state = Arc::new(state);
     let reaper_task = spawn_transaction_reaper(Arc::clone(&state));
     let stdin = tokio_io::stdin();
@@ -247,6 +251,7 @@ pub async fn run_request_loop(state: EngineState) -> Result<(), Box<dyn std::err
     // answered before the permit is taken and stays responsive under saturation.
     let permits = Arc::new(Semaphore::new(state.max_concurrent_requests()));
     let mut line: Vec<u8> = Vec::new();
+    let mut read_error = None;
 
     loop {
         let request = match read_request_line(&mut reader, &mut line, MAX_REQUEST_LINE_BYTES).await
@@ -284,7 +289,7 @@ pub async fn run_request_loop(state: EngineState) -> Result<(), Box<dyn std::err
                 }
             }
             Err(e) => {
-                tracing::error!(error = %e, "stdin read error");
+                read_error = Some(e);
                 break;
             }
         };
@@ -380,7 +385,10 @@ pub async fn run_request_loop(state: EngineState) -> Result<(), Box<dyn std::err
     let _ = reaper_task.await;
     let _ = writer_task.await;
 
-    Ok(())
+    match read_error {
+        Some(e) => Err(EngineError::Io(e)),
+        None => Ok(()),
+    }
 }
 
 #[cfg(test)]

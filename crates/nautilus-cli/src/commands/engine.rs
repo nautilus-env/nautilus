@@ -109,8 +109,8 @@ pub async fn run(cmd: EngineCommand) -> anyhow::Result<()> {
                 migrate,
                 pool_options,
             )
-            .await
-            .map_err(|e| anyhow::anyhow!("{}", e))
+            .await?;
+            Ok(())
         }
     }
 }

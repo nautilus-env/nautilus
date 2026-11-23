@@ -127,6 +127,29 @@ For crates that depend on Nautilus directly:
 
 Generated clients already used the accessors and need no change.
 
+### ⚠️ Breaking — typed engine errors
+
+For crates that depend on Nautilus directly:
+
+- `EngineState::new`, `new_with_pool_options`, `new_with_engine_pool_options`,
+  `run_engine`, `run_engine_with_schema_resolution`, `run_engine_from_cli`,
+  `resolve_schema_path_arg` and `transport::run_request_loop` return
+  `nautilus_engine::EngineError` instead of `Box<dyn std::error::Error>`. It is
+  `Send + Sync`, so `?` still converts it into `anyhow::Error` or a boxed
+  error, and its variants tell the failures apart: `SchemaNotFound`,
+  `SchemaRead`, `InvalidSchema`, `MissingDatasource`, `UnsupportedProvider`,
+  `DatabaseUrl`, `Connector`, `Migration`, `Io` and `InvalidArguments`. The
+  enum is `#[non_exhaustive]`.
+- `DatabaseClient::execute_raw` and `EngineState::execute_ddl_sql` return
+  `nautilus_connector::ConnectorError`, whose `sqlx_kind()` classifies the
+  failure.
+
+A schema path that cannot be read is now reported with the path (`could not
+read the schema at …`), and the OS error as its cause. The standalone
+`nautilus-engine` binary prints its startup error as text rather than as a Rust
+debug value. When reading stdin fails, the engine now exits with that error
+instead of exiting successfully.
+
 ### Security
 
 - The CLI no longer prints the database password. A failed connection in the

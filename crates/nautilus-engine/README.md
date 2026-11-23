@@ -54,6 +54,11 @@ The generated Rust client runs the engine in-process through this surface:
 - `EngineState::new`, `new_with_pool_options` and `new_with_engine_pool_options`
   connect to the database; `schema()`, `dialect()`, `client()`, `models()` and
   `provider()` read what the state was built from.
+- Starting the engine (`EngineState::new*`, `run_engine*`,
+  `transport::run_request_loop`) fails with an `EngineError`, an enum that says
+  what went wrong: a missing or invalid schema, no usable datasource or URL, or
+  the connector error behind a failed connection. A failure inside a request
+  is a JSON-RPC error on that request instead, and the engine keeps serving.
 - `handlers::handle_request`, `handle_request_inline` and
   `handle_request_embedded` answer a JSON-RPC request; the `handlers::*_typed`
   functions take typed parameters and return rows without a JSON round trip.

@@ -1721,6 +1721,7 @@ dependencies = [
  "sonic-rs",
  "sqlx",
  "tempfile",
+ "thiserror",
  "time",
  "tokio",
  "tracing",

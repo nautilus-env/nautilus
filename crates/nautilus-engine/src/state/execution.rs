@@ -31,10 +31,7 @@ impl EngineState {
     /// Execute raw DDL SQL statements against the database.
     ///
     /// Used for running migrations (CREATE TABLE, etc.).
-    pub async fn execute_ddl_sql(
-        &self,
-        statements: Vec<String>,
-    ) -> Result<(), Box<dyn std::error::Error>> {
+    pub async fn execute_ddl_sql(&self, statements: Vec<String>) -> Result<(), ConnectorError> {
         for stmt in &statements {
             if stmt.trim().is_empty() {
                 continue;
@@ -52,19 +49,16 @@ impl EngineState {
     pub(crate) async fn create_missing_schema_objects(
         &self,
         statements: Vec<String>,
-    ) -> Result<(), Box<dyn std::error::Error>> {
+    ) -> Result<(), ConnectorError> {
         for stmt in &statements {
             if stmt.trim().is_empty() {
                 continue;
             }
-            if let Err(err) = self.client().execute_raw(stmt).await {
-                let exists = err
-                    .downcast_ref::<ConnectorError>()
-                    .is_some_and(|e| e.sqlx_kind() == SqlxErrorKind::DuplicateObject);
-                if !exists {
-                    return Err(err);
+            match self.client().execute_raw(stmt).await {
+                Err(err) if err.sqlx_kind() == SqlxErrorKind::DuplicateObject => {
+                    tracing::debug!(statement = %stmt, "schema object already exists, skipped");
                 }
-                tracing::debug!(statement = %stmt, "schema object already exists, skipped");
+                result => result?,
             }
         }
         Ok(())

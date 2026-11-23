@@ -7,6 +7,7 @@
 
 pub mod args;
 pub mod conversion;
+mod error;
 pub mod filter;
 pub mod handlers;
 mod metadata;
@@ -17,10 +18,13 @@ pub mod pool_options;
 pub mod state;
 pub mod transport;
 
+use std::path::{Path, PathBuf};
+
 use nautilus_migrate::{DatabaseProvider, DdlGenerator};
 use nautilus_schema::ir::SchemaIr;
 
 pub use args::CliArgs;
+pub use error::EngineError;
 pub use pool_options::EnginePoolOptions;
 pub use state::EngineState;
 
@@ -35,27 +39,25 @@ pub mod bench {
 
 /// Resolve the schema path, auto-detecting the first `.nautilus` file in the
 /// current working directory when `--schema` is omitted.
-pub fn resolve_schema_path_arg(
-    schema_path: Option<String>,
-) -> Result<String, Box<dyn std::error::Error>> {
+pub fn resolve_schema_path_arg(schema_path: Option<String>) -> Result<String, EngineError> {
     let current_dir = std::env::current_dir()?;
     resolve_schema_path_arg_in(&current_dir, schema_path)
 }
 
 /// Resolve the schema path against `dir` rather than the process directory.
 fn resolve_schema_path_arg_in(
-    dir: &std::path::Path,
+    dir: &Path,
     schema_path: Option<String>,
-) -> Result<String, Box<dyn std::error::Error>> {
+) -> Result<String, EngineError> {
     if let Some(path) = schema_path {
         return Ok(path);
     }
 
     let nautilus_files = nautilus_schema::discover_schema_paths(dir)?;
-    let schema_path = nautilus_files.first().cloned().ok_or(
-        "No .nautilus schema file found in current directory.\n\n\
-         Hint: Pass --schema <path> or create a .nautilus file in the current directory.",
-    )?;
+    let schema_path = nautilus_files
+        .first()
+        .cloned()
+        .ok_or(EngineError::SchemaNotFound)?;
 
     if nautilus_files.len() > 1 {
         tracing::warn!(
@@ -74,7 +76,7 @@ pub async fn run_engine_with_schema_resolution(
     database_url: Option<String>,
     migrate: bool,
     pool_options: EnginePoolOptions,
-) -> Result<(), Box<dyn std::error::Error>> {
+) -> Result<(), EngineError> {
     observability::init();
     let schema_path = resolve_schema_path_arg(schema_path)?;
     run_engine(schema_path, database_url, migrate, pool_options).await
@@ -89,12 +91,11 @@ pub async fn run_engine(
     database_url: Option<String>,
     migrate: bool,
     pool_options: EnginePoolOptions,
-) -> Result<(), Box<dyn std::error::Error>> {
+) -> Result<(), EngineError> {
     observability::init();
 
     let env_database_url = std::env::var("DATABASE_URL").ok();
-    let schema = nautilus_schema::SchemaSet::load_path(std::path::Path::new(&schema_path))?;
-    let validated_ir = schema.validate().map_err(|e| schema.format_error(&e))?.ir;
+    let validated_ir = load_schema(Path::new(&schema_path))?;
     // Migrations read the full schema so `@@ignore`d tables are left alone
     // rather than dropped; the runtime never sees them at all.
     let schema_ir = validated_ir.without_ignored();
@@ -158,6 +159,32 @@ pub async fn run_engine(
     Ok(())
 }
 
+/// Load the schema at `path` (a file, or a directory of them) and validate it.
+fn load_schema(path: &Path) -> Result<SchemaIr, EngineError> {
+    let schema =
+        nautilus_schema::SchemaSet::load_path(path).map_err(|source| EngineError::SchemaRead {
+            path: PathBuf::from(path),
+            source,
+        })?;
+    let validated = schema
+        .validate()
+        .map_err(|error| EngineError::InvalidSchema {
+            rendered: schema.format_error(&error),
+            error,
+        })?;
+    Ok(validated.ir)
+}
+
+/// The backend the schema's datasource names.
+pub(crate) fn datasource_provider(schema_ir: &SchemaIr) -> Result<DatabaseProvider, EngineError> {
+    let datasource = schema_ir
+        .datasource
+        .as_ref()
+        .ok_or(EngineError::MissingDatasource)?;
+    DatabaseProvider::from_schema_provider(&datasource.provider)
+        .ok_or_else(|| EngineError::UnsupportedProvider(datasource.provider.clone()))
+}
+
 /// `--migrate`: create the tables, indexes, types and schemas the schema
 /// declares that the database does not have yet. Nothing is altered or dropped.
 async fn create_schema_on_start(
@@ -166,22 +193,10 @@ async fn create_schema_on_start(
     database_url: Option<&str>,
     env_database_url: Option<&str>,
     pool_options: EnginePoolOptions,
-) -> Result<(), Box<dyn std::error::Error>> {
+) -> Result<(), EngineError> {
     tracing::info!("running schema migrations (--migrate)");
 
-    let datasource = schema_ir
-        .datasource
-        .as_ref()
-        .ok_or("No datasource found in schema")?;
-
-    let db_provider =
-        DatabaseProvider::from_schema_provider(&datasource.provider).ok_or_else(|| {
-            format!(
-                "Unsupported provider for migration: {}",
-                datasource.provider
-            )
-        })?;
-
+    let db_provider = datasource_provider(schema_ir)?;
     let migration_url = resolve_engine_migration_url(database_url, schema_ir, env_database_url)?;
     let generator = DdlGenerator::new(db_provider);
     let statements = generator.generate_create_tables(validated_ir)?;
@@ -201,8 +216,8 @@ async fn create_schema_on_start(
 }
 
 /// Convenience entry point for the standalone binary: parses argv then calls [`run_engine`].
-pub async fn run_engine_from_cli() -> Result<(), Box<dyn std::error::Error>> {
-    let args = CliArgs::parse()?;
+pub async fn run_engine_from_cli() -> Result<(), EngineError> {
+    let args = CliArgs::parse().map_err(EngineError::InvalidArguments)?;
     run_engine_with_schema_resolution(
         args.schema_path,
         args.database_url,
@@ -216,7 +231,7 @@ fn resolve_engine_runtime_url(
     database_url_arg: Option<&str>,
     schema_ir: &SchemaIr,
     env_database_url: Option<&str>,
-) -> Result<String, Box<dyn std::error::Error>> {
+) -> Result<String, EngineError> {
     let raw_url = database_url_arg
         .map(str::to_string)
         .or_else(|| env_database_url.map(str::to_string))
@@ -226,9 +241,12 @@ fn resolve_engine_runtime_url(
                 .as_ref()
                 .map(|ds| ds.runtime_url().to_string())
         })
-        .ok_or(
-            "No runtime database URL provided. Use --database-url, set DATABASE_URL, or set datasource url/direct_url.",
-        )?;
+        .ok_or_else(|| {
+            EngineError::DatabaseUrl(
+                "No runtime database URL provided. Use --database-url, set DATABASE_URL, or set datasource url/direct_url."
+                    .to_string(),
+            )
+        })?;
 
     resolve_datasource_url(&raw_url)
 }
@@ -237,7 +255,7 @@ fn resolve_engine_migration_url(
     database_url_arg: Option<&str>,
     schema_ir: &SchemaIr,
     env_database_url: Option<&str>,
-) -> Result<String, Box<dyn std::error::Error>> {
+) -> Result<String, EngineError> {
     if let Some(raw) = database_url_arg {
         return resolve_datasource_url(raw);
     }
@@ -261,22 +279,25 @@ fn resolve_engine_migration_url(
         return resolve_datasource_url(raw);
     }
 
-    Err(
+    Err(EngineError::DatabaseUrl(
         "No migration database URL provided. Use --database-url, set datasource direct_url/url, or set DATABASE_URL."
-            .into(),
-    )
+            .to_string(),
+    ))
 }
 
-fn resolve_datasource_url(raw: &str) -> Result<String, Box<dyn std::error::Error>> {
-    nautilus_schema::resolve_env_url(raw).map_err(|msg| msg.into())
+/// Resolve an `env(...)` reference in a datasource URL.
+pub(crate) fn resolve_datasource_url(raw: &str) -> Result<String, EngineError> {
+    nautilus_schema::resolve_env_url(raw).map_err(EngineError::DatabaseUrl)
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        create_schema_on_start, resolve_datasource_url, resolve_engine_migration_url,
-        resolve_engine_runtime_url, resolve_schema_path_arg_in, EnginePoolOptions, EngineState,
+        create_schema_on_start, load_schema, resolve_datasource_url, resolve_engine_migration_url,
+        resolve_engine_runtime_url, resolve_schema_path_arg_in, EngineError, EnginePoolOptions,
+        EngineState,
     };
+    use nautilus_connector::{ConnectorError, SqlxErrorKind};
     use nautilus_schema::validate_schema_source;
     use std::path::Path;
     use tempfile::TempDir;
@@ -332,11 +353,121 @@ model User {
 
         let err = resolve_schema_path_arg_in(temp_dir.path(), None)
             .expect_err("missing schema should fail");
+        assert!(matches!(err, EngineError::SchemaNotFound), "got: {err:?}");
         assert!(
             err.to_string()
                 .contains("No .nautilus schema file found in current directory"),
             "got: {err}"
         );
+    }
+
+    const SQLITE_SCHEMA: &str = r#"
+datasource db {
+  provider = "sqlite"
+  url      = "unused"
+}
+
+model User {
+  id Int @id
+}
+"#;
+
+    #[test]
+    fn load_schema_validates_a_well_formed_file() {
+        let dir = TempDir::new().expect("temp dir");
+        let path = dir.path().join("schema.nautilus");
+        std::fs::write(&path, SQLITE_SCHEMA).expect("write schema");
+
+        let ir = load_schema(&path).expect("schema should load");
+        assert!(ir.models.contains_key("User"));
+    }
+
+    #[test]
+    fn an_unreadable_schema_names_its_path_and_keeps_the_io_cause() {
+        let dir = TempDir::new().expect("temp dir");
+        let path = dir.path().join("absent.nautilus");
+
+        let err = load_schema(&path).expect_err("a missing file cannot load");
+        let EngineError::SchemaRead {
+            path: reported,
+            source,
+        } = &err
+        else {
+            panic!("expected SchemaRead, got {err:?}");
+        };
+        assert_eq!(reported, &path);
+        assert_eq!(source.kind(), std::io::ErrorKind::NotFound);
+        assert!(err.to_string().contains("absent.nautilus"), "{err}");
+        assert!(std::error::Error::source(&err).is_some());
+    }
+
+    #[test]
+    fn an_invalid_schema_keeps_the_validator_error_and_where_it_happened() {
+        let dir = TempDir::new().expect("temp dir");
+        let path = dir.path().join("broken.nautilus");
+        std::fs::write(&path, "model User {\n  id Int @id\n  name Strin\n}\n").expect("write");
+
+        let err = load_schema(&path).expect_err("an unknown type cannot validate");
+        let EngineError::InvalidSchema { error, rendered } = &err else {
+            panic!("expected InvalidSchema, got {err:?}");
+        };
+        assert!(error.span().is_some(), "{error:?}");
+        assert!(rendered.contains("broken.nautilus"), "{rendered}");
+        assert_eq!(&err.to_string(), rendered);
+    }
+
+    fn startup_error(result: Result<EngineState, EngineError>) -> EngineError {
+        match result {
+            Ok(_) => panic!("engine state should not start"),
+            Err(err) => err,
+        }
+    }
+
+    #[tokio::test]
+    async fn engine_state_reports_each_startup_failure_by_kind() {
+        let dir = TempDir::new().expect("temp dir");
+        let url = sqlite_file_url(&dir);
+
+        let no_datasource = parse_schema_ir("model User {\n  id Int @id\n}\n");
+        let err = startup_error(EngineState::new(no_datasource, url.clone(), None).await);
+        assert!(matches!(err, EngineError::MissingDatasource), "{err:?}");
+
+        let mut unsupported = parse_schema_ir(SQLITE_SCHEMA);
+        unsupported
+            .datasource
+            .as_mut()
+            .expect("datasource")
+            .provider = "oracle".to_string();
+        let err = startup_error(EngineState::new(unsupported, url.clone(), None).await);
+        assert!(
+            matches!(&err, EngineError::UnsupportedProvider(provider) if provider == "oracle"),
+            "{err:?}"
+        );
+
+        let unset = "env(__NAUTILUS_TEST_UNSET_ENGINE_URL__)".to_string();
+        let err =
+            startup_error(EngineState::new(parse_schema_ir(SQLITE_SCHEMA), unset, None).await);
+        assert!(
+            matches!(&err, EngineError::DatabaseUrl(msg) if msg.contains("__NAUTILUS_TEST_UNSET_ENGINE_URL__")),
+            "{err:?}"
+        );
+
+        let missing_dir = dir.path().join("missing").join("engine.db");
+        let unreachable = format!(
+            "sqlite:///{}",
+            missing_dir.to_string_lossy().replace('\\', "/")
+        );
+        let err = startup_error(
+            EngineState::new(parse_schema_ir(SQLITE_SCHEMA), unreachable, None).await,
+        );
+        assert!(
+            matches!(err, EngineError::Connector(ConnectorError::Connection(..))),
+            "{err:?}"
+        );
+
+        EngineState::new(parse_schema_ir(SQLITE_SCHEMA), url, None)
+            .await
+            .expect("a reachable database starts the engine");
     }
 
     #[test]
@@ -472,6 +603,7 @@ model Account {{
             ])
             .await
             .expect_err("only an existing object may be skipped");
+        assert_eq!(err.sqlx_kind(), SqlxErrorKind::Database, "{err:?}");
         assert!(err.to_string().contains("missing_table"), "{err}");
     }
 

@@ -4,8 +4,8 @@
 use std::sync::Arc;
 
 use nautilus_connector::{
-    execute_all, Client, Executor, MysqlExecutor, PgExecutor, Row, RowStream, SqliteExecutor,
-    SqlxErrorKind,
+    execute_all, Client, ConnectorError, Executor, MysqlExecutor, PgExecutor, Row, RowStream,
+    SqliteExecutor, SqlxErrorKind,
 };
 use nautilus_dialect::{Dialect, MysqlDialect, PostgresDialect, Sql, SqliteDialect};
 use nautilus_migrate::DatabaseProvider;
@@ -109,9 +109,8 @@ impl DatabaseClient {
     }
 
     /// Execute a raw DDL statement (no parameters, no result rows).
-    pub async fn execute_raw(&self, stmt: &str) -> Result<(), Box<dyn std::error::Error>> {
-        with_client!(self, client => client.executor().execute_raw(stmt).await?);
-        Ok(())
+    pub async fn execute_raw(&self, stmt: &str) -> Result<(), ConnectorError> {
+        with_client!(self, client => client.executor().execute_raw(stmt).await)
     }
 
     /// Execute a rendered SQL query and return a row-by-row stream that owns
@@ -132,7 +131,7 @@ pub(super) async fn build_client(
     provider: DatabaseProvider,
     url: &str,
     pool_options: EnginePoolOptions,
-) -> Result<(Arc<dyn Dialect + Send + Sync>, DatabaseClient), Box<dyn std::error::Error>> {
+) -> Result<(Arc<dyn Dialect + Send + Sync>, DatabaseClient), ConnectorError> {
     let connector_pool_options = pool_options.to_connector_pool_options();
     match provider {
         DatabaseProvider::Postgres => {
@@ -151,9 +150,4 @@ pub(super) async fn build_client(
             Ok((dialect, DatabaseClient::Sqlite(sqlite_client)))
         }
     }
-}
-
-/// Resolve database URL, handling env() references.
-pub(super) fn resolve_database_url(url: &str) -> Result<String, Box<dyn std::error::Error>> {
-    nautilus_schema::resolve_env_url(url).map_err(|msg| msg.into())
 }

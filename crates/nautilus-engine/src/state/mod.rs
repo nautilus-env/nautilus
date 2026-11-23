@@ -23,8 +23,9 @@ use crate::metadata::ModelMetadata;
 use crate::metrics::EngineMetrics;
 use crate::plan_cache::PlanCache;
 use crate::pool_options::EnginePoolOptions;
+use crate::{datasource_provider, resolve_datasource_url, EngineError};
 
-use database::{build_client, resolve_database_url};
+use database::build_client;
 
 pub(crate) use database::connector_to_protocol;
 pub use database::DatabaseClient;
@@ -69,7 +70,7 @@ impl EngineState {
         schema: SchemaIr,
         database_url: String,
         direct_url: Option<String>,
-    ) -> Result<Self, Box<dyn std::error::Error>> {
+    ) -> Result<Self, EngineError> {
         Self::new_with_engine_pool_options(
             schema,
             database_url,
@@ -88,7 +89,7 @@ impl EngineState {
         database_url: String,
         direct_url: Option<String>,
         pool_options: ConnectorPoolOptions,
-    ) -> Result<Self, Box<dyn std::error::Error>> {
+    ) -> Result<Self, EngineError> {
         Self::new_with_engine_pool_options(
             schema,
             database_url,
@@ -99,19 +100,20 @@ impl EngineState {
     }
 
     /// Create a new engine state with explicit engine-level pool overrides.
+    ///
+    /// # Errors
+    ///
+    /// [`EngineError::MissingDatasource`] or [`EngineError::UnsupportedProvider`]
+    /// when the schema names no backend the engine serves,
+    /// [`EngineError::DatabaseUrl`] when a URL is an `env(...)` reference to an
+    /// unset variable, and [`EngineError::Connector`] when a connection fails.
     pub async fn new_with_engine_pool_options(
         schema: SchemaIr,
         database_url: String,
         direct_url: Option<String>,
         pool_options: EnginePoolOptions,
-    ) -> Result<Self, Box<dyn std::error::Error>> {
-        let datasource = schema
-            .datasource
-            .as_ref()
-            .ok_or("No datasource found in schema")?;
-
-        let provider = DatabaseProvider::from_schema_provider(&datasource.provider)
-            .ok_or_else(|| format!("Unsupported database provider: {}", datasource.provider))?;
+    ) -> Result<Self, EngineError> {
+        let provider = datasource_provider(&schema)?;
 
         // Only PostgreSQL stores composite types as native (non-JSON) values,
         // which require record-literal decoding on read.
@@ -127,11 +129,11 @@ impl EngineState {
             })
             .collect();
 
-        let resolved_url = resolve_database_url(&database_url)?;
+        let resolved_url = resolve_datasource_url(&database_url)?;
         let (dialect, client) = build_client(provider, &resolved_url, pool_options).await?;
 
         let direct_client = if let Some(raw_direct) = direct_url {
-            let resolved_direct = resolve_database_url(&raw_direct)?;
+            let resolved_direct = resolve_datasource_url(&raw_direct)?;
             let (_, dc) = build_client(provider, &resolved_direct, pool_options).await?;
             Some(dc)
         } else {
