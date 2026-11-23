@@ -25,10 +25,13 @@ the routes for adding a scalar type, query operation or schema attribute.
 
 Wire contracts have their own feature targets under
 [protocol/tests](crates/nautilus-protocol/tests/): read, write, aggregate, raw,
-transaction, schema and engine methods. Provider decoding and binding are
-covered by the PostgreSQL, MySQL and SQLite targets in
-[connector/tests](crates/nautilus-connector/tests/), with private codec tests
-next to their implementations.
+transaction, schema and engine methods. The exact line the engine binary
+writes for a successful call of each method, envelope and chunks included, is
+pinned by [success payloads](crates/nautilus-engine/tests/rpc_success_payload_tests.rs):
+a change to how replies are built keeps those lines or updates them on purpose.
+Provider decoding and binding are covered by the PostgreSQL, MySQL and SQLite
+targets in [connector/tests](crates/nautilus-connector/tests/), with private
+codec tests next to their implementations.
 
 ## Fixtures and private tests
 

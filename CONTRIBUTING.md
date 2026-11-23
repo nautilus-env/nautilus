@@ -113,9 +113,12 @@ benchmark for the path actually changed.
 
 Use the query/write row of [TESTING.md](TESTING.md). Check protocol payloads and
 errors, rendered SQL and parameter order, real database results, and compiled
-client calls. Extend `path_equivalence_tests` where RPC, embedded, typed and
-Rust direct/engine modes promise the same behavior. For streaming, exercise
-chunk boundaries and early cancellation in the existing runtime E2E suite.
+client calls. A new wire method gets its success reply in
+[rpc_success_payload_tests](crates/nautilus-engine/tests/rpc_success_payload_tests.rs),
+which compares the text the engine writes. Extend `path_equivalence_tests`
+where RPC, embedded, typed and Rust direct/engine modes promise the same
+behavior. For streaming, exercise chunk boundaries and early cancellation in
+the existing runtime E2E suite.
 
 ## Add a schema attribute
 
