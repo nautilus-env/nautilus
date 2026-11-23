@@ -5,13 +5,14 @@
 //! and pagination.
 
 use nautilus_core::{
-    Assignment, ColumnMarker, Delete, DeleteCapacity, Expr, Insert, InsertCapacity, JoinClause,
-    JoinType, OrderDir, Select, SelectCapacity, SelectItem, Update, UpdateCapacity, Value,
+    Assignment, ColumnMarker, ColumnRef, Delete, DeleteCapacity, Expr, Insert, InsertCapacity,
+    JoinClause, JoinType, OrderDir, Select, SelectCapacity, SelectItem, Update, UpdateCapacity,
+    Value,
 };
 
 #[test]
 fn select_with_filter_take_skip() {
-    let filter = Expr::column("users__active").eq(Expr::param(Value::Bool(true)));
+    let filter = Expr::qualified_column("users", "active").eq(Expr::param(Value::Bool(true)));
 
     let sel = Select::from_table("users")
         .with_capacity(SelectCapacity {
@@ -24,7 +25,7 @@ fn select_with_filter_take_skip() {
             SelectItem::column(ColumnMarker::new("users", "email")),
         ])
         .filter(filter.clone())
-        .order_by_asc("users__id")
+        .order_by_asc(ColumnRef::qualified("users", "id"))
         .take(10)
         .skip(20)
         .build()
@@ -34,7 +35,7 @@ fn select_with_filter_take_skip() {
     assert_eq!(sel.items.len(), 2);
     assert_eq!(sel.filter, Some(filter));
     assert_eq!(sel.order_by.len(), 1);
-    assert_eq!(sel.order_by[0].column, "users__id");
+    assert_eq!(sel.order_by[0].column, ColumnRef::qualified("users", "id"));
     assert_eq!(sel.order_by[0].direction, OrderDir::Asc);
     assert_eq!(sel.take, Some(10));
     assert_eq!(sel.skip, Some(20));
@@ -43,8 +44,8 @@ fn select_with_filter_take_skip() {
 #[test]
 fn select_multiple_order_by() {
     let sel = Select::from_table("posts")
-        .order_by_desc("posts__created_at")
-        .order_by_asc("posts__id")
+        .order_by_desc(ColumnRef::qualified("posts", "created_at"))
+        .order_by_asc(ColumnRef::qualified("posts", "id"))
         .build()
         .unwrap();
 
@@ -55,7 +56,7 @@ fn select_multiple_order_by() {
 
 #[test]
 fn select_with_join() {
-    let on = Expr::column("posts__author_id").eq(Expr::column("users__id"));
+    let on = Expr::qualified_column("posts", "author_id").eq(Expr::qualified_column("users", "id"));
     let join = JoinClause::new(
         JoinType::Left,
         "users",
@@ -84,11 +85,11 @@ fn select_empty_table_is_error() {
 #[test]
 fn select_distinct() {
     let sel = Select::from_table("users")
-        .distinct(vec!["users__email".to_string()])
+        .distinct(vec![ColumnRef::qualified("users", "email")])
         .build()
         .unwrap();
 
-    assert_eq!(sel.distinct, vec!["users__email"]);
+    assert_eq!(sel.distinct, vec![ColumnRef::qualified("users", "email")]);
 }
 
 #[test]
@@ -133,7 +134,7 @@ fn insert_mismatched_column_value_count_is_error() {
 
 #[test]
 fn update_with_filter_and_returning() {
-    let filter = Expr::column("users__id").eq(Expr::param(Value::I64(1)));
+    let filter = Expr::qualified_column("users", "id").eq(Expr::param(Value::I64(1)));
 
     let upd = Update::table("users")
         .with_capacity(UpdateCapacity {
@@ -176,7 +177,7 @@ fn update_no_assignments_is_error() {
 
 #[test]
 fn delete_with_filter() {
-    let filter = Expr::column("users__id").eq(Expr::param(Value::I64(42)));
+    let filter = Expr::qualified_column("users", "id").eq(Expr::param(Value::I64(42)));
 
     let del = Delete::from_table("users")
         .filter(filter.clone())
@@ -192,7 +193,7 @@ fn delete_with_filter() {
 fn delete_with_returning() {
     let del = Delete::from_table("users")
         .with_capacity(DeleteCapacity { returning: 1 })
-        .filter(Expr::column("users__id").eq(Expr::param(Value::I64(1))))
+        .filter(Expr::qualified_column("users", "id").eq(Expr::param(Value::I64(1))))
         .returning(vec![ColumnMarker::new("users", "id")])
         .build()
         .unwrap();

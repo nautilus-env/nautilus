@@ -100,9 +100,9 @@ model Document {
     );
     assert!(
         code.contains(
-            "\"Document__embedding_vec\" | \"embedding\" | \"embedding_vec\" => Some(\"Document__embedding_vec\")"
+            "\"embedding\" | \"embedding_vec\" => Some(nautilus_core::ColumnRef::from_static(\"Document\", \"embedding_vec\"))"
         ),
-        "expected nearest.field to resolve logical, database and qualified names:\n{code}"
+        "expected nearest.field to resolve the logical and database names:\n{code}"
     );
     assert!(
         code.contains("nautilus_core::Expr::vector_distance(")
@@ -133,7 +133,9 @@ fn test_rust_client_without_vector_fields_rejects_nearest() {
         "a model without vector fields should not get nearest accessors:\n{code}"
     );
     assert!(
-        code.contains("fn vector_distance_column(_field: &str) -> Option<&'static str>"),
+        code.contains(
+            "fn vector_distance_column(_field: &str) -> Option<nautilus_core::ColumnRef>"
+        ),
         "expected nearest.field resolution to always exist and reject every field:\n{code}"
     );
 }

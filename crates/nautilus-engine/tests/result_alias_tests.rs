@@ -129,11 +129,11 @@ model Order {{
         let computed = "è".repeat(32);
         let select = Select::from_table(&table)
             .item(SelectItem::computed(
-                Expr::column(format!("{table}__order_identifier")),
+                Expr::qualified_column(&table, "order_identifier"),
                 &computed,
             ))
-            .distinct(vec![computed.clone()])
-            .order_by(&computed, OrderDir::Asc)
+            .distinct(vec![nautilus_core::ColumnRef::new(&computed)])
+            .order_by(nautilus_core::ColumnRef::new(&computed), OrderDir::Asc)
             .build()
             .unwrap();
         let output = PostgresDialect.render_select_output_owned(select).unwrap();

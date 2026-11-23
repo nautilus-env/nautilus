@@ -154,9 +154,9 @@ pub(super) fn cursor_predicate(
     cursor: &std::collections::HashMap<String, Value>,
     backward: bool,
 ) -> Result<Expr, ProtocolError> {
-    let pk_refs: Vec<(&str, &str)> = pk_fields
+    let pk_refs: Vec<(&str, nautilus_core::ColumnRef)> = pk_fields
         .iter()
-        .map(|field| (field.logical_name(), field.qualified_column()))
+        .map(|field| (field.logical_name(), field.column().clone()))
         .collect();
     build_cursor_predicate(&pk_refs, cursor, backward)
         .map_err(|e| ProtocolError::InvalidParams(format!("Invalid cursor: {}", e)))

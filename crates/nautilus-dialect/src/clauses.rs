@@ -4,11 +4,13 @@
 //! the dialect's quote character, not its render context or expression
 //! renderer: that is what lets them be functions rather than macros.
 
-use nautilus_core::{ColumnMarker, OrderBy, OrderDir, PartitionWindow, Select, SelectItem};
+use nautilus_core::{
+    ColumnMarker, ColumnRef, OrderBy, OrderDir, PartitionWindow, Select, SelectItem,
+};
 
 use crate::ident::{
-    push_column_alias, push_identifier_reference, push_qualified_identifier,
-    push_quoted_identifier, push_u32, push_u64, WINDOW_ROW_NUMBER_ALIAS, WINDOW_SUBQUERY_ALIAS,
+    push_column_alias, push_column_reference, push_qualified_identifier, push_quoted_identifier,
+    push_u32, push_u64, WINDOW_ROW_NUMBER_ALIAS, WINDOW_SUBQUERY_ALIAS,
 };
 
 /// Append `table.column AS table__column`, the projection of a plain column.
@@ -28,26 +30,30 @@ pub(crate) fn push_column_names(sql: &mut String, columns: &[ColumnMarker], quot
     }
 }
 
-/// Append identifier references, comma-separated; each may use the
-/// `table__column` shorthand.
-pub(crate) fn push_identifier_references(sql: &mut String, names: &[String], quote: char) {
-    for (i, name) in names.iter().enumerate() {
+/// Append column references, comma-separated.
+pub(crate) fn push_column_references(sql: &mut String, columns: &[ColumnRef], quote: char) {
+    for (i, column) in columns.iter().enumerate() {
         if i > 0 {
             sql.push_str(", ");
         }
-        push_identifier_reference(sql, name, quote);
+        push_column_reference(sql, column, quote);
     }
 }
 
 /// Append `DISTINCT ON (...) ` when the dialect has it, or `DISTINCT `, when
 /// the select deduplicates at all.
-pub(crate) fn push_distinct(sql: &mut String, distinct: &[String], distinct_on: bool, quote: char) {
+pub(crate) fn push_distinct(
+    sql: &mut String,
+    distinct: &[ColumnRef],
+    distinct_on: bool,
+    quote: char,
+) {
     if distinct.is_empty() {
         return;
     }
     if distinct_on {
         sql.push_str("DISTINCT ON (");
-        push_identifier_references(sql, distinct, quote);
+        push_column_references(sql, distinct, quote);
         sql.push_str(") ");
     } else {
         sql.push_str("DISTINCT ");
@@ -78,7 +84,7 @@ pub(crate) fn push_direction(sql: &mut String, dir: OrderDir) {
 
 /// Append one column entry of an `ORDER BY` list.
 pub(crate) fn push_column_order(sql: &mut String, order: &OrderBy, quote: char) {
-    push_identifier_reference(sql, &order.column, quote);
+    push_column_reference(sql, &order.column, quote);
     push_direction(sql, order.direction);
 }
 

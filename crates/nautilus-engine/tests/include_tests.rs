@@ -225,13 +225,13 @@ async fn typed_find_many_includes_bypass_rpc_and_preserve_include_semantics() {
             include: HashMap::from([(
                 "posts".to_string(),
                 IncludeRelation::plain()
-                    .with_order_by(OrderBy::desc("sort"))
+                    .with_order_by(OrderBy::desc(nautilus_core::ColumnRef::new("sort")))
                     .with_skip(1)
                     .with_take(1)
                     .with_include(
                         "comments",
                         IncludeRelation::plain()
-                            .with_order_by(OrderBy::desc("sort"))
+                            .with_order_by(OrderBy::desc(nautilus_core::ColumnRef::new("sort")))
                             .with_skip(1)
                             .with_take(1),
                     ),

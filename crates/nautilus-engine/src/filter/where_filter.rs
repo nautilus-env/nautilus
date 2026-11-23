@@ -110,19 +110,18 @@ pub(super) fn parse_relation_filter(
     // subquery starts there and joins the children in; every other relation
     // reads the parent key straight off the child row.
     let join_cond = || match &rel.via {
-        Some(via) => Expr::column(format!("{}__{}", via.table.name, via.parent_column))
-            .eq(Expr::column(format!("{}__{}", rel.parent_table, rel.pk_db))),
-        None => Expr::column(format!("{}__{}", rel.target_table.name, rel.fk_db))
-            .eq(Expr::column(format!("{}__{}", rel.parent_table, rel.pk_db))),
+        Some(via) => Expr::qualified_column(&via.table.name, &via.parent_column)
+            .eq(Expr::qualified_column(&rel.parent_table, &rel.pk_db)),
+        None => Expr::qualified_column(&rel.target_table.name, &rel.fk_db)
+            .eq(Expr::qualified_column(&rel.parent_table, &rel.pk_db)),
     };
 
     let subquery_over = |predicate: Expr| -> Result<Select, ProtocolError> {
         let builder = match &rel.via {
             Some(via) => Select::from_table(&via.table).inner_join(
                 rel.target_table.clone(),
-                Expr::column(format!("{}__{}", rel.target_table.name, rel.fk_db)).eq(Expr::column(
-                    format!("{}__{}", via.table.name, via.child_column),
-                )),
+                Expr::qualified_column(&rel.target_table.name, &rel.fk_db)
+                    .eq(Expr::qualified_column(&via.table.name, &via.child_column)),
                 Vec::new(),
             ),
             None => Select::from_table(&rel.target_table),
@@ -189,7 +188,7 @@ pub(super) fn parse_field_condition(
     value: &JsonValue,
     field_types: &FieldTypeMap,
 ) -> Result<Expr, ProtocolError> {
-    let field_expr = Expr::Column(field.to_string());
+    let field_expr = Expr::column(field);
     let metadata = field_types.get(field);
     if metadata.is_some_and(|field| field.is_array) {
         return Err(ProtocolError::InvalidFilter(format!(
@@ -556,12 +555,11 @@ pub(crate) fn qualify_filter_columns(
     logical_to_db: &HashMap<String, String>,
 ) -> Expr {
     match expr {
-        Expr::Column(name) if !name.contains("__") => {
+        Expr::Column(column) if column.table().is_none() => {
             let db_col = logical_to_db
-                .get(&name)
-                .cloned()
-                .unwrap_or_else(|| name.clone());
-            Expr::Column(format!("{}__{}", table, db_col))
+                .get(column.name())
+                .map_or(column.name(), String::as_str);
+            Expr::qualified_column(table, db_col)
         }
         Expr::CompositeField { .. } => expr,
         Expr::Binary { left, op, right } => Expr::Binary {

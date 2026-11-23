@@ -133,7 +133,7 @@ async fn mutations_and_counts_match_rpc_embedded_and_typed() {
             &state,
             "User",
             &FindManyArgs {
-                order_by: vec![OrderBy::asc("id")],
+                order_by: vec![OrderBy::asc(nautilus_core::ColumnRef::new("id"))],
                 ..Default::default()
             },
             None,
@@ -225,9 +225,9 @@ async fn includes_keep_mapping_filter_and_order_across_engine_surfaces() {
             .unwrap();
     }
     let include = IncludeRelation::with_filter(
-        nautilus_core::Expr::column("blog_posts__post_title").lt(nautilus_core::Expr::param("C")),
+        nautilus_core::Expr::qualified_column("blog_posts", "post_title").lt(nautilus_core::Expr::param("C")),
     )
-    .with_order_by(OrderBy::desc("title"))
+    .with_order_by(OrderBy::desc(nautilus_core::ColumnRef::new("title")))
     .with_skip(1)
     .with_take(1);
     let args = FindManyArgs {

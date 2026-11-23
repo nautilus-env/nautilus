@@ -345,14 +345,16 @@ async fn find_unique_typed_caches_simple_eq_plans_per_shape() {
 
     assert_eq!(state.plan_cache().find_unique_len(), 0);
 
-    let by_id_args = FindUniqueArgs::new(Expr::column("User__id").eq(Expr::param(Value::I64(1))));
+    let by_id_args =
+        FindUniqueArgs::new(Expr::qualified_column("User", "id").eq(Expr::param(Value::I64(1))));
     let rows = crate::handlers::handle_find_unique_typed(&state, "User", &by_id_args, None)
         .await
         .expect("first findUnique should succeed");
     assert_eq!(rows.len(), 1);
     assert_eq!(state.plan_cache().find_unique_len(), 1);
 
-    let by_id_other = FindUniqueArgs::new(Expr::column("User__id").eq(Expr::param(Value::I64(2))));
+    let by_id_other =
+        FindUniqueArgs::new(Expr::qualified_column("User", "id").eq(Expr::param(Value::I64(2))));
     let rows = crate::handlers::handle_find_unique_typed(&state, "User", &by_id_other, None)
         .await
         .expect("second findUnique should reuse the cached plan");
@@ -364,7 +366,7 @@ async fn find_unique_typed_caches_simple_eq_plans_per_shape() {
     );
 
     let by_name_args = FindUniqueArgs::new(
-        Expr::column("User__name").eq(Expr::param(Value::String("Alice".to_string()))),
+        Expr::qualified_column("User", "name").eq(Expr::param(Value::String("Alice".to_string()))),
     );
     let rows = crate::handlers::handle_find_unique_typed(&state, "User", &by_name_args, None)
         .await
@@ -372,7 +374,8 @@ async fn find_unique_typed_caches_simple_eq_plans_per_shape() {
     assert_eq!(rows.len(), 1);
     assert_eq!(state.plan_cache().find_unique_len(), 2);
 
-    let by_id_gt = FindUniqueArgs::new(Expr::column("User__id").gt(Expr::param(Value::I64(0))));
+    let by_id_gt =
+        FindUniqueArgs::new(Expr::qualified_column("User", "id").gt(Expr::param(Value::I64(0))));
     let _ = crate::handlers::handle_find_unique_typed(&state, "User", &by_id_gt, None)
         .await
         .expect("non-cacheable filter should still execute");
@@ -397,7 +400,7 @@ async fn find_many_typed_caches_parametric_plans_per_shape() {
     assert_eq!(state.plan_cache().find_many_len(), 0);
 
     let first = FindManyArgs {
-        where_: Some(Expr::column("User__id").gt(Expr::param(Value::I64(0)))),
+        where_: Some(Expr::qualified_column("User", "id").gt(Expr::param(Value::I64(0)))),
         take: Some(2),
         ..Default::default()
     };
@@ -408,7 +411,7 @@ async fn find_many_typed_caches_parametric_plans_per_shape() {
     assert_eq!(state.plan_cache().find_many_len(), 1);
 
     let other_value = FindManyArgs {
-        where_: Some(Expr::column("User__id").gt(Expr::param(Value::I64(2)))),
+        where_: Some(Expr::qualified_column("User", "id").gt(Expr::param(Value::I64(2)))),
         take: Some(2),
         ..Default::default()
     };
@@ -423,7 +426,7 @@ async fn find_many_typed_caches_parametric_plans_per_shape() {
     assert_eq!(state.plan_cache().find_many_len(), 1);
 
     let other_take = FindManyArgs {
-        where_: Some(Expr::column("User__id").gt(Expr::param(Value::I64(0)))),
+        where_: Some(Expr::qualified_column("User", "id").gt(Expr::param(Value::I64(0)))),
         take: Some(1),
         ..Default::default()
     };
@@ -435,7 +438,7 @@ async fn find_many_typed_caches_parametric_plans_per_shape() {
 
     let in_list = FindManyArgs {
         where_: Some(
-            Expr::column("User__id")
+            Expr::qualified_column("User", "id")
                 .in_list(vec![Expr::param(Value::I64(1)), Expr::param(Value::I64(2))]),
         ),
         ..Default::default()

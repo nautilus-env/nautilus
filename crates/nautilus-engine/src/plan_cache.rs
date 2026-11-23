@@ -19,7 +19,7 @@ use std::mem::Discriminant;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
-use nautilus_core::{BinaryOp, Expr, OrderDir, Value};
+use nautilus_core::{BinaryOp, ColumnRef, Expr, OrderDir, Value};
 use nautilus_protocol::{PlanCacheMetrics, PlanCacheSectionMetrics};
 
 use crate::conversion::ValueHint;
@@ -47,7 +47,7 @@ const EVICTION_BATCH: usize = PLAN_CACHE_CAP / 8;
 pub(crate) struct FindUniquePlanKey {
     pub(crate) model_db_name: String,
     pub(crate) selected_logical_fields: Vec<String>,
-    pub(crate) filter_columns: Vec<String>,
+    pub(crate) filter_columns: Vec<ColumnRef>,
 }
 
 /// One `(column, operator, value variant)` predicate of a cacheable filter.
@@ -56,7 +56,7 @@ pub(crate) struct FindUniquePlanKey {
 /// appends a cast suffix for some variants (`$1::uuid`, `$1::vector`, ...):
 /// the same column receiving a different variant must not replay a plan
 /// rendered for another cast.
-pub(crate) type FilterPredicateShape = (String, BinaryOp, Discriminant<Value>);
+pub(crate) type FilterPredicateShape = (ColumnRef, BinaryOp, Discriminant<Value>);
 
 /// Cache key for `findMany`/`findFirst` plans.
 ///
@@ -70,7 +70,7 @@ pub(crate) struct FindManyPlanKey {
     pub(crate) model_db_name: String,
     pub(crate) selected_logical_fields: Vec<String>,
     pub(crate) filter_shape: Vec<FilterPredicateShape>,
-    pub(crate) order_by: Vec<(String, OrderDir)>,
+    pub(crate) order_by: Vec<(ColumnRef, OrderDir)>,
     pub(crate) take: Option<i32>,
     pub(crate) skip: Option<u32>,
 }
@@ -317,7 +317,7 @@ fn slot_safe_op(op: &BinaryOp) -> bool {
 
 /// Borrowed shape extracted from a cacheable `findUnique` filter expression.
 pub(crate) struct EqFilterShape<'a> {
-    pub(crate) columns: Vec<&'a str>,
+    pub(crate) columns: Vec<&'a ColumnRef>,
     pub(crate) values: Vec<&'a Value>,
 }
 
@@ -333,7 +333,7 @@ pub(crate) fn extract_simple_eq_filter(expr: &Expr) -> Option<EqFilterShape<'_>>
 
 fn walk_eq_chain<'a>(
     expr: &'a Expr,
-    columns: &mut Vec<&'a str>,
+    columns: &mut Vec<&'a ColumnRef>,
     values: &mut Vec<&'a Value>,
 ) -> bool {
     match expr {
@@ -343,7 +343,7 @@ fn walk_eq_chain<'a>(
             right,
         } => match (left.as_ref(), right.as_ref()) {
             (Expr::Column(col), Expr::Param(val)) if replayable_param(val) => {
-                columns.push(col.as_str());
+                columns.push(col);
                 values.push(val);
                 true
             }
@@ -362,7 +362,7 @@ fn walk_eq_chain<'a>(
 /// chain of `Column <op> Param` predicates where `op` is slot-safe and the
 /// value is replayable.
 pub(crate) struct ParamFilterShape<'a> {
-    pub(crate) predicates: Vec<(&'a str, BinaryOp, Discriminant<Value>)>,
+    pub(crate) predicates: Vec<(&'a ColumnRef, BinaryOp, Discriminant<Value>)>,
     pub(crate) values: Vec<&'a Value>,
 }
 
@@ -379,7 +379,7 @@ pub(crate) fn extract_param_filter(expr: &Expr) -> Option<ParamFilterShape<'_>> 
 
 fn walk_param_chain<'a>(
     expr: &'a Expr,
-    predicates: &mut Vec<(&'a str, BinaryOp, Discriminant<Value>)>,
+    predicates: &mut Vec<(&'a ColumnRef, BinaryOp, Discriminant<Value>)>,
     values: &mut Vec<&'a Value>,
 ) -> bool {
     match expr {
@@ -394,7 +394,7 @@ fn walk_param_chain<'a>(
         Expr::Binary { left, op, right } if slot_safe_op(op) => {
             match (left.as_ref(), right.as_ref()) {
                 (Expr::Column(col), Expr::Param(val)) if replayable_param(val) => {
-                    predicates.push((col.as_str(), op.clone(), std::mem::discriminant(val)));
+                    predicates.push((col, op.clone(), std::mem::discriminant(val)));
                     values.push(val);
                     true
                 }
@@ -411,7 +411,7 @@ mod tests {
     use std::panic::AssertUnwindSafe;
 
     fn col(name: &str) -> Expr {
-        Expr::Column(name.to_string())
+        Expr::qualified_column("users", name)
     }
 
     fn param(value: i64) -> Expr {
@@ -420,33 +420,35 @@ mod tests {
 
     #[test]
     fn extracts_single_eq() {
-        let expr = col("users__id").eq(param(7));
+        let expr = col("id").eq(param(7));
         let shape = extract_simple_eq_filter(&expr).expect("should extract shape");
-        assert_eq!(shape.columns, vec!["users__id"]);
+        assert_eq!(shape.columns, vec![&ColumnRef::qualified("users", "id")]);
         assert_eq!(shape.values, vec![&Value::I64(7)]);
     }
 
     #[test]
     fn extracts_and_chain_in_input_order() {
-        let expr = col("posts__tenant")
-            .eq(param(1))
-            .and(col("posts__id").eq(param(99)));
+        let expr = col("tenant").eq(param(1)).and(col("id").eq(param(99)));
         let shape = extract_simple_eq_filter(&expr).expect("should extract shape");
-        assert_eq!(shape.columns, vec!["posts__tenant", "posts__id"]);
+        assert_eq!(
+            shape.columns,
+            vec![
+                &ColumnRef::qualified("users", "tenant"),
+                &ColumnRef::qualified("users", "id")
+            ]
+        );
         assert_eq!(shape.values, vec![&Value::I64(1), &Value::I64(99)]);
     }
 
     #[test]
     fn rejects_non_equality_operators() {
-        let expr = col("users__id").gt(param(5));
+        let expr = col("id").gt(param(5));
         assert!(extract_simple_eq_filter(&expr).is_none());
     }
 
     #[test]
     fn rejects_or_chains() {
-        let expr = col("users__id")
-            .eq(param(1))
-            .or(col("users__id").eq(param(2)));
+        let expr = col("id").eq(param(1)).or(col("id").eq(param(2)));
         assert!(extract_simple_eq_filter(&expr).is_none());
     }
 
@@ -455,26 +457,26 @@ mod tests {
         let expr = Expr::Binary {
             left: Box::new(param(1)),
             op: BinaryOp::Eq,
-            right: Box::new(col("users__id")),
+            right: Box::new(col("id")),
         };
         assert!(extract_simple_eq_filter(&expr).is_none());
     }
 
     #[test]
     fn rejects_null_params_in_both_extractors() {
-        let expr = col("users__deleted_at").eq(Expr::Param(Value::Null));
+        let expr = col("deleted_at").eq(Expr::Param(Value::Null));
         assert!(extract_simple_eq_filter(&expr).is_none());
         assert!(extract_param_filter(&expr).is_none());
     }
 
     #[test]
     fn param_filter_accepts_comparison_ops_as_slots() {
-        let expr = col("users__age")
+        let expr = col("age")
             .gt(param(18))
-            .and(col("users__name").eq(Expr::Param(Value::String("x".to_string()))));
+            .and(col("name").eq(Expr::Param(Value::String("x".to_string()))));
         let shape = extract_param_filter(&expr).expect("should extract shape");
         assert_eq!(shape.predicates.len(), 2);
-        assert_eq!(shape.predicates[0].0, "users__age");
+        assert_eq!(shape.predicates[0].0, &ColumnRef::qualified("users", "age"));
         assert_eq!(shape.predicates[0].1, BinaryOp::Gt);
         assert_eq!(shape.predicates[1].1, BinaryOp::Eq);
         assert_eq!(shape.values.len(), 2);
@@ -487,28 +489,26 @@ mod tests {
     #[test]
     fn param_filter_rejects_in_lists_and_or() {
         let in_expr = Expr::Binary {
-            left: Box::new(col("users__id")),
+            left: Box::new(col("id")),
             op: BinaryOp::In,
             right: Box::new(Expr::List(vec![param(1), param(2)])),
         };
         assert!(extract_param_filter(&in_expr).is_none());
 
-        let or_expr = col("users__id")
-            .eq(param(1))
-            .or(col("users__id").eq(param(2)));
+        let or_expr = col("id").eq(param(1)).or(col("id").eq(param(2)));
         assert!(extract_param_filter(&or_expr).is_none());
     }
 
     #[test]
     fn param_filter_rejects_enum_and_array_values() {
-        let enum_expr = col("users__role").eq(Expr::Param(Value::Enum {
+        let enum_expr = col("role").eq(Expr::Param(Value::Enum {
             value: "ADMIN".to_string(),
             type_name: "role".to_string(),
         }));
         assert!(extract_param_filter(&enum_expr).is_none());
 
         let array_expr = Expr::Binary {
-            left: Box::new(col("users__tags")),
+            left: Box::new(col("tags")),
             op: BinaryOp::ArrayContains,
             right: Box::new(Expr::Param(Value::Array(vec![Value::I64(1)]))),
         };
@@ -540,7 +540,7 @@ mod tests {
         let key = FindUniquePlanKey {
             model_db_name: "User".to_string(),
             selected_logical_fields: vec!["id".to_string(), "name".to_string()],
-            filter_columns: vec!["users__id".to_string()],
+            filter_columns: vec![ColumnRef::qualified("users", "id")],
         };
         let plan = test_plan("SELECT 1");
         cache.insert_find_unique(key.clone(), Arc::clone(&plan));

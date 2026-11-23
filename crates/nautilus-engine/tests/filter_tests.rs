@@ -32,7 +32,7 @@ fn expr_contains_not(expr: &nautilus_core::Expr) -> bool {
 fn expr_contains_is_null_column(expr: &nautilus_core::Expr, target: &str) -> bool {
     match expr {
         nautilus_core::Expr::IsNull(inner) => {
-            matches!(inner.as_ref(), nautilus_core::Expr::Column(name) if name == target)
+            matches!(inner.as_ref(), nautilus_core::Expr::Column(column) if column.name() == target)
         }
         nautilus_core::Expr::Binary { left, right, .. } => {
             expr_contains_is_null_column(left, target)
@@ -191,9 +191,7 @@ fn test_null_checks() {
 
     match filter {
         nautilus_core::Expr::IsNull(inner) => match inner.as_ref() {
-            nautilus_core::Expr::Column(name) => assert!(
-                name.contains("deletedAt") || name.contains("deleted_at") || !name.is_empty()
-            ),
+            nautilus_core::Expr::Column(column) => assert_eq!(column.name(), "deletedAt"),
             _ => panic!("Expected Column inside IsNull"),
         },
         _ => panic!("Expected Expr::IsNull"),
@@ -215,7 +213,7 @@ fn test_not_null_check() {
 
     match filter {
         nautilus_core::Expr::IsNotNull(inner) => match inner.as_ref() {
-            nautilus_core::Expr::Column(name) => assert!(!name.is_empty()),
+            nautilus_core::Expr::Column(column) => assert_eq!(column.name(), "email"),
             _ => panic!("Expected Column inside IsNotNull"),
         },
         _ => panic!("Expected Expr::IsNotNull"),
@@ -397,9 +395,15 @@ fn test_order_by_parsing() {
 
     let query_args = QueryArgs::parse(Some(args)).unwrap();
     assert_eq!(query_args.order_by.len(), 2);
-    assert_eq!(query_args.order_by[0].column, "createdAt");
+    assert_eq!(
+        query_args.order_by[0].column,
+        nautilus_core::ColumnRef::new("createdAt")
+    );
     assert_eq!(query_args.order_by[0].direction, OrderDir::Desc);
-    assert_eq!(query_args.order_by[1].column, "name");
+    assert_eq!(
+        query_args.order_by[1].column,
+        nautilus_core::ColumnRef::new("name")
+    );
     assert_eq!(query_args.order_by[1].direction, OrderDir::Asc);
 }
 

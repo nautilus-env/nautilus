@@ -1,12 +1,14 @@
 {%- if not is_view %}
 use crate::runtime::serialize_update_filter_for_engine;
 
-fn single_record_filter_field_name(column: &str) -> Option<&'static str> {
+fn single_record_filter_field_name(column: &nautilus_core::ColumnRef) -> Option<&'static str> {
+    if column.table().is_some_and(|table| table != "{{ table_name }}") {
+        return None;
+    }
 {%- for field in scalar_fields %}
-    if column == "{{ table_name }}__{{ field.db_name }}"
-        || column == "{{ field.db_name }}"
+    if column.name() == "{{ field.db_name }}"
 {%- if field.logical_name != field.db_name %}
-        || column == "{{ field.logical_name }}"
+        || (column.table().is_none() && column.name() == "{{ field.logical_name }}")
 {%- endif %}
     {
         return Some("{{ field.name }}");

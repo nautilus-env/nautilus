@@ -33,7 +33,8 @@ pub mod value;
 
 pub use args::{FindManyArgs, FindUniqueArgs, IncludeRelation, VectorMetric, VectorNearest};
 pub use column::{
-    Column, ColumnMarker, ExtensionScalar, FromValue, OrderField, RowAccess, SelectColumns,
+    Column, ColumnMarker, ColumnRef, ExtensionScalar, FromValue, OrderField, RowAccess,
+    SelectColumns,
 };
 pub use cursor::build_cursor_predicate;
 pub use delete::{Delete, DeleteBuilder, DeleteCapacity};

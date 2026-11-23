@@ -58,7 +58,7 @@
 
                 // Build a primary-key filter to delete exactly that one record
 {%- set pk_fields = scalar_fields | filter(attribute="is_pk", value=true) %}
-                let pk_filter = {% for f in pk_fields %}{% if not loop.first %}.and({% endif %}nautilus_core::Expr::column("{{ table_name }}__{{ f.db_name }}").eq(nautilus_core::Expr::param(record.{{ f.name }}.clone())){% if not loop.first %}){% endif %}{% endfor %};
+                let pk_filter = {% for f in pk_fields %}{% if not loop.first %}.and({% endif %}nautilus_core::Expr::qualified_column("{{ table_name }}", "{{ f.db_name }}").eq(nautilus_core::Expr::param(record.{{ f.name }}.clone())){% if not loop.first %}){% endif %}{% endfor %};
                 {{ delete_name }}::new({% if is_async %}self.client.clone(){% else %}_c.clone(){% endif %}).where_(pk_filter).exec().await?;
                 Ok(Some(record))
             },

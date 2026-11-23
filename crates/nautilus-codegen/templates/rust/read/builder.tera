@@ -150,11 +150,12 @@ where
 
         // Auto-add distinct columns to ORDER BY so they appear first (required for
         // Postgres DISTINCT ON; harmless for SQLite / MySQL which use plain DISTINCT).
+        let distinct: Vec<ColumnRef> = distinct.iter().map(|field| distinct_column(field)).collect();
         if !distinct.is_empty() {
-            let existing_cols: std::collections::HashSet<&str> =
-                order_by.iter().map(|o| o.column.as_str()).collect();
+            let existing_cols: std::collections::HashSet<&ColumnRef> =
+                order_by.iter().map(|o| &o.column).collect();
             for col in &distinct {
-                if !existing_cols.contains(col.as_str()) {
+                if !existing_cols.contains(col) {
                     let dir = if backward { OrderDir::Desc } else { OrderDir::Asc };
                     builder = builder.order_by(col.clone(), dir);
                 }
@@ -165,11 +166,11 @@ where
         // Build an inclusive keyset WHERE clause from the cursor map and merge
         // it with any caller-supplied filter.
         let effective_filter = if let Some(ref cursor_map) = cursor {
-            // Static PK field (cursor-map-key, table__db_col) pairs - generated
+            // Static PK field (cursor-map-key, column) pairs - generated
             // at code-generation time from the model's primary-key definition.
-            let pk_pairs: &[(&str, &str)] = &[
+            let pk_pairs: &[(&str, ColumnRef)] = &[
 {%- for pk in pk_fields_with_db %}
-                ("{{ pk.name }}", "{{ table_name }}__{{ pk.db_name }}"),
+                ("{{ pk.name }}", ColumnRef::from_static("{{ table_name }}", "{{ pk.db_name }}")),
 {%- endfor %}
             ];
             let cursor_pred =
@@ -178,11 +179,11 @@ where
             // Auto-add any PK column that is not yet in order_by so that the
             // keyset predicate is unambiguous.
             let existing_cols: std::collections::HashSet<&str> =
-                order_by.iter().map(|o| o.column.as_str()).collect();
+                order_by.iter().map(|o| o.column.name()).collect();
 {%- for pk in pk_fields_with_db %}
             if !existing_cols.contains("{{ pk.db_name }}") {
                 let dir = if backward { OrderDir::Desc } else { OrderDir::Asc };
-                builder = builder.order_by("{{ pk.db_name }}".to_string(), dir);
+                builder = builder.order_by(ColumnRef::new("{{ pk.db_name }}"), dir);
             }
 {%- endfor %}
 
@@ -283,11 +284,12 @@ where
             builder = builder.item(SelectItem::column(column));
         }
 
+        let distinct: Vec<ColumnRef> = distinct.iter().map(|field| distinct_column(field)).collect();
         if !distinct.is_empty() {
-            let existing_cols: std::collections::HashSet<&str> =
-                order_by.iter().map(|o| o.column.as_str()).collect();
+            let existing_cols: std::collections::HashSet<&ColumnRef> =
+                order_by.iter().map(|o| &o.column).collect();
             for col in &distinct {
-                if !existing_cols.contains(col.as_str()) {
+                if !existing_cols.contains(col) {
                     let dir = if backward { OrderDir::Desc } else { OrderDir::Asc };
                     builder = builder.order_by(col.clone(), dir);
                 }
@@ -295,20 +297,20 @@ where
         }
 
         let effective_filter = if let Some(ref cursor_map) = cursor {
-            let pk_pairs: &[(&str, &str)] = &[
+            let pk_pairs: &[(&str, ColumnRef)] = &[
 {%- for pk in pk_fields_with_db %}
-                ("{{ pk.name }}", "{{ table_name }}__{{ pk.db_name }}"),
+                ("{{ pk.name }}", ColumnRef::from_static("{{ table_name }}", "{{ pk.db_name }}")),
 {%- endfor %}
             ];
             let cursor_pred =
                 nautilus_core::build_cursor_predicate(pk_pairs, cursor_map, backward)?;
 
             let existing_cols: std::collections::HashSet<&str> =
-                order_by.iter().map(|o| o.column.as_str()).collect();
+                order_by.iter().map(|o| o.column.name()).collect();
 {%- for pk in pk_fields_with_db %}
             if !existing_cols.contains("{{ pk.db_name }}") {
                 let dir = if backward { OrderDir::Desc } else { OrderDir::Asc };
-                builder = builder.order_by("{{ pk.db_name }}".to_string(), dir);
+                builder = builder.order_by(ColumnRef::new("{{ pk.db_name }}"), dir);
             }
 {%- endfor %}
 

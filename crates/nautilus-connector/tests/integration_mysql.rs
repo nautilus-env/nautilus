@@ -592,7 +592,7 @@ async fn test_literal_keys_keep_their_backslashes_in_every_sql_mode() {
         .computed(
             Expr::json_build_object(vec![(
                 key.to_string(),
-                Expr::column("test_literal_probe__id"),
+                Expr::qualified_column("test_literal_probe", "id"),
             )]),
             "obj",
         )

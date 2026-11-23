@@ -4,6 +4,7 @@ use std::marker::PhantomData;
 
 use super::from_value::FromValue;
 use super::marker::{build_column_alias, ColumnMarker};
+use super::reference::ColumnRef;
 use super::row_access::RowAccess;
 use crate::error::Result;
 use crate::expr::Expr;
@@ -60,21 +61,22 @@ impl<T> OrderField<T> {
         self.path
     }
 
-    /// Returns the internal order key used by query builders.
-    pub fn order_key(&self) -> String {
-        build_column_alias(self.table, self.path)
+    /// Returns the reference query builders order by: the table and the
+    /// composite path.
+    pub const fn column_ref(&self) -> ColumnRef {
+        ColumnRef::from_static(self.table, self.path)
     }
 
     /// Creates a descending ORDER BY clause.
     #[must_use]
     pub fn desc(self) -> OrderBy {
-        OrderBy::new(self.order_key(), OrderDir::Desc)
+        OrderBy::new(self.column_ref(), OrderDir::Desc)
     }
 
     /// Creates an ascending ORDER BY clause.
     #[must_use]
     pub fn asc(self) -> OrderBy {
-        OrderBy::new(self.order_key(), OrderDir::Asc)
+        OrderBy::new(self.column_ref(), OrderDir::Asc)
     }
 }
 
@@ -116,6 +118,11 @@ impl<T> Column<T> {
         ColumnMarker::from_static(self.table, self.name)
     }
 
+    /// Returns the reference expressions use for this column, without allocating.
+    pub const fn column_ref(&self) -> ColumnRef {
+        ColumnRef::from_static(self.table, self.name)
+    }
+
     /// Returns the join-safe alias for this column.
     ///
     /// The alias uses the format `"table__column"` which is safe to use
@@ -147,7 +154,7 @@ impl<T> Column<T> {
     /// ```
     #[must_use]
     pub fn eq<V: Into<Value>>(self, value: V) -> Expr {
-        Expr::column(self.alias()).eq(Expr::param(value.into()))
+        Expr::Column(self.column_ref()).eq(Expr::param(value.into()))
     }
 
     /// Creates a column-to-column equality expression.
@@ -165,7 +172,7 @@ impl<T> Column<T> {
     /// ```
     #[must_use]
     pub fn eq_column<U>(self, other: Column<U>) -> Expr {
-        Expr::column(self.alias()).eq(Expr::column(other.alias()))
+        Expr::Column(self.column_ref()).eq(Expr::Column(other.column_ref()))
     }
 
     /// Creates a descending ORDER BY clause.
@@ -181,7 +188,7 @@ impl<T> Column<T> {
     /// ```
     #[must_use]
     pub fn desc(self) -> OrderBy {
-        OrderBy::new(self.alias(), OrderDir::Desc)
+        OrderBy::new(self.column_ref(), OrderDir::Desc)
     }
 
     /// Creates an ascending ORDER BY clause.
@@ -197,7 +204,7 @@ impl<T> Column<T> {
     /// ```
     #[must_use]
     pub fn asc(self) -> OrderBy {
-        OrderBy::new(self.alias(), OrderDir::Asc)
+        OrderBy::new(self.column_ref(), OrderDir::Asc)
     }
 }
 
@@ -220,7 +227,7 @@ impl Column<String> {
         let mut pattern = String::with_capacity(suffix.len() + 1);
         pattern.push('%');
         pattern.push_str(&suffix);
-        Expr::column(self.alias()).like(Expr::param(Value::String(pattern)))
+        Expr::Column(self.column_ref()).like(Expr::param(Value::String(pattern)))
     }
 
     /// Creates a LIKE expression for prefix matching.
@@ -241,7 +248,7 @@ impl Column<String> {
         let mut pattern = String::with_capacity(prefix.len() + 1);
         pattern.push_str(&prefix);
         pattern.push('%');
-        Expr::column(self.alias()).like(Expr::param(Value::String(pattern)))
+        Expr::Column(self.column_ref()).like(Expr::param(Value::String(pattern)))
     }
 
     /// Creates a LIKE expression for substring matching.
@@ -263,7 +270,7 @@ impl Column<String> {
         pattern.push('%');
         pattern.push_str(&substring);
         pattern.push('%');
-        Expr::column(self.alias()).like(Expr::param(Value::String(pattern)))
+        Expr::Column(self.column_ref()).like(Expr::param(Value::String(pattern)))
     }
 }
 
@@ -287,7 +294,7 @@ where
     pub fn contains_elem(self, elem: T) -> Expr {
         let array = vec![elem.into()];
         Expr::Binary {
-            left: Box::new(Expr::column(self.alias())),
+            left: Box::new(Expr::Column(self.column_ref())),
             op: crate::expr::BinaryOp::ArrayContains,
             right: Box::new(Expr::param(Value::Array(array))),
         }
@@ -309,7 +316,7 @@ where
     pub fn contains_all(self, elements: Vec<T>) -> Expr {
         let array = elements.into_iter().map(|e| e.into()).collect();
         Expr::Binary {
-            left: Box::new(Expr::column(self.alias())),
+            left: Box::new(Expr::Column(self.column_ref())),
             op: crate::expr::BinaryOp::ArrayContains,
             right: Box::new(Expr::param(Value::Array(array))),
         }
@@ -331,7 +338,7 @@ where
     pub fn contained_by(self, container: Vec<T>) -> Expr {
         let array = container.into_iter().map(|e| e.into()).collect();
         Expr::Binary {
-            left: Box::new(Expr::column(self.alias())),
+            left: Box::new(Expr::Column(self.column_ref())),
             op: crate::expr::BinaryOp::ArrayContainedBy,
             right: Box::new(Expr::param(Value::Array(array))),
         }
@@ -353,7 +360,7 @@ where
     pub fn overlaps(self, other: Vec<T>) -> Expr {
         let array = other.into_iter().map(|e| e.into()).collect();
         Expr::Binary {
-            left: Box::new(Expr::column(self.alias())),
+            left: Box::new(Expr::Column(self.column_ref())),
             op: crate::expr::BinaryOp::ArrayOverlaps,
             right: Box::new(Expr::param(Value::Array(array))),
         }
@@ -372,7 +379,7 @@ impl<T> From<Column<T>> for Expr {
     /// let expr: Expr = id.into();
     /// ```
     fn from(col: Column<T>) -> Expr {
-        Expr::Column(col.alias())
+        Expr::Column(col.column_ref())
     }
 }
 

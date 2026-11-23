@@ -29,12 +29,37 @@ limit is configurable: `rpc_timeout` (seconds, `None` to wait) in Python,
 `rpcTimeoutMs` (`null` to wait) in JavaScript and `NautilusOptions.rpcTimeoutMs`
 (`0` to wait) in Java.
 
-### ⚠️ Breaking — table names cannot contain `__`
+### ⚠️ Breaking — names containing `__`
 
-Query rendering separates a table from its column with `__`, so a model mapped to
-`app__accounts` was created and written but every filtered read, include,
-ordering or `explain` failed with `no such column: app.accounts__email`. Such a
-name is now a validation error that names the model.
+A table or column whose name contains `__` now works. Queries used to carry a
+column as one `table__column` string and split it again at the first `__`, so
+on a model mapped to `app__accounts` every filtered read, include, ordering,
+cursor, `groupBy` and nested `connect` failed with
+`no such column: app.accounts__email`, and ordering or deduplicating on a column
+mapped to `home__city` looked for a column `city` of a table `home`. Rows still
+come back under `table__column` keys (`app__accounts__home__city`), which
+generated clients look up whole.
+
+The engine no longer strips a `Model__` prefix from the names in `orderBy`,
+`distinct`, `select`, `cursor` and `nearest.field`: they are field names, as
+the generated clients always sent them, and a field whose own name contains
+`__` is no longer cut short.
+
+For crates that depend on Nautilus directly, a column reference is a
+`ColumnRef { table, name }` instead of a `"table__column"` string:
+
+- `Expr::Column` holds a `ColumnRef`; `Expr::column(name)` is a bare name and
+  `Expr::qualified_column(table, name)` a qualified one.
+- `OrderBy::column`, `Select::distinct` and `PartitionWindow::partition_by` are
+  `ColumnRef`s, and `OrderBy::new` / `asc` / `desc` and the `SelectBuilder`
+  `order_by*` and `distinct` methods take them.
+- `build_cursor_predicate` takes `(key, ColumnRef)` pairs.
+- `Column::column_ref` is new and `OrderField::order_key` becomes
+  `OrderField::column_ref`.
+- `FindManyArgs::distinct`, `select`, `cursor` and `nearest.field` take field
+  names only.
+
+Regenerate Rust clients.
 
 ### ⚠️ Breaking — Rust 1.94 and SQLx 0.9
 

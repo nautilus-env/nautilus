@@ -234,18 +234,20 @@ pub struct FindManyArgs {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ColumnRef;
 
     #[test]
     fn include_relation_builder_methods_populate_all_fields() {
         let cursor = HashMap::from([("id".to_string(), Value::I64(5))]);
-        let include =
-            IncludeRelation::with_filter(Expr::column("posts__published").eq(Expr::param(true)))
-                .with_order_by(OrderBy::desc("posts__created_at"))
-                .with_take(10)
-                .with_skip(2)
-                .with_cursor(cursor.clone())
-                .with_distinct(vec!["title".to_string()])
-                .with_include("comments", IncludeRelation::plain());
+        let include = IncludeRelation::with_filter(
+            Expr::qualified_column("posts", "published").eq(Expr::param(true)),
+        )
+        .with_order_by(OrderBy::desc(ColumnRef::qualified("posts", "created_at")))
+        .with_take(10)
+        .with_skip(2)
+        .with_cursor(cursor.clone())
+        .with_distinct(vec!["title".to_string()])
+        .with_include("comments", IncludeRelation::plain());
 
         assert!(include.where_.is_some());
         assert_eq!(include.order_by.len(), 1);
@@ -258,7 +260,7 @@ mod tests {
 
     #[test]
     fn find_unique_args_new_starts_without_projection_or_includes() {
-        let args = FindUniqueArgs::new(Expr::column("users__id").eq(Expr::param(1i64)));
+        let args = FindUniqueArgs::new(Expr::qualified_column("users", "id").eq(Expr::param(1i64)));
 
         assert!(args.select.is_empty());
         assert!(args.include.is_empty());

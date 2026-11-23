@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 
 use serde_json::Value as JsonValue;
 
+use nautilus_core::ColumnRef;
 use nautilus_protocol::ProtocolError;
 
 use super::context::{nested_include_context, SchemaContext};
@@ -196,12 +197,11 @@ pub(super) fn parse_include(
                     let mut parsed = parse_order_by(ob_val, child_field_types)?;
                     if let Some(child_ctx) = child_ctx.as_ref() {
                         for order in &mut parsed {
-                            order.column = child_ctx
-                                .logical_to_db
-                                .as_ref()
-                                .get(order.column.as_str())
-                                .cloned()
-                                .unwrap_or_else(|| order.column.clone());
+                            if let Some(db_name) =
+                                child_ctx.logical_to_db.as_ref().get(order.column.name())
+                            {
+                                order.column = ColumnRef::new(db_name);
+                            }
                         }
                     }
                     parsed

@@ -1,5 +1,6 @@
 //! Expression AST for building WHERE clauses and filters.
 
+use crate::column::ColumnRef;
 use crate::select::Select;
 use crate::table::TableName;
 use crate::value::Value;
@@ -181,7 +182,7 @@ impl LiteralSql {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Expr {
     /// Column reference.
-    Column(String),
+    Column(ColumnRef),
     /// Field inside a composite value.
     ///
     /// Rendered as a native composite attribute on PostgreSQL and as JSON-path
@@ -270,9 +271,14 @@ pub enum Expr {
 }
 
 impl Expr {
-    /// Creates a column reference.
+    /// Creates a reference to a bare column name, without a table qualifier.
     pub fn column(name: impl Into<String>) -> Self {
-        Expr::Column(name.into())
+        Expr::Column(ColumnRef::new(name))
+    }
+
+    /// Creates a reference to `table.column`.
+    pub fn qualified_column(table: impl Into<String>, name: impl Into<String>) -> Self {
+        Expr::Column(ColumnRef::qualified(table, name))
     }
 
     /// Creates a reference to a field inside a composite column.
@@ -640,7 +646,7 @@ mod tests {
     fn test_column_expr() {
         let expr = Expr::column("email");
         match expr {
-            Expr::Column(name) => assert_eq!(name, "email"),
+            Expr::Column(column) => assert_eq!(column, ColumnRef::new("email")),
             _ => panic!("Expected Column variant"),
         }
     }
@@ -719,7 +725,7 @@ mod tests {
             "posts",
             "author_id",
             "id",
-            Expr::column("posts__published").eq(Expr::param(true)),
+            Expr::qualified_column("posts", "published").eq(Expr::param(true)),
         );
         match expr {
             Expr::Relation { op, relation } => {

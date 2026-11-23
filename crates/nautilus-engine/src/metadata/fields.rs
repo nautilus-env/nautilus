@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use nautilus_core::ColumnMarker;
+use nautilus_core::{ColumnMarker, ColumnRef};
 use nautilus_schema::ast::StorageStrategy;
 use nautilus_schema::ir::{CompositeTypeIr, FieldIr, ModelIr, ResolvedFieldType, ScalarType};
 
@@ -56,7 +56,7 @@ impl ScalarFieldMetadata {
 pub(crate) struct PrimaryKeyFieldMetadata {
     logical_name: String,
     db_name: String,
-    qualified_column: String,
+    column: ColumnRef,
 }
 
 impl PrimaryKeyFieldMetadata {
@@ -74,7 +74,7 @@ impl PrimaryKeyFieldMetadata {
                     .map(|field| Self {
                         logical_name: field.logical_name.clone(),
                         db_name: field.db_name.clone(),
-                        qualified_column: format!("{}__{}", model.db_name, field.db_name()),
+                        column: ColumnRef::qualified(&model.db_name, field.db_name()),
                     })
             })
             .collect()
@@ -88,8 +88,9 @@ impl PrimaryKeyFieldMetadata {
         &self.db_name
     }
 
-    pub(crate) fn qualified_column(&self) -> &str {
-        &self.qualified_column
+    /// The key column, qualified by the model's table.
+    pub(crate) fn column(&self) -> &ColumnRef {
+        &self.column
     }
 }
 

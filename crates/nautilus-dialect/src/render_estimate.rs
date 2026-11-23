@@ -61,7 +61,7 @@ pub(crate) fn estimate_select_render(select: &Select) -> RenderEstimate {
     if !select.distinct.is_empty() {
         estimate.add_sql(16);
         for column in &select.distinct {
-            estimate.add_sql(estimate_identifier_reference_len(column) + 2);
+            estimate.add_sql(estimate_column_reference_len(column) + 2);
         }
     }
 
@@ -98,7 +98,7 @@ pub(crate) fn estimate_select_render(select: &Select) -> RenderEstimate {
             estimate.add_sql(10);
         }
         for order in &select.order_by {
-            estimate.add_sql(estimate_identifier_reference_len(&order.column) + 5);
+            estimate.add_sql(estimate_column_reference_len(&order.column) + 5);
         }
         for (expr, _) in &select.order_by_exprs {
             estimate.merge(estimate_expr_render(expr));
@@ -119,7 +119,7 @@ pub(crate) fn estimate_select_render(select: &Select) -> RenderEstimate {
     if let Some(window) = select.partition_window.as_ref() {
         estimate.add_sql(96);
         for column in &window.partition_by {
-            estimate.add_sql(estimate_identifier_reference_len(column) + 2);
+            estimate.add_sql(estimate_column_reference_len(column) + 2);
         }
         for item in &select.items {
             estimate.merge(estimate_select_item(item));
@@ -268,7 +268,7 @@ fn estimate_select_item(item: &nautilus_core::SelectItem) -> RenderEstimate {
 fn estimate_order_by_item(item: &nautilus_core::OrderByItem) -> RenderEstimate {
     match item {
         nautilus_core::OrderByItem::Column(order) => {
-            RenderEstimate::new(estimate_identifier_reference_len(&order.column) + 5, 0)
+            RenderEstimate::new(estimate_column_reference_len(&order.column) + 5, 0)
         }
         nautilus_core::OrderByItem::Expr(expr, _) => {
             let mut estimate = estimate_expr_render(expr);
@@ -282,7 +282,7 @@ fn estimate_expr_render(expr: &nautilus_core::Expr) -> RenderEstimate {
     use nautilus_core::Expr;
 
     match expr {
-        Expr::Column(name) => RenderEstimate::new(estimate_identifier_reference_len(name), 0),
+        Expr::Column(column) => RenderEstimate::new(estimate_column_reference_len(column), 0),
         Expr::CompositeField {
             table,
             column,
@@ -371,11 +371,10 @@ fn estimate_expr_render(expr: &nautilus_core::Expr) -> RenderEstimate {
     }
 }
 
-fn estimate_identifier_reference_len(name: &str) -> usize {
-    if let Some((table, column)) = name.split_once("__") {
-        estimate_qualified_identifier_len(table, column)
-    } else {
-        estimate_identifier_len(name)
+fn estimate_column_reference_len(column: &nautilus_core::ColumnRef) -> usize {
+    match column.table() {
+        Some(table) => estimate_qualified_identifier_len(table, column.name()),
+        None => estimate_identifier_len(column.name()),
     }
 }
 

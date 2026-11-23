@@ -17,12 +17,6 @@ pub(super) enum ResolvedOrderTarget {
     Expr(Expr),
 }
 
-fn strip_order_qualifier(name: &str) -> &str {
-    name.split_once("__")
-        .map(|(_, column)| column)
-        .unwrap_or(name)
-}
-
 fn is_orderable_nested_field(field: &CompositeFieldIr) -> bool {
     if field.is_array {
         return false;
@@ -60,7 +54,6 @@ pub(super) fn resolve_order_target(
     logical_to_db: &HashMap<String, String>,
     field_path: &str,
 ) -> Result<ResolvedOrderTarget, ProtocolError> {
-    let field_path = strip_order_qualifier(field_path);
     let Some((parent_name, nested_name)) = field_path.split_once('.') else {
         if model
             .scalar_fields()

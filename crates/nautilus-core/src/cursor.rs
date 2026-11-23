@@ -3,17 +3,16 @@
 use std::collections::HashMap;
 
 use crate::error::{Error, Result};
-use crate::{Expr, Value};
+use crate::{ColumnRef, Expr, Value};
 
 /// Build an inclusive cursor predicate for stable forward or backward pagination.
 ///
-/// `pk_fields` is an ordered slice of `(cursor_map_key, "table__db_col")` pairs
+/// `pk_fields` is an ordered slice of `(cursor_map_key, column)` pairs
 /// matching the primary-key field order of the model:
 ///
 /// - `cursor_map_key` is the key the caller uses in the cursor `HashMap`
 ///   (typically the snake_case logical field name, e.g. `"id"`, `"user_id"`).
-/// - `"table__db_col"` is the `table__column` string rendered by the dialect
-///   into `"table"."column"` in the generated SQL.
+/// - `column` is the primary-key column the predicate compares.
 ///
 /// # Semantics
 ///
@@ -37,7 +36,7 @@ use crate::{Expr, Value};
 ///
 /// Returns [`Error::InvalidQuery`] if any required key is absent from `cursor`.
 pub fn build_cursor_predicate(
-    pk_fields: &[(&str, &str)],
+    pk_fields: &[(&str, ColumnRef)],
     cursor: &HashMap<String, Value>,
     backward: bool,
 ) -> Result<Expr> {
@@ -50,15 +49,15 @@ pub fn build_cursor_predicate(
 }
 
 fn build_cursor_recursive(
-    pk_fields: &[(&str, &str)],
+    pk_fields: &[(&str, ColumnRef)],
     cursor: &HashMap<String, Value>,
     backward: bool,
     index: usize,
 ) -> Result<Expr> {
-    let (map_key, col_ref) = pk_fields[index];
+    let (map_key, col_ref) = &pk_fields[index];
 
     let val = cursor
-        .get(map_key)
+        .get(*map_key)
         .ok_or_else(|| {
             Error::InvalidQuery(format!(
                 "cursor missing required primary-key field '{}'",
@@ -67,7 +66,7 @@ fn build_cursor_recursive(
         })?
         .clone();
 
-    let col = Expr::column(col_ref.to_string());
+    let col = Expr::Column(col_ref.clone());
     let param = Expr::param(val);
 
     if index == pk_fields.len() - 1 {
@@ -107,7 +106,12 @@ mod tests {
     #[test]
     fn single_field_forward() {
         let cursor = map(&[("id", Value::I32(5))]);
-        let pred = build_cursor_predicate(&[("id", "users__id")], &cursor, false).unwrap();
+        let pred = build_cursor_predicate(
+            &[("id", ColumnRef::from_static("users", "id"))],
+            &cursor,
+            false,
+        )
+        .unwrap();
         assert!(matches!(
             pred,
             crate::Expr::Binary {
@@ -120,7 +124,12 @@ mod tests {
     #[test]
     fn single_field_backward() {
         let cursor = map(&[("id", Value::I32(5))]);
-        let pred = build_cursor_predicate(&[("id", "users__id")], &cursor, true).unwrap();
+        let pred = build_cursor_predicate(
+            &[("id", ColumnRef::from_static("users", "id"))],
+            &cursor,
+            true,
+        )
+        .unwrap();
         assert!(matches!(
             pred,
             crate::Expr::Binary {
@@ -134,7 +143,10 @@ mod tests {
     fn composite_forward() {
         let cursor = map(&[("user_id", Value::I32(2)), ("post_id", Value::I32(10))]);
         let pred = build_cursor_predicate(
-            &[("user_id", "posts__user_id"), ("post_id", "posts__post_id")],
+            &[
+                ("user_id", ColumnRef::from_static("posts", "user_id")),
+                ("post_id", ColumnRef::from_static("posts", "post_id")),
+            ],
             &cursor,
             false,
         )
@@ -151,7 +163,11 @@ mod tests {
     #[test]
     fn missing_key_returns_error() {
         let cursor = map(&[("id", Value::I32(5))]);
-        let result = build_cursor_predicate(&[("missing_field", "t__c")], &cursor, false);
+        let result = build_cursor_predicate(
+            &[("missing_field", ColumnRef::from_static("t", "c"))],
+            &cursor,
+            false,
+        );
         assert!(result.is_err());
     }
 

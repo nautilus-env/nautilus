@@ -2,11 +2,13 @@
 
 pub mod from_value;
 pub mod marker;
+pub mod reference;
 pub mod row_access;
 pub mod typed;
 
 pub use from_value::{ExtensionScalar, FromValue};
 pub use marker::ColumnMarker;
+pub use reference::ColumnRef;
 pub use row_access::RowAccess;
 pub use typed::{Column, OrderField, SelectColumns};
 
@@ -53,7 +55,7 @@ mod tests {
     fn test_column_to_expr() {
         let col: Column<i64> = Column::new("users", "id");
         let expr: Expr = col.into();
-        assert_eq!(expr, Expr::Column("users__id".to_string()));
+        assert_eq!(expr, Expr::qualified_column("users", "id"));
     }
 
     #[test]
@@ -62,7 +64,7 @@ mod tests {
         let expr = col.eq(42i64);
         assert_eq!(
             expr,
-            Expr::column("users__id").eq(Expr::param(Value::I64(42)))
+            Expr::qualified_column("users", "id").eq(Expr::param(Value::I64(42)))
         );
     }
 
@@ -72,7 +74,7 @@ mod tests {
         let expr = col.eq("test@example.com");
         assert_eq!(
             expr,
-            Expr::column("users__email")
+            Expr::qualified_column("users", "email")
                 .eq(Expr::param(Value::String("test@example.com".to_string())))
         );
     }
@@ -81,7 +83,7 @@ mod tests {
     fn test_desc_order() {
         let col: Column<String> = Column::new("users", "email");
         let order = col.desc();
-        assert_eq!(order.column, "users__email");
+        assert_eq!(order.column, ColumnRef::qualified("users", "email"));
         assert_eq!(order.direction, OrderDir::Desc);
     }
 
@@ -89,7 +91,7 @@ mod tests {
     fn test_asc_order() {
         let col: Column<i64> = Column::new("users", "id");
         let order = col.asc();
-        assert_eq!(order.column, "users__id");
+        assert_eq!(order.column, ColumnRef::qualified("users", "id"));
         assert_eq!(order.direction, OrderDir::Asc);
     }
 
@@ -100,7 +102,10 @@ mod tests {
         assert_eq!(field.path(), "delivery.etaMinutes");
 
         let order = field.asc();
-        assert_eq!(order.column, "shipments__delivery.etaMinutes");
+        assert_eq!(
+            order.column,
+            ColumnRef::qualified("shipments", "delivery.etaMinutes")
+        );
         assert_eq!(order.direction, OrderDir::Asc);
     }
 
@@ -110,7 +115,7 @@ mod tests {
         let expr = col.ends_with("example.com");
         assert_eq!(
             expr,
-            Expr::column("users__email")
+            Expr::qualified_column("users", "email")
                 .like(Expr::param(Value::String("%example.com".to_string())))
         );
     }
@@ -121,7 +126,8 @@ mod tests {
         let expr = col.starts_with("admin");
         assert_eq!(
             expr,
-            Expr::column("users__email").like(Expr::param(Value::String("admin%".to_string())))
+            Expr::qualified_column("users", "email")
+                .like(Expr::param(Value::String("admin%".to_string())))
         );
     }
 
@@ -131,7 +137,8 @@ mod tests {
         let expr = col.contains("example");
         assert_eq!(
             expr,
-            Expr::column("users__email").like(Expr::param(Value::String("%example%".to_string())))
+            Expr::qualified_column("users", "email")
+                .like(Expr::param(Value::String("%example%".to_string())))
         );
     }
 

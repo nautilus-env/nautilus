@@ -46,7 +46,7 @@ fn primary_key_field<'a>(model: &'a ModelIr, name: &str) -> Result<&'a FieldIr, 
 }
 
 fn qualified_column(model: &ModelIr, field: &FieldIr) -> Expr {
-    Expr::column(format!("{}__{}", model.db_name, field.db_name))
+    Expr::qualified_column(&model.db_name, &field.db_name)
 }
 
 /// Predicate identifying the row an `INSERT` just wrote, for a backend that

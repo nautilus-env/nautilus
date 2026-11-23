@@ -7,23 +7,19 @@
 
 use std::collections::{HashMap, HashSet};
 
-use nautilus_core::{FindManyArgs, IncludeRelation, OrderBy, Value};
+use nautilus_core::{ColumnRef, FindManyArgs, IncludeRelation, OrderBy};
 use nautilus_protocol::ProtocolError;
 use nautilus_schema::ir::{ResolvedFieldType, ScalarType};
 
 use super::types::{FieldTypeMap, IncludeNode, QueryArgs, VectorNearestQuery};
 use super::validate::{ensure_nearest_supported, ensure_select_include_exclusive};
 
-fn strip_column_qualifier(name: &str) -> String {
-    name.split_once("__")
-        .map(|(_, column)| column.to_string())
-        .unwrap_or_else(|| name.to_string())
-}
-
+/// The typed ordering names a column of the model, qualified by its table;
+/// the planner resolves the bare field name like the JSON one.
 fn normalize_order_by(order_by: &[OrderBy]) -> Vec<OrderBy> {
     order_by
         .iter()
-        .map(|order| OrderBy::new(strip_column_qualifier(&order.column), order.direction))
+        .map(|order| OrderBy::new(ColumnRef::new(order.column.name()), order.direction))
         .collect()
 }
 
@@ -31,21 +27,7 @@ fn normalize_select(select: &HashMap<String, bool>) -> HashSet<String> {
     select
         .iter()
         .filter(|(_, enabled)| **enabled)
-        .map(|(field, _)| strip_column_qualifier(field))
-        .collect()
-}
-
-fn normalize_cursor(cursor: &HashMap<String, Value>) -> HashMap<String, Value> {
-    cursor
-        .iter()
-        .map(|(field, value)| (strip_column_qualifier(field), value.clone()))
-        .collect()
-}
-
-fn normalize_distinct(distinct: &[String]) -> Vec<String> {
-    distinct
-        .iter()
-        .map(|field| strip_column_qualifier(field))
+        .map(|(field, _)| field.clone())
         .collect()
 }
 
@@ -89,10 +71,10 @@ impl QueryArgs {
             (None, false)
         };
 
-        let cursor = args.cursor.as_ref().map(normalize_cursor);
-        let distinct = normalize_distinct(&args.distinct);
+        let cursor = args.cursor.clone();
+        let distinct = args.distinct.clone();
         let nearest = if let Some(nearest) = args.nearest.as_ref() {
-            let field = strip_column_qualifier(&nearest.field);
+            let field = nearest.field.clone();
             let field_type = field_types.get(field.as_str()).ok_or_else(|| {
                 ProtocolError::InvalidParams(format!(
                     "'nearest.field' references unknown field '{}'",

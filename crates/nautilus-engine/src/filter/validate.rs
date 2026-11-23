@@ -14,9 +14,8 @@ pub(crate) fn ensure_xml_comparable(
     field_types: &FieldTypeMap,
     operation: &str,
 ) -> Result<(), ProtocolError> {
-    let column = field.split_once("__").map_or(field, |(_, column)| column);
     if field_types
-        .get(column)
+        .get(field)
         .is_some_and(|field| matches!(field.field_type, ResolvedFieldType::Scalar(ScalarType::Xml)))
     {
         return Err(ProtocolError::InvalidFilter(format!(

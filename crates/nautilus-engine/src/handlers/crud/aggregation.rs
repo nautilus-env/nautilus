@@ -215,7 +215,7 @@ pub(super) async fn execute_group_by_rows(
 
     Ok(rows
         .into_iter()
-        .map(|row| shape_group_row(row, metadata.db_to_logical()))
+        .map(|row| shape_group_row(row, &model.db_name, metadata.db_to_logical()))
         .collect())
 }
 
@@ -363,11 +363,7 @@ fn count_all_item() -> (String, Expr, Option<ValueHint>) {
 }
 
 fn aggregate_column(model: &ModelIr, logical_to_db: &HashMap<String, String>, field: &str) -> Expr {
-    Expr::Column(format!(
-        "{}__{}",
-        model.db_name,
-        db_column_for(logical_to_db, field)
-    ))
+    Expr::qualified_column(&model.db_name, db_column_for(logical_to_db, field))
 }
 
 fn db_column_for(logical_to_db: &HashMap<String, String>, field: &str) -> String {
@@ -452,7 +448,10 @@ fn build_group_by_select(spec: GroupBySelect<'_>) -> Result<Select, ProtocolErro
 /// Fold the flat aggregate columns of one result row into the nested shape the
 /// clients consume: grouped columns keep their logical names, `_count__*`,
 /// `_avg_*`, … columns become `_count`, `_avg`, … objects.
-fn shape_group_row(row: Row, db_to_logical: &HashMap<String, String>) -> Row {
+///
+/// A grouped column comes back under its `table__column` alias; only the
+/// model's own table prefix is removed, since either name may contain `__`.
+fn shape_group_row(row: Row, table: &str, db_to_logical: &HashMap<String, String>) -> Row {
     const AGGREGATE_PREFIXES: [(&str, &str); 4] = [
         ("_avg_", "_avg"),
         ("_sum_", "_sum"),
@@ -460,6 +459,7 @@ fn shape_group_row(row: Row, db_to_logical: &HashMap<String, String>) -> Row {
         ("_max_", "_max"),
     ];
 
+    let table_prefix = format!("{table}__");
     let mut shaped_row = Row::with_capacity(row.len() + 5);
     let mut count_map = serde_json::Map::new();
     let mut aggregate_maps: [serde_json::Map<String, JsonValue>; 4] = Default::default();
@@ -477,8 +477,7 @@ fn shape_group_row(row: Row, db_to_logical: &HashMap<String, String>) -> Row {
         }
 
         let field_key = col_name
-            .split_once("__")
-            .map(|(_, col_part)| col_part)
+            .strip_prefix(table_prefix.as_str())
             .unwrap_or(col_name.as_ref());
         let field_key = db_to_logical
             .get(field_key)
@@ -589,7 +588,7 @@ async fn execute_aggregate_rows(
 
     Ok(rows
         .into_iter()
-        .map(|row| shape_group_row(row, metadata.db_to_logical()))
+        .map(|row| shape_group_row(row, &model.db_name, metadata.db_to_logical()))
         .collect())
 }
 

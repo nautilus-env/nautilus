@@ -1,8 +1,8 @@
 //! Shared integration-style tests for the three SQL dialect renderers.
 
 use nautilus_core::{
-    ColumnMarker, Delete, Expr, Insert, OrderDir, PartitionWindow, Select, SelectItem, Update,
-    Value,
+    ColumnMarker, ColumnRef, Delete, Expr, Insert, OrderDir, PartitionWindow, Select, SelectItem,
+    Update, Value,
 };
 use nautilus_dialect::{Dialect, MysqlDialect, PostgresDialect, SqliteDialect};
 
@@ -172,7 +172,7 @@ fn check_owned_select_matches_borrowed(h: &Harness) {
             .filter(Expr::column("age").ge(Expr::param(Value::I64(18))).and(
                 Expr::column("email").like(Expr::param(Value::String("%@gmail.com".to_string()))),
             ))
-            .order_by("users__id", OrderDir::Desc)
+            .order_by(ColumnRef::qualified("users", "id"), OrderDir::Desc)
             .build()
             .unwrap();
 
@@ -239,8 +239,8 @@ fn check_owned_delete_matches_borrowed(h: &Harness) {
 
 fn check_order_by(h: &Harness) {
     let select = Select::from_table("users")
-        .order_by("id", OrderDir::Desc)
-        .order_by("email", OrderDir::Asc)
+        .order_by(ColumnRef::new("id"), OrderDir::Desc)
+        .order_by(ColumnRef::new("email"), OrderDir::Asc)
         .build()
         .unwrap();
     let sql = h.dialect.render_select(&select).unwrap();
@@ -262,7 +262,7 @@ fn check_qualified_order_by_without_projection_alias(h: &Harness) {
     let q = h.q;
     let select = Select::from_table("users")
         .computed(Expr::function_call("COUNT", vec![Expr::star()]), "total")
-        .order_by("users__id", OrderDir::Asc)
+        .order_by(ColumnRef::qualified("users", "id"), OrderDir::Asc)
         .build()
         .unwrap();
     let sql = h.dialect.render_select(&select).unwrap();
@@ -289,19 +289,19 @@ fn check_mixed_order_by_preserves_sequence(h: &Harness) {
             SelectItem::from(ColumnMarker::new("metrics", "label")),
         ])
         .computed(
-            Expr::function_call("SUM", vec![Expr::column("metrics__points")]),
+            Expr::function_call("SUM", vec![Expr::qualified_column("metrics", "points")]),
             "total_points",
         )
         .group_by(vec![
             ColumnMarker::new("metrics", "bucket"),
             ColumnMarker::new("metrics", "label"),
         ])
-        .order_by("metrics__bucket", OrderDir::Asc)
+        .order_by(ColumnRef::qualified("metrics", "bucket"), OrderDir::Asc)
         .order_by_expr(
-            Expr::function_call("SUM", vec![Expr::column("metrics__points")]),
+            Expr::function_call("SUM", vec![Expr::qualified_column("metrics", "points")]),
             OrderDir::Desc,
         )
-        .order_by("metrics__label", OrderDir::Asc)
+        .order_by(ColumnRef::qualified("metrics", "label"), OrderDir::Asc)
         .build()
         .unwrap();
     let sql = h.dialect.render_select(&select).unwrap();
@@ -360,10 +360,12 @@ fn check_partition_window_take_and_skip(h: &Harness) {
             SelectItem::from(ColumnMarker::new("comments", "id")),
             SelectItem::from(ColumnMarker::new("comments", "post_id")),
         ])
-        .filter(Expr::column("comments__post_id").in_list(vec![Expr::param(Value::I64(1))]))
-        .order_by("created_at", OrderDir::Desc)
+        .filter(
+            Expr::qualified_column("comments", "post_id").in_list(vec![Expr::param(Value::I64(1))]),
+        )
+        .order_by(ColumnRef::new("created_at"), OrderDir::Desc)
         .partition_window(
-            PartitionWindow::new(vec!["comments__post_id".to_string()])
+            PartitionWindow::new(vec![ColumnRef::qualified("comments", "post_id")])
                 .skip(2)
                 .take(3),
         )
@@ -405,7 +407,9 @@ fn check_partition_window_skip_only(h: &Harness) {
     let q = h.q;
     let select = Select::from_table("comments")
         .item(SelectItem::from(ColumnMarker::new("comments", "id")))
-        .partition_window(PartitionWindow::new(vec!["comments__post_id".to_string()]).skip(4))
+        .partition_window(
+            PartitionWindow::new(vec![ColumnRef::qualified("comments", "post_id")]).skip(4),
+        )
         .build()
         .unwrap();
     let sql = h.dialect.render_select(&select).unwrap();
@@ -436,7 +440,9 @@ fn check_partition_window_ignores_statement_limit(h: &Harness) {
         .item(SelectItem::from(ColumnMarker::new("comments", "id")))
         .take(10)
         .skip(20)
-        .partition_window(PartitionWindow::new(vec!["comments__post_id".to_string()]).take(1))
+        .partition_window(
+            PartitionWindow::new(vec![ColumnRef::qualified("comments", "post_id")]).take(1),
+        )
         .build()
         .unwrap();
     let sql = h.dialect.render_select(&select).unwrap();
@@ -478,7 +484,7 @@ fn check_all_features(h: &Harness) {
             SelectItem::from(ColumnMarker::new("users", "email")),
         ])
         .filter(filter)
-        .order_by("name", OrderDir::Asc)
+        .order_by(ColumnRef::new("name"), OrderDir::Asc)
         .take(50)
         .skip(100)
         .build()
@@ -1075,7 +1081,7 @@ fn check_delete_with_returning(h: &Harness) {
 
 fn check_inner_join(h: &Harness) {
     let q = h.q;
-    let on = Expr::column("users__id").eq(Expr::column("posts__user_id"));
+    let on = Expr::qualified_column("users", "id").eq(Expr::qualified_column("posts", "user_id"));
     let select = Select::from_table("users")
         .item(SelectItem::from(ColumnMarker::new("users", "id")))
         .item(SelectItem::from(ColumnMarker::new("users", "email")))
@@ -1123,7 +1129,7 @@ fn check_inner_join(h: &Harness) {
 
 fn check_left_join(h: &Harness) {
     let q = h.q;
-    let on = Expr::column("users__id").eq(Expr::column("posts__user_id"));
+    let on = Expr::qualified_column("users", "id").eq(Expr::qualified_column("posts", "user_id"));
     let select = Select::from_table("users")
         .item(SelectItem::from(ColumnMarker::new("users", "id")))
         .left_join(
@@ -1161,8 +1167,8 @@ fn check_left_join(h: &Harness) {
 
 fn check_join_with_filter(h: &Harness) {
     let q = h.q;
-    let on = Expr::column("users__id").eq(Expr::column("posts__user_id"));
-    let filter = Expr::column("users__id").eq(Expr::param(Value::I64(42)));
+    let on = Expr::qualified_column("users", "id").eq(Expr::qualified_column("posts", "user_id"));
+    let filter = Expr::qualified_column("users", "id").eq(Expr::param(Value::I64(42)));
     let select = Select::from_table("users")
         .item(SelectItem::from(ColumnMarker::new("users", "id")))
         .inner_join(
@@ -1209,12 +1215,12 @@ fn check_multiple_joins(h: &Harness) {
         .item(SelectItem::from(ColumnMarker::new("users", "id")))
         .inner_join(
             "posts",
-            Expr::column("users__id").eq(Expr::column("posts__user_id")),
+            Expr::qualified_column("users", "id").eq(Expr::qualified_column("posts", "user_id")),
             vec![SelectItem::from(ColumnMarker::new("posts", "title"))],
         )
         .left_join(
             "comments",
-            Expr::column("posts__id").eq(Expr::column("comments__post_id")),
+            Expr::qualified_column("posts", "id").eq(Expr::qualified_column("comments", "post_id")),
             vec![SelectItem::from(ColumnMarker::new("comments", "body"))],
         )
         .build()
@@ -1256,7 +1262,7 @@ fn check_multiple_joins(h: &Harness) {
 
 fn check_join_with_order_and_take(h: &Harness) {
     let q = h.q;
-    let on = Expr::column("users__id").eq(Expr::column("posts__user_id"));
+    let on = Expr::qualified_column("users", "id").eq(Expr::qualified_column("posts", "user_id"));
     let select = Select::from_table("users")
         .item(SelectItem::from(ColumnMarker::new("users", "id")))
         .inner_join(
@@ -1264,7 +1270,7 @@ fn check_join_with_order_and_take(h: &Harness) {
             on,
             vec![SelectItem::from(ColumnMarker::new("posts", "title"))],
         )
-        .order_by("users__id", OrderDir::Desc)
+        .order_by(ColumnRef::qualified("users", "id"), OrderDir::Desc)
         .take(10)
         .build()
         .unwrap();
@@ -1298,7 +1304,7 @@ fn check_join_with_order_and_take(h: &Harness) {
 }
 
 fn check_join_star_columns(h: &Harness) {
-    let on = Expr::column("users__id").eq(Expr::column("posts__user_id"));
+    let on = Expr::qualified_column("users", "id").eq(Expr::qualified_column("posts", "user_id"));
     let select = Select::from_table("users")
         .inner_join("posts", on, vec![])
         .build()
@@ -1330,7 +1336,7 @@ fn check_relation_predicate(h: &Harness) {
         "Post",
         "user_id",
         "id",
-        Expr::column("Post__published").eq(Expr::param(Value::Bool(true))),
+        Expr::qualified_column("Post", "published").eq(Expr::param(Value::Bool(true))),
     );
     let select = Select::from_table("User").filter(filter).build().unwrap();
     let sql = h.dialect.render_select(&select).unwrap();
@@ -1367,7 +1373,7 @@ fn check_relation_predicate_through_a_join_table(h: &Harness) {
             parent_column: "A".to_string(),
             child_column: "B".to_string(),
         },
-        Expr::column("Tag__label").eq(Expr::param(Value::String("rust".to_string()))),
+        Expr::qualified_column("Tag", "label").eq(Expr::param(Value::String("rust".to_string()))),
     );
     let select = Select::from_table("Post").filter(filter).build().unwrap();
     let sql = h.dialect.render_select(&select).unwrap();
@@ -1709,7 +1715,7 @@ fn owned_delete_matches_borrowed_rendering() {
 fn postgres_distinct_on_uses_qualified_identifier_splitting() {
     let dialect = PostgresDialect;
     let select = Select::from_table("users")
-        .distinct(vec!["users__profile__slug".to_string()])
+        .distinct(vec![ColumnRef::qualified("users", "profile__slug")])
         .build()
         .unwrap();
 
@@ -1745,19 +1751,31 @@ fn typed_min_and_max_markers() {
 
     let select = Select::from_table("orders")
         .computed(
-            Expr::function_call(UUID_MIN_FUNCTION, vec![Expr::column("orders__sku")]),
+            Expr::function_call(
+                UUID_MIN_FUNCTION,
+                vec![Expr::qualified_column("orders", "sku")],
+            ),
             "lo",
         )
         .computed(
-            Expr::function_call(UUID_MAX_FUNCTION, vec![Expr::column("orders__sku")]),
+            Expr::function_call(
+                UUID_MAX_FUNCTION,
+                vec![Expr::qualified_column("orders", "sku")],
+            ),
             "hi",
         )
         .computed(
-            Expr::function_call(BOOLEAN_MIN_FUNCTION, vec![Expr::column("orders__paid")]),
+            Expr::function_call(
+                BOOLEAN_MIN_FUNCTION,
+                vec![Expr::qualified_column("orders", "paid")],
+            ),
             "all_paid",
         )
         .order_by_expr(
-            Expr::function_call(BOOLEAN_MAX_FUNCTION, vec![Expr::column("orders__paid")]),
+            Expr::function_call(
+                BOOLEAN_MAX_FUNCTION,
+                vec![Expr::qualified_column("orders", "paid")],
+            ),
             OrderDir::Desc,
         )
         .build()
@@ -1801,7 +1819,8 @@ mod qualified_table_names {
                 .item(SelectItem::from(ColumnMarker::new("events", "id")))
                 .inner_join(
                     TableName::qualified("public", "users"),
-                    Expr::column("events__user_id").eq(Expr::column("users__id")),
+                    Expr::qualified_column("events", "user_id")
+                        .eq(Expr::qualified_column("users", "id")),
                     vec![SelectItem::from(ColumnMarker::new("users", "email"))],
                 )
                 .build()
@@ -1894,7 +1913,7 @@ mod qualified_table_names {
                     TableName::qualified("analytics", "events"),
                     "user_id",
                     "id",
-                    Expr::column("events__kind")
+                    Expr::qualified_column("events", "kind")
                         .eq(Expr::param(Value::String("click".to_string()))),
                 ))
                 .build()
@@ -1935,7 +1954,10 @@ mod qualified_table_names {
 fn json_object_select(key: &str) -> Select {
     Select::from_table("users")
         .computed(
-            Expr::json_build_object(vec![(key.to_string(), Expr::column("users__id"))]),
+            Expr::json_build_object(vec![(
+                key.to_string(),
+                Expr::qualified_column("users", "id"),
+            )]),
             "obj",
         )
         .build()

@@ -271,11 +271,11 @@ async fn test_sqlite_array_operators_preserve_json_nulls() {
 
     let contains_null = Select::from_table("test_array_rows")
         .filter(Expr::Binary {
-            left: Box::new(Expr::column("test_array_rows__tags")),
+            left: Box::new(Expr::qualified_column("test_array_rows", "tags")),
             op: BinaryOp::ArrayContains,
             right: Box::new(Expr::param(Value::Array(vec![Value::Null]))),
         })
-        .order_by("id", OrderDir::Asc)
+        .order_by(nautilus_core::ColumnRef::new("id"), OrderDir::Asc)
         .build()
         .unwrap();
     let contains_sql = dialect.render_select(&contains_null).unwrap();
@@ -293,11 +293,11 @@ async fn test_sqlite_array_operators_preserve_json_nulls() {
 
     let contained_by_null = Select::from_table("test_array_rows")
         .filter(Expr::Binary {
-            left: Box::new(Expr::column("test_array_rows__tags")),
+            left: Box::new(Expr::qualified_column("test_array_rows", "tags")),
             op: BinaryOp::ArrayContainedBy,
             right: Box::new(Expr::param(Value::Array(vec![Value::Null]))),
         })
-        .order_by("id", OrderDir::Asc)
+        .order_by(nautilus_core::ColumnRef::new("id"), OrderDir::Asc)
         .build()
         .unwrap();
     let contained_by_sql = dialect.render_select(&contained_by_null).unwrap();
@@ -315,11 +315,11 @@ async fn test_sqlite_array_operators_preserve_json_nulls() {
 
     let overlaps_null = Select::from_table("test_array_rows")
         .filter(Expr::Binary {
-            left: Box::new(Expr::column("test_array_rows__tags")),
+            left: Box::new(Expr::qualified_column("test_array_rows", "tags")),
             op: BinaryOp::ArrayOverlaps,
             right: Box::new(Expr::param(Value::Array(vec![Value::Null]))),
         })
-        .order_by("id", OrderDir::Asc)
+        .order_by(nautilus_core::ColumnRef::new("id"), OrderDir::Asc)
         .build()
         .unwrap();
     let overlaps_sql = dialect.render_select(&overlaps_null).unwrap();

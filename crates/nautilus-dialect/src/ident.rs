@@ -32,15 +32,16 @@ pub(crate) fn push_column_alias(
     );
 }
 
-/// Render an identifier reference that may use the `table__column` shorthand.
-///
-/// The split happens only on the first `__`, so mapped column names like
-/// `users__profile__slug` still render as `users.profile__slug`.
-pub(crate) fn push_identifier_reference(sql: &mut String, name: &str, quote: char) {
-    if let Some((table, column)) = name.split_once("__") {
-        push_qualified_identifier(sql, table, column, quote);
-    } else {
-        push_quoted_identifier(sql, name, quote);
+/// Render a column reference: `table.column` when it is qualified, the bare
+/// column otherwise.
+pub(crate) fn push_column_reference(
+    sql: &mut String,
+    column: &nautilus_core::ColumnRef,
+    quote: char,
+) {
+    match column.table() {
+        Some(table) => push_qualified_identifier(sql, table, column.name(), quote),
+        None => push_quoted_identifier(sql, column.name(), quote),
     }
 }
 

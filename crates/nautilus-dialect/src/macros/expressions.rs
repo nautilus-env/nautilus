@@ -9,8 +9,8 @@ macro_rules! render_expr_common_mut {
         { $($specific:tt)* }
     ) => {
         match $expr {
-            nautilus_core::Expr::Column(name) => {
-                crate::ident::push_identifier_reference(&mut $ctx.sql, name, $quote);
+            nautilus_core::Expr::Column(column) => {
+                crate::ident::push_column_reference(&mut $ctx.sql, column, $quote);
             }
             nautilus_core::Expr::Not(inner) => {
                 $ctx.sql.push_str("NOT (");

@@ -16,7 +16,7 @@ pub(super) struct VectorFieldContext {
     /// Database column name of the vector field.
     db_name: String,
     /// Every spelling of the field a caller may pass in `nearest.field`:
-    /// logical name, database column, and qualified `table__column`.
+    /// logical name and database column.
     aliases: Vec<String>,
 }
 
@@ -28,7 +28,7 @@ pub(super) struct PkFieldContext {
     name: String,
     /// Original logical field name from the schema.
     logical_name: String,
-    /// Database column name — used to build the `table__db_col` column reference.
+    /// Database column name — the primary-key column the cursor predicate compares.
     db_name: String,
 }
 
@@ -50,11 +50,7 @@ pub(super) fn build_vector_fields(view: &ModelView<'_>) -> Vec<VectorFieldContex
         .filter(|scalar| scalar.field.is_vector())
         .map(|scalar| {
             let db_name = scalar.field.db_name.clone();
-            let mut aliases = vec![
-                scalar.logical_name().to_string(),
-                db_name.clone(),
-                format!("{}__{}", view.db_name(), db_name),
-            ];
+            let mut aliases = vec![scalar.logical_name().to_string(), db_name.clone()];
             aliases.sort();
             aliases.dedup();
             VectorFieldContext {

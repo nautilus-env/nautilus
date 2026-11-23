@@ -1,6 +1,6 @@
 //! SELECT query AST and builder.
 
-use crate::column::ColumnMarker;
+use crate::column::{ColumnMarker, ColumnRef};
 use crate::error::{Error, Result};
 use crate::expr::Expr;
 use crate::table::TableName;
@@ -52,28 +52,25 @@ pub enum OrderDir {
 /// ORDER BY clause item.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OrderBy {
-    /// Column name.
-    pub column: String,
+    /// Column to sort on.
+    pub column: ColumnRef,
     /// Sort direction.
     pub direction: OrderDir,
 }
 
 impl OrderBy {
     /// Creates a new ORDER BY clause.
-    pub fn new(column: impl Into<String>, direction: OrderDir) -> Self {
-        OrderBy {
-            column: column.into(),
-            direction,
-        }
+    pub fn new(column: ColumnRef, direction: OrderDir) -> Self {
+        OrderBy { column, direction }
     }
 
     /// Creates an ascending ORDER BY clause.
-    pub fn asc(column: impl Into<String>) -> Self {
+    pub fn asc(column: ColumnRef) -> Self {
         OrderBy::new(column, OrderDir::Asc)
     }
 
     /// Creates a descending ORDER BY clause.
-    pub fn desc(column: impl Into<String>) -> Self {
+    pub fn desc(column: ColumnRef) -> Self {
         OrderBy::new(column, OrderDir::Desc)
     }
 }
@@ -156,8 +153,8 @@ impl JoinClause {
 /// versions of each provider that implement window functions.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PartitionWindow {
-    /// Columns to partition on, as `table__column` identifier references.
-    pub partition_by: Vec<String>,
+    /// Columns to partition on.
+    pub partition_by: Vec<ColumnRef>,
     /// Rows to drop at the start of each partition.
     pub skip: u32,
     /// Rows to keep per partition after `skip`; `None` keeps all of them.
@@ -166,7 +163,7 @@ pub struct PartitionWindow {
 
 impl PartitionWindow {
     /// Creates a window partitioned on `partition_by` with no bounds.
-    pub fn new(partition_by: Vec<String>) -> Self {
+    pub fn new(partition_by: Vec<ColumnRef>) -> Self {
         Self {
             partition_by,
             skip: 0,
@@ -223,7 +220,7 @@ pub struct Select {
     /// Non-empty activates deduplication:
     /// - Postgres: `SELECT DISTINCT ON (cols)`
     /// - SQLite / MySQL: plain `SELECT DISTINCT`
-    pub distinct: Vec<String>,
+    pub distinct: Vec<ColumnRef>,
     /// HAVING clause (post-GROUP BY filter).
     pub having: Option<Expr>,
     /// ORDER BY items preserved in their original mixed column/expression order.
@@ -267,7 +264,7 @@ pub struct SelectBuilder {
     take: Option<i32>,
     skip: Option<u32>,
     group_by: Vec<ColumnMarker>,
-    distinct: Vec<String>,
+    distinct: Vec<ColumnRef>,
     having: Option<Expr>,
     order_by_items: Vec<OrderByItem>,
     order_by_exprs: Vec<(Expr, OrderDir)>,
@@ -319,7 +316,7 @@ impl SelectBuilder {
 
     /// Adds an ORDER BY clause.
     #[must_use]
-    pub fn order_by(mut self, column: impl Into<String>, direction: OrderDir) -> Self {
+    pub fn order_by(mut self, column: ColumnRef, direction: OrderDir) -> Self {
         let order = OrderBy::new(column, direction);
         self.order_by.push(order.clone());
         self.order_by_items.push(OrderByItem::Column(order));
@@ -328,7 +325,7 @@ impl SelectBuilder {
 
     /// Adds an ORDER BY ASC clause.
     #[must_use]
-    pub fn order_by_asc(mut self, column: impl Into<String>) -> Self {
+    pub fn order_by_asc(mut self, column: ColumnRef) -> Self {
         let order = OrderBy::asc(column);
         self.order_by.push(order.clone());
         self.order_by_items.push(OrderByItem::Column(order));
@@ -337,7 +334,7 @@ impl SelectBuilder {
 
     /// Adds an ORDER BY DESC clause.
     #[must_use]
-    pub fn order_by_desc(mut self, column: impl Into<String>) -> Self {
+    pub fn order_by_desc(mut self, column: ColumnRef) -> Self {
         let order = OrderBy::desc(column);
         self.order_by.push(order.clone());
         self.order_by_items.push(OrderByItem::Column(order));
@@ -415,7 +412,7 @@ impl SelectBuilder {
     ///   columns to appear first in `ORDER BY` (callers should prepend them).
     /// - **SQLite / MySQL**: emits plain `SELECT DISTINCT`.
     #[must_use]
-    pub fn distinct(mut self, columns: Vec<String>) -> Self {
+    pub fn distinct(mut self, columns: Vec<ColumnRef>) -> Self {
         self.distinct = columns;
         self
     }
@@ -458,12 +455,12 @@ mod tests {
 
     #[test]
     fn test_order_by() {
-        let asc = OrderBy::asc("id");
-        assert_eq!(asc.column, "id");
+        let asc = OrderBy::asc(ColumnRef::new("id"));
+        assert_eq!(asc.column, ColumnRef::new("id"));
         assert_eq!(asc.direction, OrderDir::Asc);
 
-        let desc = OrderBy::desc("created_at");
-        assert_eq!(desc.column, "created_at");
+        let desc = OrderBy::desc(ColumnRef::new("created_at"));
+        assert_eq!(desc.column, ColumnRef::new("created_at"));
         assert_eq!(desc.direction, OrderDir::Desc);
     }
 
@@ -513,15 +510,15 @@ mod tests {
     #[test]
     fn test_select_with_order_by() {
         let query = Select::from_table("users")
-            .order_by_desc("created_at")
-            .order_by_asc("email")
+            .order_by_desc(ColumnRef::new("created_at"))
+            .order_by_asc(ColumnRef::new("email"))
             .build()
             .unwrap();
 
         assert_eq!(query.order_by.len(), 2);
-        assert_eq!(query.order_by[0].column, "created_at");
+        assert_eq!(query.order_by[0].column, ColumnRef::new("created_at"));
         assert_eq!(query.order_by[0].direction, OrderDir::Desc);
-        assert_eq!(query.order_by[1].column, "email");
+        assert_eq!(query.order_by[1].column, ColumnRef::new("email"));
         assert_eq!(query.order_by[1].direction, OrderDir::Asc);
     }
 
@@ -550,7 +547,7 @@ mod tests {
                 SelectItem::from(ColumnMarker::new("users", "age")),
             ])
             .filter(filter)
-            .order_by_desc("id")
+            .order_by_desc(ColumnRef::new("id"))
             .take(10)
             .build()
             .unwrap();
@@ -564,7 +561,8 @@ mod tests {
 
     #[test]
     fn test_select_with_inner_join() {
-        let on = Expr::column("users__id").eq(Expr::column("posts__user_id"));
+        let on =
+            Expr::qualified_column("users", "id").eq(Expr::qualified_column("posts", "user_id"));
         let query = Select::from_table("users")
             .item(SelectItem::from(ColumnMarker::new("users", "id")))
             .inner_join(
@@ -587,7 +585,8 @@ mod tests {
 
     #[test]
     fn test_select_with_left_join() {
-        let on = Expr::column("users__id").eq(Expr::column("posts__user_id"));
+        let on =
+            Expr::qualified_column("users", "id").eq(Expr::qualified_column("posts", "user_id"));
         let query = Select::from_table("users")
             .item(SelectItem::from(ColumnMarker::new("users", "id")))
             .left_join(
@@ -609,12 +608,14 @@ mod tests {
         let query = Select::from_table("users")
             .inner_join(
                 "posts",
-                Expr::column("users__id").eq(Expr::column("posts__user_id")),
+                Expr::qualified_column("users", "id")
+                    .eq(Expr::qualified_column("posts", "user_id")),
                 vec![SelectItem::from(ColumnMarker::new("posts", "title"))],
             )
             .left_join(
                 "comments",
-                Expr::column("posts__id").eq(Expr::column("comments__post_id")),
+                Expr::qualified_column("posts", "id")
+                    .eq(Expr::qualified_column("comments", "post_id")),
                 vec![SelectItem::from(ColumnMarker::new("comments", "body"))],
             )
             .build()

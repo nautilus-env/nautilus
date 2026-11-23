@@ -122,7 +122,7 @@ impl RenderContext {
     }
 
     fn push_column_order(&mut self, order: &nautilus_core::OrderBy, quote: char) {
-        if let Some(alias) = self.aliases.computed_sql_name(&order.column) {
+        if let Some(alias) = self.aliases.computed_column_sql_name(&order.column) {
             crate::ident::push_quoted_identifier(&mut self.sql, alias, quote);
             crate::clauses::push_direction(&mut self.sql, order.direction);
         } else {
@@ -130,7 +130,12 @@ impl RenderContext {
         }
     }
 
-    fn push_distinct(&mut self, distinct: &[String], distinct_on: bool, quote: char) {
+    fn push_distinct(
+        &mut self,
+        distinct: &[nautilus_core::ColumnRef],
+        distinct_on: bool,
+        quote: char,
+    ) {
         if self.aliases.is_empty() || !distinct_on {
             crate::clauses::push_distinct(&mut self.sql, distinct, distinct_on, quote);
             return;
@@ -143,10 +148,10 @@ impl RenderContext {
             if index > 0 {
                 self.sql.push_str(", ");
             }
-            if let Some(alias) = self.aliases.computed_sql_name(column) {
+            if let Some(alias) = self.aliases.computed_column_sql_name(column) {
                 crate::ident::push_quoted_identifier(&mut self.sql, alias, quote);
             } else {
-                crate::ident::push_identifier_reference(&mut self.sql, column, quote);
+                crate::ident::push_column_reference(&mut self.sql, column, quote);
             }
         }
         self.sql.push_str(") ");
@@ -562,7 +567,7 @@ mod tests {
     fn test_array_contains_operator() {
         let dialect = PostgresDialect;
         let expr = Expr::Binary {
-            left: Box::new(Expr::column("posts__tags")),
+            left: Box::new(Expr::qualified_column("posts", "tags")),
             op: BinaryOp::ArrayContains,
             right: Box::new(Expr::param(Value::Array(vec![Value::String(
                 "rust".to_string(),
@@ -589,7 +594,7 @@ mod tests {
     fn test_array_contained_by_operator() {
         let dialect = PostgresDialect;
         let expr = Expr::Binary {
-            left: Box::new(Expr::column("posts__tags")),
+            left: Box::new(Expr::qualified_column("posts", "tags")),
             op: BinaryOp::ArrayContainedBy,
             right: Box::new(Expr::param(Value::Array(vec![
                 Value::String("rust".to_string()),
@@ -618,7 +623,7 @@ mod tests {
     fn test_array_overlaps_operator() {
         let dialect = PostgresDialect;
         let expr = Expr::Binary {
-            left: Box::new(Expr::column("posts__tags")),
+            left: Box::new(Expr::qualified_column("posts", "tags")),
             op: BinaryOp::ArrayOverlaps,
             right: Box::new(Expr::param(Value::Array(vec![
                 Value::String("rust".to_string()),
@@ -647,7 +652,7 @@ mod tests {
     fn test_array_operators_with_integers() {
         let dialect = PostgresDialect;
         let expr = Expr::Binary {
-            left: Box::new(Expr::column("posts__scores")),
+            left: Box::new(Expr::qualified_column("posts", "scores")),
             op: BinaryOp::ArrayContains,
             right: Box::new(Expr::param(Value::Array(vec![
                 Value::I32(100),
@@ -677,7 +682,7 @@ mod tests {
         let dialect = PostgresDialect;
         let select = Select::from_table("embeddings")
             .filter(
-                Expr::column("embeddings__vector")
+                Expr::qualified_column("embeddings", "vector")
                     .eq(Expr::param(Value::Vector(vec![1.0, 2.0, 3.0]))),
             )
             .build()
@@ -696,7 +701,7 @@ mod tests {
         let dialect = PostgresDialect;
         let select = Select::from_table("places")
             .filter(
-                Expr::column("places__geom")
+                Expr::qualified_column("places", "geom")
                     .eq(Expr::param(Value::Geometry("POINT(1 2)".to_string()))),
             )
             .build()
@@ -711,7 +716,7 @@ mod tests {
 
         let select = Select::from_table("places")
             .filter(
-                Expr::column("places__geog")
+                Expr::qualified_column("places", "geog")
                     .eq(Expr::param(Value::Geography("POINT(1 2)".to_string()))),
             )
             .build()
@@ -733,7 +738,7 @@ mod tests {
             fields: vec![Value::I32(0), Value::I32(0)],
         };
         let select = Select::from_table("champions")
-            .filter(Expr::column("champions__stats").eq(Expr::param(composite.clone())))
+            .filter(Expr::qualified_column("champions", "stats").eq(Expr::param(composite.clone())))
             .build()
             .unwrap();
         let sql = dialect.render_select(&select).unwrap();
@@ -847,7 +852,7 @@ mod tests {
 
         let select = Select::from_table("orders")
             .filter(Expr::Binary {
-                left: Box::new(Expr::column("orders__unit_prices")),
+                left: Box::new(Expr::qualified_column("orders", "unit_prices")),
                 op: BinaryOp::ArrayContains,
                 right: Box::new(Expr::param(Value::Array(vec![]))),
             })
@@ -893,7 +898,7 @@ mod tests {
 
         let select = Select::from_table("orders")
             .filter(Expr::Binary {
-                left: Box::new(Expr::column("orders__history")),
+                left: Box::new(Expr::qualified_column("orders", "history")),
                 op: BinaryOp::ArrayContains,
                 right: Box::new(Expr::param(history)),
             })
@@ -947,7 +952,7 @@ mod tests {
 
             let select = Select::from_table("orders")
                 .filter(Expr::Binary {
-                    left: Box::new(Expr::column("orders__paths")),
+                    left: Box::new(Expr::qualified_column("orders", "paths")),
                     op: BinaryOp::ArrayContains,
                     right: Box::new(Expr::param(values.clone())),
                 })
@@ -989,7 +994,7 @@ mod tests {
         };
 
         let select = Select::from_table("docs")
-            .filter(Expr::column("docs__slug").eq(Expr::param(citext.clone())))
+            .filter(Expr::qualified_column("docs", "slug").eq(Expr::param(citext.clone())))
             .build()
             .unwrap();
 
@@ -1031,7 +1036,7 @@ mod tests {
             .order_by_expr(
                 Expr::vector_distance(
                     nautilus_core::VectorMetric::Cosine,
-                    Expr::column("embeddings__vector"),
+                    Expr::qualified_column("embeddings", "vector"),
                     Expr::param(Value::Vector(vec![1.0, 2.0, 3.0])),
                 ),
                 nautilus_core::OrderDir::Asc,

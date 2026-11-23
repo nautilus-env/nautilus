@@ -1,10 +1,13 @@
 /// Resolve ORDER BY paths that target fields inside composite values.
 fn composite_order_expr(
-    column: &str,
+    column: &nautilus_core::ColumnRef,
 ) -> Option<nautilus_core::Expr> {
-    match column {
+    if column.table().is_some_and(|table| table != "{{ table_name }}") {
+        return None;
+    }
+    match column.name() {
 {%- for field in nested_order_by_fields %}
-        "{{ table_name }}__{{ field.path }}" | "{{ field.path }}" => Some(nautilus_core::Expr::composite_field(
+        "{{ field.path }}" => Some(nautilus_core::Expr::composite_field(
             "{{ table_name }}",
             "{{ field.parent_db_name }}",
             "{{ field.field_db_name }}",
@@ -16,20 +19,33 @@ fn composite_order_expr(
     }
 }
 
-/// Resolve a `nearest.field` reference to the qualified pgvector column it
-/// names, accepting the logical name, the database column, and the qualified
-/// `table__column` form the wire protocol uses.
-fn vector_distance_column({% if has_vector_fields %}field{% else %}_field{% endif %}: &str) -> Option<&'static str> {
+/// Resolve a `nearest.field` reference to the pgvector column it names,
+/// accepting the logical name and the database column.
+fn vector_distance_column({% if has_vector_fields %}field{% else %}_field{% endif %}: &str) -> Option<nautilus_core::ColumnRef> {
 {%- if has_vector_fields %}
     match field {
 {%- for vector in vector_fields %}
-        {% for alias in vector.aliases %}"{{ alias }}"{% if not loop.last %} | {% endif %}{% endfor %} => Some("{{ table_name }}__{{ vector.db_name }}"),
+        {% for alias in vector.aliases %}"{{ alias }}"{% if not loop.last %} | {% endif %}{% endfor %} => Some(nautilus_core::ColumnRef::from_static("{{ table_name }}", "{{ vector.db_name }}")),
 {%- endfor %}
         _ => None,
     }
 {%- else %}
     None
 {%- endif %}
+}
+
+/// Resolve a `distinct` entry to the column it deduplicates on: a field named
+/// by its Rust, logical or database name becomes that column of the table;
+/// anything else is passed through as a bare column name.
+fn distinct_column(field: &str) -> nautilus_core::ColumnRef {
+{%- for field in scalar_fields %}
+    if field == "{{ field.name }}"
+{%- if field.logical_name != field.name %} || field == "{{ field.logical_name }}"{% endif %}
+{%- if field.db_name != field.name and field.db_name != field.logical_name %} || field == "{{ field.db_name }}"{% endif %} {
+        return nautilus_core::ColumnRef::from_static("{{ table_name }}", "{{ field.db_name }}");
+    }
+{%- endfor %}
+    nautilus_core::ColumnRef::new(field)
 }
 
 /// Build the ORDER BY expression for a pgvector nearest-neighbor search.
@@ -67,7 +83,7 @@ fn nearest_order_expr(
 
     Ok(nautilus_core::Expr::vector_distance(
         nearest.metric,
-        nautilus_core::Expr::column(column),
+        nautilus_core::Expr::Column(column),
         nautilus_core::Expr::param(nautilus_core::Value::Vector(nearest.query)),
     ))
 }

@@ -61,7 +61,6 @@ model Order {
             json!({"where": {field: 1}}),
             json!({"where": {"NOT": {field: "<a/>"}}}),
             json!({"orderBy": [{field: "asc"}]}),
-            json!({"orderBy": [{format!("orders__{field}"): "desc"}]}),
             json!({"distinct": [field]}),
         ] {
             let error = QueryArgs::parse_with_context(
@@ -187,9 +186,9 @@ fn user_query_context(
     )
 }
 
-fn expr_contains_column(expr: &Expr, expected: &str) -> bool {
+fn expr_contains_column(expr: &Expr, expected: &nautilus_core::ColumnRef) -> bool {
     match expr {
-        Expr::Column(name) => name == expected,
+        Expr::Column(column) => column == expected,
         Expr::Binary { left, right, .. } => {
             expr_contains_column(left, expected) || expr_contains_column(right, expected)
         }
@@ -213,7 +212,10 @@ fn expr_contains_column(expr: &Expr, expected: &str) -> bool {
     }
 }
 
-fn select_contains_column(select: &nautilus_core::Select, expected: &str) -> bool {
+fn select_contains_column(
+    select: &nautilus_core::Select,
+    expected: &nautilus_core::ColumnRef,
+) -> bool {
     select
         .filter
         .as_ref()
@@ -455,15 +457,21 @@ model Post {
         .get("posts")
         .expect("posts include missing");
     assert_eq!(posts.order_by.len(), 1);
-    assert_eq!(posts.order_by[0].column, "created_at");
+    assert_eq!(
+        posts.order_by[0].column,
+        nautilus_core::ColumnRef::new("created_at")
+    );
     assert_eq!(posts.order_by[0].direction, OrderDir::Desc);
 
     match posts.filter.as_ref().expect("posts include filter missing") {
         Expr::Binary { left, op, right } => {
             assert_eq!(*op, BinaryOp::Eq);
             match (left.as_ref(), right.as_ref()) {
-                (Expr::Column(name), Expr::Param(Value::Bool(true))) => {
-                    assert_eq!(name, "blog_posts__is_published");
+                (Expr::Column(column), Expr::Param(Value::Bool(true))) => {
+                    assert_eq!(
+                        column,
+                        &nautilus_core::ColumnRef::qualified("blog_posts", "is_published")
+                    );
                 }
                 other => panic!("unexpected filter shape: {other:?}"),
             }
@@ -528,7 +536,10 @@ model Comment {
         .expect("comments include missing");
 
     assert_eq!(comments.order_by.len(), 1);
-    assert_eq!(comments.order_by[0].column, "created_at");
+    assert_eq!(
+        comments.order_by[0].column,
+        nautilus_core::ColumnRef::new("created_at")
+    );
     assert_eq!(comments.order_by[0].direction, OrderDir::Asc);
 
     match comments
@@ -539,8 +550,11 @@ model Comment {
         Expr::Binary { left, op, right } => {
             assert_eq!(*op, BinaryOp::LikeEscape);
             match (left.as_ref(), right.as_ref()) {
-                (Expr::Column(name), Expr::Param(Value::String(pattern))) => {
-                    assert_eq!(name, "comments__body_text");
+                (Expr::Column(column), Expr::Param(Value::String(pattern))) => {
+                    assert_eq!(
+                        column,
+                        &nautilus_core::ColumnRef::qualified("comments", "body_text")
+                    );
                     assert_eq!(pattern, "%hello%");
                 }
                 other => panic!("unexpected nested filter shape: {other:?}"),
@@ -660,7 +674,10 @@ model Report {
     let filter = query_args.filter.expect("relation filter missing");
     assert!(matches!(filter, Expr::Exists(_)));
     assert!(
-        expr_contains_column(&filter, "blog_posts__post_status"),
+        expr_contains_column(
+            &filter,
+            &nautilus_core::ColumnRef::qualified("blog_posts", "post_status")
+        ),
         "expected mapped child column qualification in relation filter"
     );
     assert!(
@@ -676,7 +693,10 @@ model Report {
         "expected nested none() relation subquery"
     );
     assert!(
-        expr_contains_column(&filter, "comment_reports__kind_text"),
+        expr_contains_column(
+            &filter,
+            &nautilus_core::ColumnRef::qualified("comment_reports", "kind_text")
+        ),
         "expected mapped grandchild column qualification in nested relation filter"
     );
 }
@@ -734,7 +754,7 @@ model Post {
     let pattern = r"%50\%\_off%";
     let typed = FindManyArgs {
         where_: Some(
-            Expr::column("User__name")
+            Expr::qualified_column("User", "name")
                 .like_escape(Expr::param(Value::String(pattern.to_string())))
                 .and(Expr::relation_some(
                     "posts",
@@ -742,12 +762,18 @@ model Post {
                     "Post",
                     "author_id",
                     "id",
-                    Expr::column("Post__published").eq(Expr::param(true)),
+                    Expr::qualified_column("Post", "published").eq(Expr::param(true)),
                 )),
         ),
         order_by: vec![
-            OrderBy::new("User__name", OrderDir::Asc),
-            OrderBy::new("User__id", OrderDir::Desc),
+            OrderBy::new(
+                nautilus_core::ColumnRef::qualified("User", "name"),
+                OrderDir::Asc,
+            ),
+            OrderBy::new(
+                nautilus_core::ColumnRef::qualified("User", "id"),
+                OrderDir::Desc,
+            ),
         ],
         take: Some(5),
         skip: Some(2),
@@ -769,7 +795,7 @@ model Post {
         parsed
             .order_by
             .iter()
-            .map(|order| (order.column.as_str(), order.direction))
+            .map(|order| (order.column.name(), order.direction))
             .collect::<Vec<_>>(),
         vec![("name", OrderDir::Asc), ("id", OrderDir::Desc)]
     );
@@ -790,7 +816,7 @@ model Post {
             op: BinaryOp::LikeEscape,
             right,
         } => {
-            assert!(matches!(left.as_ref(), Expr::Column(name) if name == "name"));
+            assert!(matches!(left.as_ref(), Expr::Column(column) if column.name() == "name"));
             assert!(
                 matches!(right.as_ref(), Expr::Param(Value::String(round_tripped)) if round_tripped == pattern)
             );
@@ -799,7 +825,10 @@ model Post {
     }
 
     assert!(matches!(relation, Expr::Exists(_)));
-    assert!(expr_contains_column(relation, "Post__published"));
+    assert!(expr_contains_column(
+        relation,
+        &nautilus_core::ColumnRef::qualified("Post", "published")
+    ));
 }
 
 /// A cursor value binds as the type of the key it names, as a `where` value

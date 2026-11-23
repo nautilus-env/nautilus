@@ -1256,7 +1256,7 @@ pub(crate) fn serialize_update_filter_for_engine(
 /// columns covering exactly one of those sets.
 pub(crate) fn is_single_record_filter(
     filter: &nautilus_core::Expr,
-    field_name: fn(&str) -> Option<&'static str>,
+    field_name: fn(&nautilus_core::ColumnRef) -> Option<&'static str>,
     constraints: &[&[&str]],
 ) -> bool {
     let mut fields = std::collections::HashSet::new();
@@ -1271,7 +1271,7 @@ pub(crate) fn is_single_record_filter(
 
 fn collect_single_record_filter_fields(
     expr: &nautilus_core::Expr,
-    field_name: fn(&str) -> Option<&'static str>,
+    field_name: fn(&nautilus_core::ColumnRef) -> Option<&'static str>,
     fields: &mut std::collections::HashSet<&'static str>,
 ) -> bool {
     use nautilus_core::{BinaryOp, Expr};

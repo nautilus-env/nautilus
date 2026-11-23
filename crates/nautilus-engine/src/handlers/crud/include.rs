@@ -19,7 +19,7 @@ use std::collections::HashMap;
 
 use futures::stream::{self, StreamExt, TryStreamExt};
 use nautilus_connector::Row;
-use nautilus_core::{Expr, JoinClause, JoinType, PartitionWindow, SelectItem, Value};
+use nautilus_core::{ColumnMarker, Expr, JoinClause, JoinType, PartitionWindow, SelectItem, Value};
 use nautilus_protocol::ProtocolError;
 use nautilus_schema::ir::ModelIr;
 use serde_json::Value as JsonValue;
@@ -48,10 +48,10 @@ fn parent_join_column(rel_info: &RelationInfo) -> String {
 /// For an ordinary relation that is the child's own foreign key; for an
 /// implicit many-to-many it is the parent-side column of the join table, which
 /// the query projects alongside the child's columns.
-fn child_join_column(rel_info: &RelationInfo) -> String {
+fn child_join_column(rel_info: &RelationInfo) -> ColumnMarker {
     match &rel_info.via {
-        Some(via) => format!("{}__{}", via.table.name, via.parent_column),
-        None => format!("{}__{}", rel_info.target_table.name, rel_info.fk_db),
+        Some(via) => ColumnMarker::new(&via.table.name, &via.parent_column),
+        None => ColumnMarker::new(&rel_info.target_table.name, &rel_info.fk_db),
     }
 }
 
@@ -83,8 +83,9 @@ fn relation_join(
             ))
         })?;
 
-    let on = Expr::column(format!("{}__{}", via.table.name, via.child_column)).eq(Expr::column(
-        format!("{}__{}", rel_info.target_table.name, rel_info.fk_db),
+    let on = Expr::qualified_column(&via.table.name, &via.child_column).eq(Expr::qualified_column(
+        &rel_info.target_table.name,
+        &rel_info.fk_db,
     ));
 
     Ok(Some(RelationJoin {
@@ -264,7 +265,7 @@ fn partition_window_for(
         return Err(Unwindowable);
     }
 
-    let mut window = PartitionWindow::new(vec![child_join_column(rel_info)])
+    let mut window = PartitionWindow::new(vec![child_join_column(rel_info).into()])
         .skip(include_node.skip.unwrap_or(0));
     if let Some(take) = include_node.take {
         window = window.take(take.unsigned_abs());
@@ -296,7 +297,8 @@ async fn load_relation_include_value(
             ))
         })?;
 
-    let join_filter = Expr::column(child_join_column(rel_info)).eq(Expr::param(parent_value));
+    let join_filter =
+        Expr::Column(child_join_column(rel_info).into()).eq(Expr::param(parent_value));
     let filter = Some(if let Some(child_filter) = include_node.filter.clone() {
         join_filter.and(child_filter)
     } else {
@@ -413,7 +415,7 @@ async fn batch_load_relation_include(
         if keys.is_empty() {
             break;
         }
-        let in_predicate = Expr::column(child_join_column(rel_info))
+        let in_predicate = Expr::Column(child_join_column(rel_info).into())
             .in_list(keys.into_iter().map(Expr::param).collect());
         let filter = Some(if let Some(child_filter) = include_node.filter.clone() {
             in_predicate.and(child_filter)
@@ -447,7 +449,7 @@ async fn batch_load_relation_include(
     }
 
     let projection = IncludeProjection::for_model(target_model);
-    let child_join = child_join_column(rel_info);
+    let child_join = child_join_column(rel_info).alias();
     Ok(Some(build_include_values(
         row_keys,
         key_counts,

@@ -1,6 +1,6 @@
 //! Bounded PostgreSQL projection aliases and their original result names.
 
-use nautilus_core::{ColumnMarker, Select, SelectItem};
+use nautilus_core::{ColumnMarker, ColumnRef, Select, SelectItem};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -82,11 +82,13 @@ impl OutputAliases {
         self.names.get(original).map_or(original, String::as_str)
     }
 
-    pub(crate) fn computed_sql_name(&self, original: &str) -> Option<&str> {
-        self.computed
-            .contains(original)
-            .then(|| self.names.get(original).map(String::as_str))
-            .flatten()
+    /// The shortened alias a bare column reference stands for when it names a
+    /// computed projection whose alias was too long to keep.
+    pub(crate) fn computed_column_sql_name(&self, column: &ColumnRef) -> Option<&str> {
+        if column.table().is_some() || !self.computed.contains(column.name()) {
+            return None;
+        }
+        self.names.get(column.name()).map(String::as_str)
     }
 
     pub(crate) fn into_restored(self) -> Vec<(String, Arc<str>)> {

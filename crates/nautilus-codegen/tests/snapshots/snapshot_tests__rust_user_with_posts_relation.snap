@@ -1156,14 +1156,15 @@ use crate::runtime::{
 
 use crate::runtime::serialize_update_filter_for_engine;
 
-fn single_record_filter_field_name(column: &str) -> Option<&'static str> {
-    if column == "User__id"
-        || column == "id"
+fn single_record_filter_field_name(column: &nautilus_core::ColumnRef) -> Option<&'static str> {
+    if column.table().is_some_and(|table| table != "User") {
+        return None;
+    }
+    if column.name() == "id"
     {
         return Some("id");
     }
-    if column == "User__name"
-        || column == "name"
+    if column.name() == "name"
     {
         return Some("name");
     }
@@ -1764,7 +1765,7 @@ where
                 };
 
                 // Build a primary-key filter to delete exactly that one record
-                let pk_filter = nautilus_core::Expr::column("User__id").eq(nautilus_core::Expr::param(record.id.clone()));
+                let pk_filter = nautilus_core::Expr::qualified_column("User", "id").eq(nautilus_core::Expr::param(record.id.clone()));
                 UserDelete::new(_c.clone()).where_(pk_filter).exec().await?;
                 Ok(Some(record))
             },
@@ -2143,18 +2144,33 @@ where
 
 /// Resolve ORDER BY paths that target fields inside composite values.
 fn composite_order_expr(
-    column: &str,
+    column: &nautilus_core::ColumnRef,
 ) -> Option<nautilus_core::Expr> {
-    match column {
+    if column.table().is_some_and(|table| table != "User") {
+        return None;
+    }
+    match column.name() {
         _ => None,
     }
 }
 
-/// Resolve a `nearest.field` reference to the qualified pgvector column it
-/// names, accepting the logical name, the database column, and the qualified
-/// `table__column` form the wire protocol uses.
-fn vector_distance_column(_field: &str) -> Option<&'static str> {
+/// Resolve a `nearest.field` reference to the pgvector column it names,
+/// accepting the logical name and the database column.
+fn vector_distance_column(_field: &str) -> Option<nautilus_core::ColumnRef> {
     None
+}
+
+/// Resolve a `distinct` entry to the column it deduplicates on: a field named
+/// by its Rust, logical or database name becomes that column of the table;
+/// anything else is passed through as a bare column name.
+fn distinct_column(field: &str) -> nautilus_core::ColumnRef {
+    if field == "id" {
+        return nautilus_core::ColumnRef::from_static("User", "id");
+    }
+    if field == "name" {
+        return nautilus_core::ColumnRef::from_static("User", "name");
+    }
+    nautilus_core::ColumnRef::new(field)
 }
 
 /// Build the ORDER BY expression for a pgvector nearest-neighbor search.
@@ -2192,7 +2208,7 @@ fn nearest_order_expr(
 
     Ok(nautilus_core::Expr::vector_distance(
         nearest.metric,
-        nautilus_core::Expr::column(column),
+        nautilus_core::Expr::Column(column),
         nautilus_core::Expr::param(nautilus_core::Value::Vector(nearest.query)),
     ))
 }
@@ -2344,11 +2360,12 @@ where
 
         // Auto-add distinct columns to ORDER BY so they appear first (required for
         // Postgres DISTINCT ON; harmless for SQLite / MySQL which use plain DISTINCT).
+        let distinct: Vec<ColumnRef> = distinct.iter().map(|field| distinct_column(field)).collect();
         if !distinct.is_empty() {
-            let existing_cols: std::collections::HashSet<&str> =
-                order_by.iter().map(|o| o.column.as_str()).collect();
+            let existing_cols: std::collections::HashSet<&ColumnRef> =
+                order_by.iter().map(|o| &o.column).collect();
             for col in &distinct {
-                if !existing_cols.contains(col.as_str()) {
+                if !existing_cols.contains(col) {
                     let dir = if backward { OrderDir::Desc } else { OrderDir::Asc };
                     builder = builder.order_by(col.clone(), dir);
                 }
@@ -2359,10 +2376,10 @@ where
         // Build an inclusive keyset WHERE clause from the cursor map and merge
         // it with any caller-supplied filter.
         let effective_filter = if let Some(ref cursor_map) = cursor {
-            // Static PK field (cursor-map-key, table__db_col) pairs - generated
+            // Static PK field (cursor-map-key, column) pairs - generated
             // at code-generation time from the model's primary-key definition.
-            let pk_pairs: &[(&str, &str)] = &[
-                ("id", "User__id"),
+            let pk_pairs: &[(&str, ColumnRef)] = &[
+                ("id", ColumnRef::from_static("User", "id")),
             ];
             let cursor_pred =
                 nautilus_core::build_cursor_predicate(pk_pairs, cursor_map, backward)?;
@@ -2370,10 +2387,10 @@ where
             // Auto-add any PK column that is not yet in order_by so that the
             // keyset predicate is unambiguous.
             let existing_cols: std::collections::HashSet<&str> =
-                order_by.iter().map(|o| o.column.as_str()).collect();
+                order_by.iter().map(|o| o.column.name()).collect();
             if !existing_cols.contains("id") {
                 let dir = if backward { OrderDir::Desc } else { OrderDir::Asc };
-                builder = builder.order_by("id".to_string(), dir);
+                builder = builder.order_by(ColumnRef::new("id"), dir);
             }
 
             Some(match filter {
@@ -2473,11 +2490,12 @@ where
             builder = builder.item(SelectItem::column(column));
         }
 
+        let distinct: Vec<ColumnRef> = distinct.iter().map(|field| distinct_column(field)).collect();
         if !distinct.is_empty() {
-            let existing_cols: std::collections::HashSet<&str> =
-                order_by.iter().map(|o| o.column.as_str()).collect();
+            let existing_cols: std::collections::HashSet<&ColumnRef> =
+                order_by.iter().map(|o| &o.column).collect();
             for col in &distinct {
-                if !existing_cols.contains(col.as_str()) {
+                if !existing_cols.contains(col) {
                     let dir = if backward { OrderDir::Desc } else { OrderDir::Asc };
                     builder = builder.order_by(col.clone(), dir);
                 }
@@ -2485,17 +2503,17 @@ where
         }
 
         let effective_filter = if let Some(ref cursor_map) = cursor {
-            let pk_pairs: &[(&str, &str)] = &[
-                ("id", "User__id"),
+            let pk_pairs: &[(&str, ColumnRef)] = &[
+                ("id", ColumnRef::from_static("User", "id")),
             ];
             let cursor_pred =
                 nautilus_core::build_cursor_predicate(pk_pairs, cursor_map, backward)?;
 
             let existing_cols: std::collections::HashSet<&str> =
-                order_by.iter().map(|o| o.column.as_str()).collect();
+                order_by.iter().map(|o| o.column.name()).collect();
             if !existing_cols.contains("id") {
                 let dir = if backward { OrderDir::Desc } else { OrderDir::Asc };
-                builder = builder.order_by("id".to_string(), dir);
+                builder = builder.order_by(ColumnRef::new("id"), dir);
             }
 
             Some(match filter {

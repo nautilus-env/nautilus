@@ -85,7 +85,12 @@ impl RenderContext {
         crate::clauses::push_column_order(&mut self.sql, order, quote);
     }
 
-    fn push_distinct(&mut self, distinct: &[String], distinct_on: bool, quote: char) {
+    fn push_distinct(
+        &mut self,
+        distinct: &[nautilus_core::ColumnRef],
+        distinct_on: bool,
+        quote: char,
+    ) {
         crate::clauses::push_distinct(&mut self.sql, distinct, distinct_on, quote);
     }
     fn push_aliased_column(&mut self, column: &nautilus_core::ColumnMarker, quote: char) {
@@ -286,7 +291,7 @@ mod tests {
     fn test_array_contains_operator() {
         let dialect = SqliteDialect;
         let expr = Expr::Binary {
-            left: Box::new(Expr::column("posts__tags")),
+            left: Box::new(Expr::qualified_column("posts", "tags")),
             op: BinaryOp::ArrayContains,
             right: Box::new(Expr::param(Value::Array(vec![Value::String(
                 "rust".to_string(),
@@ -313,7 +318,7 @@ mod tests {
     fn test_array_contained_by_operator() {
         let dialect = SqliteDialect;
         let expr = Expr::Binary {
-            left: Box::new(Expr::column("posts__tags")),
+            left: Box::new(Expr::qualified_column("posts", "tags")),
             op: BinaryOp::ArrayContainedBy,
             right: Box::new(Expr::param(Value::Array(vec![
                 Value::String("rust".to_string()),
@@ -342,7 +347,7 @@ mod tests {
     fn test_array_overlaps_operator() {
         let dialect = SqliteDialect;
         let expr = Expr::Binary {
-            left: Box::new(Expr::column("posts__tags")),
+            left: Box::new(Expr::qualified_column("posts", "tags")),
             op: BinaryOp::ArrayOverlaps,
             right: Box::new(Expr::param(Value::Array(vec![
                 Value::String("rust".to_string()),

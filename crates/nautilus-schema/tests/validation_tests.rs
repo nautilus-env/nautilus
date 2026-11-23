@@ -25,23 +25,15 @@ model User {
 }
 
 #[test]
-fn table_names_cannot_contain_a_double_underscore() {
+fn table_and_column_names_may_contain_a_double_underscore() {
     for source in [
         "model Account {\n  id Int @id\n  @@map(\"app__accounts\")\n}\n",
         "model app__Account {\n  id Int @id\n}\n",
         "view Report {\n  id Int @id\n  @@map(\"daily__report\")\n}\n",
+        "model Account {\n  id Int @id\n  city String @map(\"home__city\")\n}\n",
     ] {
-        let err = validate_schema(parse(source).unwrap()).unwrap_err();
-        match err {
-            SchemaError::Validation(msg, _) => {
-                assert!(msg.contains("cannot contain '__'"), "{msg}")
-            }
-            other => panic!("Expected validation error, got {other:?}"),
-        }
+        validate_schema(parse(source).unwrap()).expect(source);
     }
-
-    let single = "model Account {\n  id Int @id\n  @@map(\"app_accounts\")\n}\n";
-    validate_schema(parse(single).unwrap()).expect("a single underscore is fine");
 }
 
 #[test]

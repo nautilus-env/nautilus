@@ -8,9 +8,7 @@
 
 use serde_json::{Map as JsonMap, Value as JsonValue};
 
-use super::expressions::{
-    expr_value_to_json, like_operator_and_value, list_expr_to_json_array, strip_column_qualifier,
-};
+use super::expressions::{expr_value_to_json, like_operator_and_value, list_expr_to_json_array};
 use crate::expr::RelationFilterOp;
 use crate::{BinaryOp, Error, Expr, Result};
 
@@ -137,7 +135,7 @@ fn collect_logical_operands(name: &str, expr: &Expr, out: &mut Vec<JsonValue>) -
 
 fn field_predicate_to_json(left: &Expr, op: &BinaryOp, right: &Expr) -> Result<JsonValue> {
     let field = match left {
-        Expr::Column(name) => strip_column_qualifier(name),
+        Expr::Column(column) => column.name().to_string(),
         other => {
             return Err(Error::InvalidQuery(format!(
                 "query cannot be serialized to engine JSON: unsupported field operand {:?}",
@@ -182,7 +180,7 @@ fn field_predicate_to_json(left: &Expr, op: &BinaryOp, right: &Expr) -> Result<J
 
 fn null_predicate_to_json(inner: &Expr, is_null: bool) -> Result<JsonValue> {
     let field = match inner {
-        Expr::Column(name) => strip_column_qualifier(name),
+        Expr::Column(column) => column.name().to_string(),
         other => {
             return Err(Error::InvalidQuery(format!(
                 "query cannot be serialized to engine JSON: unsupported null predicate {:?}",
@@ -212,7 +210,7 @@ mod tests {
 
     #[test]
     fn comparison_membership_and_null_operators_map_to_their_wire_names() {
-        let views = || Expr::column("Entry__views");
+        let views = || Expr::qualified_column("Entry", "views");
 
         assert_eq!(
             filter_json(views().eq(Expr::param(1))),
@@ -262,9 +260,9 @@ mod tests {
 
     #[test]
     fn nested_or_flattens_into_one_array_in_operand_order() {
-        let published = Expr::column("Entry__published").eq(Expr::param(true));
-        let views = Expr::column("Entry__views").gt(Expr::param(10));
-        let slug = Expr::column("Entry__slug").eq(Expr::param("rust"));
+        let published = Expr::qualified_column("Entry", "published").eq(Expr::param(true));
+        let views = Expr::qualified_column("Entry", "views").gt(Expr::param(10));
+        let slug = Expr::qualified_column("Entry", "slug").eq(Expr::param("rust"));
 
         assert_eq!(
             filter_json(published.or(views).or(slug)),
@@ -282,7 +280,10 @@ mod tests {
     fn unsupported_expression_returns_invalid_query() {
         let expr = Expr::exists(
             Select::from_table("Post")
-                .filter(Expr::column("Post__user_id").eq(Expr::column("User__id")))
+                .filter(
+                    Expr::qualified_column("Post", "user_id")
+                        .eq(Expr::qualified_column("User", "id")),
+                )
                 .build()
                 .expect("valid select"),
         );

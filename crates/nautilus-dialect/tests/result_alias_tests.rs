@@ -1,6 +1,6 @@
 use nautilus_core::{
-    ColumnMarker, Delete, Expr, Insert, OrderDir, PartitionWindow, Select, SelectItem, Update,
-    Value,
+    ColumnMarker, ColumnRef, Delete, Expr, Insert, OrderDir, PartitionWindow, Select, SelectItem,
+    Update, Value,
 };
 use nautilus_dialect::{Dialect, MysqlDialect, PostgresDialect, SqliteDialect};
 
@@ -83,8 +83,8 @@ fn postgres_order_by_and_distinct_use_the_bounded_computed_alias() {
     let alias = "è".repeat(32);
     let select = Select::from_table("orders")
         .item(SelectItem::computed(Expr::param(Value::I32(7)), &alias))
-        .distinct(vec![alias.clone()])
-        .order_by(&alias, OrderDir::Asc)
+        .distinct(vec![ColumnRef::new(&alias)])
+        .order_by(ColumnRef::new(&alias), OrderDir::Asc)
         .build()
         .unwrap();
     let output = PostgresDialect.render_select_output_owned(select).unwrap();

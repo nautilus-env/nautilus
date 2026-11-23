@@ -165,8 +165,8 @@ model Profile {
         assert_eq!(metadata.scalar_hints()[1], Some(ValueHint::DateTime));
         assert_eq!(metadata.primary_key_fields().len(), 1);
         assert_eq!(
-            metadata.primary_key_fields()[0].qualified_column(),
-            "User__id"
+            metadata.primary_key_fields()[0].column(),
+            &nautilus_core::ColumnRef::qualified("User", "id")
         );
 
         let first = metadata

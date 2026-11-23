@@ -2,20 +2,12 @@
 //! reference and a value operand.
 //!
 //! A [`Expr::Param`] carries a [`Value`](crate::Value), which the wire format
-//! writes as plain JSON; a column carries the `Model__column` alias the query
-//! builder uses to keep joined columns apart, which the wire format writes as
-//! the bare field name.
+//! writes as plain JSON; a column is written as its bare name, without the
+//! table that qualifies it.
 
 use serde_json::Value as JsonValue;
 
 use crate::{Error, Expr, Result};
-
-/// Turn a `Model__column` alias into the field name used on the wire.
-pub(super) fn strip_column_qualifier(name: &str) -> String {
-    name.split_once("__")
-        .map(|(_, column)| column.to_string())
-        .unwrap_or_else(|| name.to_string())
-}
 
 pub(super) fn expr_value_to_json(expr: &Expr) -> Result<JsonValue> {
     match expr {
@@ -172,14 +164,8 @@ mod tests {
     }
 
     #[test]
-    fn a_column_alias_becomes_the_bare_field_name() {
-        assert_eq!(strip_column_qualifier("Entry__slug"), "slug");
-        assert_eq!(strip_column_qualifier("slug"), "slug");
-    }
-
-    #[test]
     fn a_non_parameter_operand_is_rejected() {
-        let column = Expr::column("Entry__slug");
+        let column = Expr::qualified_column("Entry", "slug");
 
         assert!(matches!(
             expr_value_to_json(&column).expect_err("a column is not a value"),

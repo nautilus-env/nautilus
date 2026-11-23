@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use serde_json::Value as JsonValue;
 
-use nautilus_core::{BinaryOp, Expr, OrderBy, OrderDir};
+use nautilus_core::{BinaryOp, ColumnRef, Expr, OrderBy, OrderDir};
 use nautilus_protocol::ProtocolError;
 use nautilus_schema::ir::{FieldIr, ModelIr, ResolvedFieldType, ScalarType};
 
@@ -48,9 +48,8 @@ pub(super) fn parse_order_by(
 
             if let Some(types) = field_types.filter(|types| !types.is_empty()) {
                 let root = field
-                    .split_once("__")
-                    .map_or(field.as_str(), |(_, column)| column);
-                let root = root.split_once('.').map_or(root, |(parent, _)| parent);
+                    .split_once('.')
+                    .map_or(field.as_str(), |(parent, _)| parent);
                 if !types.contains_key(root) {
                     return Err(ProtocolError::InvalidFilter(format!(
                         "Unknown orderBy field '{}'",
@@ -78,10 +77,7 @@ pub(super) fn parse_order_by(
                 )));
             }
 
-            result.push(OrderBy {
-                column: field.clone(),
-                direction: dir,
-            });
+            result.push(OrderBy::new(ColumnRef::new(field), dir));
         }
     }
 
@@ -181,7 +177,7 @@ pub(crate) fn parse_group_by_order_by(
                                 .get(field.as_str())
                                 .cloned()
                                 .unwrap_or_else(|| field.clone());
-                            Expr::Column(format!("{}__{}", table, db_col))
+                            Expr::qualified_column(table, db_col)
                         };
                         let agg_expr = aggregate_call(agg_fn, model, field, agg_arg);
                         orders.push(GroupByOrderItem::Expr(agg_expr, dir));
@@ -199,8 +195,10 @@ pub(crate) fn parse_group_by_order_by(
                         .get(key.as_str())
                         .cloned()
                         .unwrap_or_else(|| key.clone());
-                    let qualified = format!("{}__{}", table, db_col);
-                    orders.push(GroupByOrderItem::Column(OrderBy::new(qualified, dir)));
+                    orders.push(GroupByOrderItem::Column(OrderBy::new(
+                        ColumnRef::qualified(table, db_col),
+                        dir,
+                    )));
                 }
             }
         }
@@ -239,7 +237,7 @@ fn having_column(table: &str, logical_to_db: &HashMap<String, String>, field: &s
         .get(field)
         .cloned()
         .unwrap_or_else(|| field.to_string());
-    Expr::Column(format!("{}__{}", table, db_col))
+    Expr::qualified_column(table, db_col)
 }
 
 fn having_operators<'a>(

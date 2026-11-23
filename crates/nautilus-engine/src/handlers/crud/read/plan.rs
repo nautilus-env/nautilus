@@ -9,7 +9,7 @@
 use std::collections::HashMap;
 
 use nautilus_connector::Row;
-use nautilus_core::{Expr, OrderDir, Select, SelectCapacity, SelectItem, Value};
+use nautilus_core::{ColumnRef, Expr, OrderDir, Select, SelectCapacity, SelectItem, Value};
 use nautilus_dialect::SqlOutput;
 use nautilus_protocol::ProtocolError;
 use nautilus_schema::ir::ModelIr;
@@ -91,7 +91,7 @@ pub(super) fn build_find_many_plan(
         crate::filter::ensure_xml_comparable(field, field_types, "distinct")?;
     }
     for order in &query_args.order_by {
-        crate::filter::ensure_xml_comparable(&order.column, field_types, "orderBy")?;
+        crate::filter::ensure_xml_comparable(order.column.name(), field_types, "orderBy")?;
     }
     let QueryArgs {
         filter,
@@ -142,7 +142,7 @@ pub(super) fn build_find_many_plan(
         let cursor_pred = cursor_predicate(pk_fields, cursor_map, backward)?;
 
         let existing_order_cols: std::collections::HashSet<&str> =
-            order_by.iter().map(|order| order.column.as_str()).collect();
+            order_by.iter().map(|order| order.column.name()).collect();
         for pk_field in pk_fields {
             if !existing_order_cols.contains(pk_field.db_name()) {
                 let dir = if backward {
@@ -150,7 +150,7 @@ pub(super) fn build_find_many_plan(
                 } else {
                     OrderDir::Asc
                 };
-                builder = builder.order_by(pk_field.db_name().to_string(), dir);
+                builder = builder.order_by(ColumnRef::new(pk_field.db_name()), dir);
             }
         }
 
@@ -173,7 +173,7 @@ pub(super) fn build_find_many_plan(
             .unwrap_or(nearest.field);
         let distance_expr = Expr::vector_distance(
             nearest.metric,
-            Expr::column(format!("{}__{}", model.db_name, db_col)),
+            Expr::qualified_column(&model.db_name, db_col),
             Expr::param(Value::Vector(nearest.query)),
         );
         builder = builder.order_by_expr(distance_expr, OrderDir::Asc);
@@ -181,7 +181,7 @@ pub(super) fn build_find_many_plan(
 
     if !distinct.is_empty() {
         let existing_order_cols: std::collections::HashSet<&str> =
-            order_by.iter().map(|order| order.column.as_str()).collect();
+            order_by.iter().map(|order| order.column.name()).collect();
         for column in &distinct {
             let db_col = logical_to_db
                 .get(column.as_str())
@@ -193,7 +193,7 @@ pub(super) fn build_find_many_plan(
                 } else {
                     OrderDir::Asc
                 };
-                builder = builder.order_by(db_col, dir);
+                builder = builder.order_by(ColumnRef::new(db_col), dir);
             }
         }
     }
@@ -207,9 +207,9 @@ pub(super) fn build_find_many_plan(
         } else {
             order.direction
         };
-        match resolve_order_target(state, model, logical_to_db, &order.column)? {
+        match resolve_order_target(state, model, logical_to_db, order.column.name())? {
             ResolvedOrderTarget::Column(db_col) => {
-                builder = builder.order_by(db_col, dir);
+                builder = builder.order_by(ColumnRef::new(db_col), dir);
             }
             ResolvedOrderTarget::Expr(expr) => {
                 builder = builder.order_by_expr(expr, dir);
@@ -246,13 +246,14 @@ pub(super) fn build_find_many_plan(
         }
     }
     if distinct_fallback.is_none() && !distinct.is_empty() {
-        let distinct_db: Vec<String> = distinct
+        let distinct_db: Vec<ColumnRef> = distinct
             .iter()
             .map(|column| {
-                logical_to_db
-                    .get(column.as_str())
-                    .cloned()
-                    .unwrap_or_else(|| column.clone())
+                ColumnRef::new(
+                    logical_to_db
+                        .get(column.as_str())
+                        .map_or(column.as_str(), String::as_str),
+                )
             })
             .collect();
         builder = builder.distinct(distinct_db);
@@ -339,7 +340,7 @@ pub(super) fn find_many_cache_request(
                 shape
                     .predicates
                     .iter()
-                    .map(|(column, op, variant)| ((*column).to_string(), op.clone(), *variant))
+                    .map(|(column, op, variant)| ((*column).clone(), op.clone(), *variant))
                     .collect(),
                 shape.values.iter().map(|value| (*value).clone()).collect(),
             )
@@ -381,6 +382,10 @@ pub(super) fn find_unique_plan_key(
     crate::plan_cache::FindUniquePlanKey {
         model_db_name: crate::metadata::model_table(model).to_string(),
         selected_logical_fields: resolved_projection(metadata, selected_fields),
-        filter_columns: shape.columns.iter().map(|s| s.to_string()).collect(),
+        filter_columns: shape
+            .columns
+            .iter()
+            .map(|column| (*column).clone())
+            .collect(),
     }
 }

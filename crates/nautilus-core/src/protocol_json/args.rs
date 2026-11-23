@@ -9,7 +9,6 @@ use std::collections::HashMap;
 
 use serde_json::{Map as JsonMap, Value as JsonValue};
 
-use super::expressions::strip_column_qualifier;
 use super::filters::expr_to_filter_json;
 use crate::{FindManyArgs, IncludeRelation, OrderBy, OrderDir, Result, Value, VectorNearest};
 
@@ -160,7 +159,7 @@ fn select_map_to_json_object(select: &HashMap<String, bool>) -> JsonMap<String, 
 fn cursor_map_to_json_object(cursor: &HashMap<String, Value>) -> JsonMap<String, JsonValue> {
     let mut result = JsonMap::with_capacity(cursor.len());
     for (field, value) in cursor {
-        result.insert(strip_column_qualifier(field), value.to_json_plain());
+        result.insert(field.clone(), value.to_json_plain());
     }
     result
 }
@@ -168,7 +167,7 @@ fn cursor_map_to_json_object(cursor: &HashMap<String, Value>) -> JsonMap<String,
 fn distinct_fields_to_json(distinct: &[String]) -> Vec<JsonValue> {
     let mut result = Vec::with_capacity(distinct.len());
     for field in distinct {
-        result.push(JsonValue::String(strip_column_qualifier(field)));
+        result.push(JsonValue::String(field.clone()));
     }
     result
 }
@@ -237,7 +236,7 @@ fn include_relation_to_json_object(
 fn order_by_to_json(order: &OrderBy) -> Result<JsonValue> {
     let mut result = JsonMap::new();
     result.insert(
-        strip_column_qualifier(&order.column),
+        order.column.name().to_string(),
         JsonValue::String(match order.direction {
             OrderDir::Asc => "asc".to_string(),
             OrderDir::Desc => "desc".to_string(),
@@ -250,7 +249,7 @@ fn nearest_to_json(nearest: &VectorNearest) -> JsonValue {
     let mut result = JsonMap::with_capacity(3);
     result.insert(
         "field".to_string(),
-        JsonValue::String(strip_column_qualifier(&nearest.field)),
+        JsonValue::String(nearest.field.clone()),
     );
     result.insert(
         "query".to_string(),
@@ -284,7 +283,7 @@ mod tests {
             where_: Some(
                 Column::<String>::new("Entry", "slug")
                     .contains("rust-entry-")
-                    .and(Expr::column("Entry__id").gt(Expr::param(2))),
+                    .and(Expr::qualified_column("Entry", "id").gt(Expr::param(2))),
             ),
             order_by: vec![
                 Column::<i32>::new("Entry", "id").asc(),
@@ -303,9 +302,9 @@ mod tests {
             )]),
             select: HashMap::from([("id".to_string(), true), ("slug".to_string(), true)]),
             cursor: Some(HashMap::from([("id".to_string(), Value::I32(10))])),
-            distinct: vec!["Entry__slug".to_string()],
+            distinct: vec!["slug".to_string()],
             nearest: Some(VectorNearest {
-                field: "Entry__embedding".to_string(),
+                field: "embedding".to_string(),
                 query: vec![1.0, 2.0, 3.0],
                 metric: VectorMetric::Cosine,
             }),

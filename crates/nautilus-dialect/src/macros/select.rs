@@ -104,11 +104,7 @@ macro_rules! render_select_body_core_mut {
             let mut window_clause_prefix = "";
             if !window.partition_by.is_empty() {
                 $ctx.sql.push_str("PARTITION BY ");
-                crate::clauses::push_identifier_references(
-                    &mut $ctx.sql,
-                    &window.partition_by,
-                    $quote,
-                );
+                crate::clauses::push_column_references(&mut $ctx.sql, &window.partition_by, $quote);
                 window_clause_prefix = " ";
             }
             $crate::macros::select::render_order_by_clause_mut!(

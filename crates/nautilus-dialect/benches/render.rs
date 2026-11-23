@@ -1,4 +1,4 @@
-﻿//! Benchmarks for SQL rendering.
+//! Benchmarks for SQL rendering.
 //!
 //! Rendering consumes the AST (`render_*_owned`), so every iteration receives
 //! a fresh clone built in the `iter_batched` setup closure (not measured).
@@ -6,7 +6,7 @@
 use std::hint::black_box;
 
 use criterion::{criterion_group, criterion_main, BatchSize, BenchmarkId, Criterion};
-use nautilus_core::{ColumnMarker, Expr, Insert, Select, SelectItem, Update, Value};
+use nautilus_core::{ColumnMarker, ColumnRef, Expr, Insert, Select, SelectItem, Update, Value};
 use nautilus_dialect::{Dialect, MysqlDialect, PostgresDialect, SqliteDialect};
 
 fn marker(i: usize) -> ColumnMarker {
@@ -21,14 +21,17 @@ fn select_ast(columns: usize) -> Select {
         builder = builder.item(SelectItem::column(marker(i)));
     }
 
-    let filter = Expr::column("users__tenant_id")
+    let filter = Expr::qualified_column("users", "tenant_id")
         .eq(Expr::param(Value::I64(42)))
-        .and(Expr::column("users__status").eq(Expr::param(Value::String("active".to_string()))))
-        .and(Expr::column("users__score").gt(Expr::param(Value::F64(0.5))));
+        .and(
+            Expr::qualified_column("users", "status")
+                .eq(Expr::param(Value::String("active".to_string()))),
+        )
+        .and(Expr::qualified_column("users", "score").gt(Expr::param(Value::F64(0.5))));
 
     builder
         .filter(filter)
-        .order_by_desc("users__created_at")
+        .order_by_desc(ColumnRef::qualified("users", "created_at"))
         .take(50)
         .skip(100)
         .build()
@@ -70,7 +73,7 @@ fn update_ast(columns: usize) -> Update {
     }
 
     builder
-        .filter(Expr::column("users__id").eq(Expr::param(Value::I64(7))))
+        .filter(Expr::qualified_column("users", "id").eq(Expr::param(Value::I64(7))))
         .returning(vec![ColumnMarker::new("users", "id")])
         .build()
         .expect("benchmark update AST should build")

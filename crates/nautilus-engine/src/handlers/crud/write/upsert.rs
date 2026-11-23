@@ -117,10 +117,7 @@ async fn execute_upsert(
             let target = target_fields[0];
             vec![(
                 field_marker(model, target),
-                Assignment::Expr(Expr::column(format!(
-                    "{}__{}",
-                    model.db_name, target.db_name,
-                ))),
+                Assignment::Expr(Expr::qualified_column(&model.db_name, &target.db_name)),
             )]
         } else {
             Vec::new()
