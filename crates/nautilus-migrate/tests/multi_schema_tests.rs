@@ -3,7 +3,7 @@ mod common;
 use nautilus_core::TableName;
 use nautilus_migrate::live::{LiveColumn, LiveSchema, LiveTable};
 use nautilus_migrate::{
-    serialize_live_schema, Change, DatabaseProvider, DdlGenerator, DiffApplier, SchemaDiff,
+    Change, DatabaseProvider, DdlGenerator, DiffApplier, SchemaDiff, serialize_live_schema,
 };
 
 const SCHEMA: &str = r#"

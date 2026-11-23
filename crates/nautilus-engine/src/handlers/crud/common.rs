@@ -3,13 +3,13 @@
 //! methods accept.
 
 use nautilus_connector::Row;
-use nautilus_core::{build_cursor_predicate, Expr, Value};
+use nautilus_core::{Expr, Value, build_cursor_predicate};
 use nautilus_dialect::SqlOutput;
 use nautilus_protocol::ProtocolError;
 use nautilus_schema::ir::ModelIr;
 use serde_json::Value as JsonValue;
 
-use crate::conversion::{normalize_rows_with_hints, rows_to_raw_json, ValueHint};
+use crate::conversion::{ValueHint, normalize_rows_with_hints, rows_to_raw_json};
 use crate::filter::qualify_filter_columns;
 use crate::metadata::PrimaryKeyFieldMetadata;
 use crate::state::EngineState;

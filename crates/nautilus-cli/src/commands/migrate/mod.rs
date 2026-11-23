@@ -82,6 +82,18 @@ pub enum MigrateCommand {
     },
 }
 
+impl MigrateCommand {
+    /// The `--schema` the subcommand was given.
+    pub fn schema(&self) -> Option<&str> {
+        match self {
+            MigrateCommand::Generate { schema, .. }
+            | MigrateCommand::Apply { schema, .. }
+            | MigrateCommand::Rollback { schema, .. }
+            | MigrateCommand::Status { schema, .. } => schema.as_deref(),
+        }
+    }
+}
+
 /// Warn about applied migrations whose files changed or were removed.
 fn warn_about_drift(drift: &nautilus_migrate::MigrationDrift) {
     for name in &drift.modified {

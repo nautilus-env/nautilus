@@ -13,10 +13,10 @@ use nautilus_codegen::{
     },
     type_helpers::{field_to_rust_type, is_auto_generated},
 };
+use nautilus_schema::Span;
 use nautilus_schema::ir::{
     DefaultValue, EnumIr, FieldIr, FunctionCall, RelationIr, ResolvedFieldType, ScalarType,
 };
-use nautilus_schema::Span;
 
 fn no_span() -> Span {
     Span::new(0, 0)

@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use nautilus_core::{Expr, Select, SelectCapacity, SelectItem, Value};
 use nautilus_protocol::{
-    check_protocol_version, AggregateParams, GroupByParams, ProtocolError, RpcRequest,
+    AggregateParams, GroupByParams, ProtocolError, RpcRequest, check_protocol_version,
 };
 use nautilus_schema::ir::{FieldIr, ModelIr, ResolvedFieldType, ScalarType};
 use serde_json::Value as JsonValue;

@@ -19,27 +19,26 @@ pub(crate) fn warning(message: &str) {
 
 /// Announce the schema a run loaded, and where its variables came from.
 pub(crate) fn loaded_schema(schema_path: &Path, ir: &SchemaIr) {
-    if let Some(ds) = &ir.datasource {
-        if let Some(var_name) = ds
+    if let Some(ds) = &ir.datasource
+        && let Some(var_name) = ds
             .url
             .strip_prefix("env(")
             .and_then(|s| s.strip_suffix(')'))
-        {
-            // The variable may equally have come from the process environment,
-            // and naming `.env` when no such file exists sends the reader
-            // looking for one.
-            let source = if Path::new(".env").exists() {
-                "from .env"
-            } else {
-                "from the environment"
-            };
-            println!(
-                "{} {} {}",
-                console::style("Loaded").dim(),
-                console::style(var_name).bold(),
-                console::style(source).dim()
-            );
-        }
+    {
+        // The variable may equally have come from the process environment,
+        // and naming `.env` when no such file exists sends the reader
+        // looking for one.
+        let source = if Path::new(".env").exists() {
+            "from .env"
+        } else {
+            "from the environment"
+        };
+        println!(
+            "{} {} {}",
+            console::style("Loaded").dim(),
+            console::style(var_name).bold(),
+            console::style(source).dim()
+        );
     }
 
     println!(

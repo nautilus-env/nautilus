@@ -5,7 +5,7 @@ use nautilus_protocol::{
     PROTOCOL_VERSION, QUERY_CREATE, QUERY_FIND_MANY, QUERY_UPDATE, TRANSACTION_ROLLBACK,
     TRANSACTION_START,
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 fn schema_source() -> &'static str {
     r#"
@@ -374,12 +374,16 @@ async fn a_failing_child_rolls_the_whole_write_back() {
         response.error.is_some(),
         "a duplicate child must fail the write"
     );
-    assert!(rows(&state, "User", json!({ "email": "hedy@example.com" }))
-        .await
-        .is_empty());
-    assert!(rows(&state, "Post", json!({ "title": "on frequencies" }))
-        .await
-        .is_empty());
+    assert!(
+        rows(&state, "User", json!({ "email": "hedy@example.com" }))
+            .await
+            .is_empty()
+    );
+    assert!(
+        rows(&state, "Post", json!({ "title": "on frequencies" }))
+            .await
+            .is_empty()
+    );
 }
 
 #[tokio::test]
@@ -422,9 +426,11 @@ async fn a_callers_transaction_still_owns_the_commit() {
             .await
             .is_empty()
     );
-    assert!(rows(&state, "Post", json!({ "title": "on rollbacks" }))
-        .await
-        .is_empty());
+    assert!(
+        rows(&state, "Post", json!({ "title": "on rollbacks" }))
+            .await
+            .is_empty()
+    );
 }
 
 #[tokio::test]
@@ -461,9 +467,11 @@ async fn a_nested_write_needs_a_filter_that_names_one_row() {
         "unexpected error: {}",
         error.message
     );
-    assert!(rows(&state, "Post", json!({ "title": "on ambiguity" }))
-        .await
-        .is_empty());
+    assert!(
+        rows(&state, "Post", json!({ "title": "on ambiguity" }))
+            .await
+            .is_empty()
+    );
 }
 
 #[tokio::test]
@@ -480,11 +488,13 @@ async fn unknown_and_update_only_operations_are_refused() {
         }),
     )
     .await;
-    assert!(unknown
-        .error
-        .expect("unknown operation")
-        .message
-        .contains("Unknown nested-write operation"));
+    assert!(
+        unknown
+            .error
+            .expect("unknown operation")
+            .message
+            .contains("Unknown nested-write operation")
+    );
 
     let update_only = call_rpc_response(
         &state,
@@ -496,11 +506,13 @@ async fn unknown_and_update_only_operations_are_refused() {
         }),
     )
     .await;
-    assert!(update_only
-        .error
-        .expect("update-only operation")
-        .message
-        .contains("only available on update"));
+    assert!(
+        update_only
+            .error
+            .expect("update-only operation")
+            .message
+            .contains("only available on update")
+    );
 }
 
 #[tokio::test]
@@ -521,12 +533,16 @@ async fn connecting_a_row_that_does_not_exist_is_refused() {
     )
     .await;
 
-    assert!(response
-        .error
-        .expect("connect must not silently pass")
-        .message
-        .contains("matched no"));
-    assert!(rows(&state, "Post", json!({ "title": "on nothing" }))
-        .await
-        .is_empty());
+    assert!(
+        response
+            .error
+            .expect("connect must not silently pass")
+            .message
+            .contains("matched no")
+    );
+    assert!(
+        rows(&state, "Post", json!({ "title": "on nothing" }))
+            .await
+            .is_empty()
+    );
 }

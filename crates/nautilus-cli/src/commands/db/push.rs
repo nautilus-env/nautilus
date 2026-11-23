@@ -1,10 +1,10 @@
 use std::time::Instant;
 
-use anyhow::{bail, Context};
+use anyhow::{Context, bail};
 use nautilus_migrate::{Change, ChangeRisk, DdlGenerator, DiffApplier, SchemaDiff};
 
-use crate::context::report::apply_changes;
 use crate::context::DbContext;
+use crate::context::report::apply_changes;
 use crate::{commands::generate::run_generate, tui};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -164,8 +164,8 @@ fn finalize_post_generate(
 
 #[cfg(test)]
 mod tests {
-    use super::{finalize_post_generate, maybe_run_post_generate, PostGenerateContext};
-    use crate::test_support::{lock_working_dir_async, sqlite_url, CurrentDirGuard};
+    use super::{PostGenerateContext, finalize_post_generate, maybe_run_post_generate};
+    use crate::test_support::{CurrentDirGuard, lock_working_dir_async, sqlite_url};
     use sqlx::query_scalar;
     use tempfile::TempDir;
 

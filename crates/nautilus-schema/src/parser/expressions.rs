@@ -101,7 +101,7 @@ impl<'a> Parser<'a> {
                     self.advance();
                 }
                 Some(TokenKind::Comma) if stop_at_comma && depth == 0 && bracket_depth == 0 => {
-                    break
+                    break;
                 }
                 None | Some(TokenKind::Eof) => {
                     return Err(SchemaError::Parse(
@@ -190,18 +190,18 @@ impl<'a> Parser<'a> {
     ///   the structured `extension(name = ..., schema = ...)` datasource
     ///   entry relies on.
     pub(super) fn parse_call_argument(&mut self) -> Result<Expr> {
-        if let Some(TokenKind::Ident(_)) = self.peek_kind() {
-            if matches!(self.peek_kind_at(1), Some(TokenKind::Equal)) {
-                let name = self.parse_ident()?;
-                self.expect(TokenKind::Equal)?;
-                let value = self.parse_expr()?;
-                let span = name.span.merge(value.span());
-                return Ok(Expr::NamedArg {
-                    name,
-                    value: Box::new(value),
-                    span,
-                });
-            }
+        if let Some(TokenKind::Ident(_)) = self.peek_kind()
+            && matches!(self.peek_kind_at(1), Some(TokenKind::Equal))
+        {
+            let name = self.parse_ident()?;
+            self.expect(TokenKind::Equal)?;
+            let value = self.parse_expr()?;
+            let span = name.span.merge(value.span());
+            return Ok(Expr::NamedArg {
+                name,
+                value: Box::new(value),
+                span,
+            });
         }
         self.parse_expr()
     }

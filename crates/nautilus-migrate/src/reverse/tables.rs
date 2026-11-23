@@ -1,14 +1,15 @@
 use super::snapshot::create_table_sql_from_live;
-use super::{cannot_reverse, missing_snapshot, ChangeReverser};
+use super::{ChangeReverser, cannot_reverse, missing_snapshot};
 use crate::ddl::DatabaseProvider;
 use crate::plan::ReversalPlan;
 use nautilus_core::TableName;
 
 impl ChangeReverser<'_> {
     pub(super) fn reverse_new_table(&self, table: &TableName) -> ReversalPlan {
-        vec![self
-            .strategy
-            .drop_table_sql(table, self.provider == DatabaseProvider::Postgres)]
+        vec![
+            self.strategy
+                .drop_table_sql(table, self.provider == DatabaseProvider::Postgres),
+        ]
         .into()
     }
 

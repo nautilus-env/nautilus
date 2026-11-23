@@ -27,84 +27,83 @@ fn missing_extension_warning(
 
 impl SchemaValidator<'_> {
     pub(super) fn validate_field_type(&mut self, field: &FieldDecl, model_name: &str) {
-        if let FieldType::UserType(type_name) = &field.field_type {
-            if !self.models.contains_key(type_name)
-                && !self.enums.contains_key(type_name)
-                && !self.composite_types.contains_key(type_name)
+        if let FieldType::UserType(type_name) = &field.field_type
+            && !self.models.contains_key(type_name)
+            && !self.enums.contains_key(type_name)
+            && !self.composite_types.contains_key(type_name)
+        {
+            self.errors.push_back(SchemaError::Validation(
+                format!(
+                    "Unknown type '{}' for field '{}' in model '{}'",
+                    type_name, field.name.value, model_name
+                ),
+                field.span,
+            ));
+        }
+
+        let provider = self.schema.datasource().and_then(|ds| ds.provider());
+        if let Some(prov) = provider
+            && let Ok(db_provider) = prov.parse::<DatabaseProvider>()
+        {
+            let scalar_opt: Option<ScalarType> = match &field.field_type {
+                FieldType::Citext => Some(ScalarType::Citext),
+                FieldType::Hstore => Some(ScalarType::Hstore),
+                FieldType::Ltree => Some(ScalarType::Ltree),
+                FieldType::Geometry => Some(ScalarType::Geometry),
+                FieldType::Geography => Some(ScalarType::Geography),
+                FieldType::Vector { dimension } => Some(ScalarType::Vector {
+                    dimension: *dimension,
+                }),
+                FieldType::Jsonb => Some(ScalarType::Jsonb),
+                FieldType::Xml => Some(ScalarType::Xml),
+                FieldType::Char { length } => Some(ScalarType::Char { length: *length }),
+                FieldType::VarChar { length } => Some(ScalarType::VarChar { length: *length }),
+                _ => None,
+            };
+            if let Some(scalar) = scalar_opt
+                && !scalar.supported_by(db_provider)
             {
                 self.errors.push_back(SchemaError::Validation(
                     format!(
-                        "Unknown type '{}' for field '{}' in model '{}'",
-                        type_name, field.name.value, model_name
+                        "Type '{}' is not supported by provider '{}' (supported by: {})",
+                        field.field_type,
+                        prov,
+                        scalar.supported_providers()
                     ),
                     field.span,
                 ));
             }
-        }
 
-        let provider = self.schema.datasource().and_then(|ds| ds.provider());
-        if let Some(prov) = provider {
-            if let Ok(db_provider) = prov.parse::<DatabaseProvider>() {
-                let scalar_opt: Option<ScalarType> = match &field.field_type {
-                    FieldType::Citext => Some(ScalarType::Citext),
-                    FieldType::Hstore => Some(ScalarType::Hstore),
-                    FieldType::Ltree => Some(ScalarType::Ltree),
-                    FieldType::Geometry => Some(ScalarType::Geometry),
-                    FieldType::Geography => Some(ScalarType::Geography),
-                    FieldType::Vector { dimension } => Some(ScalarType::Vector {
-                        dimension: *dimension,
-                    }),
-                    FieldType::Jsonb => Some(ScalarType::Jsonb),
-                    FieldType::Xml => Some(ScalarType::Xml),
-                    FieldType::Char { length } => Some(ScalarType::Char { length: *length }),
-                    FieldType::VarChar { length } => Some(ScalarType::VarChar { length: *length }),
+            if db_provider == DatabaseProvider::Postgres {
+                let required_extension = match &field.field_type {
+                    FieldType::Citext => Some("citext"),
+                    FieldType::Hstore => Some("hstore"),
+                    FieldType::Ltree => Some("ltree"),
+                    FieldType::Geometry | FieldType::Geography => Some("postgis"),
+                    FieldType::Vector { .. } => Some("vector"),
                     _ => None,
                 };
-                if let Some(scalar) = scalar_opt {
-                    if !scalar.supported_by(db_provider) {
-                        self.errors.push_back(SchemaError::Validation(
-                            format!(
-                                "Type '{}' is not supported by provider '{}' (supported by: {})",
-                                field.field_type,
-                                prov,
-                                scalar.supported_providers()
+
+                if let Some(required_extension) = required_extension {
+                    let declared_extensions = self
+                        .schema
+                        .datasource()
+                        .map(Self::datasource_extensions_value)
+                        .unwrap_or_default();
+
+                    if !declared_extensions
+                        .iter()
+                        .any(|ext| ext.name == required_extension)
+                    {
+                        self.warnings.push_back(SchemaError::Warning(
+                            missing_extension_warning(
+                                &field.name.value,
+                                model_name,
+                                &field.field_type,
+                                required_extension,
                             ),
                             field.span,
                         ));
-                    }
-                }
-
-                if db_provider == DatabaseProvider::Postgres {
-                    let required_extension = match &field.field_type {
-                        FieldType::Citext => Some("citext"),
-                        FieldType::Hstore => Some("hstore"),
-                        FieldType::Ltree => Some("ltree"),
-                        FieldType::Geometry | FieldType::Geography => Some("postgis"),
-                        FieldType::Vector { .. } => Some("vector"),
-                        _ => None,
-                    };
-
-                    if let Some(required_extension) = required_extension {
-                        let declared_extensions = self
-                            .schema
-                            .datasource()
-                            .map(Self::datasource_extensions_value)
-                            .unwrap_or_default();
-
-                        if !declared_extensions
-                            .iter()
-                            .any(|ext| ext.name == required_extension)
-                        {
-                            self.warnings.push_back(SchemaError::Warning(
-                                missing_extension_warning(
-                                    &field.name.value,
-                                    model_name,
-                                    &field.field_type,
-                                    required_extension,
-                                ),
-                                field.span,
-                            ));
-                        }
                     }
                 }
             }

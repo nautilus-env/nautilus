@@ -7,10 +7,10 @@
 
 use std::str::FromStr;
 
-use base64::{engine::general_purpose::STANDARD, Engine};
+use base64::{Engine, engine::general_purpose::STANDARD};
 use uuid::Uuid;
 
-use nautilus_core::{parse_datetime, Value};
+use nautilus_core::{Value, parse_datetime};
 use nautilus_protocol::ProtocolError;
 use nautilus_schema::ir::{ResolvedFieldType, ScalarType};
 
@@ -119,10 +119,10 @@ pub fn json_to_value_field(
         }
     }
 
-    if let ResolvedFieldType::Scalar(ScalarType::String) = field_type {
-        if let serde_json::Value::String(s) = json {
-            return Ok(Value::String(s.clone()));
-        }
+    if let ResolvedFieldType::Scalar(ScalarType::String) = field_type
+        && let serde_json::Value::String(s) = json
+    {
+        return Ok(Value::String(s.clone()));
     }
 
     if let ResolvedFieldType::Scalar(ScalarType::Decimal { .. }) = field_type {
@@ -139,24 +139,23 @@ pub fn json_to_value_field(
         }
     }
 
-    if let ResolvedFieldType::Scalar(ScalarType::Float) = field_type {
-        if let serde_json::Value::Number(number) = json {
-            return float_field_value(number);
-        }
+    if let ResolvedFieldType::Scalar(ScalarType::Float) = field_type
+        && let serde_json::Value::Number(number) = json
+    {
+        return float_field_value(number);
     }
 
-    if let ResolvedFieldType::Scalar(ScalarType::DateTime) = field_type {
-        if let serde_json::Value::String(s) = json {
-            if let Some(dt) = parse_datetime(s) {
-                return Ok(Value::DateTime(dt));
-            }
-        }
+    if let ResolvedFieldType::Scalar(ScalarType::DateTime) = field_type
+        && let serde_json::Value::String(s) = json
+        && let Some(dt) = parse_datetime(s)
+    {
+        return Ok(Value::DateTime(dt));
     }
 
-    if let ResolvedFieldType::Scalar(scalar @ (ScalarType::Int | ScalarType::BigInt)) = field_type {
-        if let serde_json::Value::Number(number) = json {
-            return integer_field_value(number, scalar);
-        }
+    if let ResolvedFieldType::Scalar(scalar @ (ScalarType::Int | ScalarType::BigInt)) = field_type
+        && let serde_json::Value::Number(number) = json
+    {
+        return integer_field_value(number, scalar);
     }
     if let ResolvedFieldType::Scalar(ScalarType::Hstore) = field_type {
         return json_to_hstore_value(json);
@@ -185,17 +184,16 @@ pub fn json_to_value_field(
     }
 
     if let ResolvedFieldType::Scalar(scalar @ (ScalarType::Citext | ScalarType::Ltree)) = field_type
+        && let serde_json::Value::String(s) = json
     {
-        if let serde_json::Value::String(s) = json {
-            let type_name = match scalar {
-                ScalarType::Citext => "citext",
-                _ => "ltree",
-            };
-            return Ok(Value::Extension {
-                value: s.clone(),
-                type_name: type_name.to_string(),
-            });
-        }
+        let type_name = match scalar {
+            ScalarType::Citext => "citext",
+            _ => "ltree",
+        };
+        return Ok(Value::Extension {
+            value: s.clone(),
+            type_name: type_name.to_string(),
+        });
     }
     json_to_value(json)
 }
@@ -298,18 +296,18 @@ pub fn ensure_scalar_input(
         return Ok(());
     }
 
-    if let serde_json::Value::Object(object) = json {
-        if let Some(op) = object.keys().find(|key| {
+    if let serde_json::Value::Object(object) = json
+        && let Some(op) = object.keys().find(|key| {
             matches!(
                 key.as_str(),
                 "set" | "increment" | "decrement" | "multiply" | "divide"
             )
-        }) {
-            return Err(ProtocolError::InvalidParams(format!(
-                "Field '{}' does not support the update operator '{}'",
-                field_name, op
-            )));
-        }
+        })
+    {
+        return Err(ProtocolError::InvalidParams(format!(
+            "Field '{}' does not support the update operator '{}'",
+            field_name, op
+        )));
     }
 
     let shape = if json.is_array() {

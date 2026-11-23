@@ -15,7 +15,7 @@ use super::plan::FindManyPlan;
 use crate::conversion::normalize_row_with_hints;
 use crate::filter::QueryArgs;
 use crate::handlers::crud::common::wrap_data_result;
-use crate::state::{connector_to_protocol, EngineState};
+use crate::state::{EngineState, connector_to_protocol};
 
 /// Whether a parsed request can be answered as rows arrive.
 ///

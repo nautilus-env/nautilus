@@ -1,4 +1,4 @@
-﻿//! Benchmarks for `Value` serialization paths.
+//! Benchmarks for `Value` serialization paths.
 //!
 //! Covers tagged encoding by reference, tagged decoding into owned values,
 //! and `to_json_plain` building a JSON tree. The engine's `rows_json` benchmark
@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 use std::hint::black_box;
 
-use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion};
+use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 use nautilus_core::Value;
 
 fn sample_values(n: usize) -> Vec<Value> {

@@ -8,9 +8,9 @@
 use std::collections::HashMap;
 
 use nautilus_schema::{
-    bool_expr::{parse_bool_expr, BoolExpr, Operand},
-    sql_expr::{parse_sql_expr, SqlExpr},
     Lexer, Span, Token, TokenKind,
+    bool_expr::{BoolExpr, Operand, parse_bool_expr},
+    sql_expr::{SqlExpr, parse_sql_expr},
 };
 
 use super::escape_schema_string;

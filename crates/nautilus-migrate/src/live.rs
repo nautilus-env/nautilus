@@ -3,8 +3,8 @@
 use std::collections::HashMap;
 
 use nautilus_core::TableName;
-use nautilus_schema::ir::{BasicIndexType, IndexKind, PgvectorIndex};
 pub use nautilus_schema::ComputedKind;
+use nautilus_schema::ir::{BasicIndexType, IndexKind, PgvectorIndex};
 
 /// The physical table a model owns, qualified by `@@schema("...")` when the
 /// model declares one.

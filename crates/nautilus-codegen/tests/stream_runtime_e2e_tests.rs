@@ -1,12 +1,11 @@
 use nautilus_codegen::{
-    generate_command,
+    GenerateOptions, InstallMode, generate_command,
     java::generate_java_client,
     js::{
         generate_all_js_models, generate_js_client, generate_js_enums, generate_js_models_index,
         js_runtime_files,
     },
-    writer::{write_java_code, write_js_code, JsOutput},
-    GenerateOptions, InstallMode,
+    writer::{JsOutput, write_java_code, write_js_code},
 };
 use nautilus_schema::{ir::SchemaIr, validate_schema_source};
 use std::{
@@ -357,7 +356,7 @@ fn generate_python_client_fixture(output_dir: &Path, schema_path: &str) {
 #[test]
 fn generated_python_modules_preserve_public_imports() {
     use nautilus_codegen::{
-        extension_types::{generate_python_extension_files, ExtensionRegistry},
+        extension_types::{ExtensionRegistry, generate_python_extension_files},
         python::{
             generate_all_python_models, generate_python_client, generate_python_composite_types,
             generate_python_enums, python_runtime_files,
@@ -601,10 +600,10 @@ model Order { id Int @id invoice Xml? region String }
 }
 
 fn java_test_classpath() -> Option<OsString> {
-    if let Some(explicit) = env::var_os("NAUTILUS_JAVA_TEST_CLASSPATH") {
-        if !explicit.is_empty() {
-            return Some(explicit);
-        }
+    if let Some(explicit) = env::var_os("NAUTILUS_JAVA_TEST_CLASSPATH")
+        && !explicit.is_empty()
+    {
+        return Some(explicit);
     }
 
     let base = workspace_root()

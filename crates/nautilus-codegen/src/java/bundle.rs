@@ -1,4 +1,4 @@
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use reqwest::blocking::Client;
 use std::env;
 use std::ffi::OsString;
@@ -139,16 +139,16 @@ fn resolve_companion_java_tool(
         return Ok(path);
     }
 
-    if let Some(bin_dir) = primary_tool.parent() {
-        if let Some(path) = find_tool_in_dir(tool_name, bin_dir) {
-            return Ok(path);
-        }
+    if let Some(bin_dir) = primary_tool.parent()
+        && let Some(path) = find_tool_in_dir(tool_name, bin_dir)
+    {
+        return Ok(path);
     }
 
-    if let Some(inferred_java_home) = infer_java_home_from_tool(primary_tool) {
-        if let Some(path) = find_tool_in_dir(tool_name, &inferred_java_home.join("bin")) {
-            return Ok(path);
-        }
+    if let Some(inferred_java_home) = infer_java_home_from_tool(primary_tool)
+        && let Some(path) = find_tool_in_dir(tool_name, &inferred_java_home.join("bin"))
+    {
+        return Ok(path);
     }
 
     if let Some(path) = find_tool_in_directories(tool_name, path_dirs) {
@@ -267,17 +267,17 @@ fn materialize_dependency(
         cache_path.clone(),
     ];
     for local_path in local_copies.iter().flatten() {
-        if let Ok(bytes) = fs::read(local_path) {
-            if sha256_hex(&bytes) == dep.sha256 {
-                fs::write(&destination, &bytes).with_context(|| {
-                    format!(
-                        "Failed to copy {gav} from {} into {}",
-                        local_path.display(),
-                        destination.display()
-                    )
-                })?;
-                return Ok(destination);
-            }
+        if let Ok(bytes) = fs::read(local_path)
+            && sha256_hex(&bytes) == dep.sha256
+        {
+            fs::write(&destination, &bytes).with_context(|| {
+                format!(
+                    "Failed to copy {gav} from {} into {}",
+                    local_path.display(),
+                    destination.display()
+                )
+            })?;
+            return Ok(destination);
         }
     }
 
@@ -490,9 +490,8 @@ fn clear_dir(path: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::{
-        check_sha256, find_tool_in_dir, infer_java_home_from_path,
-        parse_java_home_from_settings_output, JACKSON_ANNOTATIONS_VERSION, JACKSON_VERSION,
-        JAVA_RUNTIME_DEPS,
+        JACKSON_ANNOTATIONS_VERSION, JACKSON_VERSION, JAVA_RUNTIME_DEPS, check_sha256,
+        find_tool_in_dir, infer_java_home_from_path, parse_java_home_from_settings_output,
     };
 
     #[test]

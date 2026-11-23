@@ -303,7 +303,7 @@ fn is_comment_only(sql: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nautilus_schema::{validate_schema, Lexer, Parser};
+    use nautilus_schema::{Lexer, Parser, validate_schema};
 
     fn parse(source: &str) -> crate::Result<nautilus_schema::ir::SchemaIr> {
         let mut lexer = Lexer::new(source);

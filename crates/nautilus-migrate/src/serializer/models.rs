@@ -3,19 +3,19 @@
 
 use std::collections::{HashMap, HashSet};
 
+use super::PullNamingOptions;
 use super::escape_schema_string;
 use super::expressions::{
     infer_default_attr, remap_bool_expr_identifiers, remap_sql_expr_identifiers,
 };
 use super::naming::{
-    apply_scalar_field_case, choose_unique_field_name, join_logical_fields, to_pascal_case,
-    TableNamingContext,
+    TableNamingContext, apply_scalar_field_case, choose_unique_field_name, join_logical_fields,
+    to_pascal_case,
 };
 use super::relations::{BackRelation, ForwardRelation, ManyToManyEnd};
 use super::types::{
     can_infer_autoincrement, infer_nautilus_type, is_representable_type, render_column_type,
 };
-use super::PullNamingOptions;
 use crate::live::{ComputedKind, LiveIndexKind, LiveSchema, LiveTable};
 use crate::utils::default_index_name;
 use nautilus_core::TableName;
@@ -217,10 +217,10 @@ fn render_column_lines(
             attrs.push("@default(autoincrement())".to_string());
         } else if col.self_updating {
             attrs.push("@updatedAt".to_string());
-        } else if let Some(def) = &col.default_value {
-            if let Some(attr) = infer_default_attr(def, &col.col_type, &live.enums) {
-                attrs.push(attr);
-            }
+        } else if let Some(def) = &col.default_value
+            && let Some(attr) = infer_default_attr(def, &col.col_type, &live.enums)
+        {
+            attrs.push(attr);
         }
         let is_unmodellable =
             !is_representable_type(&col.col_type, &live.enums, &live.composite_types);

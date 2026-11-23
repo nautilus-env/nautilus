@@ -412,8 +412,10 @@ fn test_java_select_uses_projection_api_instead_of_model_records() {
         async_delegate.contains("public CompletableFuture<List<UserProjection>> findManySelect(")
             && async_delegate.contains("public <R> CompletableFuture<List<R>> findManySelect(")
             && async_delegate.contains("public CompletableFuture<UserProjection> findFirstSelect(")
-            && async_delegate.contains("public CompletableFuture<UserProjection> findUniqueSelect(")
-            && async_delegate.contains("public CompletableFuture<List<JsonNode>> findManySelectRaw("),
+            && async_delegate
+                .contains("public CompletableFuture<UserProjection> findUniqueSelect(")
+            && async_delegate
+                .contains("public CompletableFuture<List<JsonNode>> findManySelectRaw("),
         "expected generated Java async delegate to expose CompletableFuture projection APIs:\n{async_delegate}"
     );
     let base_delegate = generated_java_file(&sync_files, "internal/AbstractDelegate.java");
@@ -433,10 +435,11 @@ fn test_java_select_uses_projection_api_instead_of_model_records() {
         "expected generated Java model and projection APIs to apply the select guards:\n{sync_delegate}"
     );
     assert!(
-        sync_delegate.contains("return rows(result, row -> actualMapper.apply(UserProjection.fromJsonNode(row)));")
-            && sync_delegate.contains(
-                "return mapRow(JsonSupport.firstDataRow(result), UserProjection::fromJsonNode, mapper);"
-            ),
+        sync_delegate.contains(
+            "return rows(result, row -> actualMapper.apply(UserProjection.fromJsonNode(row)));"
+        ) && sync_delegate.contains(
+            "return mapRow(JsonSupport.firstDataRow(result), UserProjection::fromJsonNode, mapper);"
+        ),
         "expected generated Java projection APIs to return typed projection rows or mapped values:\n{sync_delegate}"
     );
     assert!(

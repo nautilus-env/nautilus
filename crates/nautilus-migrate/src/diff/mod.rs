@@ -20,7 +20,7 @@ use nautilus_schema::ir::SchemaIr;
 use crate::ddl::{DatabaseProvider, DdlGenerator};
 use crate::live::LiveSchema;
 
-pub use crate::change::{change_risk, Change, ChangeDescription, ChangeRisk};
+pub use crate::change::{Change, ChangeDescription, ChangeRisk, change_risk};
 pub use ordering::order_changes_for_apply;
 
 pub(crate) use ordering::topo_sort_models;

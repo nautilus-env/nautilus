@@ -14,7 +14,7 @@ use common::{call_rpc_json, call_rpc_response, parse_ir, sqlite_state};
 use nautilus_engine::EngineState;
 use nautilus_migrate::{DatabaseProvider, DdlGenerator};
 use nautilus_protocol::{PROTOCOL_VERSION, QUERY_AGGREGATE, QUERY_CREATE_MANY, QUERY_GROUP_BY};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 const SKU_LOW: &str = "0b6f5c3e-2a1d-4c8e-9f7a-1e2d3c4b5a60";
 const SKU_MID: &str = "7d9e8f1a-3b2c-4d5e-8f6a-7b8c9d0e1f23";

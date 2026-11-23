@@ -88,9 +88,11 @@ fn postgres_order_by_and_distinct_use_the_bounded_computed_alias() {
         .build()
         .unwrap();
     let output = PostgresDialect.render_select_output_owned(select).unwrap();
-    assert!(output
-        .text
-        .starts_with("SELECT DISTINCT ON (\"__nautilus_col_0\") "));
+    assert!(
+        output
+            .text
+            .starts_with("SELECT DISTINCT ON (\"__nautilus_col_0\") ")
+    );
     assert!(output.text.ends_with(" ORDER BY \"__nautilus_col_0\" ASC"));
     assert_eq!(output.aliases[0].1.as_ref(), alias);
 }

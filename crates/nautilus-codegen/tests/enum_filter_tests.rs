@@ -3,8 +3,8 @@
 //! check on enum columns; the generated types offered only a bare value.
 
 use nautilus_codegen::{
-    generate_command, js::generate_all_js_models, python::generate_all_python_models,
-    GenerateOptions, InstallMode,
+    GenerateOptions, InstallMode, generate_command, js::generate_all_js_models,
+    python::generate_all_python_models,
 };
 use nautilus_schema::validate_schema_source;
 use std::fs;

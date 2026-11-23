@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use crate::address::first_reachable_address;
 use crate::error::{ConnectorError as Error, Result};
-use crate::single_row::{fetch_single_row, SingleRowExpectation};
+use crate::single_row::{SingleRowExpectation, fetch_single_row};
 use crate::{ConnectorPoolOptions, Executor, MysqlRowStream, Row, SqlxQuery};
 use futures::future::BoxFuture;
 use nautilus_core::Value;

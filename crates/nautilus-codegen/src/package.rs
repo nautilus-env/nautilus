@@ -9,8 +9,8 @@
 use anyhow::{Context, Result};
 use std::path::Path;
 
-use crate::publish::publish_into;
 use crate::GeneratedFile;
+use crate::publish::publish_into;
 
 /// The files of one generated client, in a deterministic order.
 #[derive(Debug, Default, Clone)]

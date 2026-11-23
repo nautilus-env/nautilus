@@ -282,7 +282,10 @@ impl SchemaValidator<'_> {
                         } else if let Some(relation_name) = name.as_deref() {
                             format!(
                                 "Relation field '{}' on model '{}' expects an opposite relation field on model '{}' with @relation(name: \"{}\").",
-                                field.name.value, model.name.value, target_model_name, relation_name
+                                field.name.value,
+                                model.name.value,
+                                target_model_name,
+                                relation_name
                             )
                         } else {
                             let candidate_names = back_relation_candidates
@@ -292,7 +295,10 @@ impl SchemaValidator<'_> {
                                 .join(", ");
                             format!(
                                 "Relation field '{}' on model '{}' has multiple possible opposite relation fields on model '{}': {}. Use matching @relation(name: ...) to disambiguate.",
-                                field.name.value, model.name.value, target_model_name, candidate_names
+                                field.name.value,
+                                model.name.value,
+                                target_model_name,
+                                candidate_names
                             )
                         };
 

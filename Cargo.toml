@@ -1,5 +1,5 @@
 [workspace]
-resolver = "2"
+resolver = "3"
 members = [
     "crates/nautilus-core",
     "crates/nautilus-dialect",
@@ -16,7 +16,7 @@ members = [
 
 [workspace.package]
 version = "1.4.2"
-edition = "2021"
+edition = "2024"
 rust-version = "1.94"
 license = "MIT OR Apache-2.0"
 authors = ["nautilus-env"]

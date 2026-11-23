@@ -14,11 +14,11 @@ use std::collections::HashSet;
 use std::io;
 use std::path::{Component, Path, PathBuf};
 
-use crate::analysis::{analyze, AnalysisResult};
+use crate::analysis::{AnalysisResult, analyze};
 use crate::diagnostic::Diagnostic;
 use crate::error::SchemaError;
 use crate::span::Span;
-use crate::{discover_schema_paths, ValidatedSchema};
+use crate::{ValidatedSchema, discover_schema_paths};
 
 /// One `.nautilus` file inside a [`SchemaSet`].
 #[derive(Debug, Clone)]

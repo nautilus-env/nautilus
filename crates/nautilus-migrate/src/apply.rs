@@ -7,8 +7,8 @@
 //! depends on an object an earlier one created.
 
 use crate::ddl::DatabaseProvider;
-pub use crate::plan::plan_apply_phases;
 use crate::plan::RollbackBehavior;
+pub use crate::plan::plan_apply_phases;
 
 /// One run of statements executed together, in plan order.
 #[derive(Debug, Clone, PartialEq, Eq)]

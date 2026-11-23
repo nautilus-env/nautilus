@@ -22,10 +22,10 @@ pub mod goto_definition;
 pub mod hover;
 pub mod semantic_tokens;
 
-pub use completion::{completion, completion_with_analysis, CompletionItem, CompletionKind};
+pub use completion::{CompletionItem, CompletionKind, completion, completion_with_analysis};
 pub use goto_definition::{goto_definition, goto_definition_with_analysis};
-pub use hover::{config_field_hover, hover, hover_with_analysis, HoverInfo};
-pub use semantic_tokens::{semantic_tokens, SemanticKind, SemanticToken};
+pub use hover::{HoverInfo, config_field_hover, hover, hover_with_analysis};
+pub use semantic_tokens::{SemanticKind, SemanticToken, semantic_tokens};
 
 use crate::ast::Schema;
 use crate::diagnostic::Diagnostic;

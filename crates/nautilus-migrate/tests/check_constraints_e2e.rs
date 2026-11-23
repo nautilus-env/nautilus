@@ -344,8 +344,8 @@ model Legacy {{
 
 #[tokio::test]
 #[ignore = "requires a running PostgreSQL instance (run `docker-compose up -d` first)"]
-async fn postgres_several_model_checks_apply_and_diff_to_nothing(
-) -> Result<(), Box<dyn std::error::Error>> {
+async fn postgres_several_model_checks_apply_and_diff_to_nothing()
+-> Result<(), Box<dyn std::error::Error>> {
     several_model_checks_apply_and_diff_to_nothing(DatabaseProvider::Postgres).await
 }
 
@@ -455,8 +455,8 @@ async fn dropped_columns_restore_checks_on_rollback(
 
 #[tokio::test]
 #[ignore = "requires a running PostgreSQL instance (run `docker-compose up -d` first)"]
-async fn postgres_dropped_columns_restore_checks_on_rollback(
-) -> Result<(), Box<dyn std::error::Error>> {
+async fn postgres_dropped_columns_restore_checks_on_rollback()
+-> Result<(), Box<dyn std::error::Error>> {
     dropped_columns_restore_checks_on_rollback(DatabaseProvider::Postgres).await
 }
 
@@ -474,119 +474,122 @@ async fn added_columns_apply_from_crlf_and_keep_checks(
         return skip_missing_prerequisite(&format!("cannot connect to {provider:?}"));
     };
     let table = sandbox.table("added_columns");
-    let result =
-        async {
-            let base = common::parse(&format!(r#"model Item {{ id Int @id @@map("{table}") }}"#))?;
-            let ddl = DdlGenerator::new(provider);
-            sandbox.execute(&ddl.generate_create_tables(&base)?).await?;
-            let live = sandbox.inspect(&table).await?;
-            let target = common::parse(&format!(
-                r#"model Item {{
+    let result = async {
+        let base = common::parse(&format!(r#"model Item {{ id Int @id @@map("{table}") }}"#))?;
+        let ddl = DdlGenerator::new(provider);
+        sandbox.execute(&ddl.generate_create_tables(&base)?).await?;
+        let live = sandbox.inspect(&table).await?;
+        let target = common::parse(&format!(
+            r#"model Item {{
   id Int @id
   quantity Int? @map("qty") @check("qty >= 0")
   startSlot BigInt @map("start_slot")
   @@map("{table}")
 }}"#
-            ))?;
-            let changes = SchemaDiff::compute(&live, &target, provider);
-            let applier = DiffApplier::new(provider, &ddl, &target, &live);
-            let mut statements = Vec::new();
-            for change in &changes {
-                statements.extend(applier.sql_for(change)?);
-            }
-            let dir = tempfile::tempdir()?;
-            let store = MigrationFileStore::new(dir.path());
-            store.write_migration("added_columns", &statements, &[])?;
-            let path = dir.path().join("added_columns/up.sql");
-            let sql = std::fs::read_to_string(&path)?;
-            std::fs::write(path, sql.replace('\n', "\r\n"))?;
-            let loaded = store.load_migration("added_columns")?;
-            assert_eq!(loaded.up_sql, statements);
-            sandbox.execute(&loaded.up_sql).await?;
+        ))?;
+        let changes = SchemaDiff::compute(&live, &target, provider);
+        let applier = DiffApplier::new(provider, &ddl, &target, &live);
+        let mut statements = Vec::new();
+        for change in &changes {
+            statements.extend(applier.sql_for(change)?);
+        }
+        let dir = tempfile::tempdir()?;
+        let store = MigrationFileStore::new(dir.path());
+        store.write_migration("added_columns", &statements, &[])?;
+        let path = dir.path().join("added_columns/up.sql");
+        let sql = std::fs::read_to_string(&path)?;
+        std::fs::write(path, sql.replace('\n', "\r\n"))?;
+        let loaded = store.load_migration("added_columns")?;
+        assert_eq!(loaded.up_sql, statements);
+        sandbox.execute(&loaded.up_sql).await?;
 
-            let live = sandbox.inspect(&table).await?;
-            let changes = SchemaDiff::compute(&live, &target, provider);
-            assert!(
-                changes.is_empty(),
-                "schema drift after adding columns: {changes:?}"
-            );
-            assert!(sandbox
+        let live = sandbox.inspect(&table).await?;
+        let changes = SchemaDiff::compute(&live, &target, provider);
+        assert!(
+            changes.is_empty(),
+            "schema drift after adding columns: {changes:?}"
+        );
+        assert!(
+            sandbox
                 .check_names(&table)
                 .await?
-                .contains(&format!("chk_{table}_qty")));
+                .contains(&format!("chk_{table}_qty"))
+        );
+        sandbox
+            .execute(&[format!(
+                "INSERT INTO {} (id, qty, start_slot) VALUES (1, 0, 42)",
+                sandbox.quote(&table),
+            )])
+            .await?;
+        assert!(
             sandbox
                 .execute(&[format!(
-                    "INSERT INTO {} (id, qty, start_slot) VALUES (1, 0, 42)",
+                    "INSERT INTO {} (id, qty, start_slot) VALUES (2, -1, 42)",
                     sandbox.quote(&table),
                 )])
-                .await?;
-            assert!(
-                sandbox
-                    .execute(&[format!(
-                        "INSERT INTO {} (id, qty, start_slot) VALUES (2, -1, 42)",
-                        sandbox.quote(&table),
-                    )])
-                    .await
-                    .is_err(),
-                "a negative quantity must violate the added CHECK"
-            );
+                .await
+                .is_err(),
+            "a negative quantity must violate the added CHECK"
+        );
 
-            if provider == DatabaseProvider::Postgres {
-                let populated_target = common::parse(&format!(
-                    r#"model Item {{
+        if provider == DatabaseProvider::Postgres {
+            let populated_target = common::parse(&format!(
+                r#"model Item {{
   id Int @id
   quantity Int? @map("qty") @check("qty >= 0")
   startSlot BigInt @map("start_slot")
   required Int
   @@map("{table}")
 }}"#
-                ))?;
-                let applier = DiffApplier::new(provider, &ddl, &populated_target, &live);
-                let changes = SchemaDiff::compute(&live, &populated_target, provider);
-                let statements = applier.sql_for(&changes[0])?;
-                assert!(sandbox.execute(&statements).await.is_err(),
-                "PostgreSQL must reject a required column without a default on a populated table");
-                let unchanged = sandbox.inspect(&table).await?;
-                assert!(SchemaDiff::compute(&unchanged, &target, provider).is_empty());
-            }
-            Ok::<(), Box<dyn std::error::Error>>(())
+            ))?;
+            let applier = DiffApplier::new(provider, &ddl, &populated_target, &live);
+            let changes = SchemaDiff::compute(&live, &populated_target, provider);
+            let statements = applier.sql_for(&changes[0])?;
+            assert!(
+                sandbox.execute(&statements).await.is_err(),
+                "PostgreSQL must reject a required column without a default on a populated table"
+            );
+            let unchanged = sandbox.inspect(&table).await?;
+            assert!(SchemaDiff::compute(&unchanged, &target, provider).is_empty());
         }
-        .await;
+        Ok::<(), Box<dyn std::error::Error>>(())
+    }
+    .await;
     sandbox.close().await;
     result
 }
 
 #[tokio::test]
 #[ignore = "requires a running PostgreSQL instance (run `docker-compose up -d` first)"]
-async fn postgres_added_columns_apply_from_crlf_and_keep_checks(
-) -> Result<(), Box<dyn std::error::Error>> {
+async fn postgres_added_columns_apply_from_crlf_and_keep_checks()
+-> Result<(), Box<dyn std::error::Error>> {
     added_columns_apply_from_crlf_and_keep_checks(DatabaseProvider::Postgres).await
 }
 
 #[tokio::test]
 #[ignore = "requires a running MySQL instance (run `docker-compose up -d` first)"]
-async fn mysql_added_columns_apply_from_crlf_and_keep_checks(
-) -> Result<(), Box<dyn std::error::Error>> {
+async fn mysql_added_columns_apply_from_crlf_and_keep_checks()
+-> Result<(), Box<dyn std::error::Error>> {
     added_columns_apply_from_crlf_and_keep_checks(DatabaseProvider::Mysql).await
 }
 
 #[tokio::test]
 #[ignore = "requires a running PostgreSQL instance (run `docker-compose up -d` first)"]
-async fn postgres_a_check_named_by_an_older_release_is_dropped_by_its_name(
-) -> Result<(), Box<dyn std::error::Error>> {
+async fn postgres_a_check_named_by_an_older_release_is_dropped_by_its_name()
+-> Result<(), Box<dyn std::error::Error>> {
     a_check_named_by_an_older_release_is_dropped_by_its_name(DatabaseProvider::Postgres).await
 }
 
 #[tokio::test]
 #[ignore = "requires a running MySQL instance (run `docker-compose up -d` first)"]
-async fn mysql_several_model_checks_apply_and_diff_to_nothing(
-) -> Result<(), Box<dyn std::error::Error>> {
+async fn mysql_several_model_checks_apply_and_diff_to_nothing()
+-> Result<(), Box<dyn std::error::Error>> {
     several_model_checks_apply_and_diff_to_nothing(DatabaseProvider::Mysql).await
 }
 
 #[tokio::test]
 #[ignore = "requires a running MySQL instance (run `docker-compose up -d` first)"]
-async fn mysql_a_check_named_by_an_older_release_is_dropped_by_its_name(
-) -> Result<(), Box<dyn std::error::Error>> {
+async fn mysql_a_check_named_by_an_older_release_is_dropped_by_its_name()
+-> Result<(), Box<dyn std::error::Error>> {
     a_check_named_by_an_older_release_is_dropped_by_its_name(DatabaseProvider::Mysql).await
 }

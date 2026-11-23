@@ -3,13 +3,13 @@
 use anyhow::Result;
 
 use super::{GeneratedClient, GenerationContext};
+use crate::InstallMode;
 use crate::composite_type_gen::generate_all_composite_types_with_registry;
 use crate::enum_gen::generate_all_enums;
 use crate::extension_types::generate_rust_extension_files;
 use crate::generator::generate_model_files;
 use crate::install::Delivery;
 use crate::writer;
-use crate::InstallMode;
 
 pub(super) fn generate(ctx: &GenerationContext<'_>) -> Result<GeneratedClient> {
     let models = generate_model_files(ctx.ir, ctx.is_async, &ctx.registry)?;

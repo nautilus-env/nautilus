@@ -1,10 +1,10 @@
 use std::time::Instant;
 
-use anyhow::{bail, Context};
+use anyhow::{Context, bail};
 use nautilus_migrate::{DdlGenerator, DiffApplier, SchemaDiff};
 
-use crate::context::report::apply_changes;
 use crate::context::DbContext;
+use crate::context::report::apply_changes;
 use crate::tui;
 
 /// Execute `nautilus db reset` — drop all tables then re-push the schema.

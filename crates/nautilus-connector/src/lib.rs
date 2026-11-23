@@ -91,7 +91,7 @@ mod value_hint;
 
 pub use client::Client;
 pub use error::{ConnectorError, Result as ConnectorResult, SqlxErrorKind};
-pub use executor::{execute_all, execute_one, execute_optional, Executor};
+pub use executor::{Executor, execute_all, execute_one, execute_optional};
 pub use from_row::FromRow;
 pub use mysql::MysqlExecutor;
 pub use mysql_stream::MysqlRowStream;
@@ -103,8 +103,8 @@ pub use sqlite::SqliteExecutor;
 pub use sqlite_stream::SqliteRowStream;
 pub use transaction::{IsolationLevel, TransactionExecutor, TransactionOptions};
 pub use value_hint::{
-    decode_row_with_hints, hint_name, normalize_row_with_hints, normalize_rows_with_hints,
-    normalize_scalar, normalize_value_with_hint, HintMismatch, ValueHint,
+    HintMismatch, ValueHint, decode_row_with_hints, hint_name, normalize_row_with_hints,
+    normalize_rows_with_hints, normalize_scalar, normalize_value_with_hint,
 };
 
 pub use nautilus_core::RowAccess;

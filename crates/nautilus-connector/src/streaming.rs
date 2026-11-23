@@ -18,8 +18,8 @@ use crate::row_stream::RowStream;
 use crate::{Row, SqlxQuery};
 use futures::stream::StreamExt;
 use nautilus_core::Value;
-use sqlx::pool::PoolConnection;
 use sqlx::Pool;
+use sqlx::pool::PoolConnection;
 use tokio::sync::mpsc;
 
 /// Channel capacity for the streaming pipeline.

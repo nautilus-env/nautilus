@@ -7,7 +7,7 @@ use common::{call_rpc_json, call_rpc_response, parse_ir};
 use nautilus_engine::EngineState;
 use nautilus_migrate::{DatabaseProvider, DdlGenerator};
 use nautilus_protocol::PROTOCOL_VERSION;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 async fn call(state: &EngineState, method: &str, params: Value) -> Value {
     let mut params = params.as_object().unwrap().clone();

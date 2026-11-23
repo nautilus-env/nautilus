@@ -7,15 +7,15 @@
 
 use nautilus_connector::Row;
 use nautilus_core::{Assignment, Expr, Insert, InsertCapacity, OnConflict};
-use nautilus_protocol::{check_protocol_version, ProtocolError, RpcRequest, UpsertParams};
+use nautilus_protocol::{ProtocolError, RpcRequest, UpsertParams, check_protocol_version};
 use nautilus_schema::ir::{FieldIr, ModelIr};
 use serde_json::Value as JsonValue;
 
 use super::input::{insert_columns, update_assignments};
 use super::read_back::read_back_upserted_row;
 use crate::handlers::crud::common::{
-    execute_mutation_result, matching_unique_constraint, protocol_filter_body, wrap_count_result,
-    wrap_mutation_result, MutationResultData,
+    MutationResultData, execute_mutation_result, matching_unique_constraint, protocol_filter_body,
+    wrap_count_result, wrap_mutation_result,
 };
 use crate::handlers::{field_marker, get_writable_model_or_error, parse_params};
 use crate::state::EngineState;

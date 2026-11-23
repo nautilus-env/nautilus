@@ -5,7 +5,7 @@
 
 use std::hint::black_box;
 
-use criterion::{criterion_group, criterion_main, BatchSize, BenchmarkId, Criterion};
+use criterion::{BatchSize, BenchmarkId, Criterion, criterion_group, criterion_main};
 use nautilus_core::{ColumnMarker, ColumnRef, Expr, Insert, Select, SelectItem, Update, Value};
 use nautilus_dialect::{Dialect, MysqlDialect, PostgresDialect, SqliteDialect};
 

@@ -7,7 +7,7 @@ use nautilus_schema::ir::SchemaIr;
 use std::collections::HashMap;
 
 use super::{model_context, templates::render};
-use crate::{extension_types::ExtensionRegistry, GeneratedFile};
+use crate::{GeneratedFile, extension_types::ExtensionRegistry};
 
 pub(crate) struct ModelFiles {
     pub(crate) facades: HashMap<String, String>,

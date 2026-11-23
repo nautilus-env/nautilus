@@ -16,8 +16,8 @@ mod config;
 mod types;
 
 pub(super) use attributes::{
-    field_attribute, model_attribute, type_attribute_map, AttributeDoc, FIELD_ATTRIBUTES,
-    MODEL_ATTRIBUTES,
+    AttributeDoc, FIELD_ATTRIBUTES, MODEL_ATTRIBUTES, field_attribute, model_attribute,
+    type_attribute_map,
 };
-pub(super) use config::{config_field, ConfigBlock, CONFIG_FIELDS};
-pub(super) use types::{scalar_doc, SCALAR_TYPES};
+pub(super) use config::{CONFIG_FIELDS, ConfigBlock, config_field};
+pub(super) use types::{SCALAR_TYPES, scalar_doc};

@@ -9,7 +9,7 @@ use proc_macro2::{Span, TokenStream};
 use quote::quote;
 use syn::{Item, ItemFn, ItemMod, LitStr, Path};
 
-use crate::args::{take_hook_attrs, EventsArgs, HookAttr};
+use crate::args::{EventsArgs, HookAttr, take_hook_attrs};
 use crate::operation::Operation;
 use crate::validate;
 

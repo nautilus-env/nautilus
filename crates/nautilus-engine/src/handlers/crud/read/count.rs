@@ -7,7 +7,7 @@
 
 use nautilus_core::{Expr, Select, SelectCapacity, SelectItem, Value};
 use nautilus_dialect::Sql;
-use nautilus_protocol::{check_protocol_version, CountParams, ProtocolError, RpcRequest};
+use nautilus_protocol::{CountParams, ProtocolError, RpcRequest, check_protocol_version};
 use serde_json::value::RawValue;
 
 use crate::filter::{QueryArgs, SchemaContext};

@@ -10,8 +10,8 @@ mod mysql_isolation;
 use std::time::Duration;
 
 use nautilus_connector::{
-    execute_all, Client, ConnectorError, ConnectorPoolOptions, ConnectorResult, IsolationLevel,
-    MysqlExecutor, TransactionExecutor, TransactionOptions,
+    Client, ConnectorError, ConnectorPoolOptions, ConnectorResult, IsolationLevel, MysqlExecutor,
+    TransactionExecutor, TransactionOptions, execute_all,
 };
 use nautilus_dialect::Sql;
 

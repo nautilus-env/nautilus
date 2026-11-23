@@ -1,7 +1,7 @@
 //! How a generated JavaScript package is laid out.
 
-use crate::package::GeneratedPackage;
 use crate::GeneratedFile;
+use crate::package::GeneratedPackage;
 
 /// JavaScript sources and declarations to assemble into a generated package.
 ///

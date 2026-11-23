@@ -3,7 +3,7 @@
 use std::marker::PhantomData;
 
 use super::from_value::FromValue;
-use super::marker::{build_column_alias, ColumnMarker};
+use super::marker::{ColumnMarker, build_column_alias};
 use super::reference::ColumnRef;
 use super::row_access::RowAccess;
 use crate::error::Result;

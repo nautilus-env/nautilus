@@ -43,13 +43,15 @@ pub async fn run(
     }
 
     for change in &changes {
-        if let Change::AddedColumn { table, field } = change {
-            if field.is_required && field.default_value.is_none() && field.computed.is_none() {
-                tui::print_warning(&format!(
-                    "Column {}.{} is NOT NULL without a default; applying this migration may fail if the table contains rows",
-                    table, field.db_name,
-                ));
-            }
+        if let Change::AddedColumn { table, field } = change
+            && field.is_required
+            && field.default_value.is_none()
+            && field.computed.is_none()
+        {
+            tui::print_warning(&format!(
+                "Column {}.{} is NOT NULL without a default; applying this migration may fail if the table contains rows",
+                table, field.db_name,
+            ));
         }
     }
 

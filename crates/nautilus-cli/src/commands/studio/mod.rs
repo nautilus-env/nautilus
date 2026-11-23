@@ -1,4 +1,4 @@
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use clap::Args;
 use std::path::Path;
 
@@ -13,7 +13,7 @@ use install::{
     resolve_app_root, runtime_dependencies_installed, studio_install_root, uninstall_installation,
 };
 use process::{ensure_command_available, launch_app, npm_executable};
-use release::{fetch_latest_release_tag_silently, StudioReleaseUnavailable};
+use release::{StudioReleaseUnavailable, fetch_latest_release_tag_silently};
 
 pub static STUDIO_GITHUB_REPO: &str = "nautilus-env/nautilus-orm-studio";
 pub static STUDIO_RELEASE_ASSET_PREFIX: &str = "nautilus-orm-studio-";
@@ -152,7 +152,7 @@ fn check_for_update_tip(app_root: &Path) {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_loopback_host, validate_args, StudioArgs};
+    use super::{StudioArgs, is_loopback_host, validate_args};
 
     fn args(update: bool, uninstall: bool) -> StudioArgs {
         StudioArgs {

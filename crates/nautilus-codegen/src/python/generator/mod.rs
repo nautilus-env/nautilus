@@ -1,8 +1,8 @@
 //! Python model generation and template context assembly.
 
+use crate::GeneratedFile;
 use crate::extension_types::ExtensionRegistry;
 use crate::model_view::ModelView;
-use crate::GeneratedFile;
 use anyhow::{Context as _, Result};
 use heck::ToSnakeCase;
 use nautilus_schema::ir::{ModelIr, SchemaIr};

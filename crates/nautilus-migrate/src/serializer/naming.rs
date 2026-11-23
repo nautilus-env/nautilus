@@ -74,10 +74,10 @@ pub(super) fn build_table_naming_contexts(
 fn infer_relation_field_name(fk_cols: &[String], ref_table: &str) -> String {
     if fk_cols.len() == 1 {
         let col = &fk_cols[0];
-        if let Some(name) = col.strip_suffix("_id") {
-            if !name.is_empty() {
-                return name.to_string();
-            }
+        if let Some(name) = col.strip_suffix("_id")
+            && !name.is_empty()
+        {
+            return name.to_string();
         }
     }
     singular_name(ref_table)

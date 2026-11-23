@@ -1,4 +1,4 @@
-use super::{field_is_autoincrement, managed_scalar_fields, DatabaseProvider, DdlGenerator};
+use super::{DatabaseProvider, DdlGenerator, field_is_autoincrement, managed_scalar_fields};
 use crate::error::Result;
 use crate::live::model_table;
 use crate::provider::{column_check_constraint_name, table_check_constraint_name};
@@ -81,52 +81,52 @@ impl DdlGenerator {
         }
 
         for field in &model.fields {
-            if let ResolvedFieldType::Relation(rel) = &field.field_type {
-                if !rel.fields.is_empty() {
-                    let fk_columns = rel
-                        .fields
-                        .iter()
-                        .map(|name| {
-                            let fk_field = model.find_field(name).unwrap();
-                            self.quote_identifier(&fk_field.db_name)
-                        })
-                        .collect::<Vec<_>>()
-                        .join(", ");
+            if let ResolvedFieldType::Relation(rel) = &field.field_type
+                && !rel.fields.is_empty()
+            {
+                let fk_columns = rel
+                    .fields
+                    .iter()
+                    .map(|name| {
+                        let fk_field = model.find_field(name).unwrap();
+                        self.quote_identifier(&fk_field.db_name)
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ");
 
-                    let target_model = schema.models.get(&rel.target_model).unwrap();
-                    let ref_columns = rel
-                        .references
-                        .iter()
-                        .map(|name| {
-                            let ref_field = target_model.find_field(name).unwrap();
-                            self.quote_identifier(&ref_field.db_name)
-                        })
-                        .collect::<Vec<_>>()
-                        .join(", ");
+                let target_model = schema.models.get(&rel.target_model).unwrap();
+                let ref_columns = rel
+                    .references
+                    .iter()
+                    .map(|name| {
+                        let ref_field = target_model.find_field(name).unwrap();
+                        self.quote_identifier(&ref_field.db_name)
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ");
 
-                    let mut fk_def = format!(
-                        "  FOREIGN KEY ({}) REFERENCES {} ({})",
-                        fk_columns,
-                        self.quote_table(&model_table(target_model)),
-                        ref_columns
-                    );
+                let mut fk_def = format!(
+                    "  FOREIGN KEY ({}) REFERENCES {} ({})",
+                    fk_columns,
+                    self.quote_table(&model_table(target_model)),
+                    ref_columns
+                );
 
-                    if let Some(action) = &rel.on_delete {
-                        fk_def.push_str(&format!(
-                            " ON DELETE {}",
-                            self.referential_action_sql(action)
-                        ));
-                    }
-
-                    if let Some(action) = &rel.on_update {
-                        fk_def.push_str(&format!(
-                            " ON UPDATE {}",
-                            self.referential_action_sql(action)
-                        ));
-                    }
-
-                    lines.push(fk_def);
+                if let Some(action) = &rel.on_delete {
+                    fk_def.push_str(&format!(
+                        " ON DELETE {}",
+                        self.referential_action_sql(action)
+                    ));
                 }
+
+                if let Some(action) = &rel.on_update {
+                    fk_def.push_str(&format!(
+                        " ON UPDATE {}",
+                        self.referential_action_sql(action)
+                    ));
+                }
+
+                lines.push(fk_def);
             }
         }
         if self.provider != DatabaseProvider::Sqlite {

@@ -4,8 +4,8 @@
 
 use nautilus_schema::ir::{FieldIr, ModelIr, SchemaIr};
 
-use super::ordering::topo_sort_models;
 use super::DiffAccumulator;
+use super::ordering::topo_sort_models;
 use crate::change::Change;
 use crate::live::{LiveSchema, LiveTable};
 use crate::normalize::predicates::normalize_check_expr;

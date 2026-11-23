@@ -1,6 +1,6 @@
 //! TypeScript input and output expressions, enum and composite declarations.
 
-use crate::extension_types::{ts_input_type_for_extension, ExtensionRegistry};
+use crate::extension_types::{ExtensionRegistry, ts_input_type_for_extension};
 use crate::js::type_mapper::scalar_to_ts_type;
 use anyhow::Result;
 use nautilus_schema::ir::{CompositeTypeIr, EnumIr, ResolvedFieldType};

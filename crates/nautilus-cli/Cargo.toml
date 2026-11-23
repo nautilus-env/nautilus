@@ -18,8 +18,15 @@ eula = false
 name = "nautilus"
 path = "src/main.rs"
 
-[lints]
-workspace = true
+# The workspace lints, with `unsafe_code` denied rather than forbidden: `main`
+# exports the `.env` with `std::env::set_var` before it starts the runtime.
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+all = "warn"
+pedantic = "allow"
+nursery = "allow"
 
 [features]
 default = ["tls-rustls"]

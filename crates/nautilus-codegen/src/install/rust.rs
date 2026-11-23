@@ -1,6 +1,6 @@
 //! Making a generated Rust crate part of the caller's Cargo workspace.
 
-use anyhow::{anyhow, Context, Result};
+use anyhow::{Context, Result, anyhow};
 use std::fs;
 use std::path::{Path, PathBuf};
 use toml_edit::DocumentMut;
@@ -108,12 +108,11 @@ pub(crate) fn find_workspace_cargo_toml(start: &Path) -> Option<PathBuf> {
     };
     loop {
         let candidate = current.join("Cargo.toml");
-        if candidate.exists() {
-            if let Ok(content) = fs::read_to_string(&candidate) {
-                if is_workspace_manifest(&content) {
-                    return Some(candidate);
-                }
-            }
+        if candidate.exists()
+            && let Ok(content) = fs::read_to_string(&candidate)
+            && is_workspace_manifest(&content)
+        {
+            return Some(candidate);
         }
         current = current.parent()?;
     }

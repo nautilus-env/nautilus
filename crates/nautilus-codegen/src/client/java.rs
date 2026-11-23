@@ -5,9 +5,9 @@ use anyhow::Result;
 use nautilus_schema::ir::JavaGenerationMode;
 
 use super::{GeneratedClient, GenerationContext};
+use crate::InstallMode;
 use crate::install::Delivery;
 use crate::writer;
-use crate::InstallMode;
 
 pub(super) fn generate(ctx: &GenerationContext<'_>) -> Result<GeneratedClient> {
     let java_mode = ctx

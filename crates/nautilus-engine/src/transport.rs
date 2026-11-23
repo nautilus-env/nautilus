@@ -13,19 +13,19 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{self as tokio_io, AsyncBufRead, AsyncBufReadExt, AsyncWriteExt};
-use tokio::sync::{mpsc, Mutex, Semaphore};
+use tokio::sync::{Mutex, Semaphore, mpsc};
 use tokio::task::JoinHandle;
 use tokio::time::MissedTickBehavior;
 
 use nautilus_protocol::wire::{err, ok};
 use nautilus_protocol::{
-    check_protocol_version, RequestCancelParams, RequestCancelResult, RpcId, RpcRequest,
-    RpcResponse, REQUEST_CANCEL,
+    REQUEST_CANCEL, RequestCancelParams, RequestCancelResult, RpcId, RpcRequest, RpcResponse,
+    check_protocol_version,
 };
 
+use crate::EngineError;
 use crate::handlers;
 use crate::state::EngineState;
-use crate::EngineError;
 
 use futures::FutureExt;
 use std::panic::AssertUnwindSafe;
@@ -312,18 +312,18 @@ pub async fn run_request_loop(state: EngineState) -> Result<(), EngineError> {
             continue;
         }
 
-        if let Some(request_id) = &request.id {
-            if is_in_flight(&active_requests, request_id).await {
-                let response = err(
-                    request.id.clone(),
-                    -32600,
-                    "Invalid Request: id is already used by a request that has not completed"
-                        .to_string(),
-                    None,
-                );
-                let _ = tx.send(response).await;
-                continue;
-            }
+        if let Some(request_id) = &request.id
+            && is_in_flight(&active_requests, request_id).await
+        {
+            let response = err(
+                request.id.clone(),
+                -32600,
+                "Invalid Request: id is already used by a request that has not completed"
+                    .to_string(),
+                None,
+            );
+            let _ = tx.send(response).await;
+            continue;
         }
 
         let Ok(permit) = Arc::clone(&permits).acquire_owned().await else {

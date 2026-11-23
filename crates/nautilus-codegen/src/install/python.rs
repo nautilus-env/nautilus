@@ -21,12 +21,12 @@ fn detect_site_packages() -> Result<PathBuf> {
 
     let script = "import sysconfig; print(sysconfig.get_path('purelib'))";
     for exe in &["python", "python3"] {
-        if let Ok(out) = Command::new(exe).arg("-c").arg(script).output() {
-            if out.status.success() {
-                let path_str = String::from_utf8_lossy(&out.stdout).trim().to_string();
-                if !path_str.is_empty() {
-                    return Ok(PathBuf::from(path_str));
-                }
+        if let Ok(out) = Command::new(exe).arg("-c").arg(script).output()
+            && out.status.success()
+        {
+            let path_str = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            if !path_str.is_empty() {
+                return Ok(PathBuf::from(path_str));
             }
         }
     }

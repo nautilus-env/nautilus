@@ -9,7 +9,7 @@
 
 use std::hint::black_box;
 
-use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion};
+use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 use nautilus_connector::bench::decode_sqlite_rows;
 use sqlx::sqlite::SqliteRow;
 

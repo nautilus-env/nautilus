@@ -133,10 +133,10 @@ fn base_java_type_name(
     field_type: &ResolvedFieldType,
     extensions: &ExtensionRegistry,
 ) -> &'static str {
-    if let ResolvedFieldType::Scalar(scalar) = field_type {
-        if let Some(ext) = extensions.type_for_scalar(scalar) {
-            return ext.type_name;
-        }
+    if let ResolvedFieldType::Scalar(scalar) = field_type
+        && let Some(ext) = extensions.type_for_scalar(scalar)
+    {
+        return ext.type_name;
     }
 
     match field_type {

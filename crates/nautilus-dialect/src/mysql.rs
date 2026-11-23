@@ -575,9 +575,10 @@ mod tests {
             .unwrap();
 
         let err = dialect.render_select(&select).unwrap_err();
-        assert!(err
-            .to_string()
-            .contains("cannot emulate FILTER for function 'json_build_object'"));
+        assert!(
+            err.to_string()
+                .contains("cannot emulate FILTER for function 'json_build_object'")
+        );
     }
 
     #[test]

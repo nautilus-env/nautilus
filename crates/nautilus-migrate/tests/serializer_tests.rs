@@ -6,8 +6,8 @@ use nautilus_migrate::live::{
     LiveIndex, LiveIndexKind, LiveSchema, LiveTable,
 };
 use nautilus_migrate::{
-    serialize_live_schema, serialize_live_schema_with_options, DatabaseProvider, PullNameCase,
-    PullNamingOptions,
+    DatabaseProvider, PullNameCase, PullNamingOptions, serialize_live_schema,
+    serialize_live_schema_with_options,
 };
 use nautilus_schema::ir::{
     BasicIndexType, DefaultValue, PgvectorIndex, PgvectorIndexOptions, PgvectorMethod,

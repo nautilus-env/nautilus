@@ -1,4 +1,4 @@
-use nautilus_engine::{handlers, EngineState};
+use nautilus_engine::{EngineState, handlers};
 use nautilus_migrate::{DatabaseProvider, DdlGenerator};
 use nautilus_protocol::{RpcRequest, RpcResponse};
 use nautilus_schema::validate_schema_source;

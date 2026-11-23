@@ -193,8 +193,8 @@ async fn sqlite_table_exists(pool: &AnyPool, name: &str) -> bool {
 
 #[tokio::test]
 #[ignore = "requires a running PostgreSQL instance (run `docker compose up -d` first)"]
-async fn postgres_reports_a_committed_phase_before_the_failure(
-) -> Result<(), Box<dyn std::error::Error>> {
+async fn postgres_reports_a_committed_phase_before_the_failure()
+-> Result<(), Box<dyn std::error::Error>> {
     postgres_failure(false).await?;
     postgres_failure(true).await
 }
@@ -287,8 +287,8 @@ async fn postgres_failure(generated: bool) -> Result<(), Box<dyn std::error::Err
 
 #[tokio::test]
 #[ignore = "requires a running MySQL instance (run `docker compose up -d` first)"]
-async fn mysql_reports_ddl_that_implicitly_committed_before_the_failure(
-) -> Result<(), Box<dyn std::error::Error>> {
+async fn mysql_reports_ddl_that_implicitly_committed_before_the_failure()
+-> Result<(), Box<dyn std::error::Error>> {
     mysql_failure(false).await?;
     mysql_failure(true).await
 }

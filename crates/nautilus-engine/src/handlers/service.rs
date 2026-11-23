@@ -2,10 +2,10 @@
 //! the handshake, the runtime counters and schema validation.
 
 use nautilus_protocol::{
-    check_protocol_version, EngineMetricsParams, HandshakeParams, HandshakeResult, ProtocolError,
-    RpcRequest, SchemaValidateParams, SchemaValidateResult, PROTOCOL_VERSION,
+    EngineMetricsParams, HandshakeParams, HandshakeResult, PROTOCOL_VERSION, ProtocolError,
+    RpcRequest, SchemaValidateParams, SchemaValidateResult, check_protocol_version,
 };
-use nautilus_schema::{analyze, Severity};
+use nautilus_schema::{Severity, analyze};
 
 use super::request::parse_params;
 use crate::state::EngineState;

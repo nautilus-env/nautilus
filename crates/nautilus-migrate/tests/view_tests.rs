@@ -2,7 +2,7 @@ use nautilus_core::TableName;
 mod common;
 
 use nautilus_migrate::live::{LiveColumn, LiveSchema, LiveTable};
-use nautilus_migrate::{serialize_live_schema, DatabaseProvider, DdlGenerator, SchemaDiff};
+use nautilus_migrate::{DatabaseProvider, DdlGenerator, SchemaDiff, serialize_live_schema};
 
 fn column(name: &str, col_type: &str, nullable: bool) -> LiveColumn {
     LiveColumn {

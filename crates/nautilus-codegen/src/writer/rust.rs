@@ -6,9 +6,9 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use tera::Context as TeraContext;
 
+use crate::GeneratedFile;
 use crate::generator::TEMPLATES;
 use crate::package::GeneratedPackage;
-use crate::GeneratedFile;
 
 /// Lay out the generated Rust client.
 ///

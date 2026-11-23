@@ -10,7 +10,7 @@ use nautilus_protocol::ProtocolError;
 use nautilus_schema::ir::ModelIr;
 use serde_json::Value as JsonValue;
 
-use super::binding::{key_filter, null_key_data, row_key_values, RelationBinding, RelationSide};
+use super::binding::{RelationBinding, RelationSide, key_filter, null_key_data, row_key_values};
 use super::execute::{create_related, delete_related, find_related, not_found, update_related};
 use super::many_to_many;
 use super::payload::{
@@ -125,7 +125,7 @@ async fn apply_write(
                 return Err(ProtocolError::UnsupportedOperation(format!(
                     "Nested '{}' is not available on '{}.{}'",
                     other, model.logical_name, write.field_name
-                )))
+                )));
             }
         }
     }

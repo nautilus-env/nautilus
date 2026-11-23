@@ -1,7 +1,7 @@
 //! The `rawQuery` and `rawStmtQuery` methods: SQL the caller wrote, run as
 //! given.
 
-use nautilus_protocol::{check_protocol_version, ProtocolError, RpcRequest};
+use nautilus_protocol::{ProtocolError, RpcRequest, check_protocol_version};
 
 use super::common::wrap_data_result;
 use crate::conversion::json_to_value;

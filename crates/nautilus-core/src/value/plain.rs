@@ -2,8 +2,8 @@
 
 use serde::{Serialize, Serializer};
 
-use super::scalar_text::{format_datetime, Base64String, DateTimeString};
 use super::Value;
+use super::scalar_text::{Base64String, DateTimeString, format_datetime};
 
 impl Value {
     /// Convert this value into the plain JSON shape used on transport/wire paths.
@@ -176,7 +176,7 @@ mod tests {
     use core::f64;
     use std::collections::BTreeMap;
 
-    use super::{json_to_value_ref, PlainValueRef, Value};
+    use super::{PlainValueRef, Value, json_to_value_ref};
     use crate::value::test_values::plain_equivalence_samples;
 
     #[test]
@@ -211,11 +211,13 @@ mod tests {
         use uuid::Uuid;
         let id = Uuid::parse_str("550e8400-e29b-41d4-a716-446655440000").unwrap();
         assert_eq!(Value::Decimal(dec).to_json_plain().as_str(), Some("123.45"));
-        assert!(Value::DateTime(dt)
-            .to_json_plain()
-            .as_str()
-            .unwrap()
-            .starts_with("2026-02-18T10:30:45"));
+        assert!(
+            Value::DateTime(dt)
+                .to_json_plain()
+                .as_str()
+                .unwrap()
+                .starts_with("2026-02-18T10:30:45")
+        );
         assert_eq!(
             Value::Uuid(id).to_json_plain().as_str(),
             Some("550e8400-e29b-41d4-a716-446655440000")

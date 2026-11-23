@@ -1,8 +1,8 @@
 //! SQLite row stream and value decoder.
 
+use crate::Row;
 use crate::error::{ConnectorError as Error, Result};
 use crate::row_stream::RowStream;
-use crate::Row;
 use nautilus_core::Value;
 use sqlx::sqlite::SqliteRow;
 use sqlx::{Column, Row as SqlxRow, TypeInfo, ValueRef};
@@ -81,10 +81,10 @@ fn decode_value(
 ) -> Result<Value> {
     let type_name = type_info.name();
 
-    if let Ok(raw) = sqlx::Row::try_get_raw(row, idx) {
-        if raw.is_null() {
-            return Ok(Value::Null);
-        }
+    if let Ok(raw) = sqlx::Row::try_get_raw(row, idx)
+        && raw.is_null()
+    {
+        return Ok(Value::Null);
     }
 
     match type_name {

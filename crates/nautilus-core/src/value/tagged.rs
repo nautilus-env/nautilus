@@ -5,8 +5,8 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use super::scalar_text::{format_datetime, Base64String, DateTimeString, DisplayString};
-use super::{parse_datetime, Value};
+use super::scalar_text::{Base64String, DateTimeString, DisplayString, format_datetime};
+use super::{Value, parse_datetime};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "value", rename_all = "snake_case")]

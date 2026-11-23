@@ -6,7 +6,7 @@
 //! runtime traffic keeps the pooled one. [`Connection`] is the pool that URL
 //! opens, whichever provider it names.
 
-use anyhow::{bail, Context};
+use anyhow::{Context, bail};
 use nautilus_migrate::{
     ApplyFailure, ApplyOutcome, ApplyPlan, DatabaseProvider, SchemaInspector,
     TransactionRequirement,
@@ -31,10 +31,10 @@ pub fn resolve_db_url(
 
     let datasource = schema_ir.datasource.as_ref();
 
-    if let Some(raw) = datasource.and_then(|ds| ds.direct_url.as_deref()) {
-        if let Ok(url) = resolve_url(raw, env) {
-            return Ok(url);
-        }
+    if let Some(raw) = datasource.and_then(|ds| ds.direct_url.as_deref())
+        && let Ok(url) = resolve_url(raw, env)
+    {
+        return Ok(url);
     }
 
     if let Some(raw) = env.var("DATABASE_URL") {
@@ -210,7 +210,7 @@ impl Connection {
                             statement: failure.statement,
                             message: failure.message,
                         },
-                    )
+                    );
                 }
             }
         }

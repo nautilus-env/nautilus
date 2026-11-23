@@ -1,6 +1,6 @@
 //! Python input and output type expressions, enums and composite declarations.
 
-use crate::extension_types::{python_input_type_for_extension, ExtensionRegistry};
+use crate::extension_types::{ExtensionRegistry, python_input_type_for_extension};
 use anyhow::Result;
 use heck::ToSnakeCase;
 use nautilus_schema::ir::{CompositeTypeIr, EnumIr, ResolvedFieldType};

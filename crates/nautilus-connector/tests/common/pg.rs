@@ -1,4 +1,4 @@
-use nautilus_connector::{execute_all, ConnectorResult, Executor, PgExecutor};
+use nautilus_connector::{ConnectorResult, Executor, PgExecutor, execute_all};
 use nautilus_dialect::Sql;
 
 async fn execute_sql<E>(executor: &E, text: &str) -> ConnectorResult<()>

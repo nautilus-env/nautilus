@@ -16,8 +16,8 @@ use crate::conversion::ValueHint;
 use crate::filter::{FieldTypeMap, RelationMap};
 
 pub(crate) use fields::{
-    build_db_to_logical_map, build_field_type_map, build_logical_to_db_map, field_value_hint,
-    PrimaryKeyFieldMetadata, ScalarFieldMetadata,
+    PrimaryKeyFieldMetadata, ScalarFieldMetadata, build_db_to_logical_map, build_field_type_map,
+    build_logical_to_db_map, field_value_hint,
 };
 pub use naming::to_snake_case;
 pub(crate) use relations::build_relation_map;

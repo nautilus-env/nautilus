@@ -70,8 +70,8 @@ Regenerate Rust clients.
 
 ### ⚠️ Breaking — Rust 1.94 and SQLx 0.9
 
-The crates need Rust 1.94 and are built on SQLx 0.9.1. What changes for a
-running application:
+The crates need Rust 1.94, use the 2024 edition and are built on SQLx 0.9.1.
+What changes for a running application:
 
 - **MySQL passwords over RSA.** A MySQL server asks for the password
   RSA-encrypted when `caching_sha2_password` has to do a full authentication
@@ -251,6 +251,12 @@ instead of exiting successfully.
 - A SQLite `DATETIME` written by another tool with an offset
   (`…T12:00:00+02:00`) or as a Julian day number reads as before, keeping the
   written wall-clock time.
+- **`.env` in the CLI.** The `db` and `migrate` commands exported the entries of
+  the `.env` while the threads of the async runtime were already running, and
+  changing the environment while another thread may read it is undefined
+  behaviour everywhere but on Windows. The entries are now exported before the runtime
+  starts. `db pull --database-url "env(NAME)"` also finds a `NAME` the `.env`
+  sets, as the other commands already did.
 
 ## Version 1.4.2
 

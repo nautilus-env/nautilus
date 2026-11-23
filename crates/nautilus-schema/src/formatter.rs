@@ -62,17 +62,17 @@ pub fn format_schema(schema: &Schema, source: &str) -> String {
                 lines.join("\n")
             }
 
-            Declaration::Generator(gen) => {
-                let max_key = gen
+            Declaration::Generator(generator) => {
+                let max_key = generator
                     .fields
                     .iter()
                     .map(|f| f.name.value.len())
                     .max()
                     .unwrap_or(0);
-                let mut lines = vec![format!("generator {} {{", gen.name.value)];
-                for (idx, field) in gen.fields.iter().enumerate() {
+                let mut lines = vec![format!("generator {} {{", generator.name.value)];
+                for (idx, field) in generator.fields.iter().enumerate() {
                     if idx > 0 {
-                        let prev = &gen.fields[idx - 1];
+                        let prev = &generator.fields[idx - 1];
                         push_gap_content(source, prev.span.end, field.span.start, &mut lines, "  ");
                     }
                     let padding = max_key - field.name.value.len() + 1;
@@ -202,16 +202,16 @@ pub fn format_schema(schema: &Schema, source: &str) -> String {
 
     let mut out = String::new();
 
-    if let Some((_, _)) = parts.first() {
-        if let Some(first_decl) = schema.declarations.first() {
-            let leading = top_level_comments(source, 0, first_decl.span().start);
-            for line in &leading {
-                out.push_str(line);
-                out.push('\n');
-            }
-            if !leading.is_empty() && !comments_attached(source, 0, first_decl.span().start) {
-                out.push('\n');
-            }
+    if let Some((_, _)) = parts.first()
+        && let Some(first_decl) = schema.declarations.first()
+    {
+        let leading = top_level_comments(source, 0, first_decl.span().start);
+        for line in &leading {
+            out.push_str(line);
+            out.push('\n');
+        }
+        if !leading.is_empty() && !comments_attached(source, 0, first_decl.span().start) {
+            out.push('\n');
         }
     }
 

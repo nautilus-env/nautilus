@@ -119,14 +119,20 @@ and keep CLI argument handling and presentation here; use the
 `context/environment.rs` holds `CommandEnv`: the working directory and the
 environment variables a command was invoked with. Each command entry point
 builds one from the process, and everything downstream — schema auto-detection,
-`.env` loading, `env("NAME")` expansion and database URL resolution — reads it
-instead of the process. A `.env` entry is still exported, so anything the
-command starts inherits it, but a shell export always wins over the file.
+`env("NAME")` expansion and database URL resolution — reads it instead of the
+process.
+
+The `.env` is the one write. `main` exports its entries into the process before
+it starts the tokio runtime, because `std::env::set_var` is sound only while no
+other thread runs; anything the command starts inherits them, and a shell
+export always wins over the file. Which commands read a `.env` is decided by
+`dotenv_schema` in `main.rs` and `commands/db/mod.rs`.
 
 | Step | Owner |
 | --- | --- |
-| Working directory, variable reads, `.env` export | `context/environment.rs` |
+| Working directory, variable reads | `context/environment.rs` |
 | Schema path, `.env` discovery and parsing, validation | `context/schema.rs` |
+| `.env` export, before the runtime starts | `main.rs` |
 | Admin URL precedence (flag, `direct_url`, `DATABASE_URL`, `url`) and connections | `context/database.rs` |
 
 To add a configuration value read from the environment, add it to `CommandEnv`

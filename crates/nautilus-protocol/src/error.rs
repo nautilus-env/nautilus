@@ -9,7 +9,7 @@
 //! Standard JSON-RPC errors (negative codes) are reserved for protocol-level issues.
 
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use thiserror::Error;
 
 use crate::wire::RpcError;

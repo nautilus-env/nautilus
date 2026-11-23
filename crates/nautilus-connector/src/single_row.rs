@@ -1,5 +1,5 @@
-use crate::error::{ConnectorError as Error, Result};
 use crate::SqlxQuery;
+use crate::error::{ConnectorError as Error, Result};
 use futures::TryStreamExt;
 use nautilus_core::Value;
 

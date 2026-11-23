@@ -2,8 +2,8 @@ mod common;
 
 use common::{call_rpc_response, sqlite_state};
 use nautilus_protocol::{
-    error::ERR_INVALID_FILTER, PROTOCOL_VERSION, QUERY_COUNT, QUERY_DELETE_MANY, QUERY_FIND_MANY,
-    QUERY_UPDATE_MANY,
+    PROTOCOL_VERSION, QUERY_COUNT, QUERY_DELETE_MANY, QUERY_FIND_MANY, QUERY_UPDATE_MANY,
+    error::ERR_INVALID_FILTER,
 };
 use serde_json::json;
 

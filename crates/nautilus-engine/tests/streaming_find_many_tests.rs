@@ -3,7 +3,7 @@ mod common;
 use common::{call_rpc_json, sqlite_state};
 use nautilus_engine::handlers;
 use nautilus_protocol::{
-    RpcId, RpcRequest, RpcResponse, PROTOCOL_VERSION, QUERY_CREATE, QUERY_FIND_MANY,
+    PROTOCOL_VERSION, QUERY_CREATE, QUERY_FIND_MANY, RpcId, RpcRequest, RpcResponse,
 };
 use serde_json::json;
 use tokio::sync::mpsc;
@@ -405,14 +405,18 @@ async fn find_many_with_include_falls_back_to_buffered_chunking() {
 
     // Hydrated relations must be present on both rows — buffered fallback
     // ran the include batch query before chunking the rows out.
-    assert!(partial_json["data"][0]
-        .get("posts_json")
-        .map(|value| !value.is_null())
-        .unwrap_or(false));
-    assert!(final_json["data"][0]
-        .get("posts_json")
-        .map(|value| !value.is_null())
-        .unwrap_or(false));
+    assert!(
+        partial_json["data"][0]
+            .get("posts_json")
+            .map(|value| !value.is_null())
+            .unwrap_or(false)
+    );
+    assert!(
+        final_json["data"][0]
+            .get("posts_json")
+            .map(|value| !value.is_null())
+            .unwrap_or(false)
+    );
 
     drop(state);
     drop(temp_dir);

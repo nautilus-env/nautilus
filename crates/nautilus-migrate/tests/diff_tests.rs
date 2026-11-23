@@ -7,8 +7,8 @@ use nautilus_migrate::live::{
     ComputedKind, LiveColumn, LiveForeignKey, LiveIndex, LiveIndexKind, LiveTable,
 };
 use nautilus_migrate::{
-    change_risk, order_changes_for_apply, Change, ChangeRisk, DatabaseProvider, LiveSchema,
-    SchemaDiff,
+    Change, ChangeRisk, DatabaseProvider, LiveSchema, SchemaDiff, change_risk,
+    order_changes_for_apply,
 };
 use nautilus_schema::ir::SchemaIr;
 
@@ -727,9 +727,11 @@ model Embedding {
 
     let changes = SchemaDiff::compute(&live, &target, DatabaseProvider::Postgres);
 
-    assert!(changes
-        .iter()
-        .any(|c| matches!(c, Change::IndexDropped { .. })));
+    assert!(
+        changes
+            .iter()
+            .any(|c| matches!(c, Change::IndexDropped { .. }))
+    );
     assert!(changes.iter().any(|c| matches!(
         c,
         Change::IndexAdded { kind: nautilus_schema::ir::IndexKind::Pgvector(p), .. }

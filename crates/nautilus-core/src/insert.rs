@@ -174,10 +174,10 @@ impl InsertBuilder {
             }
         }
 
-        if let Some(on_conflict) = &self.on_conflict {
-            if on_conflict.target.is_empty() {
-                return Err(Error::MissingField("on_conflict.target".to_string()));
-            }
+        if let Some(on_conflict) = &self.on_conflict
+            && on_conflict.target.is_empty()
+        {
+            return Err(Error::MissingField("on_conflict.target".to_string()));
         }
 
         Ok(Insert {

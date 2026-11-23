@@ -15,10 +15,10 @@ use std::path::Path;
 
 use nautilus_schema::ir::SchemaIr;
 
+use crate::GenerateOptions;
 use crate::extension_types::ExtensionRegistry;
 use crate::install::Delivery;
 use crate::package::GeneratedPackage;
-use crate::GenerateOptions;
 
 /// A generated client: its files, where they are headed, and what the run has
 /// to tell the user.

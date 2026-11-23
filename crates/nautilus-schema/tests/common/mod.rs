@@ -1,4 +1,4 @@
-use nautilus_schema::{ast::Schema, parser::Parser, Lexer, Result, Token, TokenKind};
+use nautilus_schema::{Lexer, Result, Token, TokenKind, ast::Schema, parser::Parser};
 
 pub fn tokenize(source: &str) -> Result<Vec<Token>> {
     let mut lexer = Lexer::new(source);

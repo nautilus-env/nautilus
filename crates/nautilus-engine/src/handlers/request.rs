@@ -63,8 +63,8 @@ pub(crate) fn get_writable_model_or_error<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nautilus_schema::ir::{PrimaryKeyIr, ResolvedFieldType, ScalarType};
     use nautilus_schema::Span;
+    use nautilus_schema::ir::{PrimaryKeyIr, ResolvedFieldType, ScalarType};
 
     #[test]
     fn field_marker_builds_correct_marker() {

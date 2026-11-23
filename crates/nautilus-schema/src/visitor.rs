@@ -113,7 +113,7 @@ pub fn walk_declaration<V: Visitor>(visitor: &mut V, decl: &Declaration) -> Resu
     match decl {
         Declaration::Import(import) => visitor.visit_import(import),
         Declaration::Datasource(ds) => visitor.visit_datasource(ds),
-        Declaration::Generator(gen) => visitor.visit_generator(gen),
+        Declaration::Generator(generator) => visitor.visit_generator(generator),
         Declaration::Model(model) => visitor.visit_model(model),
         Declaration::Enum(enum_decl) => visitor.visit_enum(enum_decl),
         Declaration::Type(type_decl) => visitor.visit_type_decl(type_decl),

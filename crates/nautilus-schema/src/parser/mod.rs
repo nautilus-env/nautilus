@@ -309,9 +309,9 @@ mod tests {
         let schema = Parser::new(&tokens, input).parse_schema().unwrap();
 
         match &schema.declarations[0] {
-            Declaration::Generator(gen) => {
-                assert_eq!(gen.name.value, "client");
-                assert_eq!(gen.fields.len(), 2);
+            Declaration::Generator(generator) => {
+                assert_eq!(generator.name.value, "client");
+                assert_eq!(generator.fields.len(), 2);
             }
             _ => panic!("Expected generator"),
         }

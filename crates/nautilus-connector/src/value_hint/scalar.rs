@@ -7,7 +7,7 @@
 
 use std::str::FromStr;
 
-use nautilus_core::{parse_datetime, Value};
+use nautilus_core::{Value, parse_datetime};
 use uuid::Uuid;
 
 /// Schema-aware coercion hint for a single projected column.

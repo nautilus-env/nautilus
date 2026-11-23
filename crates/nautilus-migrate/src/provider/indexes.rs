@@ -1,4 +1,4 @@
-use super::{pgvector, DatabaseProvider, ProviderStrategy};
+use super::{DatabaseProvider, ProviderStrategy, pgvector};
 use nautilus_core::TableName;
 use nautilus_schema::ir::{BasicIndexType, IndexKind};
 
@@ -29,11 +29,11 @@ impl ProviderStrategy {
             .enumerate()
             .map(|(idx, column)| {
                 let mut rendered = q(column);
-                if idx == 0 {
-                    if let Some(suffix) = opclass_suffix {
-                        rendered.push(' ');
-                        rendered.push_str(suffix);
-                    }
+                if idx == 0
+                    && let Some(suffix) = opclass_suffix
+                {
+                    rendered.push(' ');
+                    rendered.push_str(suffix);
                 }
                 rendered
             })

@@ -8,8 +8,8 @@ use std::{
 
 use crate::{
     github_release::{
-        fetch_latest_release, latest_release_page_url, normalized_version_label,
-        parse_version_label, LatestReleaseResponse,
+        LatestReleaseResponse, fetch_latest_release, latest_release_page_url,
+        normalized_version_label, parse_version_label,
     },
     local_paths, tui,
 };
@@ -185,8 +185,8 @@ fn unix_timestamp(now: SystemTime) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::{
-        cache_is_fresh, cached_notice_if_fresh, is_truthy_opt_out, UpdateCheckCache,
-        UPDATE_CHECK_TTL,
+        UPDATE_CHECK_TTL, UpdateCheckCache, cache_is_fresh, cached_notice_if_fresh,
+        is_truthy_opt_out,
     };
     use crate::github_release::normalized_version_label;
     use semver::Version;

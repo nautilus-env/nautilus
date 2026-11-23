@@ -1,4 +1,4 @@
-use nautilus_codegen::{generate_command, GenerateOptions, InstallMode};
+use nautilus_codegen::{GenerateOptions, InstallMode, generate_command};
 use std::{fs, path::Path, process::Command};
 
 #[test]

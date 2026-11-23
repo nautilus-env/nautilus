@@ -5,9 +5,9 @@ use std::time::Duration;
 
 use nautilus_core::Value;
 use nautilus_dialect::Sql;
-use nautilus_engine::{handlers, EngineState};
+use nautilus_engine::{EngineState, handlers};
 use nautilus_protocol::{
-    error::ERR_TRANSACTION_TIMEOUT, RpcRequest, PROTOCOL_VERSION, TRANSACTION_COMMIT,
+    PROTOCOL_VERSION, RpcRequest, TRANSACTION_COMMIT, error::ERR_TRANSACTION_TIMEOUT,
 };
 
 fn schema_source() -> &'static str {

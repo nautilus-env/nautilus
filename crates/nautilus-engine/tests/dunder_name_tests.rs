@@ -7,13 +7,13 @@ use common::{call_rpc_json, call_rpc_response, parse_ir, sqlite_state};
 use std::collections::HashMap;
 
 use nautilus_core::{Column, ColumnRef, FindManyArgs, IncludeRelation, OrderBy};
-use nautilus_engine::{handlers, EngineState};
+use nautilus_engine::{EngineState, handlers};
 use nautilus_migrate::{DatabaseProvider, DdlGenerator};
 use nautilus_protocol::{
     PROTOCOL_VERSION, QUERY_COUNT, QUERY_CREATE, QUERY_DELETE_MANY, QUERY_EXPLAIN, QUERY_FIND_MANY,
     QUERY_FIND_UNIQUE, QUERY_GROUP_BY, QUERY_UPDATE,
 };
-use serde_json::{json, Value as JsonValue};
+use serde_json::{Value as JsonValue, json};
 
 /// The tables of [`schema`], in an order they can be dropped in.
 const TABLES: [&str; 4] = ["_AccountToTag", "app__notes", "app__accounts", "app__tags"];

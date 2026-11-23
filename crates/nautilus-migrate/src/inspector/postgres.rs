@@ -1,9 +1,9 @@
 use std::collections::{HashMap, HashSet};
 
-use sqlx::postgres::PgRow;
 use sqlx::PgPool;
+use sqlx::postgres::PgRow;
 
-use super::{group_pg_foreign_keys, group_pg_indexes, SchemaInspector};
+use super::{SchemaInspector, group_pg_foreign_keys, group_pg_indexes};
 use crate::error::{MigrationError, Result};
 use crate::live::{
     ComputedKind, LiveColumn, LiveCompositeField, LiveCompositeType, LiveSchema, LiveTable,

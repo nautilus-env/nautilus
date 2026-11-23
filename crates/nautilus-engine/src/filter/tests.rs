@@ -2,8 +2,8 @@ use std::collections::HashMap;
 
 use super::*;
 use nautilus_core::{
-    find_many_args_to_protocol_json, BinaryOp, Expr, FindManyArgs, OrderBy, OrderDir, Value,
-    VectorMetric,
+    BinaryOp, Expr, FindManyArgs, OrderBy, OrderDir, Value, VectorMetric,
+    find_many_args_to_protocol_json,
 };
 use nautilus_protocol::ProtocolError;
 use nautilus_schema::validate_schema_source;
@@ -236,9 +236,10 @@ fn vector_fields_reject_classic_order_by() {
         Ok(_) => panic!("expected Vector orderBy to be rejected"),
         Err(err) => err,
     };
-    assert!(err
-        .to_string()
-        .contains("cannot be used with classic orderBy"));
+    assert!(
+        err.to_string()
+            .contains("cannot be used with classic orderBy")
+    );
 }
 
 #[test]

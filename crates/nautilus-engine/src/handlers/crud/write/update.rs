@@ -10,7 +10,7 @@
 use nautilus_connector::Row;
 use nautilus_core::{Update, UpdateCapacity};
 use nautilus_protocol::{
-    check_protocol_version, ProtocolError, RpcRequest, UpdateManyParams, UpdateParams,
+    ProtocolError, RpcRequest, UpdateManyParams, UpdateParams, check_protocol_version,
 };
 use nautilus_schema::ir::ModelIr;
 use serde_json::Value as JsonValue;
@@ -18,8 +18,8 @@ use serde_json::Value as JsonValue;
 use super::input::{ensure_known_data_keys, update_assignments};
 use super::read_back::updated_rows_filter;
 use crate::handlers::crud::common::{
-    ensure_single_record_filter, execute_mutation_result, parse_optional_model_filter,
-    wrap_count_result, wrap_mutation_result, MutationResultData,
+    MutationResultData, ensure_single_record_filter, execute_mutation_result,
+    parse_optional_model_filter, wrap_count_result, wrap_mutation_result,
 };
 use crate::handlers::crud::nested;
 use crate::handlers::crud::read::{find_rows_by_expr, find_rows_by_filter};

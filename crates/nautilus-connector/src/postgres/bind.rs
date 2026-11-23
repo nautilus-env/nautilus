@@ -7,8 +7,8 @@
 use nautilus_core::Value;
 use sqlx::postgres::types::PgHstore;
 
-use crate::error::{ConnectorError as Error, Result};
 use crate::SqlxQuery;
+use crate::error::{ConnectorError as Error, Result};
 
 #[derive(Debug, Clone, PartialEq)]
 enum PgArrayBinding {

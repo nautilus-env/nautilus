@@ -45,9 +45,11 @@ fn logged_command_distinguishes_success_failure_and_spawn_errors() {
         .arg("--invalid-studio-test-option");
     let error = run_logged_command(&mut failure, "Starting Nautilus Studio")
         .expect_err("unsuccessful child");
-    assert!(error
-        .to_string()
-        .starts_with("Starting Nautilus Studio failed while running `"));
+    assert!(
+        error
+            .to_string()
+            .starts_with("Starting Nautilus Studio failed while running `")
+    );
 
     let error = run_logged_command(
         Command::new(temp.path().join("missing-studio-executable")).current_dir(temp.path()),

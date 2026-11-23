@@ -94,10 +94,10 @@ pub(crate) fn build_relation_map(
                             {
                                 return None;
                             }
-                            if let Some(name) = matching_name {
-                                if inv_rel.name.as_deref() != Some(name) {
-                                    return None;
-                                }
+                            if let Some(name) = matching_name
+                                && inv_rel.name.as_deref() != Some(name)
+                            {
+                                return None;
                             }
                             Some((candidate_field, inv_rel))
                         })
@@ -212,7 +212,7 @@ pub(crate) fn build_relation_map(
 mod tests {
     use super::*;
     use nautilus_schema::ir::{FieldIr, PrimaryKeyIr, RelationIr, ScalarType};
-    use nautilus_schema::{validate_schema_source, Span};
+    use nautilus_schema::{Span, validate_schema_source};
 
     fn parse_ir(source: &str) -> nautilus_schema::ir::SchemaIr {
         validate_schema_source(source)

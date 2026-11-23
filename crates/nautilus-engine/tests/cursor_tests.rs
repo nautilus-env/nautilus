@@ -4,7 +4,7 @@ use common::{call_rpc_json, parse_ir, sqlite_state};
 use nautilus_engine::EngineState;
 use nautilus_migrate::{DatabaseProvider, DdlGenerator};
 use nautilus_protocol::{PROTOCOL_VERSION, QUERY_COUNT, QUERY_CREATE_MANY, QUERY_FIND_MANY};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 /// The tables of `schema_source`, as suffixes of the name it is given.
 const TABLE_SUFFIXES: [&str; 5] = ["", "_tickets", "_readings", "_items", "_order_lines"];

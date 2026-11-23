@@ -4,7 +4,7 @@ use common::{call_rpc_json, parse_ir, sqlite_state};
 use nautilus_engine::EngineState;
 use nautilus_migrate::{DatabaseProvider, DdlGenerator};
 use nautilus_protocol::{PROTOCOL_VERSION, QUERY_FIND_MANY, QUERY_UPSERT};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 fn schema_source(provider: &str, table: &str) -> String {
     format!(

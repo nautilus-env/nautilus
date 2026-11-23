@@ -14,8 +14,8 @@
 //!
 //! Nested includes recurse through `execute_find_many_rows`, so each nesting
 //! level is itself batched whenever it qualifies.
-use std::collections::hash_map::Entry;
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 
 use futures::stream::{self, StreamExt, TryStreamExt};
 use nautilus_connector::Row;

@@ -7,10 +7,11 @@
 
 use std::path::{Path, PathBuf};
 
-/// Where variables are read from, and where `.env` entries are written to.
+/// Where variables are read from.
 enum Variables {
-    /// The process environment: reads see exported variables, and a `.env`
-    /// entry is exported so anything the command starts inherits it.
+    /// The process environment, into which `main` exported the `.env` entries
+    /// before it started the runtime, so anything the command starts inherits
+    /// them too.
     Process,
     /// A set of variables held by this value alone, touching no process state.
     #[cfg(test)]
@@ -44,6 +45,31 @@ impl CommandEnv {
         }
     }
 
+    /// This environment with `key` set, as a shell export sets it.
+    #[cfg(test)]
+    pub fn with_var(mut self, key: &str, value: &str) -> Self {
+        self.fixed_values()
+            .insert(key.to_string(), value.to_string());
+        self
+    }
+
+    /// This environment with the `.env` entries `main` exports for a command
+    /// given `schema_arg`.
+    #[cfg(test)]
+    pub fn with_dotenv(mut self, schema_arg: Option<&str>) -> Self {
+        let entries = crate::context::schema::dotenv_entries(schema_arg, &self);
+        self.fixed_values().extend(entries);
+        self
+    }
+
+    #[cfg(test)]
+    fn fixed_values(&mut self) -> &mut std::collections::BTreeMap<String, String> {
+        match &mut self.variables {
+            Variables::Fixed(values) => values,
+            Variables::Process => panic!("tests change only a fixed environment"),
+        }
+    }
+
     /// The directory relative paths resolve against.
     pub fn current_dir(&self) -> &Path {
         &self.current_dir
@@ -55,28 +81,6 @@ impl CommandEnv {
             Variables::Process => std::env::var(key).ok(),
             #[cfg(test)]
             Variables::Fixed(values) => values.get(key).cloned(),
-        }
-    }
-
-    /// Set `key` unless it already has a value.
-    ///
-    /// A shell export always wins over a `.env` entry, which is why an
-    /// existing value is never replaced.
-    pub fn set_var_if_absent(&mut self, key: &str, value: &str) {
-        match &mut self.variables {
-            Variables::Process => {
-                if std::env::var(key).is_err() {
-                    // SAFETY: single-threaded context (before async spawn)
-                    #[allow(clippy::disallowed_methods)]
-                    std::env::set_var(key, value);
-                }
-            }
-            #[cfg(test)]
-            Variables::Fixed(values) => {
-                values
-                    .entry(key.to_string())
-                    .or_insert_with(|| value.to_string());
-            }
         }
     }
 }

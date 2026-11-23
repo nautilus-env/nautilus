@@ -4,8 +4,8 @@
 //! need more than one sqlx call of their own live in the sibling modules.
 
 use nautilus_core::Value;
-use sqlx::postgres::types::PgHstore;
 use sqlx::postgres::PgRow;
+use sqlx::postgres::types::PgHstore;
 use sqlx::{Column, Row as SqlxRow, ValueRef};
 use uuid::Uuid;
 
@@ -20,8 +20,8 @@ use super::composite::decode_pg_composite_literal;
 use super::decode_plan::{PgArrayElem, PgColumnDecode, PgColumnPlan};
 use super::ltree::PgLtree;
 use super::vector::decode_pg_vector;
-use crate::error::{ConnectorError as Error, Result};
 use crate::Row;
+use crate::error::{ConnectorError as Error, Result};
 
 pub(super) fn decode_row_with_plan(plan: &PgColumnPlan, row: &PgRow) -> Result<Row> {
     let column_count = row.columns().len();
@@ -44,10 +44,10 @@ pub(super) fn decode_row_with_plan(plan: &PgColumnPlan, row: &PgRow) -> Result<R
 
 /// Decode a value from a sqlx row by index, using the pre-resolved column kind.
 fn decode_value(row: &PgRow, idx: usize, kind: &PgColumnDecode) -> Result<Value> {
-    if let Ok(is_null) = sqlx::Row::try_get_raw(row, idx).map(|raw| raw.is_null()) {
-        if is_null {
-            return Ok(Value::Null);
-        }
+    if let Ok(is_null) = sqlx::Row::try_get_raw(row, idx).map(|raw| raw.is_null())
+        && is_null
+    {
+        return Ok(Value::Null);
     }
 
     match kind {

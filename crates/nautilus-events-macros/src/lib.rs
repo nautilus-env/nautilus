@@ -14,7 +14,7 @@ mod operation;
 mod validate;
 
 use proc_macro::TokenStream;
-use syn::{parse_macro_input, ItemMod};
+use syn::{ItemMod, parse_macro_input};
 
 use crate::args::EventsArgs;
 use crate::operation::Operation;

@@ -59,11 +59,7 @@ impl ModelDecl {
     /// The keyword this block was declared with, for diagnostics that quote it
     /// back to the user.
     pub fn keyword(&self) -> &'static str {
-        if self.is_view {
-            "view"
-        } else {
-            "model"
-        }
+        if self.is_view { "view" } else { "model" }
     }
 
     /// The PostgreSQL schema declared with `@@schema("...")`, if any.

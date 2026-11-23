@@ -17,11 +17,12 @@ use std::sync::OnceLock;
 use crate::convert::{position_to_offset_with_index, semantic_tokens_to_lsp_with_index};
 use crate::workspace::Workspace;
 use nautilus_schema::{
+    LineIndex, Span,
     analysis::{
-        analyze, completion_with_analysis, goto_definition_with_analysis, hover_with_analysis,
-        semantic_tokens, AnalysisResult, CompletionItem, HoverInfo,
+        AnalysisResult, CompletionItem, HoverInfo, analyze, completion_with_analysis,
+        goto_definition_with_analysis, hover_with_analysis, semantic_tokens,
     },
-    format_schema, LineIndex, Span,
+    format_schema,
 };
 use tower_lsp_server::ls_types::{
     SemanticToken as LspSemanticToken, TextDocumentContentChangeEvent, Uri,

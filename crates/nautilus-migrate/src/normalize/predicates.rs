@@ -63,11 +63,11 @@ fn unescape_mysql_check_clause(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut chars = s.chars().peekable();
     while let Some(ch) = chars.next() {
-        if ch == '\\' {
-            if let Some('\'' | '\\') = chars.peek() {
-                out.push(chars.next().expect("peeked character"));
-                continue;
-            }
+        if ch == '\\'
+            && let Some('\'' | '\\') = chars.peek()
+        {
+            out.push(chars.next().expect("peeked character"));
+            continue;
         }
         out.push(ch);
     }
@@ -475,7 +475,11 @@ mod tests {
             ("CHECK ((delta > '-5'::integer))", "delta > -5"),
             ("CHECK ((ratio < '0.5'::double precision))", "ratio < 0.5"),
         ] {
-            assert_eq!(pg_comparison_form(live), normalize_check_expr(schema), "{live}");
+            assert_eq!(
+                pg_comparison_form(live),
+                normalize_check_expr(schema),
+                "{live}"
+            );
         }
     }
 

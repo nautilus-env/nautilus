@@ -94,7 +94,9 @@ fn projection_field_read_expr(config: &JavaConfig, model: &ModelIr, field: &Fiel
                 )
             }
             ResolvedFieldType::Enum { enum_name, .. } => {
-                format!("JsonSupport.asList({source}, value -> JsonSupport.asEnum(value, {enum_name}.class))")
+                format!(
+                    "JsonSupport.asList({source}, value -> JsonSupport.asEnum(value, {enum_name}.class))"
+                )
             }
             ResolvedFieldType::CompositeType { type_name, .. } => {
                 format!("JsonSupport.asList({source}, {type_name}::fromJsonNode)")

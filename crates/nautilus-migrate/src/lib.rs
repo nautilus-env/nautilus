@@ -33,18 +33,18 @@ pub mod inspector;
 pub mod live;
 
 pub use applier::DiffApplier;
-pub use apply::{plan_apply_phases, ApplyFailure, ApplyOutcome, ApplyPhase, GroupStatus};
+pub use apply::{ApplyFailure, ApplyOutcome, ApplyPhase, GroupStatus, plan_apply_phases};
 pub use ddl::{DatabaseProvider, DdlGenerator};
 pub use diff::{
-    change_risk, order_changes_for_apply, Change, ChangeDescription, ChangeRisk, SchemaDiff,
+    Change, ChangeDescription, ChangeRisk, SchemaDiff, change_risk, order_changes_for_apply,
 };
 pub use error::{MigrationError, Result};
 pub use executor::MigrationExecutor;
 pub use file_store::MigrationFileStore;
 pub use inspector::SchemaInspector;
 pub use live::{
-    model_table, LiveColumn, LiveCompositeField, LiveCompositeType, LiveExtension, LiveIndex,
-    LiveSchema, LiveTable,
+    LiveColumn, LiveCompositeField, LiveCompositeType, LiveExtension, LiveIndex, LiveSchema,
+    LiveTable, model_table,
 };
 pub use migration::{Migration, MigrationDirection, MigrationStatus};
 pub use plan::{
@@ -52,7 +52,7 @@ pub use plan::{
     TransactionRequirement,
 };
 pub use serializer::{
-    serialize_live_schema, serialize_live_schema_with_options, PullNameCase, PullNamingOptions,
+    PullNameCase, PullNamingOptions, serialize_live_schema, serialize_live_schema_with_options,
 };
 pub use tracker::{MigrationDrift, MigrationTracker};
 pub use utils::requires_own_transaction;

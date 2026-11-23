@@ -13,8 +13,8 @@
 
 use dashmap::DashMap;
 use tokio::sync::Mutex;
-use tower_lsp_server::ls_types::{Diagnostic, Uri};
 use tower_lsp_server::Client;
+use tower_lsp_server::ls_types::{Diagnostic, Uri};
 
 use crate::convert::nautilus_diagnostic_to_lsp_with_index;
 use crate::document::DocumentState;
@@ -138,12 +138,12 @@ impl Diagnostics {
 #[cfg(test)]
 mod tests {
     use futures::StreamExt;
+    use tower_lsp_server::LanguageServer;
     use tower_lsp_server::ls_types::{
         DidChangeTextDocumentParams, DidCloseTextDocumentParams, DidOpenTextDocumentParams,
         Position, PublishDiagnosticsParams, Range, TextDocumentContentChangeEvent,
         TextDocumentIdentifier, TextDocumentItem, VersionedTextDocumentIdentifier,
     };
-    use tower_lsp_server::LanguageServer;
 
     use crate::test_support::{file_uri, initialized_service, schema_dir, vscode_file_uri, within};
 

@@ -12,7 +12,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use nautilus_schema::{analysis::AnalysisResult, LineIndex, SchemaSet, Span};
+use nautilus_schema::{LineIndex, SchemaSet, Span, analysis::AnalysisResult};
 use tower_lsp_server::ls_types::{Diagnostic, Range, Uri};
 
 use crate::convert::{nautilus_diagnostic_to_lsp_with_index, span_to_range_with_index};
@@ -272,7 +272,7 @@ pub fn file_path_from_uri(uri: &Uri) -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use super::{canonical, Workspace};
+    use super::{Workspace, canonical};
     use std::collections::HashMap;
     use tower_lsp_server::ls_types::DiagnosticSeverity;
 
@@ -371,9 +371,11 @@ mod tests {
             "a file that imports nothing is a schema of one file"
         );
         let diagnostics = workspace.diagnostics();
-        assert!(diagnostics
-            .iter()
-            .any(|(_, diags)| diags.iter().any(|d| d.message.contains("Role"))));
+        assert!(
+            diagnostics
+                .iter()
+                .any(|(_, diags)| diags.iter().any(|d| d.message.contains("Role")))
+        );
     }
 
     #[test]

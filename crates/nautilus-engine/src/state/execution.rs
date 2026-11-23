@@ -2,13 +2,13 @@
 //! of these entry points, which pick the pooled, direct or transaction-scoped
 //! connection and time what they run.
 
-use nautilus_connector::{execute_all, ConnectorError, Executor, Row, RowStream, SqlxErrorKind};
+use nautilus_connector::{ConnectorError, Executor, Row, RowStream, SqlxErrorKind, execute_all};
 use nautilus_dialect::Sql;
 use nautilus_protocol::ProtocolError;
 
 use crate::observability::StatementTimer;
-use crate::state::database::connector_to_protocol;
 use crate::state::EngineState;
+use crate::state::database::connector_to_protocol;
 
 impl EngineState {
     /// Execute modeled SQL and restore its full protocol field names.

@@ -1,6 +1,6 @@
 use anyhow::Context;
 use nautilus_schema::{
-    discover_schema_paths, format_schema, parse_schema_source_with_recovery, LineIndex,
+    LineIndex, discover_schema_paths, format_schema, parse_schema_source_with_recovery,
 };
 use std::path::{Path, PathBuf};
 

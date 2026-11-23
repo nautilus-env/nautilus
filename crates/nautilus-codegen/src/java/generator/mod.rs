@@ -1,15 +1,15 @@
 //! Java generation entry points and source layout.
 
-use crate::extension_types::{generate_java_extension_files, ExtensionRegistry};
 use crate::GeneratedFile;
-use anyhow::{anyhow, Context as _, Result};
+use crate::extension_types::{ExtensionRegistry, generate_java_extension_files};
+use anyhow::{Context as _, Result, anyhow};
 use nautilus_schema::ir::{EnumIr, SchemaIr};
 use std::collections::BTreeMap;
 
 use client::{
     generate_nautilus_client, generate_pom, generate_transaction_client, sorted_model_meta,
 };
-use config::{JavaConfig, DEFAULT_MAVEN_VERSION};
+use config::{DEFAULT_MAVEN_VERSION, JavaConfig};
 use delegate::generate_delegate_file;
 use dsl::generate_dsl_file;
 use projections::generate_projection_file;

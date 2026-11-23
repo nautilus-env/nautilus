@@ -4,7 +4,7 @@ use common::parse_schema as parse;
 use nautilus_schema::ir::{
     ManyToManyJoinIr, PrimaryKeyIr, RelationIr, ResolvedFieldType, ScalarType, SchemaIr,
 };
-use nautilus_schema::{validate_schema, SchemaError};
+use nautilus_schema::{SchemaError, validate_schema};
 
 const POST_AND_TAG: &str = r#"
 model Post {
@@ -215,11 +215,13 @@ fn generation_prunes_the_join_table_but_keeps_the_relation() {
 
     assert!(pruned.get_model("_PostToTag").is_none());
     assert_eq!(pruned.models.len(), 2);
-    assert!(pruned
-        .get_model("Post")
-        .unwrap()
-        .find_field("tags")
-        .is_some());
+    assert!(
+        pruned
+            .get_model("Post")
+            .unwrap()
+            .find_field("tags")
+            .is_some()
+    );
 }
 
 #[test]

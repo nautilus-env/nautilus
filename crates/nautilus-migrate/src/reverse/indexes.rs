@@ -1,5 +1,5 @@
-use super::snapshot::create_index_sql_from_live;
 use super::ChangeReverser;
+use super::snapshot::create_index_sql_from_live;
 use crate::plan::ReversalPlan;
 use crate::provider::CreateIndex;
 use crate::utils::default_index_name;

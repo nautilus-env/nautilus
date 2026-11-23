@@ -2,7 +2,7 @@ use std::time::Instant;
 
 use anyhow::Context;
 
-use crate::context::database::{detect_provider, obfuscate_url, resolve_url, Connection};
+use crate::context::database::{Connection, detect_provider, obfuscate_url, resolve_url};
 use crate::context::environment::CommandEnv;
 use crate::tui;
 

@@ -147,11 +147,7 @@ fn completion_directory(document_path: &Path, prefix: &str) -> Option<PathBuf> {
 }
 
 fn path_separator(prefix: &str) -> char {
-    if prefix.ends_with('\\') {
-        '\\'
-    } else {
-        '/'
-    }
+    if prefix.ends_with('\\') { '\\' } else { '/' }
 }
 
 #[cfg(test)]
@@ -225,12 +221,14 @@ mod tests {
     fn completion_outside_an_import_path_is_not_handled() {
         let dir = schema_dir("outside");
         let source = "model User {}";
-        assert!(import_path_completions(
-            source,
-            &LineIndex::new(source),
-            source.len(),
-            &dir.join("schema.nautilus")
-        )
-        .is_none());
+        assert!(
+            import_path_completions(
+                source,
+                &LineIndex::new(source),
+                source.len(),
+                &dir.join("schema.nautilus")
+            )
+            .is_none()
+        );
     }
 }

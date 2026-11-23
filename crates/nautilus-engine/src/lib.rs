@@ -33,7 +33,7 @@ pub use state::EngineState;
 #[doc(hidden)]
 pub mod bench {
     pub use crate::handlers::crud::include::{
-        build_include_values, group_key, GroupKey, IncludeProjection,
+        GroupKey, IncludeProjection, build_include_values, group_key,
     };
 }
 
@@ -262,10 +262,10 @@ fn resolve_engine_migration_url(
 
     let datasource = schema_ir.datasource.as_ref();
 
-    if let Some(raw) = datasource.and_then(|ds| ds.direct_url.as_deref()) {
-        if let Ok(url) = resolve_datasource_url(raw) {
-            return Ok(url);
-        }
+    if let Some(raw) = datasource.and_then(|ds| ds.direct_url.as_deref())
+        && let Ok(url) = resolve_datasource_url(raw)
+    {
+        return Ok(url);
     }
 
     if let Some(raw) = env_database_url {
@@ -293,9 +293,9 @@ pub(crate) fn resolve_datasource_url(raw: &str) -> Result<String, EngineError> {
 #[cfg(test)]
 mod tests {
     use super::{
-        create_schema_on_start, load_schema, resolve_datasource_url, resolve_engine_migration_url,
-        resolve_engine_runtime_url, resolve_schema_path_arg_in, EngineError, EnginePoolOptions,
-        EngineState,
+        EngineError, EnginePoolOptions, EngineState, create_schema_on_start, load_schema,
+        resolve_datasource_url, resolve_engine_migration_url, resolve_engine_runtime_url,
+        resolve_schema_path_arg_in,
     };
     use nautilus_connector::{ConnectorError, SqlxErrorKind};
     use nautilus_schema::validate_schema_source;

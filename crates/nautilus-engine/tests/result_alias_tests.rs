@@ -9,7 +9,7 @@ use nautilus_dialect::{Dialect, PostgresDialect};
 use nautilus_engine::EngineState;
 use nautilus_migrate::{DatabaseProvider, DdlGenerator};
 use nautilus_protocol::PROTOCOL_VERSION;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 async fn call(state: &EngineState, method: &str, params: Value) -> Value {
     let mut params = params.as_object().unwrap().clone();
@@ -119,11 +119,13 @@ model Order {{
         )
         .await;
         assert_eq!(groups["data"].as_array().unwrap().len(), 2);
-        assert!(groups["data"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|row| row["contactNotes"] == "caffè" && row["_count"]["contactNotes"] == 2));
+        assert!(
+            groups["data"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|row| row["contactNotes"] == "caffè" && row["_count"]["contactNotes"] == 2)
+        );
         // SQL clauses referencing a computed output alias must use its bounded
         // name too, while physical table/column references remain unchanged.
         let computed = "è".repeat(32);

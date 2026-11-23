@@ -10,7 +10,7 @@ use nautilus_protocol::ProtocolError;
 use nautilus_schema::ir::ModelIr;
 use serde_json::{Map as JsonMap, Value as JsonValue};
 
-use super::binding::{key_filter, row_key_values, RelationBinding};
+use super::binding::{RelationBinding, key_filter, row_key_values};
 use super::execute::{
     create_related, delete_related, find_related, first_row, not_found, update_related,
 };
@@ -130,7 +130,7 @@ async fn resolve_write(
                 return Err(ProtocolError::UnsupportedOperation(format!(
                     "Nested '{}' is not available on '{}.{}', which is the side holding the foreign key",
                     other, model.logical_name, write.field_name
-                )))
+                )));
             }
         }
     }

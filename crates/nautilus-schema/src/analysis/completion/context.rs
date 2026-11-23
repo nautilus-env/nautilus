@@ -51,21 +51,21 @@ pub(super) fn inside_attr_args_at(tokens: &[Token], offset: usize) -> Option<Str
                             t.span.end <= lparen_start && !matches!(t.kind, TokenKind::Newline)
                         })
                         .collect();
-                    if let Some(name_tok) = before.last() {
-                        if let TokenKind::Ident(attr_name) = &name_tok.kind {
-                            let attr_name = attr_name.clone();
-                            let before_name: Vec<&Token> = tokens
-                                .iter()
-                                .filter(|t| {
-                                    t.span.end <= name_tok.span.start
-                                        && !matches!(t.kind, TokenKind::Newline)
-                                })
-                                .collect();
-                            if let Some(at_tok) = before_name.last() {
-                                if matches!(at_tok.kind, TokenKind::At | TokenKind::AtAt) {
-                                    return Some(attr_name);
-                                }
-                            }
+                    if let Some(name_tok) = before.last()
+                        && let TokenKind::Ident(attr_name) = &name_tok.kind
+                    {
+                        let attr_name = attr_name.clone();
+                        let before_name: Vec<&Token> = tokens
+                            .iter()
+                            .filter(|t| {
+                                t.span.end <= name_tok.span.start
+                                    && !matches!(t.kind, TokenKind::Newline)
+                            })
+                            .collect();
+                        if let Some(at_tok) = before_name.last()
+                            && matches!(at_tok.kind, TokenKind::At | TokenKind::AtAt)
+                        {
+                            return Some(attr_name);
                         }
                     }
                     return None;
@@ -93,10 +93,10 @@ pub(super) fn config_value_context_at(tokens: &[Token], offset: usize) -> Option
             key_pos = None;
         } else if tok.kind == TokenKind::Equal {
             eq_pos = Some(i);
-        } else if let TokenKind::Ident(_) = tok.kind {
-            if eq_pos.is_none() {
-                key_pos = Some(i);
-            }
+        } else if let TokenKind::Ident(_) = tok.kind
+            && eq_pos.is_none()
+        {
+            key_pos = Some(i);
         }
     }
 
@@ -155,22 +155,22 @@ pub(super) fn declaration_context_at_tokens(tokens: &[Token], offset: usize) -> 
                         .iter()
                         .filter(|t| !matches!(t.kind, TokenKind::Newline))
                         .collect();
-                    if let Some(name_tok) = before.last() {
-                        if matches!(name_tok.kind, TokenKind::Ident(_)) {
-                            let before_name: Vec<&Token> = tokens[..idx]
-                                .iter()
-                                .filter(|t| !matches!(t.kind, TokenKind::Newline))
-                                .rev()
-                                .skip(1)
-                                .take(1)
-                                .collect();
-                            if let Some(kw) = before_name.first() {
-                                return match kw.kind {
-                                    TokenKind::Model => DeclarationContext::Model,
-                                    TokenKind::Type => DeclarationContext::Type,
-                                    _ => DeclarationContext::Other,
-                                };
-                            }
+                    if let Some(name_tok) = before.last()
+                        && matches!(name_tok.kind, TokenKind::Ident(_))
+                    {
+                        let before_name: Vec<&Token> = tokens[..idx]
+                            .iter()
+                            .filter(|t| !matches!(t.kind, TokenKind::Newline))
+                            .rev()
+                            .skip(1)
+                            .take(1)
+                            .collect();
+                        if let Some(kw) = before_name.first() {
+                            return match kw.kind {
+                                TokenKind::Model => DeclarationContext::Model,
+                                TokenKind::Type => DeclarationContext::Type,
+                                _ => DeclarationContext::Other,
+                            };
                         }
                     }
                     return DeclarationContext::Other;
@@ -187,10 +187,10 @@ pub(super) fn user_enums_from_tokens(tokens: &[Token]) -> Vec<String> {
     let mut enums = Vec::new();
 
     for window in tokens.windows(2) {
-        if window[0].kind == TokenKind::Enum {
-            if let TokenKind::Ident(name) = &window[1].kind {
-                enums.push(name.clone());
-            }
+        if window[0].kind == TokenKind::Enum
+            && let TokenKind::Ident(name) = &window[1].kind
+        {
+            enums.push(name.clone());
         }
     }
 
@@ -222,12 +222,12 @@ pub(super) fn extract_provider_from_tokens(tokens: &[Token]) -> Option<String> {
         while j < n && matches!(tokens[j].kind, TokenKind::Newline) {
             j += 1;
         }
-        if j < n {
-            if let TokenKind::String(ref val) = tokens[j].kind {
-                let v = val.as_str();
-                if matches!(v, "postgresql" | "mysql" | "sqlite") {
-                    return Some(v.to_string());
-                }
+        if j < n
+            && let TokenKind::String(ref val) = tokens[j].kind
+        {
+            let v = val.as_str();
+            if matches!(v, "postgresql" | "mysql" | "sqlite") {
+                return Some(v.to_string());
             }
         }
     }

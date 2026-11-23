@@ -4,7 +4,7 @@
 //! arguments of `@@index`, the functions `@default` accepts, and the
 //! PostgreSQL extension names a datasource's `extensions = [...]` array takes.
 
-use super::context::{extensions_value_mode_at, ExtensionsValueMode};
+use super::context::{ExtensionsValueMode, extensions_value_mode_at};
 use super::{CompletionItem, CompletionKind};
 use crate::token::{Token, TokenKind};
 use crate::validator::KNOWN_POSTGRES_EXTENSIONS;

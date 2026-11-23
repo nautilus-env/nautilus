@@ -52,14 +52,13 @@ pub(super) fn infer_nautilus_type(
 ) -> String {
     // A MySQL column enum names no type, so it is resolved by its variants
     // against the declarations `lift_inline_enums` produced for them.
-    if let Some(variants) = parse_inline_enum_variants(sql_type) {
-        if let Some(name) = enums
+    if let Some(variants) = parse_inline_enum_variants(sql_type)
+        && let Some(name) = enums
             .iter()
             .find(|(_, known)| **known == variants)
             .map(|(name, _)| name)
-        {
-            return to_pascal_case(name);
-        }
+    {
+        return to_pascal_case(name);
     }
 
     let t = sql_type.trim().to_lowercase();
@@ -80,14 +79,13 @@ pub(super) fn infer_nautilus_type(
     if let Some(inner) = t
         .strip_prefix("decimal(")
         .or_else(|| t.strip_prefix("numeric("))
+        && let Some(inner) = inner.strip_suffix(')')
     {
-        if let Some(inner) = inner.strip_suffix(')') {
-            let parts: Vec<&str> = inner.splitn(2, ',').collect();
-            if parts.len() == 2 {
-                let p = parts[0].trim();
-                let s = parts[1].trim();
-                return format!("Decimal({}, {})", p, s);
-            }
+        let parts: Vec<&str> = inner.splitn(2, ',').collect();
+        if parts.len() == 2 {
+            let p = parts[0].trim();
+            let s = parts[1].trim();
+            return format!("Decimal({}, {})", p, s);
         }
     }
 

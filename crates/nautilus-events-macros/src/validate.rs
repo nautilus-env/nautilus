@@ -49,13 +49,13 @@ pub(crate) fn reject_conditional_hook(attr: &Attribute) -> syn::Result<()> {
         return Ok(());
     };
     for meta in nested.iter().skip(1) {
-        if let Some(segment) = meta.path().segments.last() {
-            if Operation::from_attr_name(&segment.ident.to_string()).is_some() {
-                return Err(syn::Error::new_spanned(
-                    meta,
-                    "#[events] cannot see a hook inside `cfg_attr`, so the handler would never be registered; put the hook attribute on the function and gate the function itself with `#[cfg(...)]`",
-                ));
-            }
+        if let Some(segment) = meta.path().segments.last()
+            && Operation::from_attr_name(&segment.ident.to_string()).is_some()
+        {
+            return Err(syn::Error::new_spanned(
+                meta,
+                "#[events] cannot see a hook inside `cfg_attr`, so the handler would never be registered; put the hook attribute on the function and gate the function itself with `#[cfg(...)]`",
+            ));
         }
     }
     Ok(())

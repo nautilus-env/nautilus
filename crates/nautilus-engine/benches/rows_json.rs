@@ -5,7 +5,7 @@
 
 use std::hint::black_box;
 
-use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion};
+use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 use nautilus_connector::Row;
 use nautilus_core::Value;
 use nautilus_engine::conversion::rows_to_raw_json;

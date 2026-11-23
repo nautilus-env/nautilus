@@ -4,9 +4,9 @@ mod common;
 
 use common::parse_schema as parse;
 use nautilus_schema::{
-    ast::*,
-    visitor::{walk_model, Visitor},
     Result, SchemaError,
+    ast::*,
+    visitor::{Visitor, walk_model},
 };
 
 /// Custom visitor that collects all model names.
@@ -288,9 +288,11 @@ model User {
     visitor.visit_schema(&schema).unwrap();
 
     assert_eq!(visitor.function_names.len(), 3);
-    assert!(visitor
-        .function_names
-        .contains(&"autoincrement".to_string()));
+    assert!(
+        visitor
+            .function_names
+            .contains(&"autoincrement".to_string())
+    );
     assert!(visitor.function_names.contains(&"uuid".to_string()));
     assert!(visitor.function_names.contains(&"now".to_string()));
 }
@@ -306,11 +308,11 @@ impl Visitor for DependencyMapper {
         let model_name = model.name.value.clone();
 
         for field in &model.fields {
-            if let FieldType::UserType(type_name) = &field.field_type {
-                if !field.is_array() {
-                    self.dependencies
-                        .push((model_name.clone(), type_name.clone()));
-                }
+            if let FieldType::UserType(type_name) = &field.field_type
+                && !field.is_array()
+            {
+                self.dependencies
+                    .push((model_name.clone(), type_name.clone()));
             }
         }
 
@@ -345,15 +347,21 @@ model Post {
     visitor.visit_schema(&schema).unwrap();
 
     assert_eq!(visitor.dependencies.len(), 3);
-    assert!(visitor
-        .dependencies
-        .contains(&("User".to_string(), "Profile".to_string())));
-    assert!(visitor
-        .dependencies
-        .contains(&("Profile".to_string(), "User".to_string())));
-    assert!(visitor
-        .dependencies
-        .contains(&("Post".to_string(), "User".to_string())));
+    assert!(
+        visitor
+            .dependencies
+            .contains(&("User".to_string(), "Profile".to_string()))
+    );
+    assert!(
+        visitor
+            .dependencies
+            .contains(&("Profile".to_string(), "User".to_string()))
+    );
+    assert!(
+        visitor
+            .dependencies
+            .contains(&("Post".to_string(), "User".to_string()))
+    );
 }
 
 /// Visitor that errors on specific conditions (tests error propagation).

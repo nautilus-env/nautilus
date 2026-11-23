@@ -14,15 +14,15 @@ impl DiffApplier<'_> {
             col_def,
         )];
 
-        if self.provider != DatabaseProvider::Sqlite {
-            if let Some(expr) = &field.check {
-                statements.extend(self.sql_alter_check(
-                    table,
-                    Some(&field.db_name),
-                    None,
-                    Some(expr),
-                )?);
-            }
+        if self.provider != DatabaseProvider::Sqlite
+            && let Some(expr) = &field.check
+        {
+            statements.extend(self.sql_alter_check(
+                table,
+                Some(&field.db_name),
+                None,
+                Some(expr),
+            )?);
         }
         Ok(statements)
     }

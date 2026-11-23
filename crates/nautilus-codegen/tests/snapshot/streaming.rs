@@ -74,9 +74,8 @@ fn test_python_async_delegate_exposes_stream_many() {
         "expected generated async Python stream_many() to return an AsyncIterator:\n{async_code}"
     );
     assert!(
-        async_code.contains(
-            "async for chunk in self._client._stream_rpc(\"query.findMany\", payload):"
-        ),
+        async_code
+            .contains("async for chunk in self._client._stream_rpc(\"query.findMany\", payload):"),
         "expected generated async Python stream_many() to consume chunked RPC frames:\n{async_code}"
     );
     assert!(

@@ -494,15 +494,24 @@ fn check_all_features(h: &Harness) {
         sql.text,
         format!(
             "SELECT {}.{} AS {}, {}.{} AS {}, {}.{} AS {} FROM {} WHERE (({} >= {}) AND ({} = {})) ORDER BY {} ASC LIMIT 50 OFFSET 100",
-            q("users"), q("id"),    q("users__id"),
-            q("users"), q("name"),  q("users__name"),
-            q("users"), q("email"), q("users__email"),
             q("users"),
-            q("age"),    (h.p)(1),
-            q("active"), (h.p)(2),
+            q("id"),
+            q("users__id"),
+            q("users"),
+            q("name"),
+            q("users__name"),
+            q("users"),
+            q("email"),
+            q("users__email"),
+            q("users"),
+            q("age"),
+            (h.p)(1),
+            q("active"),
+            (h.p)(2),
             q("name"),
         ),
-        "[{}]", h.name
+        "[{}]",
+        h.name
     );
     assert_eq!(
         sql.params,

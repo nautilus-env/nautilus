@@ -3,8 +3,8 @@ use super::support::{
     section_until, validate,
 };
 use nautilus_codegen::extension_types::{
-    generate_java_extension_files, generate_js_extension_files, generate_python_extension_files,
-    generate_rust_extension_files, ExtensionRegistry,
+    ExtensionRegistry, generate_java_extension_files, generate_js_extension_files,
+    generate_python_extension_files, generate_rust_extension_files,
 };
 use nautilus_codegen::java::generate_java_client;
 use nautilus_codegen::js::generate_all_js_models;
@@ -90,8 +90,10 @@ model Example {
     assert!(citext_py.contains("CitextInput = Union[\"Citext\", str, CitextBuilderInput]"));
     assert!(citext_py.contains("class CitextValueInput(TypedDict):"));
     assert!(ltree_py.contains("LtreeInput = Union[\"Ltree\", str, LtreeBuilderInput]"));
-    assert!(hstore_py
-        .contains("HstoreInput = Union[\"Hstore\", HstoreSource, HstoreEntriesBuilderInput]"));
+    assert!(
+        hstore_py
+            .contains("HstoreInput = Union[\"Hstore\", HstoreSource, HstoreEntriesBuilderInput]")
+    );
     assert!(hstore_py.contains("class HstoreEntriesBuilderInput(TypedDict):"));
     assert!(postgis_py.contains("class GeometryPointInput(TypedDict, total=False):"));
     assert!(postgis_py.contains("class GeographyPointInput(TypedDict, total=False):"));
@@ -116,10 +118,14 @@ model Example {
     assert!(hstore_dts.contains("export type HstoreInput = Hstore | HstoreBuilderInput;"));
     assert!(postgis_dts.contains("export interface GeometryPointInput {"));
     assert!(postgis_dts.contains("export interface GeographyPointInput {"));
-    assert!(postgis_dts
-        .contains("export type GeometryInput = Geometry | string | GeometryBuilderInput;"));
-    assert!(postgis_dts
-        .contains("export type GeographyInput = Geography | string | GeographyBuilderInput;"));
+    assert!(
+        postgis_dts
+            .contains("export type GeometryInput = Geometry | string | GeometryBuilderInput;")
+    );
+    assert!(
+        postgis_dts
+            .contains("export type GeographyInput = Geography | string | GeographyBuilderInput;")
+    );
     assert!(vector_dts.contains("export interface VectorValuesInput {"));
     assert!(vector_dts.contains("export type VectorInput = Vector | VectorBuilderInput;"));
 
@@ -167,8 +173,10 @@ model Example {
     assert!(ltree_java.contains("public static Ltree of(String value)"));
     assert!(geometry_java.contains("public static Geometry point(double x, double y)"));
     assert!(geography_java.contains("public static Geography point(double lon, double lat)"));
-    assert!(hstore_java
-        .contains("public static Hstore ofEntries(Map.Entry<String, String>... entries)"));
+    assert!(
+        hstore_java
+            .contains("public static Hstore ofEntries(Map.Entry<String, String>... entries)")
+    );
     assert!(vector_java.contains("public static Vector of(double... values)"));
 
     let rust_ext_files = generate_rust_extension_files(&extensions)
@@ -181,8 +189,10 @@ model Example {
     assert!(citext_rust.contains("pub fn of(value: impl Into<String>) -> Self"));
     assert!(ltree_rust.contains("pub fn of(value: impl Into<String>) -> Self"));
     assert!(postgis_rust.contains("impl Geometry {"));
-    assert!(postgis_rust
-        .contains("pub fn point(x: impl std::fmt::Display, y: impl std::fmt::Display) -> Self"));
+    assert!(
+        postgis_rust
+            .contains("pub fn point(x: impl std::fmt::Display, y: impl std::fmt::Display) -> Self")
+    );
     assert!(postgis_rust.contains("impl Geography {"));
     assert!(postgis_rust.contains(
         "pub fn point(lon: impl std::fmt::Display, lat: impl std::fmt::Display) -> Self"
@@ -227,8 +237,10 @@ model User {
     // preserve null-aware key/value semantics on the wire).
     assert!(user_model.contains("Hstore meta"));
     assert!(user_model.contains("import com.acme.db.extensions.hstore.types.Hstore;"));
-    assert!(json_support
-        .contains("public static final class Hstore extends LinkedHashMap<String, String>"));
+    assert!(
+        json_support
+            .contains("public static final class Hstore extends LinkedHashMap<String, String>")
+    );
     assert!(json_support.contains("public static Hstore asHstore(JsonNode node)"));
 }
 

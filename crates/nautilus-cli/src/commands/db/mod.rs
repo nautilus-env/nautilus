@@ -138,6 +138,21 @@ pub enum DbCommand {
     },
 }
 
+impl DbCommand {
+    /// The `--schema` of a subcommand that reads the `.env` beside its schema,
+    /// or `None` for `seed`, which reads no `.env`.
+    pub fn dotenv_schema(&self) -> Option<Option<&str>> {
+        match self {
+            DbCommand::Push { schema, .. }
+            | DbCommand::Status { schema, .. }
+            | DbCommand::Pull { schema, .. }
+            | DbCommand::Drop { schema, .. }
+            | DbCommand::Reset { schema, .. } => Some(schema.as_deref()),
+            DbCommand::Seed { .. } => None,
+        }
+    }
+}
+
 pub async fn run(cmd: DbCommand) -> anyhow::Result<()> {
     match cmd {
         DbCommand::Push {

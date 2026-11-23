@@ -1,11 +1,12 @@
 //! Finding and reading the schema a command works on.
 //!
 //! The path comes from the flag or from the current directory, the `.env`
-//! beside it is loaded before any URL is read, and the file — or the directory
-//! of files — is parsed and validated into the IR every command starts from.
+//! beside it is found here for `main` to export before any URL is read, and the
+//! file — or the directory of files — is parsed and validated into the IR every
+//! command starts from.
 
 use anyhow::Context;
-use nautilus_schema::{discover_schema_paths, ir::SchemaIr, SchemaSet};
+use nautilus_schema::{SchemaSet, discover_schema_paths, ir::SchemaIr};
 use std::path::{Path, PathBuf};
 
 use crate::context::environment::CommandEnv;
@@ -39,13 +40,13 @@ pub(crate) fn maybe_resolve_schema_path(
         .context("Failed to inspect current directory for .nautilus schema files")?;
     let schema_path = nautilus_files.first().cloned();
 
-    if let Some(path) = &schema_path {
-        if nautilus_files.len() > 1 {
-            tui::eprint_warning(&format!(
-                "multiple .nautilus files found, using: {}",
-                path.display()
-            ));
-        }
+    if let Some(path) = &schema_path
+        && nautilus_files.len() > 1
+    {
+        tui::eprint_warning(&format!(
+            "multiple .nautilus files found, using: {}",
+            path.display()
+        ));
     }
 
     Ok(schema_path)
@@ -64,24 +65,36 @@ pub fn parse_and_validate_schema(path: &std::path::Path) -> anyhow::Result<Schem
         .map_err(|e| anyhow::anyhow!("{}", set.format_error(&e)))
 }
 
-/// Load a `.env` file and make its entries visible to the command.
+/// The `.env` entries a command given `schema_arg` adds to `env`.
 ///
 /// Search order (first file found wins):
-///   1. Directory containing the schema file.
+///   1. Directory containing the schema file (or the schema directory itself).
 ///   2. The directory the command was invoked from.
 ///
-/// Already-set variables are never overwritten (shell exports take priority).
-pub(crate) fn load_dotenv_for_schema(schema_path: &Path, env: &mut CommandEnv) {
-    let Some(path) = find_dotenv(schema_path, env.current_dir()) else {
-        return;
+/// Without `schema_arg` the schema is auto-detected in the invocation directory,
+/// so only that directory is searched. Variables `env` already has are left out
+/// (shell exports take priority), and of a key the file repeats the first value
+/// is kept.
+pub(crate) fn dotenv_entries(schema_arg: Option<&str>, env: &CommandEnv) -> Vec<(String, String)> {
+    let current_dir = env.current_dir();
+    let schema_path = match schema_arg {
+        Some(path) => current_dir.join(path),
+        None => current_dir.to_path_buf(),
+    };
+    let Some(path) = find_dotenv(&schema_path, current_dir) else {
+        return Vec::new();
     };
     let Ok(contents) = std::fs::read_to_string(&path) else {
-        return;
+        return Vec::new();
     };
 
+    let mut entries: Vec<(String, String)> = Vec::new();
     for (key, value) in parse_dotenv(&contents) {
-        env.set_var_if_absent(key, value);
+        if env.var(key).is_none() && !entries.iter().any(|(seen, _)| seen == key) {
+            entries.push((key.to_string(), value.to_string()));
+        }
     }
+    entries
 }
 
 /// The `.env` to read: the one beside the schema, else the one where the
@@ -131,7 +144,7 @@ fn unquote(value: &str) -> &str {
 
 #[cfg(test)]
 mod tests {
-    use super::{load_dotenv_for_schema, parse_dotenv, resolve_schema_path};
+    use super::{dotenv_entries, parse_dotenv, resolve_schema_path};
     use crate::context::environment::CommandEnv;
     use tempfile::TempDir;
 
@@ -164,9 +177,10 @@ mod tests {
         let env = CommandEnv::fixed(temp_dir.path());
 
         let err = resolve_schema_path(None, &env).expect_err("missing schema should fail");
-        assert!(err
-            .to_string()
-            .contains("Schema file not found. Pass --schema <path> or create a .nautilus file"));
+        assert!(
+            err.to_string()
+                .contains("Schema file not found. Pass --schema <path> or create a .nautilus file")
+        );
     }
 
     #[test]
@@ -199,8 +213,7 @@ mod tests {
         std::fs::write(working_dir.path().join(".env"), "NAUTILUS_TEST_URL=cwd\n")
             .expect("failed to write cwd dotenv");
 
-        let mut env = CommandEnv::fixed(working_dir.path());
-        load_dotenv_for_schema(&schema_path, &mut env);
+        let env = CommandEnv::fixed(working_dir.path()).with_dotenv(schema_path.to_str());
 
         assert_eq!(env.var("NAUTILUS_TEST_URL").as_deref(), Some("beside"));
     }
@@ -215,8 +228,7 @@ mod tests {
         std::fs::write(working_dir.path().join(".env"), "NAUTILUS_TEST_URL=cwd\n")
             .expect("failed to write cwd dotenv");
 
-        let mut env = CommandEnv::fixed(working_dir.path());
-        load_dotenv_for_schema(&schema_path, &mut env);
+        let env = CommandEnv::fixed(working_dir.path()).with_dotenv(schema_path.to_str());
 
         assert_eq!(env.var("NAUTILUS_TEST_URL").as_deref(), Some("cwd"));
     }
@@ -233,10 +245,62 @@ mod tests {
         )
         .expect("failed to write dotenv");
 
-        let mut env = CommandEnv::fixed(working_dir.path());
-        env.set_var_if_absent("NAUTILUS_TEST_URL", "exported");
-        load_dotenv_for_schema(&schema_path, &mut env);
+        let env = CommandEnv::fixed(working_dir.path())
+            .with_var("NAUTILUS_TEST_URL", "exported")
+            .with_dotenv(schema_path.to_str());
 
         assert_eq!(env.var("NAUTILUS_TEST_URL").as_deref(), Some("exported"));
+    }
+
+    #[test]
+    fn dotenv_entries_keep_the_first_value_of_a_repeated_key() {
+        let working_dir = TempDir::new().expect("working temp dir");
+        std::fs::write(
+            working_dir.path().join(".env"),
+            "NAUTILUS_TEST_URL=first
+OTHER=kept
+NAUTILUS_TEST_URL=second
+",
+        )
+        .expect("failed to write dotenv");
+
+        let entries = dotenv_entries(None, &CommandEnv::fixed(working_dir.path()));
+
+        assert_eq!(
+            entries,
+            vec![
+                ("NAUTILUS_TEST_URL".to_string(), "first".to_string()),
+                ("OTHER".to_string(), "kept".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_relative_schema_argument_finds_the_dotenv_beside_it_from_the_working_directory() {
+        let working_dir = TempDir::new().expect("working temp dir");
+        let schema_dir = working_dir.path().join("db");
+        std::fs::create_dir(&schema_dir).expect("failed to create schema dir");
+        std::fs::write(
+            schema_dir.join("schema.nautilus"),
+            "model User { id Int @id }
+",
+        )
+        .expect("failed to write schema");
+        std::fs::write(
+            schema_dir.join(".env"),
+            "NAUTILUS_TEST_URL=beside
+",
+        )
+        .expect("failed to write schema dotenv");
+        std::fs::write(
+            working_dir.path().join(".env"),
+            "NAUTILUS_TEST_URL=cwd
+",
+        )
+        .expect("failed to write cwd dotenv");
+
+        let env = CommandEnv::fixed(working_dir.path()).with_dotenv(Some("db/schema.nautilus"));
+
+        assert_eq!(env.var("NAUTILUS_TEST_URL").as_deref(), Some("beside"));
     }
 }

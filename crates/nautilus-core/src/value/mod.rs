@@ -12,9 +12,9 @@ mod test_values;
 
 use std::collections::BTreeMap;
 
-pub use datetime::{parse_datetime, IsoDate, IsoDateTime, IsoTime};
-pub(crate) use plain::json_to_value_ref;
+pub use datetime::{IsoDate, IsoDateTime, IsoTime, parse_datetime};
 pub use plain::PlainValueRef;
+pub(crate) use plain::json_to_value_ref;
 pub use wrappers::{Geography, Geometry};
 
 /// Database value with a tagged serde representation that preserves its variant.

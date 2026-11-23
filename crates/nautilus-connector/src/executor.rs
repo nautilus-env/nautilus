@@ -179,8 +179,8 @@ mod tests {
     use super::*;
 
     use std::sync::{
-        atomic::{AtomicUsize, Ordering},
         Arc,
+        atomic::{AtomicUsize, Ordering},
     };
 
     use futures::stream;
@@ -344,10 +344,12 @@ mod tests {
         };
 
         let none = StreamingExecutor { row_count: 0 };
-        assert!(execute_optional(&none, &sql)
-            .await
-            .expect("optional row")
-            .is_none());
+        assert!(
+            execute_optional(&none, &sql)
+                .await
+                .expect("optional row")
+                .is_none()
+        );
 
         let one = StreamingExecutor { row_count: 1 };
         let row = execute_optional(&one, &sql)

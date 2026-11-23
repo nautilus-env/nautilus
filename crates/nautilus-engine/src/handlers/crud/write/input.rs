@@ -278,12 +278,12 @@ fn convert_field_input(
         field.is_array,
         &field.logical_name,
     )?;
-    if let ResolvedFieldType::CompositeType { type_name, .. } = &field.field_type {
-        if state.uses_native_composite_types() && !json_val.is_null() {
-            if let Some(composite) = state.schema().get_composite_type(type_name) {
-                return crate::conversion::json_to_value_composite(json_val, composite);
-            }
-        }
+    if let ResolvedFieldType::CompositeType { type_name, .. } = &field.field_type
+        && state.uses_native_composite_types()
+        && !json_val.is_null()
+        && let Some(composite) = state.schema().get_composite_type(type_name)
+    {
+        return crate::conversion::json_to_value_composite(json_val, composite);
     }
     // A JSON document may itself be an array. Converted on its own it would
     // become a native array (`integer[]` on PostgreSQL), which a `json` or
@@ -302,18 +302,16 @@ fn convert_field_input(
     // converted as a value of the field. Converted as a whole, the list kept
     // decimals, timestamps and enum labels as text and turned a UUID-shaped
     // string into a `Uuid`, so it was bound as `text[]` or as JSON text.
-    if let (
-        JsonValue::Array(items),
-        ResolvedFieldType::Scalar(_) | ResolvedFieldType::Enum { .. },
-    ) = (json_val, &field.field_type)
+    if let (JsonValue::Array(items), ResolvedFieldType::Scalar(_) | ResolvedFieldType::Enum { .. }) =
+        (json_val, &field.field_type)
+        && field.is_array
+        && field.storage_strategy != Some(StorageStrategy::Json)
     {
-        if field.is_array && field.storage_strategy != Some(StorageStrategy::Json) {
-            return items
-                .iter()
-                .map(|item| json_to_value_field(item, &field.field_type))
-                .collect::<Result<_, _>>()
-                .map(Value::Array);
-        }
+        return items
+            .iter()
+            .map(|item| json_to_value_field(item, &field.field_type))
+            .collect::<Result<_, _>>()
+            .map(Value::Array);
     }
     json_to_value_field(json_val, &field.field_type)
 }

@@ -63,7 +63,9 @@ fn javascript_xml_inputs_only_offer_null_filters_and_comparable_keys() {
 
 #[test]
 fn java_xml_filter_dsl_offers_null_checks_without_equality_or_ordering() {
-    let source = format!("{SCHEMA}\ngenerator client {{ provider = \"nautilus-client-java\" output = \"./generated-java\" package = \"com.acme.db\" group_id = \"com.acme\" artifact_id = \"db-client\" interface = \"sync\" }}");
+    let source = format!(
+        "{SCHEMA}\ngenerator client {{ provider = \"nautilus-client-java\" output = \"./generated-java\" package = \"com.acme.db\" group_id = \"com.acme\" artifact_id = \"db-client\" interface = \"sync\" }}"
+    );
     let ir = validate_schema_source(&source).unwrap().ir;
     let files =
         nautilus_codegen::java::generate_java_client(&ir, "schema.nautilus", false).unwrap();

@@ -4,8 +4,8 @@
 //! rather than three separate structs. Per-backend type aliases are provided to keep
 //! the public API stable and code at call sites readable.
 
-use crate::error::Result;
 use crate::Row;
+use crate::error::Result;
 use futures::future::BoxFuture;
 use futures::stream::Stream;
 use std::pin::Pin;

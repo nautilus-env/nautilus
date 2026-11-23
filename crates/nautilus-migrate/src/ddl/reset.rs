@@ -1,4 +1,4 @@
-use super::{managed_models, DatabaseProvider, DdlGenerator};
+use super::{DatabaseProvider, DdlGenerator, managed_models};
 use crate::error::Result;
 use crate::live::model_table;
 use crate::provider::ProviderStrategy;

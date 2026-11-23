@@ -203,7 +203,9 @@ pub(in crate::analysis) const CONFIG_FIELDS: &[ConfigFieldDoc] = &[
     ConfigFieldDoc {
         key: "recursive_type_depth",
         datasource_detail: None,
-        generator_detail: Some("Depth of recursive include TypedDicts — Python client only (default: 5)"),
+        generator_detail: Some(
+            "Depth of recursive include TypedDicts — Python client only (default: 5)",
+        ),
         documentation: &[
             "**recursive_type_depth**  \n",
             "*(Python client only)* Depth of recursive include TypedDicts generated for the Python client.  \n\n",

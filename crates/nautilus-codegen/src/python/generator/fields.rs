@@ -259,12 +259,13 @@ fn scalar_field_context(
     };
 
     let mut default_val = get_default_value(field);
-    if let Some(ref def) = default_val {
-        if let ResolvedFieldType::Enum { enum_name, .. } = &field.field_type {
-            if !def.contains('.') && !def.contains('(') && def != "None" {
-                default_val = Some(format!("{}.{}", enum_name, def));
-            }
-        }
+    if let Some(ref def) = default_val
+        && let ResolvedFieldType::Enum { enum_name, .. } = &field.field_type
+        && !def.contains('.')
+        && !def.contains('(')
+        && def != "None"
+    {
+        default_val = Some(format!("{}.{}", enum_name, def));
     }
 
     let (model_has_default, model_default) = if field.is_array {

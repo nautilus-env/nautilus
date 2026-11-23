@@ -1,4 +1,4 @@
-use anyhow::{bail, Context};
+use anyhow::{Context, bail};
 use nautilus_migrate::DdlGenerator;
 
 use crate::context::DbContext;

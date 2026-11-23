@@ -1,7 +1,7 @@
 //! Check the generated package itself, as when it lives in an application's tree.
 //! Silencing imported modules would hide errors in delegates and runtime helpers.
 
-use nautilus_codegen::{generate_command, GenerateOptions, InstallMode};
+use nautilus_codegen::{GenerateOptions, InstallMode, generate_command};
 use std::{env, fs, process::Command};
 
 const SCHEMA: &str = include_str!("fixtures/schemas/python_typecheck.nautilus");

@@ -1,7 +1,7 @@
 //! SQLite executor implementation.
 
 use crate::error::{ConnectorError as Error, Result};
-use crate::single_row::{fetch_single_row, SingleRowExpectation};
+use crate::single_row::{SingleRowExpectation, fetch_single_row};
 use crate::{ConnectorPoolOptions, Executor, Row, SqliteRowStream, SqlxQuery};
 use futures::future::BoxFuture;
 use nautilus_core::Value;

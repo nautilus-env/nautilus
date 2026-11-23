@@ -37,8 +37,9 @@ fn test_generated_python_and_js_cud_event_api() {
             && py_events_runtime.contains("CrudEventHandler")
             && py_events_runtime.contains("handle_stop_propagation: bool = True")
             && py_events_runtime.contains("normalize_event_priority")
-            && py_events_runtime
-                .contains("handlers.sort(key=lambda registered: registered.priority, reverse=True)"),
+            && py_events_runtime.contains(
+                "handlers.sort(key=lambda registered: registered.priority, reverse=True)"
+            ),
         "expected Python event runtime to expose phases, context, and StopPropagation:\n{py_events_runtime}"
     );
 

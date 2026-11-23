@@ -14,9 +14,9 @@ use nautilus_dialect::SqlOutput;
 use nautilus_protocol::ProtocolError;
 use nautilus_schema::ir::ModelIr;
 
-use super::ordering::{resolve_order_target, ResolvedOrderTarget};
+use super::ordering::{ResolvedOrderTarget, resolve_order_target};
 use crate::conversion::ValueHint;
-use crate::filter::{qualify_filter_columns, IncludeNode, QueryArgs};
+use crate::filter::{IncludeNode, QueryArgs, qualify_filter_columns};
 use crate::handlers::crud::common::cursor_predicate;
 use crate::state::EngineState;
 

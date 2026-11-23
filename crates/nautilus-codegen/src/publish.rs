@@ -7,7 +7,7 @@
 //! fails to render, or a write that fails half-way, leaves the client that was
 //! already published untouched.
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 

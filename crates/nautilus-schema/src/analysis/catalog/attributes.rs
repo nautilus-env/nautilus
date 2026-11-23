@@ -72,7 +72,9 @@ pub(in crate::analysis) const FIELD_ATTRIBUTES: &[AttributeDoc] = &[
         label: "map(\"\")",
         snippet: None,
         detail: "Override the column name",
-        documentation: &["**@map(\"name\")** \nMaps this field to a different physical column name in the database."],
+        documentation: &[
+            "**@map(\"name\")** \nMaps this field to a different physical column name in the database.",
+        ],
     },
     AttributeDoc {
         name: "store",
@@ -161,28 +163,36 @@ pub(in crate::analysis) const MODEL_ATTRIBUTES: &[AttributeDoc] = &[
         label: "id([])",
         snippet: None,
         detail: "Composite primary key",
-        documentation: &["**@@id([fields])**  \nDefines a composite primary key spanning multiple fields."],
+        documentation: &[
+            "**@@id([fields])**  \nDefines a composite primary key spanning multiple fields.",
+        ],
     },
     AttributeDoc {
         name: "unique",
         label: "unique([])",
         snippet: None,
         detail: "Composite unique constraint",
-        documentation: &["**@@unique([fields])**  \nDefines a composite unique constraint spanning multiple fields."],
+        documentation: &[
+            "**@@unique([fields])**  \nDefines a composite unique constraint spanning multiple fields.",
+        ],
     },
     AttributeDoc {
         name: "index",
         label: "index([])",
         snippet: None,
         detail: "Add a database index — optionally with type: BTree|Hash|Gin|Gist|Brin|FullText",
-        documentation: &["**@@index([fields], type?, opclass?, m?, ef_construction?, lists?, name?, map?)**  \nCreates a database index on the listed fields.  \n\nOptional arguments:  \n- `type:` — index access method: `BTree` (default, all DBs), `Hash` (PG/MySQL), `Gin` / `Gist` / `Brin` / `Hnsw` / `Ivfflat` (PostgreSQL only), `FullText` (MySQL only)  \n- `opclass:` — pgvector operator class for `Hnsw` / `Ivfflat`: `vector_l2_ops`, `vector_ip_ops`, `vector_cosine_ops`  \n- `m:` / `ef_construction:` — pgvector HNSW build parameters  \n- `lists:` — pgvector IVFFlat build parameter  \n- `name:` — logical developer name (ignored in DDL)  \n- `map:` — physical DDL index name override  \n\n**Examples:**  \n```  \n@@index([email])  \n@@index([email], type: Hash)  \n@@index([content], type: Gin)  \n@@index([embedding], type: Hnsw, opclass: vector_cosine_ops, m: 16, ef_construction: 64)  \n```"],
+        documentation: &[
+            "**@@index([fields], type?, opclass?, m?, ef_construction?, lists?, name?, map?)**  \nCreates a database index on the listed fields.  \n\nOptional arguments:  \n- `type:` — index access method: `BTree` (default, all DBs), `Hash` (PG/MySQL), `Gin` / `Gist` / `Brin` / `Hnsw` / `Ivfflat` (PostgreSQL only), `FullText` (MySQL only)  \n- `opclass:` — pgvector operator class for `Hnsw` / `Ivfflat`: `vector_l2_ops`, `vector_ip_ops`, `vector_cosine_ops`  \n- `m:` / `ef_construction:` — pgvector HNSW build parameters  \n- `lists:` — pgvector IVFFlat build parameter  \n- `name:` — logical developer name (ignored in DDL)  \n- `map:` — physical DDL index name override  \n\n**Examples:**  \n```  \n@@index([email])  \n@@index([email], type: Hash)  \n@@index([content], type: Gin)  \n@@index([embedding], type: Hnsw, opclass: vector_cosine_ops, m: 16, ef_construction: 64)  \n```",
+        ],
     },
     AttributeDoc {
         name: "map",
         label: "map(\"\")",
         snippet: None,
         detail: "Override the table name",
-        documentation: &["**@@map(\"name\")** \nMaps this declaration to a different physical name in the database — the table name for a model, or the SQL composite type name for a `type`."],
+        documentation: &[
+            "**@@map(\"name\")** \nMaps this declaration to a different physical name in the database — the table name for a model, or the SQL composite type name for a `type`.",
+        ],
     },
     AttributeDoc {
         name: "check",

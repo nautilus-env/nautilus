@@ -602,10 +602,12 @@ pub fn parse_bool_expr(tokens: &[Token], fallback_span: Span) -> Result<BoolExpr
         ));
     }
 
-    if let [Token {
-        kind: TokenKind::String(sql),
-        span,
-    }] = tokens
+    if let [
+        Token {
+            kind: TokenKind::String(sql),
+            span,
+        },
+    ] = tokens
     {
         if sql.trim().is_empty() {
             return Err(SchemaError::Parse(

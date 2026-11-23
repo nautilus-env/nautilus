@@ -31,7 +31,7 @@ use crate::row_stream::RowStream;
 use crate::single_row::SingleRowExpectation;
 use crate::{Executor, Row};
 use execute::{tx_affected, tx_and_fetch, tx_collect, tx_single};
-use handle::{handle, TransactionInner};
+use handle::{TransactionInner, handle};
 use mysql::MysqlTransaction;
 
 /// Options for starting a transaction.

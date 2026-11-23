@@ -1,6 +1,6 @@
 //! Goto-definition support for `.nautilus` schema files.
 
-use super::{analyze, span_contains, AnalysisResult};
+use super::{AnalysisResult, analyze, span_contains};
 use crate::ast::{Declaration, FieldType, Schema};
 use crate::span::Span;
 
@@ -25,19 +25,19 @@ pub fn goto_definition_with_analysis(result: &AnalysisResult, offset: usize) -> 
         match decl {
             Declaration::Model(model) => {
                 for field in &model.fields {
-                    if span_contains(field.span, offset) {
-                        if let FieldType::UserType(ref name) = field.field_type {
-                            return find_declaration_span(ast, name);
-                        }
+                    if span_contains(field.span, offset)
+                        && let FieldType::UserType(ref name) = field.field_type
+                    {
+                        return find_declaration_span(ast, name);
                     }
                 }
             }
             Declaration::Type(type_decl) => {
                 for field in &type_decl.fields {
-                    if span_contains(field.span, offset) {
-                        if let FieldType::UserType(ref name) = field.field_type {
-                            return find_declaration_span(ast, name);
-                        }
+                    if span_contains(field.span, offset)
+                        && let FieldType::UserType(ref name) = field.field_type
+                    {
+                        return find_declaration_span(ast, name);
                     }
                 }
             }

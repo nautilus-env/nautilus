@@ -7,7 +7,7 @@ use heck::ToPascalCase;
 use nautilus_schema::ir::SchemaIr;
 use serde::Serialize;
 
-use super::fields::{scalar_field_context, FieldContext};
+use super::fields::{FieldContext, scalar_field_context};
 
 /// Template context for the nested-write entry a relation adds to
 /// `{Model}CreateInput` and `{Model}UpdateInput`.

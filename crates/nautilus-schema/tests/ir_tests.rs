@@ -711,9 +711,11 @@ model Task {
 "#;
     let ast = parse(source).unwrap();
     let ir = validate_schema(ast).unwrap();
-    assert!(ir.models.get("Task").unwrap().indexes[0]
-        .predicate
-        .is_none());
+    assert!(
+        ir.models.get("Task").unwrap().indexes[0]
+            .predicate
+            .is_none()
+    );
 }
 
 #[test]

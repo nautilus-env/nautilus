@@ -5,11 +5,11 @@
 //! cannot be handed back to sqlx for decoding: each type's binary layout is
 //! read here and turned into the text form the record literal carries.
 
-use sqlx::postgres::{PgTypeInfo, PgTypeKind as SqlxPgTypeKind, PgValueFormat};
 use sqlx::TypeInfo;
+use sqlx::postgres::{PgTypeInfo, PgTypeKind as SqlxPgTypeKind, PgValueFormat};
 use uuid::Uuid;
 
-use super::decode_plan::{classify_pg_type, pg_type_is, PgTypeKind};
+use super::decode_plan::{PgTypeKind, classify_pg_type, pg_type_is};
 use super::ltree::decode_ltree;
 use crate::error::{ConnectorError as Error, Result};
 

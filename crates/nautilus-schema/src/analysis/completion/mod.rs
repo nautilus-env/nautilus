@@ -1,6 +1,6 @@
 //! Completion suggestions for `.nautilus` schema files.
 
-use super::{analyze, catalog, span_contains, AnalysisResult};
+use super::{AnalysisResult, analyze, catalog, span_contains};
 
 mod attribute_args;
 mod context;
@@ -12,9 +12,9 @@ use attribute_args::{
     datasource_extension_value_completions,
 };
 use context::{
-    attr_arg_index_at, attribute_context_at, config_block_kind_at, config_value_context_at,
-    declaration_context_at_tokens, extract_provider_from_tokens, inside_attr_args_at,
-    user_enums_from_tokens, AttributeContext, ConfigBlockKind, DeclarationContext,
+    AttributeContext, ConfigBlockKind, DeclarationContext, attr_arg_index_at, attribute_context_at,
+    config_block_kind_at, config_value_context_at, declaration_context_at_tokens,
+    extract_provider_from_tokens, inside_attr_args_at, user_enums_from_tokens,
 };
 
 /// The kind of a completion item.

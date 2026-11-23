@@ -1,7 +1,7 @@
 mod common;
 
 use common::parse_schema as parse;
-use nautilus_schema::{format_schema, validate_schema, SchemaError};
+use nautilus_schema::{SchemaError, format_schema, validate_schema};
 
 const DATASOURCE: &str = r#"
 datasource db {

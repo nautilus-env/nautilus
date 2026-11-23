@@ -1,7 +1,7 @@
 mod common;
 
 use common::parse_schema as parse;
-use nautilus_schema::{validate_schema, SchemaError};
+use nautilus_schema::{SchemaError, validate_schema};
 
 #[test]
 fn test_duplicate_model_names() {
@@ -951,8 +951,8 @@ generator client {
 "#;
     let ast = parse(source).unwrap();
     let ir = validate_schema(ast).unwrap();
-    let gen = ir.generator.as_ref().unwrap();
-    assert_eq!(gen.recursive_type_depth, 3);
+    let generator = ir.generator.as_ref().unwrap();
+    assert_eq!(generator.recursive_type_depth, 3);
 }
 
 #[test]
@@ -969,14 +969,14 @@ generator client {
 "#;
     let ast = parse(source).unwrap();
     let ir = validate_schema(ast).unwrap();
-    let gen = ir.generator.as_ref().unwrap();
-    assert_eq!(gen.provider, "nautilus-client-java");
-    assert_eq!(gen.output.as_deref(), Some("./generated-java"));
-    assert_eq!(gen.java_package.as_deref(), Some("com.acme.db"));
-    assert_eq!(gen.java_group_id.as_deref(), Some("com.acme"));
-    assert_eq!(gen.java_artifact_id.as_deref(), Some("db-client"));
+    let generator = ir.generator.as_ref().unwrap();
+    assert_eq!(generator.provider, "nautilus-client-java");
+    assert_eq!(generator.output.as_deref(), Some("./generated-java"));
+    assert_eq!(generator.java_package.as_deref(), Some("com.acme.db"));
+    assert_eq!(generator.java_group_id.as_deref(), Some("com.acme"));
+    assert_eq!(generator.java_artifact_id.as_deref(), Some("db-client"));
     assert_eq!(
-        gen.java_mode,
+        generator.java_mode,
         Some(nautilus_schema::ir::JavaGenerationMode::Jar)
     );
 }
@@ -1041,9 +1041,9 @@ generator client {
 "#;
     let ast = parse(source).unwrap();
     let ir = validate_schema(ast).unwrap();
-    let gen = ir.generator.as_ref().unwrap();
+    let generator = ir.generator.as_ref().unwrap();
     assert_eq!(
-        gen.java_mode,
+        generator.java_mode,
         Some(nautilus_schema::ir::JavaGenerationMode::Maven)
     );
 }
@@ -1304,8 +1304,8 @@ model User { id Int @id }
 
 #[test]
 fn test_datasource_extensions_unknown_name_emits_warning() {
-    use nautilus_schema::analysis::analyze;
     use nautilus_schema::Severity;
+    use nautilus_schema::analysis::analyze;
 
     let source = r#"
 datasource db {
@@ -1333,8 +1333,8 @@ model User { id Int @id }
 
 #[test]
 fn test_datasource_postgis_extension_is_known() {
-    use nautilus_schema::analysis::analyze;
     use nautilus_schema::Severity;
+    use nautilus_schema::analysis::analyze;
 
     let source = r#"
 datasource db {
@@ -1505,8 +1505,8 @@ model Embedding {
 
 #[test]
 fn test_postgis_types_emit_missing_extension_warning() {
-    use nautilus_schema::analysis::analyze;
     use nautilus_schema::Severity;
+    use nautilus_schema::analysis::analyze;
 
     let source = r#"
 datasource db {
@@ -1544,8 +1544,8 @@ model Place {
 
 #[test]
 fn test_postgres_extension_backed_types_emit_missing_extension_warning() {
-    use nautilus_schema::analysis::analyze;
     use nautilus_schema::Severity;
+    use nautilus_schema::analysis::analyze;
 
     let source = r#"
 datasource db {
@@ -1573,8 +1573,8 @@ model User {
 
 #[test]
 fn test_vector_emits_missing_extension_warning() {
-    use nautilus_schema::analysis::analyze;
     use nautilus_schema::Severity;
+    use nautilus_schema::analysis::analyze;
 
     let source = r#"
 datasource db {

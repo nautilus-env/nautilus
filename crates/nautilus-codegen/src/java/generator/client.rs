@@ -7,7 +7,7 @@ use serde::Serialize;
 use std::collections::BTreeSet;
 use tera::Context;
 
-use super::config::{JavaConfig, JACKSON_VERSION};
+use super::config::{JACKSON_VERSION, JavaConfig};
 use super::templates::render;
 
 #[derive(Debug, Clone)]

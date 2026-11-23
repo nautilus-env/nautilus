@@ -2,8 +2,8 @@
 //! extended protocol answers with.
 
 use nautilus_core::Value;
-use sqlx::postgres::{PgRow, PgValueFormat};
 use sqlx::ValueRef;
+use sqlx::postgres::{PgRow, PgValueFormat};
 
 use super::binary::{read_pg_i16, take_pg_bytes};
 use crate::error::{ConnectorError as Error, Result};

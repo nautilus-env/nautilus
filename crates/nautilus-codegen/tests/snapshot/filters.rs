@@ -100,15 +100,23 @@ model Shipment {
 
     let rust_models = generate_all_models(&ir, false).expect("generate_all_models should succeed");
     let rust_shipment = rust_models.get("Shipment").expect("Shipment model missing");
-    assert!(rust_shipment
-        .contains("pub fn delivery_eta_minutes(&self) -> nautilus_core::OrderField<i32>"));
-    assert!(rust_shipment
-        .contains("nautilus_core::OrderField::new(\"Shipment\", \"delivery.etaMinutes\")"));
+    assert!(
+        rust_shipment
+            .contains("pub fn delivery_eta_minutes(&self) -> nautilus_core::OrderField<i32>")
+    );
+    assert!(
+        rust_shipment
+            .contains("nautilus_core::OrderField::new(\"Shipment\", \"delivery.etaMinutes\")")
+    );
     assert!(rust_shipment.contains("nautilus_core::JsonPathCast::Signed"));
-    assert!(!rust_shipment
-        .contains("pub fn delivery_weekend_delivery(&self) -> nautilus_core::OrderField"));
-    assert!(!rust_shipment
-        .contains("pub fn delivery_carrier_metadata(&self) -> nautilus_core::OrderField"));
+    assert!(
+        !rust_shipment
+            .contains("pub fn delivery_weekend_delivery(&self) -> nautilus_core::OrderField")
+    );
+    assert!(
+        !rust_shipment
+            .contains("pub fn delivery_carrier_metadata(&self) -> nautilus_core::OrderField")
+    );
 
     let (_, dts_models) =
         generate_all_js_models(&ir).expect("generate_all_js_models should succeed");

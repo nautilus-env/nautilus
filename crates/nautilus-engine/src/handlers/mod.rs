@@ -9,12 +9,12 @@
 
 use nautilus_protocol::wire::{err, ok};
 use nautilus_protocol::{
-    ProtocolError, RpcError, RpcId, RpcRequest, RpcResponse, ENGINE_HANDSHAKE, ENGINE_METRICS,
-    QUERY_AGGREGATE, QUERY_COUNT, QUERY_CREATE, QUERY_CREATE_MANY, QUERY_DELETE, QUERY_DELETE_MANY,
-    QUERY_EXPLAIN, QUERY_FIND_FIRST, QUERY_FIND_FIRST_OR_THROW, QUERY_FIND_MANY, QUERY_FIND_UNIQUE,
-    QUERY_FIND_UNIQUE_OR_THROW, QUERY_GROUP_BY, QUERY_RAW, QUERY_RAW_STMT, QUERY_UPDATE,
-    QUERY_UPDATE_MANY, QUERY_UPSERT, SCHEMA_VALIDATE, TRANSACTION_BATCH, TRANSACTION_COMMIT,
-    TRANSACTION_ROLLBACK, TRANSACTION_START,
+    ENGINE_HANDSHAKE, ENGINE_METRICS, ProtocolError, QUERY_AGGREGATE, QUERY_COUNT, QUERY_CREATE,
+    QUERY_CREATE_MANY, QUERY_DELETE, QUERY_DELETE_MANY, QUERY_EXPLAIN, QUERY_FIND_FIRST,
+    QUERY_FIND_FIRST_OR_THROW, QUERY_FIND_MANY, QUERY_FIND_UNIQUE, QUERY_FIND_UNIQUE_OR_THROW,
+    QUERY_GROUP_BY, QUERY_RAW, QUERY_RAW_STMT, QUERY_UPDATE, QUERY_UPDATE_MANY, QUERY_UPSERT,
+    RpcError, RpcId, RpcRequest, RpcResponse, SCHEMA_VALIDATE, TRANSACTION_BATCH,
+    TRANSACTION_COMMIT, TRANSACTION_ROLLBACK, TRANSACTION_START,
 };
 use tokio::sync::mpsc;
 use tracing::Instrument;
@@ -28,10 +28,10 @@ mod service;
 mod transactions;
 
 pub use embedded::{
-    engine_metrics_typed, handle_aggregate_typed, handle_count_typed, handle_create_many_typed,
-    handle_create_typed, handle_delete_many_typed, handle_explain_typed, handle_find_many_typed,
-    handle_find_unique_typed, handle_group_by_typed, handle_request_embedded,
-    handle_update_many_typed, handle_update_typed, handle_upsert_typed, EmbeddedResponse,
+    EmbeddedResponse, engine_metrics_typed, handle_aggregate_typed, handle_count_typed,
+    handle_create_many_typed, handle_create_typed, handle_delete_many_typed, handle_explain_typed,
+    handle_find_many_typed, handle_find_unique_typed, handle_group_by_typed,
+    handle_request_embedded, handle_update_many_typed, handle_update_typed, handle_upsert_typed,
 };
 
 pub(super) use request::{

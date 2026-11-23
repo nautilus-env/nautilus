@@ -1,8 +1,8 @@
 //! Integration tests for the analysis API (`analyze`, `completion`, `hover`, `goto_definition`).
 
 use nautilus_schema::{
-    analyze, completion, goto_definition, hover, semantic_tokens, validate_schema, CompletionKind,
-    Diagnostic, SemanticKind, Severity,
+    CompletionKind, Diagnostic, SemanticKind, Severity, analyze, completion, goto_definition,
+    hover, semantic_tokens, validate_schema,
 };
 
 const VALID: &str = r#"
@@ -230,12 +230,16 @@ enum Role {
     let result = analyze(src);
     assert!(result.ir.is_none());
     assert_eq!(result.diagnostics.len(), 2);
-    assert!(result.diagnostics[0]
-        .message
-        .contains("Duplicate model name 'User'"));
-    assert!(result.diagnostics[1]
-        .message
-        .contains("Duplicate enum name 'Role'"));
+    assert!(
+        result.diagnostics[0]
+            .message
+            .contains("Duplicate model name 'User'")
+    );
+    assert!(
+        result.diagnostics[1]
+            .message
+            .contains("Duplicate enum name 'Role'")
+    );
     let first_error = Diagnostic::from(validate_schema(result.ast.unwrap()).unwrap_err());
     assert_eq!(first_error.message, result.diagnostics[0].message);
     assert_eq!(first_error.span, result.diagnostics[0].span);
@@ -522,8 +526,7 @@ model User {
 
 #[test]
 fn completion_inside_model_includes_user_defined_types() {
-    let src =
-        "type Address {\n  street String\n}\n\nmodel Post {\n  author \n}\n\nmodel User {\n  id Int @id\n}\n";
+    let src = "type Address {\n  street String\n}\n\nmodel Post {\n  author \n}\n\nmodel User {\n  id Int @id\n}\n";
     let offset = src.find("author ").unwrap() + "author ".len();
     let items = completion(src, offset);
     let labels: Vec<&str> = items.iter().map(|i| i.label.as_str()).collect();

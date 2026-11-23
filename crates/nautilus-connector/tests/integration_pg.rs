@@ -11,11 +11,11 @@ mod assertions;
 mod pg_common;
 
 use assertions::{
-    assert_duplicate_projection, assert_null_user_row, assert_positional_projection,
-    assert_sequential_user_rows, assert_standard_user_row, StandardUserExpectation,
+    StandardUserExpectation, assert_duplicate_projection, assert_null_user_row,
+    assert_positional_projection, assert_sequential_user_rows, assert_standard_user_row,
 };
 use futures::stream::StreamExt;
-use nautilus_connector::{execute_all, ConnectorPoolOptions, Executor, PgExecutor};
+use nautilus_connector::{ConnectorPoolOptions, Executor, PgExecutor, execute_all};
 use nautilus_core::Value;
 use nautilus_dialect::Sql;
 

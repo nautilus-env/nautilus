@@ -294,11 +294,13 @@ async fn engine_metrics_counts_dispatched_methods_and_resets_on_request() {
         json!({ "protocolVersion": PROTOCOL_VERSION, "reset": true }),
     )
     .await;
-    assert!(after_reset["methods"]
-        .as_array()
-        .expect("methods array")
-        .iter()
-        .any(|entry| entry["method"] == json!(QUERY_CREATE)));
+    assert!(
+        after_reset["methods"]
+            .as_array()
+            .expect("methods array")
+            .iter()
+            .any(|entry| entry["method"] == json!(QUERY_CREATE))
+    );
 
     let cleared = call_rpc_json(
         &state,

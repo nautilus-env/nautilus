@@ -204,12 +204,11 @@ impl LanguageServer for Backend {
             return Ok(None);
         };
         let offset = position_to_offset_with_index(&state.source, &state.line_index, pos);
-        if let Some(path) = file_path_from_uri(uri) {
-            if let Some(items) =
+        if let Some(path) = file_path_from_uri(uri)
+            && let Some(items) =
                 import_path_completions(&state.source, &state.line_index, offset, &path)
-            {
-                return Ok(Some(CompletionResponse::Array(items)));
-            }
+        {
+            return Ok(Some(CompletionResponse::Array(items)));
         }
         let items = state.completion(offset);
         let lsp_items: Vec<CompletionItem> = items
@@ -326,6 +325,7 @@ impl LanguageServer for Backend {
 #[cfg(test)]
 mod tests {
     use futures::StreamExt;
+    use tower_lsp_server::LanguageServer;
     use tower_lsp_server::ls_types::PublishDiagnosticsParams;
     use tower_lsp_server::ls_types::{
         CompletionParams, DidChangeTextDocumentParams, DidOpenTextDocumentParams,
@@ -333,7 +333,6 @@ mod tests {
         TextDocumentContentChangeEvent, TextDocumentIdentifier, TextDocumentItem,
         TextDocumentPositionParams, VersionedTextDocumentIdentifier,
     };
-    use tower_lsp_server::LanguageServer;
 
     use crate::test_support::{
         file_uri, initialized_service, schema_dir, service, vscode_file_uri, within,

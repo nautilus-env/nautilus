@@ -1,11 +1,11 @@
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use reqwest::blocking::Client;
 use std::{fmt, path::Path, time::Duration};
 
 use crate::{
     github_release::{
-        fetch_latest_release as fetch_github_latest_release, latest_release_page_url,
         GitHubLatestReleaseNotFound, GitHubRelease, GitHubReleaseAsset, LatestReleaseResponse,
+        fetch_latest_release as fetch_github_latest_release, latest_release_page_url,
     },
     tui,
 };
@@ -218,7 +218,9 @@ fn copy_verified(
         .map(|byte| format!("{byte:02x}"))
         .collect();
     if actual != expected_hex {
-        bail!("the download does not match the SHA-256 GitHub reports (expected {expected_hex}, got {actual})");
+        bail!(
+            "the download does not match the SHA-256 GitHub reports (expected {expected_hex}, got {actual})"
+        );
     }
     Ok(total)
 }

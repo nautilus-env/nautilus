@@ -4,7 +4,7 @@ use anyhow::{Context, Result};
 use std::path::{Path, PathBuf};
 
 use nautilus_schema::ir::{ResolvedFieldType, SchemaIr};
-use nautilus_schema::{parse_schema_source, SchemaSet};
+use nautilus_schema::{SchemaSet, parse_schema_source};
 
 use crate::report;
 

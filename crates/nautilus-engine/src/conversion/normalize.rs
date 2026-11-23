@@ -5,7 +5,7 @@
 //! top, so the same query answers with the same wire types on every provider.
 
 use nautilus_connector::{
-    hint_name as scalar_hint_name, normalize_scalar, HintMismatch, Row, ValueHint as ScalarHint,
+    HintMismatch, Row, ValueHint as ScalarHint, hint_name as scalar_hint_name, normalize_scalar,
 };
 use nautilus_core::Value;
 use nautilus_protocol::ProtocolError;

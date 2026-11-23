@@ -1,4 +1,4 @@
-﻿//! Benchmarks for the schema front-end.
+//! Benchmarks for the schema front-end.
 //!
 //! Lexing, parsing, and full validation of a synthetic 100-model schema.
 //! These are the paths the LSP re-runs on every keystroke (mitigated by the
@@ -6,8 +6,8 @@
 
 use std::hint::black_box;
 
-use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion};
-use nautilus_schema::{parse_schema_source, validate_schema_source, Lexer, TokenKind};
+use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
+use nautilus_schema::{Lexer, TokenKind, parse_schema_source, validate_schema_source};
 
 /// Generate a valid schema with `models` models sharing one enum.
 fn synthetic_schema(models: usize) -> String {

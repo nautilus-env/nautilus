@@ -15,10 +15,10 @@ use anyhow::{Context, Result};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::InstallMode;
 use crate::client::GeneratedClient;
 use crate::java::build_java_bundle;
 use crate::package::GeneratedPackage;
-use crate::InstallMode;
 
 /// What has to happen to a generated package.
 pub(crate) enum Delivery {

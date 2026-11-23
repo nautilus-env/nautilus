@@ -5,9 +5,9 @@ use sqlx::postgres::PgRow;
 
 use super::decode::decode_row_with_plan;
 use super::decode_plan::PgColumnPlan;
+use crate::Row;
 use crate::error::Result;
 use crate::row_stream::RowStream;
-use crate::Row;
 
 /// Stream type for PostgreSQL query results.
 ///

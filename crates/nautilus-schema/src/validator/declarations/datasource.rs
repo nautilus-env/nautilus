@@ -149,10 +149,11 @@ impl SchemaValidator<'_> {
 
         let mut schemas: Vec<String> = Vec::new();
         for element in elements {
-            if let Expr::Literal(Literal::String(name, _)) = element {
-                if !name.trim().is_empty() && !schemas.iter().any(|s| s == name) {
-                    schemas.push(name.clone());
-                }
+            if let Expr::Literal(Literal::String(name, _)) = element
+                && !name.trim().is_empty()
+                && !schemas.iter().any(|s| s == name)
+            {
+                schemas.push(name.clone());
             }
         }
         schemas

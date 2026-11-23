@@ -182,7 +182,7 @@ impl<'a> Parser<'a> {
                                 strategy_ident.value
                             ),
                             strategy_ident.span,
-                        ))
+                        ));
                     }
                 };
                 let end = self.expect(TokenKind::RParen)?.span;
@@ -223,7 +223,7 @@ impl<'a> Parser<'a> {
                             return Err(SchemaError::Parse(
                                 format!("Unknown relation argument: {}", arg_name.value),
                                 arg_name.span,
-                            ))
+                            ));
                         }
                     }
 
@@ -258,7 +258,7 @@ impl<'a> Parser<'a> {
                                 other
                             ),
                             kind_ident.span,
-                        ))
+                        ));
                     }
                 };
                 let end = self.expect(TokenKind::RParen)?.span;

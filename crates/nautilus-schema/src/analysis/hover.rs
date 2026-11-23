@@ -1,6 +1,6 @@
 //! Hover documentation for `.nautilus` schema files.
 
-use super::{analyze, catalog, span_contains, AnalysisResult};
+use super::{AnalysisResult, analyze, catalog, span_contains};
 use crate::ast::{
     ComputedKind, Declaration, FieldAttribute, FieldModifier, FieldType, ModelAttribute, Schema,
 };
@@ -142,8 +142,8 @@ pub fn hover_with_analysis(
                 });
             }
 
-            Declaration::Generator(gen) => {
-                for field in &gen.fields {
+            Declaration::Generator(generator) => {
+                for field in &generator.fields {
                     if span_contains(field.span, offset) {
                         return Some(HoverInfo {
                             content: config_field_hover(&field.name.value),
@@ -152,8 +152,8 @@ pub fn hover_with_analysis(
                     }
                 }
                 return Some(HoverInfo {
-                    content: format!("**generator** `{}`", gen.name.value),
-                    span: Some(gen.span),
+                    content: format!("**generator** `{}`", generator.name.value),
+                    span: Some(generator.span),
                 });
             }
 
@@ -283,16 +283,15 @@ fn field_attr_hover_text(name: &str, ast: Option<&Schema>, offset: usize) -> Str
     let text = doc.documentation();
 
     // The relation attribute says more once the schema around it is known.
-    if name == "relation" {
-        if let Some(schema) = ast {
-            if let Some(extra) = relation_hover_details(schema, offset) {
-                return format!(
-                    "{text}  
+    if name == "relation"
+        && let Some(schema) = ast
+        && let Some(extra) = relation_hover_details(schema, offset)
+    {
+        return format!(
+            "{text}  
 
 {extra}"
-                );
-            }
-        }
+        );
     }
     text
 }

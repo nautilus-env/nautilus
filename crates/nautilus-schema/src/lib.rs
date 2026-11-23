@@ -42,9 +42,9 @@ mod validator;
 pub mod visitor;
 
 pub use analysis::{
+    AnalysisResult, CompletionItem, CompletionKind, HoverInfo, SemanticKind, SemanticToken,
     analyze, completion, completion_with_analysis, goto_definition, goto_definition_with_analysis,
-    hover, hover_with_analysis, semantic_tokens, AnalysisResult, CompletionItem, CompletionKind,
-    HoverInfo, SemanticKind, SemanticToken,
+    hover, hover_with_analysis, semantic_tokens,
 };
 pub use ast::ComputedKind;
 pub use diagnostic::{Diagnostic, Severity};

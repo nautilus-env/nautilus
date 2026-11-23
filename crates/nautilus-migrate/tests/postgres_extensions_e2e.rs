@@ -4,8 +4,8 @@ mod common;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use nautilus_migrate::{
-    change_risk, serialize_live_schema, Change, ChangeRisk, DatabaseProvider, DdlGenerator,
-    DiffApplier, SchemaDiff, SchemaInspector,
+    Change, ChangeRisk, DatabaseProvider, DdlGenerator, DiffApplier, SchemaDiff, SchemaInspector,
+    change_risk, serialize_live_schema,
 };
 use sqlx::{PgPool, Row};
 
@@ -94,8 +94,8 @@ async fn execute_all(pool: &PgPool, statements: &[String]) -> Result<(), sqlx::E
 
 #[tokio::test]
 #[ignore = "requires a running PostgreSQL instance (run `docker-compose up -d` first)"]
-async fn db_push_style_extensions_round_trip_and_diff_to_noop(
-) -> Result<(), Box<dyn std::error::Error>> {
+async fn db_push_style_extensions_round_trip_and_diff_to_noop()
+-> Result<(), Box<dyn std::error::Error>> {
     let base_url = database_url();
     let admin_pool = PgPool::connect(&base_url).await?;
     let schema = unique_schema("nautilus_ext_push");
@@ -216,8 +216,8 @@ model PgExtDoc {{
 
 #[tokio::test]
 #[ignore = "requires a running PostgreSQL instance with pgvector available (run `docker-compose up -d` first)"]
-async fn pgvector_round_trip_with_hnsw_index_and_destructive_drop(
-) -> Result<(), Box<dyn std::error::Error>> {
+async fn pgvector_round_trip_with_hnsw_index_and_destructive_drop()
+-> Result<(), Box<dyn std::error::Error>> {
     let base_url = database_url();
     let admin_pool = PgPool::connect(&base_url).await?;
     let schema = unique_schema("nautilus_pgvector");
@@ -416,8 +416,8 @@ model Embedding {{
 
 #[tokio::test]
 #[ignore = "requires a running PostgreSQL instance (run `docker-compose up -d` first)"]
-async fn drop_extension_fails_without_cascade_when_objects_depend_on_it(
-) -> Result<(), Box<dyn std::error::Error>> {
+async fn drop_extension_fails_without_cascade_when_objects_depend_on_it()
+-> Result<(), Box<dyn std::error::Error>> {
     let base_url = database_url();
     let admin_pool = PgPool::connect(&base_url).await?;
     let schema = unique_schema("nautilus_ext_drop");
@@ -470,8 +470,8 @@ async fn drop_extension_fails_without_cascade_when_objects_depend_on_it(
 
 #[tokio::test]
 #[ignore = "requires a running PostgreSQL instance (run `docker-compose up -d` first)"]
-async fn introspects_extension_installed_outside_public_schema(
-) -> Result<(), Box<dyn std::error::Error>> {
+async fn introspects_extension_installed_outside_public_schema()
+-> Result<(), Box<dyn std::error::Error>> {
     let base_url = database_url();
     let admin_pool = PgPool::connect(&base_url).await?;
 

@@ -3,8 +3,8 @@ mod common;
 
 use nautilus_migrate::live::{LiveColumn, LiveTable};
 use nautilus_migrate::{
-    change_risk, ApplyPlan, Change, ChangeRisk, DatabaseProvider, DdlGenerator, DiffApplier,
-    LiveSchema, RollbackBehavior, TransactionRequirement,
+    ApplyPlan, Change, ChangeRisk, DatabaseProvider, DdlGenerator, DiffApplier, LiveSchema,
+    RollbackBehavior, TransactionRequirement, change_risk,
 };
 
 #[test]
@@ -344,9 +344,11 @@ fn add_required_column_no_default_generates_sql_and_describes_the_risk() {
     );
     assert_eq!(change.risk(), ChangeRisk::Destructive);
     let description = change.describe();
-    assert!(description
-        .annotation
-        .contains("NOT NULL without a default"));
+    assert!(
+        description
+            .annotation
+            .contains("NOT NULL without a default")
+    );
     assert!(description.annotation.contains("nonempty table"));
 }
 

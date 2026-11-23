@@ -1,7 +1,7 @@
 //! How a generated Java module is laid out.
 
-use crate::package::GeneratedPackage;
 use crate::GeneratedFile;
+use crate::package::GeneratedPackage;
 
 /// Lay out the generated Java module, preserving the relative file layout the
 /// Java generator produced — `pom.xml` and the sources under their package

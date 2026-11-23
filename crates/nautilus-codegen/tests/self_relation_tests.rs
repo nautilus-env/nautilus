@@ -3,8 +3,8 @@
 //! Rust would define the type twice.
 
 use nautilus_codegen::{
-    generate_command, generator::generate_all_models, python::generate_all_python_models,
-    GenerateOptions, InstallMode,
+    GenerateOptions, InstallMode, generate_command, generator::generate_all_models,
+    python::generate_all_python_models,
 };
 use nautilus_schema::validate_schema_source;
 use std::fs;

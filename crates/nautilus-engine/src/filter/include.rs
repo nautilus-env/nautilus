@@ -8,7 +8,7 @@ use serde_json::Value as JsonValue;
 use nautilus_core::ColumnRef;
 use nautilus_protocol::ProtocolError;
 
-use super::context::{nested_include_context, SchemaContext};
+use super::context::{SchemaContext, nested_include_context};
 use super::ordering::parse_order_by;
 use super::types::{FieldTypeMap, IncludeNode, RelationMap};
 use super::where_filter::{parse_where_filter, qualify_filter_columns};

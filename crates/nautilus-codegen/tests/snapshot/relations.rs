@@ -119,7 +119,8 @@ fn test_python_hydrates_relation_json_payloads_recursively() {
         "expected Python hydration to read nested logical scalar keys for mapped fields:\n{user_code}"
     );
     assert!(
-        user_code.contains(r#"kwargs["display_name"] = _coerce_user_scalar("display_name", value)"#),
+        user_code
+            .contains(r#"kwargs["display_name"] = _coerce_user_scalar("display_name", value)"#),
         "expected Python hydration to map logical scalar keys back to snake_case model fields:\n{user_code}"
     );
     assert!(

@@ -9,7 +9,7 @@ use nautilus_core::{BinaryOp, Expr, Select, Value};
 use nautilus_protocol::ProtocolError;
 use nautilus_schema::ir::{ResolvedFieldType, ScalarType};
 
-use super::context::{relation_filter_context, SchemaContext};
+use super::context::{SchemaContext, relation_filter_context};
 use super::types::{FieldTypeMap, RelationInfo, RelationMap};
 use crate::conversion::{json_to_value, json_to_value_field};
 

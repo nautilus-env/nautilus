@@ -7,15 +7,15 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
-use dashmap::mapref::one::Ref;
 use dashmap::DashMap;
+use dashmap::mapref::one::Ref;
 use tower_lsp_server::ls_types::Uri;
 
 use crate::document::DocumentState;
-use crate::workspace::{canonical, file_path_from_uri, Workspace};
+use crate::workspace::{Workspace, canonical, file_path_from_uri};
 
 /// The cache of open documents, keyed by URI.
 #[derive(Default)]
@@ -179,8 +179,8 @@ impl Documents {
 
 #[cfg(test)]
 mod tests {
-    use tower_lsp_server::ls_types::{DidOpenTextDocumentParams, TextDocumentItem};
     use tower_lsp_server::LanguageServer;
+    use tower_lsp_server::ls_types::{DidOpenTextDocumentParams, TextDocumentItem};
 
     use crate::backend::Backend;
     use crate::test_support::{file_uri, schema_dir, service};

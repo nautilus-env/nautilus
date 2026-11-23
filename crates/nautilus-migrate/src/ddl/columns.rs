@@ -1,4 +1,4 @@
-use super::{field_is_autoincrement, DatabaseProvider, DdlGenerator};
+use super::{DatabaseProvider, DdlGenerator, field_is_autoincrement};
 use crate::error::{MigrationError, Result};
 use nautilus_schema::ir::{
     ComputedKind, DefaultValue, FieldIr, ResolvedFieldType, ScalarType, SchemaIr,
@@ -118,13 +118,13 @@ impl DdlGenerator {
         if field.is_required {
             parts.push("NOT NULL".to_string());
         }
-        if let Some(default) = &field.default_value {
-            if !matches!(default, DefaultValue::Function(f) if f.name == "autoincrement") {
-                parts.push(format!(
-                    "DEFAULT {}",
-                    self.generate_default_value(default, &field.field_type)?
-                ));
-            }
+        if let Some(default) = &field.default_value
+            && !matches!(default, DefaultValue::Function(f) if f.name == "autoincrement")
+        {
+            parts.push(format!(
+                "DEFAULT {}",
+                self.generate_default_value(default, &field.field_type)?
+            ));
         }
         if field.is_updated_at {
             let now = self.updated_at_default_sql(&field.field_type);
@@ -133,10 +133,10 @@ impl DdlGenerator {
                 parts.push(format!("ON UPDATE {}", now));
             }
         }
-        if self.provider == DatabaseProvider::Sqlite {
-            if let Some(ref check_expr) = field.check {
-                parts.push(format!("CHECK ({})", check_expr));
-            }
+        if self.provider == DatabaseProvider::Sqlite
+            && let Some(ref check_expr) = field.check
+        {
+            parts.push(format!("CHECK ({})", check_expr));
         }
 
         Ok(Some(parts.join(" ")))

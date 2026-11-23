@@ -144,8 +144,14 @@ mod tests {
     #[test]
     fn blank_lines_are_allowed_inside_sql_and_statements_need_no_blank_separator() {
         assert_eq!(
-            split_statements("CREATE TABLE t (\n  id INTEGER,\n\n  label TEXT\n);INSERT INTO t VALUES (1, 'a');\nSELECT 1"),
-            vec!["CREATE TABLE t (\n  id INTEGER,\n\n  label TEXT\n)", "INSERT INTO t VALUES (1, 'a')", "SELECT 1"]
+            split_statements(
+                "CREATE TABLE t (\n  id INTEGER,\n\n  label TEXT\n);INSERT INTO t VALUES (1, 'a');\nSELECT 1"
+            ),
+            vec![
+                "CREATE TABLE t (\n  id INTEGER,\n\n  label TEXT\n)",
+                "INSERT INTO t VALUES (1, 'a')",
+                "SELECT 1"
+            ]
         );
     }
 

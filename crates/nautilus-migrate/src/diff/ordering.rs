@@ -184,11 +184,11 @@ pub(crate) fn topo_sort_models<'a>(models: &[&'a ModelIr]) -> Vec<&'a ModelIr> {
                 if rel.target_model == model.logical_name {
                     continue;
                 }
-                if let Some(&dep_idx) = name_to_idx.get(rel.target_model.as_str()) {
-                    if dep_idx != i {
-                        dependents[dep_idx].push(i);
-                        in_degree[i] += 1;
-                    }
+                if let Some(&dep_idx) = name_to_idx.get(rel.target_model.as_str())
+                    && dep_idx != i
+                {
+                    dependents[dep_idx].push(i);
+                    in_degree[i] += 1;
                 }
             }
         }

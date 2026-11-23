@@ -2,7 +2,7 @@
 
 use nautilus_migrate::live::{LiveSchema, LiveTable};
 use nautilus_migrate::{MigrationError, Result};
-use nautilus_schema::{validate_schema, Lexer, Parser};
+use nautilus_schema::{Lexer, Parser, validate_schema};
 
 /// Parse a `.nautilus` source string into a validated [`SchemaIr`].
 pub fn parse(source: &str) -> Result<nautilus_schema::ir::SchemaIr> {

@@ -6,8 +6,8 @@ use std::time::Duration;
 
 use futures::stream::StreamExt;
 use nautilus_connector::{
-    execute_all, normalize_rows_with_hints, Client, ConnectorPoolOptions, Executor, SqliteExecutor,
-    ValueHint,
+    Client, ConnectorPoolOptions, Executor, SqliteExecutor, ValueHint, execute_all,
+    normalize_rows_with_hints,
 };
 use nautilus_core::{BinaryOp, Expr, OrderDir, Select, Value};
 use nautilus_dialect::{Dialect, Sql, SqliteDialect};

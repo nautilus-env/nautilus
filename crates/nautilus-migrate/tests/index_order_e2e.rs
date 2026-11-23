@@ -399,21 +399,21 @@ async fn compound_primary_key_keeps_its_declared_order(
 }
 
 #[tokio::test]
-async fn sqlite_compound_primary_key_keeps_its_declared_order(
-) -> Result<(), Box<dyn std::error::Error>> {
+async fn sqlite_compound_primary_key_keeps_its_declared_order()
+-> Result<(), Box<dyn std::error::Error>> {
     compound_primary_key_keeps_its_declared_order(DatabaseProvider::Sqlite).await
 }
 
 #[tokio::test]
 #[ignore = "requires a running PostgreSQL instance (run `docker-compose up -d` first)"]
-async fn postgres_compound_primary_key_keeps_its_declared_order(
-) -> Result<(), Box<dyn std::error::Error>> {
+async fn postgres_compound_primary_key_keeps_its_declared_order()
+-> Result<(), Box<dyn std::error::Error>> {
     compound_primary_key_keeps_its_declared_order(DatabaseProvider::Postgres).await
 }
 
 #[tokio::test]
 #[ignore = "requires a running MySQL instance (run `docker-compose up -d` first)"]
-async fn mysql_compound_primary_key_keeps_its_declared_order(
-) -> Result<(), Box<dyn std::error::Error>> {
+async fn mysql_compound_primary_key_keeps_its_declared_order()
+-> Result<(), Box<dyn std::error::Error>> {
     compound_primary_key_keeps_its_declared_order(DatabaseProvider::Mysql).await
 }

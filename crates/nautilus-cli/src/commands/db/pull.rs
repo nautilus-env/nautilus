@@ -1,13 +1,11 @@
-use anyhow::{bail, Context};
-use nautilus_migrate::{serialize_live_schema_with_options, PullNamingOptions, SchemaInspector};
+use anyhow::{Context, bail};
+use nautilus_migrate::{PullNamingOptions, SchemaInspector, serialize_live_schema_with_options};
 use nautilus_schema::parse_schema_source_with_recovery;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use crate::context::database::{detect_provider, obfuscate_url, resolve_db_url, resolve_url};
 use crate::context::environment::CommandEnv;
-use crate::context::schema::{
-    load_dotenv_for_schema, maybe_resolve_schema_path, parse_and_validate_schema,
-};
+use crate::context::schema::{maybe_resolve_schema_path, parse_and_validate_schema};
 use crate::tui;
 
 /// Execute `nautilus db pull` — introspect the live database and write an
@@ -20,8 +18,8 @@ pub async fn run(
 ) -> anyhow::Result<()> {
     tui::print_header("db pull");
 
-    let mut env = CommandEnv::from_process();
-    let database_url = resolve_database_url_for_pull(schema_arg.as_deref(), db_url_arg, &mut env)?;
+    let env = CommandEnv::from_process();
+    let database_url = resolve_database_url_for_pull(schema_arg.as_deref(), db_url_arg, &env)?;
     let datasource_url_expr = datasource_url_expression(schema_arg.as_deref(), &env);
 
     let provider = detect_provider(&database_url)?;
@@ -146,18 +144,18 @@ fn env_reference_name(url: &str) -> Option<&str> {
 fn resolve_database_url_for_pull(
     schema_arg: Option<&str>,
     db_url_arg: Option<String>,
-    env: &mut CommandEnv,
+    env: &CommandEnv,
 ) -> anyhow::Result<String> {
     if let Some(raw) = db_url_arg.as_deref() {
         return resolve_url(raw, env);
     }
 
-    let schema_path = prepare_schema_env_for_pull(schema_arg, env)?;
+    let schema_path = maybe_resolve_schema_path(schema_arg, env)?;
 
-    if let Some(path) = schema_path.as_deref() {
-        if let Ok(schema_ir) = parse_and_validate_schema(path) {
-            return resolve_db_url(None, &schema_ir, env);
-        }
+    if let Some(path) = schema_path.as_deref()
+        && let Ok(schema_ir) = parse_and_validate_schema(path)
+    {
+        return resolve_db_url(None, &schema_ir, env);
     }
 
     let raw_url = schema_path
@@ -175,18 +173,6 @@ fn resolve_database_url_for_pull(
         )?;
 
     resolve_url(&raw_url, env)
-}
-
-fn prepare_schema_env_for_pull(
-    schema_arg: Option<&str>,
-    env: &mut CommandEnv,
-) -> anyhow::Result<Option<PathBuf>> {
-    let schema_path = maybe_resolve_schema_path(schema_arg, env)?;
-    let dotenv_anchor = schema_path
-        .clone()
-        .unwrap_or_else(|| env.current_dir().to_path_buf());
-    load_dotenv_for_schema(&dotenv_anchor, env);
-    Ok(schema_path)
 }
 
 fn resolve_url_from_schema_path(path: &Path, field_name: &str, env: &CommandEnv) -> Option<String> {
@@ -270,8 +256,8 @@ model User {{
         )
         .expect("failed to write dotenv");
 
-        let mut env = CommandEnv::fixed(working_dir.path());
-        let url = resolve_database_url_for_pull(schema_path.to_str(), None, &mut env)
+        let env = CommandEnv::fixed(working_dir.path()).with_dotenv(schema_path.to_str());
+        let url = resolve_database_url_for_pull(schema_path.to_str(), None, &env)
             .expect("expected db pull URL from schema directory dotenv");
 
         assert_eq!(url, "sqlite:./from-schema-dir.db");
@@ -290,8 +276,8 @@ model User {{
         )
         .expect("failed to write cwd dotenv");
 
-        let mut env = CommandEnv::fixed(cwd_dir.path());
-        let url = resolve_database_url_for_pull(schema_path.to_str(), None, &mut env)
+        let env = CommandEnv::fixed(cwd_dir.path()).with_dotenv(schema_path.to_str());
+        let url = resolve_database_url_for_pull(schema_path.to_str(), None, &env)
             .expect("expected db pull URL from cwd dotenv");
 
         assert_eq!(url, "sqlite:./from-cwd.db");
@@ -328,8 +314,8 @@ model Post {
         )
         .expect("failed to write alpha schema");
 
-        let mut env = CommandEnv::fixed(project.path());
-        let url = resolve_database_url_for_pull(None, None, &mut env)
+        let env = CommandEnv::fixed(project.path()).with_dotenv(None);
+        let url = resolve_database_url_for_pull(None, None, &env)
             .expect("expected db pull URL from auto-detected schema");
 
         assert_eq!(url, "sqlite:./alpha.db");
@@ -362,8 +348,8 @@ model User {{
         )
         .expect("failed to write dotenv");
 
-        let mut env = CommandEnv::fixed(project.path());
-        let url = resolve_database_url_for_pull(schema_path.to_str(), None, &mut env)
+        let env = CommandEnv::fixed(project.path()).with_dotenv(schema_path.to_str());
+        let url = resolve_database_url_for_pull(schema_path.to_str(), None, &env)
             .expect("expected db pull URL from direct_url");
 
         assert_eq!(url, "postgres://direct/admin");
@@ -396,8 +382,8 @@ model User {{
         )
         .expect("failed to write dotenv");
 
-        let mut env = CommandEnv::fixed(project.path());
-        let url = resolve_database_url_for_pull(schema_path.to_str(), None, &mut env)
+        let env = CommandEnv::fixed(project.path()).with_dotenv(schema_path.to_str());
+        let url = resolve_database_url_for_pull(schema_path.to_str(), None, &env)
             .expect("expected db pull URL from recovered datasource");
 
         assert_eq!(url, "postgres://direct/admin");

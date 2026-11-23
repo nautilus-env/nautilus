@@ -9,8 +9,8 @@ use nautilus_core::{
 };
 
 use crate::ident::{
-    push_column_alias, push_column_reference, push_qualified_identifier, push_quoted_identifier,
-    push_u32, push_u64, WINDOW_ROW_NUMBER_ALIAS, WINDOW_SUBQUERY_ALIAS,
+    WINDOW_ROW_NUMBER_ALIAS, WINDOW_SUBQUERY_ALIAS, push_column_alias, push_column_reference,
+    push_qualified_identifier, push_quoted_identifier, push_u32, push_u64,
 };
 
 /// Append `table.column AS table__column`, the projection of a plain column.

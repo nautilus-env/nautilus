@@ -229,13 +229,13 @@ impl ApplyPlan {
         for sql in statements {
             let index = self.statements.len();
             self.statements.push(sql);
-            if transaction == TransactionRequirement::Shared {
-                if let Some(last) = self.phases.last_mut() {
-                    if last.transaction == transaction && last.rollback == rollback {
-                        last.statements.end += 1;
-                        continue;
-                    }
-                }
+            if transaction == TransactionRequirement::Shared
+                && let Some(last) = self.phases.last_mut()
+                && last.transaction == transaction
+                && last.rollback == rollback
+            {
+                last.statements.end += 1;
+                continue;
             }
             self.phases.push(PlannedPhase {
                 statements: index..index + 1,

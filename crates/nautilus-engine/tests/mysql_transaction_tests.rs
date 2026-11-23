@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use nautilus_connector::ConnectorPoolOptions;
 use nautilus_dialect::Sql;
-use nautilus_engine::{state::DatabaseClient, EngineState};
+use nautilus_engine::{EngineState, state::DatabaseClient};
 use nautilus_protocol::IsolationLevel;
 
 #[tokio::test]

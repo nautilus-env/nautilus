@@ -43,13 +43,13 @@ struct ImplicitTransactionGuard<'a> {
 
 impl Drop for ImplicitTransactionGuard<'_> {
     fn drop(&mut self) {
-        if let Ok(mut registry) = self.state.transactions.try_lock() {
-            if registry.remove(self.id).is_some() {
-                tracing::debug!(
-                    transaction_id = %self.id,
-                    "implicit transaction abandoned, rolling back"
-                );
-            }
+        if let Ok(mut registry) = self.state.transactions.try_lock()
+            && registry.remove(self.id).is_some()
+        {
+            tracing::debug!(
+                transaction_id = %self.id,
+                "implicit transaction abandoned, rolling back"
+            );
         }
     }
 }

@@ -7,7 +7,7 @@ use crate::macros::write::{
     render_delete_body_mut, render_insert_body_mut, render_on_conflict_body_mut,
     render_update_body_mut,
 };
-use crate::output_aliases::{column_name, OutputAliases};
+use crate::output_aliases::{OutputAliases, column_name};
 use nautilus_core::{BinaryOp, Delete, Expr, Insert, OnConflict, Result, Select, Update, Value};
 
 /// PostgreSQL SQL dialect renderer.

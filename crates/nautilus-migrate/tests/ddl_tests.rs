@@ -333,9 +333,11 @@ model User {
         .find(|s| s.contains("CREATE TABLE"))
         .unwrap();
     assert!(table_stmt.contains("address_t"));
-    assert!(!table_stmt
-        .to_lowercase()
-        .contains("\"address\" \"address\""));
+    assert!(
+        !table_stmt
+            .to_lowercase()
+            .contains("\"address\" \"address\"")
+    );
 }
 
 #[test]

@@ -51,9 +51,11 @@ fn python_lists_are_writable_and_countable_but_have_no_scalar_operations() {
     }
     let ordering = declaration(code, "OrderOrderByInput = TypedDict(");
     for field in LIST_FIELDS {
-        assert!(ordering
-            .iter()
-            .all(|line| !line.contains(&format!("\"{field}\":"))));
+        assert!(
+            ordering
+                .iter()
+                .all(|line| !line.contains(&format!("\"{field}\":")))
+        );
     }
     let update = declaration(code, "class OrderUpdateInput(");
     let create = declaration(code, "class OrderCreateInput(");
@@ -67,12 +69,16 @@ fn python_lists_are_writable_and_countable_but_have_no_scalar_operations() {
             line.contains("List[") && !line.contains("FieldUpdate"),
             "{line}"
         );
-        assert!(create
-            .iter()
-            .any(|line| line.starts_with(&format!("    {field}:"))));
-        assert!(count
-            .iter()
-            .any(|line| line.starts_with(&format!("    {field}:"))));
+        assert!(
+            create
+                .iter()
+                .any(|line| line.starts_with(&format!("    {field}:")))
+        );
+        assert!(
+            count
+                .iter()
+                .any(|line| line.starts_with(&format!("    {field}:")))
+        );
     }
     assert!(update.contains(&"    weight: NotRequired[Union[Optional[float], FloatFieldUpdate]]"));
 }
@@ -116,21 +122,29 @@ fn javascript_lists_are_writable_and_countable_but_have_no_scalar_operations() {
             !line.contains("increment") && !line.contains("set?"),
             "{line}"
         );
-        assert!(create
-            .iter()
-            .any(|line| line.starts_with(&format!("  {field}"))));
-        assert!(count
-            .iter()
-            .any(|line| line.starts_with(&format!("  {field}?"))));
+        assert!(
+            create
+                .iter()
+                .any(|line| line.starts_with(&format!("  {field}")))
+        );
+        assert!(
+            count
+                .iter()
+                .any(|line| line.starts_with(&format!("  {field}?")))
+        );
     }
-    assert!(update
-        .iter()
-        .any(|line| line.starts_with("  weight?") && line.contains("increment")));
+    assert!(
+        update
+            .iter()
+            .any(|line| line.starts_with("  weight?") && line.contains("increment"))
+    );
 }
 
 #[test]
 fn rust_and_java_numeric_aggregates_exclude_lists() {
-    let source = format!("{SCHEMA}\ngenerator client {{\n provider = \"nautilus-client-java\"\n output = \"./generated-java\"\n package = \"com.acme.db\"\n group_id = \"com.acme\"\n artifact_id = \"db-client\"\n interface = \"sync\"\n}}\n");
+    let source = format!(
+        "{SCHEMA}\ngenerator client {{\n provider = \"nautilus-client-java\"\n output = \"./generated-java\"\n package = \"com.acme.db\"\n group_id = \"com.acme\"\n artifact_id = \"db-client\"\n interface = \"sync\"\n}}\n"
+    );
     let ir = validate_schema_source(&source).unwrap().ir;
     let rust = nautilus_codegen::generator::generate_all_models(&ir, false).unwrap();
     let java = nautilus_codegen::java::generate_java_client(&ir, "schema.nautilus", false).unwrap();
@@ -146,10 +160,12 @@ fn rust_and_java_numeric_aggregates_exclude_lists() {
                 &format!("pub struct Order{name}AggregateInput {{"),
             );
             // Rust declarations do not use Python/JS section delimiters.
-            assert!(rust_input
-                .iter()
-                .take_while(|line| !line.starts_with('}'))
-                .all(|line| !line.contains(&format!("pub {field}:"))));
+            assert!(
+                rust_input
+                    .iter()
+                    .take_while(|line| !line.starts_with('}'))
+                    .all(|line| !line.contains(&format!("pub {field}:")))
+            );
             let java_input = java_order
                 .split(&format!("public static final class {name}Aggregate"))
                 .nth(1)

@@ -6,7 +6,7 @@
 //! for children.
 use nautilus_connector::Row;
 use nautilus_protocol::{
-    CreateParams, DeleteParams, ProtocolError, UpdateParams, PROTOCOL_VERSION,
+    CreateParams, DeleteParams, PROTOCOL_VERSION, ProtocolError, UpdateParams,
 };
 use serde_json::Value as JsonValue;
 

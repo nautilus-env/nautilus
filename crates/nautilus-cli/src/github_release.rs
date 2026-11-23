@@ -1,8 +1,8 @@
 use anyhow::{Context, Result};
 use reqwest::{
+    StatusCode,
     blocking::Client,
     header::{ACCEPT, ETAG, IF_NONE_MATCH, USER_AGENT},
-    StatusCode,
 };
 use semver::Version;
 use serde::Deserialize;

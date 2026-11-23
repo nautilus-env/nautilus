@@ -3,9 +3,9 @@
 use std::future::Future;
 use std::sync::Arc;
 
+use crate::ConnectorPoolOptions;
 use crate::error::{ConnectorError as Error, Result};
 use crate::transaction::TransactionOptions;
-use crate::ConnectorPoolOptions;
 use nautilus_dialect::Dialect;
 
 use crate::Executor;

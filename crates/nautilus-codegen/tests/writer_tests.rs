@@ -403,11 +403,10 @@ fn test_write_rust_code_runtime_exposes_pool_options_for_embedded_and_direct_pat
         "runtime.rs should decide the direct/engine route in one policy instead of a gate per call site:\n{runtime_content}"
     );
     assert!(
-        runtime_content
-            .contains("count queries require the embedded engine path in the generated Rust client")
-            && runtime_content.contains(
-                "deleteMany requires the embedded engine path in the generated Rust client"
-            ),
+        runtime_content.contains(
+            "count queries require the embedded engine path in the generated Rust client"
+        ) && runtime_content
+            .contains("deleteMany requires the embedded engine path in the generated Rust client"),
         "runtime.rs should own the requirement each engine-only operation reports:\n{runtime_content}"
     );
     assert!(
@@ -418,9 +417,9 @@ fn test_write_rust_code_runtime_exposes_pool_options_for_embedded_and_direct_pat
         "runtime.rs should call typed embedded engine handlers directly for Rust in-process paths:\n{runtime_content}"
     );
     assert!(
-        runtime_content.contains(
-            "static GENERATED_SCHEMA_IR: OnceLock<Arc<nautilus_schema::ir::SchemaIr>>"
-        ) && runtime_content.contains("fn generated_schema_ir()")
+        runtime_content
+            .contains("static GENERATED_SCHEMA_IR: OnceLock<Arc<nautilus_schema::ir::SchemaIr>>")
+            && runtime_content.contains("fn generated_schema_ir()")
             && runtime_content.contains("generated_schema_ir()?"),
         "runtime.rs should cache the validated embedded schema so repeated client construction avoids re-running schema validation:\n{runtime_content}"
     );

@@ -5,7 +5,7 @@
 //! stays consistent.
 
 use anyhow::Error;
-use console::{style, Emoji, Term};
+use console::{Emoji, Term, style};
 use indicatif::{ProgressBar, ProgressStyle};
 use std::{
     io::{self, Write},
@@ -403,8 +403,8 @@ pub fn confirm_destructive() -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        format_error_chain, parse_confirmation_response, parse_selection_response,
-        ConfirmationResponse, SelectionResponse,
+        ConfirmationResponse, SelectionResponse, format_error_chain, parse_confirmation_response,
+        parse_selection_response,
     };
     use anyhow::anyhow;
 

@@ -11,8 +11,8 @@ use crate::bool_expr::BoolExpr;
 use crate::error::SchemaError;
 use crate::ir::DatabaseProvider;
 use crate::ir::{
-    parse_index_type_tag, IndexKind, IndexTypeTag, PgvectorIndex, PgvectorIndexOptions,
-    PgvectorMethod, PgvectorOpClass, ALL_INDEX_TYPE_NAMES,
+    ALL_INDEX_TYPE_NAMES, IndexKind, IndexTypeTag, PgvectorIndex, PgvectorIndexOptions,
+    PgvectorMethod, PgvectorOpClass, parse_index_type_tag,
 };
 use crate::span::Span;
 
@@ -56,27 +56,27 @@ pub(super) fn build_index_kind(
         }
     }
 
-    if let Some((t, span)) = tag {
-        if let Some(prov) = provider {
-            let kind_for_check = match t {
-                IndexTypeTag::Basic(b) => IndexKind::Basic(b),
-                IndexTypeTag::Pgvector(method) => IndexKind::Pgvector(PgvectorIndex {
-                    method,
-                    opclass: None,
-                    options: PgvectorIndexOptions::default(),
-                }),
-            };
-            if !kind_for_check.supported_by(prov) {
-                diagnostics.push(SchemaError::Validation(
-                    format!(
-                        "Index type '{}' is not supported by provider '{}' (supported by: {})",
-                        kind_for_check.as_type_str().unwrap_or(""),
-                        prov.as_str(),
-                        kind_for_check.supported_providers()
-                    ),
-                    span,
-                ));
-            }
+    if let Some((t, span)) = tag
+        && let Some(prov) = provider
+    {
+        let kind_for_check = match t {
+            IndexTypeTag::Basic(b) => IndexKind::Basic(b),
+            IndexTypeTag::Pgvector(method) => IndexKind::Pgvector(PgvectorIndex {
+                method,
+                opclass: None,
+                options: PgvectorIndexOptions::default(),
+            }),
+        };
+        if !kind_for_check.supported_by(prov) {
+            diagnostics.push(SchemaError::Validation(
+                format!(
+                    "Index type '{}' is not supported by provider '{}' (supported by: {})",
+                    kind_for_check.as_type_str().unwrap_or(""),
+                    prov.as_str(),
+                    kind_for_check.supported_providers()
+                ),
+                span,
+            ));
         }
     }
 
@@ -141,16 +141,16 @@ pub(super) fn build_index_kind(
 
     let field_ident = &args.fields[0];
 
-    if let Some(ft) = indexed_field_type {
-        if !matches!(ft, FieldType::Vector { .. }) {
-            diagnostics.push(SchemaError::Validation(
-                format!(
-                    "pgvector indexes require a Vector field, but '{}.{}' is '{}'",
-                    model_name, field_ident.value, ft
-                ),
-                field_ident.span,
-            ));
-        }
+    if let Some(ft) = indexed_field_type
+        && !matches!(ft, FieldType::Vector { .. })
+    {
+        diagnostics.push(SchemaError::Validation(
+            format!(
+                "pgvector indexes require a Vector field, but '{}.{}' is '{}'",
+                model_name, field_ident.value, ft
+            ),
+            field_ident.span,
+        ));
     }
 
     if pgvector_method.is_none() {

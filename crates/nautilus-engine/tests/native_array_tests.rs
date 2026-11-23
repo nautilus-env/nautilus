@@ -20,7 +20,7 @@ use nautilus_protocol::{
     PROTOCOL_VERSION, QUERY_AGGREGATE, QUERY_CREATE, QUERY_CREATE_MANY, QUERY_FIND_MANY,
     QUERY_FIND_UNIQUE, QUERY_UPDATE, QUERY_UPDATE_MANY, QUERY_UPSERT,
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 const PARCEL_A: &str = "0b6f5c3e-2a1d-4c8e-9f7a-1e2d3c4b5a60";
 const PARCEL_B: &str = "7d9e8f1a-3b2c-4d5e-8f6a-7b8c9d0e1f23";

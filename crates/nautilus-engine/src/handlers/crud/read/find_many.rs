@@ -9,8 +9,8 @@ use std::sync::Arc;
 use nautilus_connector::Row;
 use nautilus_dialect::{Sql, SqlOutput};
 use nautilus_protocol::{
-    check_protocol_version, FindFirstParams, FindManyParams, ProtocolError, RpcId, RpcRequest,
-    RpcResponse,
+    FindFirstParams, FindManyParams, ProtocolError, RpcId, RpcRequest, RpcResponse,
+    check_protocol_version,
 };
 use nautilus_schema::ir::ModelIr;
 use serde_json::value::RawValue;
@@ -180,10 +180,10 @@ async fn find_many_with_params(
 
     let rows = execute_find_many_rows(state, model, query_args, tx_id.as_deref()).await?;
 
-    if let (Some(size), Some(channel)) = (chunk_size, sender) {
-        if let Some(last) = stream::emit_buffered_chunks(&rows, size, request_id, channel).await? {
-            return Ok(last);
-        }
+    if let (Some(size), Some(channel)) = (chunk_size, sender)
+        && let Some(last) = stream::emit_buffered_chunks(&rows, size, request_id, channel).await?
+    {
+        return Ok(last);
     }
 
     wrap_data_result(&rows, "findMany result")

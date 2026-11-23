@@ -1,4 +1,4 @@
-use super::{cannot_reverse, missing_snapshot, ChangeReverser};
+use super::{ChangeReverser, cannot_reverse, missing_snapshot};
 use crate::ddl::DatabaseProvider;
 use crate::plan::ReversalPlan;
 use crate::provider::column_check_constraint_name;

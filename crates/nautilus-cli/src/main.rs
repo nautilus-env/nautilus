@@ -1,4 +1,4 @@
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
 
 use clap::{Parser, Subcommand};
 
@@ -91,17 +91,55 @@ impl Command {
             }
         )
     }
+
+    /// The `--schema` of a command that reads the `.env` beside its schema, or
+    /// `None` for one that reads no `.env`.
+    fn dotenv_schema(&self) -> Option<Option<&str>> {
+        match self {
+            Command::Db { subcommand } => subcommand.dotenv_schema(),
+            Command::Migrate(args) => Some(args.command.schema()),
+            Command::Generate { .. }
+            | Command::Validate { .. }
+            | Command::Engine { .. }
+            | Command::Format { .. }
+            | Command::Python { .. }
+            | Command::Studio(_) => None,
+        }
+    }
 }
 
-#[tokio::main]
-async fn main() {
+fn main() {
     let cli = Cli::parse();
 
+    if let Some(schema_arg) = cli.command.dotenv_schema() {
+        let env = context::environment::CommandEnv::from_process();
+        for (key, value) in context::schema::dotenv_entries(schema_arg, &env) {
+            // SAFETY: the runtime is built below, so no other thread exists yet
+            // that could read the environment while it changes.
+            #[allow(unsafe_code)]
+            unsafe {
+                std::env::set_var(key, value);
+            }
+        }
+    }
+
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("Failed building the Runtime");
+
+    if let Err(e) = runtime.block_on(run(cli)) {
+        tui::print_fatal_error(&tui::format_error_chain(&e));
+        std::process::exit(1);
+    }
+}
+
+async fn run(cli: Cli) -> anyhow::Result<()> {
     if !cli.no_update_check && !cli.command.skips_update_check() {
         let _ = tokio::task::spawn_blocking(update_check::check_for_update).await;
     }
 
-    let result = match cli.command {
+    match cli.command {
         Command::Db { subcommand } => commands::db::run(subcommand).await,
         Command::Generate {
             schema,
@@ -124,11 +162,6 @@ async fn main() {
         Command::Migrate(args) => commands::migrate::run(args).await,
         Command::Python { subcommand } => commands::python::run(subcommand).await,
         Command::Studio(args) => commands::studio::run(args).await,
-    };
-
-    if let Err(e) = result {
-        tui::print_fatal_error(&tui::format_error_chain(&e));
-        std::process::exit(1);
     }
 }
 
@@ -168,6 +201,47 @@ mod tests {
             .expect("child subcommand should exist")
             .render_long_help()
             .to_string()
+    }
+
+    #[test]
+    fn the_db_and_migrate_commands_read_the_dotenv_beside_their_schema() {
+        let dotenv_schema = |args: &[&str]| {
+            let cli = Cli::try_parse_from(std::iter::once("nautilus").chain(args.iter().copied()))
+                .expect("arguments should parse");
+            cli.command
+                .dotenv_schema()
+                .map(|schema| schema.map(str::to_string))
+        };
+
+        for command in [
+            &["db", "push"][..],
+            &["db", "status"],
+            &["db", "pull"],
+            &["db", "drop"],
+            &["db", "reset"],
+            &["migrate", "generate"],
+            &["migrate", "apply"],
+            &["migrate", "rollback"],
+            &["migrate", "status"],
+        ] {
+            let with_schema = [command, &["--schema", "app/schema.nautilus"]].concat();
+            assert_eq!(
+                dotenv_schema(&with_schema),
+                Some(Some("app/schema.nautilus".to_string())),
+                "{command:?}"
+            );
+            assert_eq!(dotenv_schema(command), Some(None), "{command:?}");
+        }
+
+        for command in [
+            &["db", "seed", "seed.sql"][..],
+            &["generate"],
+            &["validate"],
+            &["format"],
+            &["engine", "serve"],
+        ] {
+            assert_eq!(dotenv_schema(command), None, "{command:?}");
+        }
     }
 
     #[test]
@@ -261,9 +335,10 @@ mod tests {
             Ok(_) => panic!("positional schema path should be rejected"),
             Err(err) => err,
         };
-        assert!(err
-            .to_string()
-            .contains("unexpected argument 'schema.nautilus'"));
+        assert!(
+            err.to_string()
+                .contains("unexpected argument 'schema.nautilus'")
+        );
     }
 
     #[test]
@@ -394,8 +469,11 @@ mod tests {
         assert!(readme.contains("| `engine serve` |"));
         assert!(readme.contains("| `python install`, `python uninstall` |"));
         assert!(readme.contains("| `studio` |"));
-        assert!(readme
-            .contains("| `db push`, `db status`, `db pull`, `db drop`, `db reset`, `db seed` |"));
+        assert!(
+            readme.contains(
+                "| `db push`, `db status`, `db pull`, `db drop`, `db reset`, `db seed` |"
+            )
+        );
         assert!(
             readme.contains("Generated clients are local build artifacts, not registry packages.")
         );

@@ -1,4 +1,4 @@
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use std::{env, path::PathBuf};
 
 pub(crate) fn nautilus_home() -> Result<PathBuf> {

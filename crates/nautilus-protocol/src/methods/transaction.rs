@@ -2,8 +2,8 @@
 //! atomic batch, and the isolation level both accept.
 
 use serde::{Deserialize, Serialize};
-use serde_json::value::RawValue;
 use serde_json::Value;
+use serde_json::value::RawValue;
 
 /// Start a new interactive transaction.
 pub const TRANSACTION_START: &str = "transaction.start";

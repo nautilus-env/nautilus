@@ -4,8 +4,8 @@
 use std::sync::Arc;
 
 use nautilus_connector::{
-    execute_all, Client, ConnectorError, Executor, MysqlExecutor, PgExecutor, Row, RowStream,
-    SqliteExecutor, SqlxErrorKind,
+    Client, ConnectorError, Executor, MysqlExecutor, PgExecutor, Row, RowStream, SqliteExecutor,
+    SqlxErrorKind, execute_all,
 };
 use nautilus_dialect::{Dialect, MysqlDialect, PostgresDialect, Sql, SqliteDialect};
 use nautilus_migrate::DatabaseProvider;

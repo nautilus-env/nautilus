@@ -1,9 +1,9 @@
 use nautilus_connector::Row;
 use nautilus_core::Value;
 use nautilus_engine::conversion::{
-    check_protocol_version, ensure_scalar_input, holds_structured_json, json_to_value,
+    ValueHint, check_protocol_version, ensure_scalar_input, holds_structured_json, json_to_value,
     json_to_value_field, normalize_row_with_hints, normalize_rows_with_hints, rows_to_raw_json,
-    to_snake_case, ValueHint,
+    to_snake_case,
 };
 use nautilus_schema::ir::{ResolvedFieldType, ScalarType};
 use serde_json::json;

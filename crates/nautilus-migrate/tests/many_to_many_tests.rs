@@ -2,7 +2,7 @@ use nautilus_core::TableName;
 mod common;
 
 use nautilus_migrate::live::{LiveColumn, LiveForeignKey, LiveSchema, LiveTable};
-use nautilus_migrate::{serialize_live_schema, Change, DatabaseProvider, DdlGenerator, SchemaDiff};
+use nautilus_migrate::{Change, DatabaseProvider, DdlGenerator, SchemaDiff, serialize_live_schema};
 
 const SCHEMA: &str = r#"
 model Post {

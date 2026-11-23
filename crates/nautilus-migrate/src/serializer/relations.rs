@@ -7,13 +7,13 @@
 
 use std::collections::{HashMap, HashSet};
 
+use super::PullNamingOptions;
 use super::naming::{
-    apply_derived_field_case, choose_unique_field_name, default_back_relation_field_name,
-    pluralize_name, qualify_back_relation_field_name, relation_field_name_base, singular_name,
-    to_snake_case_identifier, TableNamingContext,
+    TableNamingContext, apply_derived_field_case, choose_unique_field_name,
+    default_back_relation_field_name, pluralize_name, qualify_back_relation_field_name,
+    relation_field_name_base, singular_name, to_snake_case_identifier,
 };
 use super::slice_for;
-use super::PullNamingOptions;
 use crate::live::{LiveForeignKey, LiveSchema, LiveTable};
 use nautilus_core::TableName;
 

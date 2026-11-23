@@ -12,7 +12,7 @@
 
 use std::ops::{Deref, DerefMut};
 
-use sqlx::{pool::PoolConnection, MySql, MySqlConnection, MySqlPool};
+use sqlx::{MySql, MySqlConnection, MySqlPool, pool::PoolConnection};
 
 use super::IsolationLevel;
 use crate::error::{ConnectorError as Error, Result};

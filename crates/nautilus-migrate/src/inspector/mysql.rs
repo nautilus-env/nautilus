@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use super::{group_mysql_foreign_keys, SchemaInspector};
+use super::{SchemaInspector, group_mysql_foreign_keys};
 use crate::error::{MigrationError, Result};
 use crate::live::{ComputedKind, LiveColumn, LiveIndex, LiveIndexKind, LiveSchema, LiveTable};
 use crate::normalize::predicates::{normalize_check_expr, normalize_mysql_check_expr};

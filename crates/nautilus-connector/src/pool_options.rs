@@ -3,11 +3,11 @@
 use std::time::Duration;
 
 use sqlx::{
+    Database, Executor,
     mysql::{MySqlConnectOptions, MySqlPoolOptions},
     pool::PoolOptions as SqlxPoolOptions,
     postgres::PgConnectOptions,
     sqlite::SqliteConnectOptions,
-    Database, Executor,
 };
 
 /// Optional overrides for the sqlx connection pool and statement cache used by
@@ -217,10 +217,10 @@ mod tests {
     use std::time::Duration;
 
     use sqlx::{
+        ConnectOptions,
         mysql::MySqlConnectOptions,
         postgres::{PgConnectOptions, PgPoolOptions},
         sqlite::SqliteConnectOptions,
-        ConnectOptions,
     };
 
     use super::ConnectorPoolOptions;

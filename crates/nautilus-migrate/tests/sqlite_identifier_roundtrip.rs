@@ -5,7 +5,7 @@
 mod common;
 
 use nautilus_core::TableName;
-use nautilus_migrate::{serialize_live_schema, DatabaseProvider, DdlGenerator, SchemaInspector};
+use nautilus_migrate::{DatabaseProvider, DdlGenerator, SchemaInspector, serialize_live_schema};
 
 const SOURCE: &str = r#"
 model Weird {
@@ -57,8 +57,10 @@ async fn a_delimiter_in_a_name_survives_creation_and_introspection() {
 
     let pulled = serialize_live_schema(&live, DatabaseProvider::Sqlite, &url);
     let reparsed = common::parse(&pulled).expect("pulled schema should reparse");
-    assert!(reparsed
-        .models
-        .values()
-        .any(|m| m.db_name == "we\"ird`table"));
+    assert!(
+        reparsed
+            .models
+            .values()
+            .any(|m| m.db_name == "we\"ird`table")
+    );
 }

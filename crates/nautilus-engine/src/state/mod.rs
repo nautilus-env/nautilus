@@ -23,12 +23,12 @@ use crate::metadata::ModelMetadata;
 use crate::metrics::EngineMetrics;
 use crate::plan_cache::PlanCache;
 use crate::pool_options::EnginePoolOptions;
-use crate::{datasource_provider, resolve_datasource_url, EngineError};
+use crate::{EngineError, datasource_provider, resolve_datasource_url};
 
 use database::build_client;
 
-pub(crate) use database::connector_to_protocol;
 pub use database::DatabaseClient;
+pub(crate) use database::connector_to_protocol;
 pub use transactions::{ActiveTransaction, TransactionClient};
 
 /// Engine state holding parsed schema and database connection.

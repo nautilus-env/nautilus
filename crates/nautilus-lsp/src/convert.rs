@@ -2,9 +2,9 @@
 //! line/character positions.
 
 use nautilus_schema::{
+    LineIndex, Span, Token, TokenKind,
     analysis::{CompletionItem, CompletionKind, HoverInfo, SemanticKind, SemanticToken},
     diagnostic::{Diagnostic, Severity},
-    LineIndex, Span, Token, TokenKind,
 };
 use tower_lsp_server::ls_types::{
     self, CompletionItemKind, CompletionTextEdit, DiagnosticSeverity, InsertTextFormat, Position,
@@ -153,27 +153,27 @@ fn completion_text_edit(
     offset: usize,
     item: &CompletionItem,
 ) -> (String, Range) {
-    if is_quoted_string_completion(item) {
-        if let Some(span) = enclosing_string_span(tokens, offset) {
-            let content_start = span.start + 1;
-            let content_end = span.end.saturating_sub(1);
-            let new_text = item
-                .insert_text
-                .as_deref()
-                .and_then(|text| {
-                    text.strip_prefix('"')
-                        .and_then(|text| text.strip_suffix('"'))
-                })
-                .unwrap_or(item.label.as_str())
-                .to_string();
-            return (
-                new_text,
-                Range {
-                    start: offset_to_position_with_index(source, line_index, content_start),
-                    end: offset_to_position_with_index(source, line_index, content_end),
-                },
-            );
-        }
+    if is_quoted_string_completion(item)
+        && let Some(span) = enclosing_string_span(tokens, offset)
+    {
+        let content_start = span.start + 1;
+        let content_end = span.end.saturating_sub(1);
+        let new_text = item
+            .insert_text
+            .as_deref()
+            .and_then(|text| {
+                text.strip_prefix('"')
+                    .and_then(|text| text.strip_suffix('"'))
+            })
+            .unwrap_or(item.label.as_str())
+            .to_string();
+        return (
+            new_text,
+            Range {
+                start: offset_to_position_with_index(source, line_index, content_start),
+                end: offset_to_position_with_index(source, line_index, content_end),
+            },
+        );
     }
 
     let new_text = item

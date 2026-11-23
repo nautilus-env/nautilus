@@ -2,12 +2,12 @@
 
 use anyhow::Result;
 
+use crate::GeneratedFile;
 use crate::package::GeneratedPackage;
 use crate::python::generator::{
     generate_enums_init, generate_errors_init, generate_events_init, generate_internal_init,
     generate_models_init, generate_package_init, generate_transaction_init,
 };
-use crate::GeneratedFile;
 
 /// Lay out the generated Python package.
 ///

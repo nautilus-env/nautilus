@@ -8,7 +8,7 @@ use nautilus_protocol::ProtocolError;
 use nautilus_schema::ir::{FieldIr, ModelIr};
 use serde_json::{Map as JsonMap, Value as JsonValue};
 
-use super::binding::{binding_for, relation_field, RelationBinding, RelationSide};
+use super::binding::{RelationBinding, RelationSide, binding_for, relation_field};
 use crate::state::EngineState;
 
 /// The operations that create or attach a related row, legal on any write.
