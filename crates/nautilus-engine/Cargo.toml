@@ -8,11 +8,8 @@ license.workspace = true
 authors.workspace = true
 repository.workspace = true
 
-[package.metadata.wix]
-upgrade-guid = "2D973E64-3999-4EB0-965F-BF7A63AAAFDB"
-path-guid = "C99D95B1-331E-4EF9-A994-E259DA0EB813"
-license = false
-eula = false
+[package.metadata.dist]
+dist = false
 
 [lib]
 name = "nautilus_engine"

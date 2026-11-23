@@ -24,11 +24,13 @@ subprocess. They look for the binary in this order and never download one:
 
 1. in Java, `NautilusOptions.enginePath(...)`;
 2. `NAUTILUS_ENGINE_PATH`;
-3. `nautilus` (or the legacy `nautilus-engine`) on `PATH` — what
-   `pip install nautilus-orm`, `npm install @y0gm4/nautilus-orm` and
-   `cargo install nautilus-orm` provide;
+3. `nautilus` on `PATH` — what `pip install nautilus-orm`,
+   `npm install @y0gm4/nautilus-orm` and `cargo install nautilus-orm` provide;
 4. only with `NAUTILUS_DEV_ENGINE=1`, a `target/{debug,release}` build in the
    schema's directory, its ancestors or the working directory.
+
+A path given through 1 or 2 is started as `<path> engine serve`, so it has to
+name the `nautilus` CLI, not the standalone `nautilus-engine` binary.
 
 Each client waits 30 seconds for an engine response by default and cancels the
 request when the time runs out: `rpc_timeout` in Python and `rpcTimeoutMs` in

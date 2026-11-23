@@ -118,6 +118,42 @@ fn engine_lookup_never_runs_binaries_from_parent_directories_by_default() {
 }
 
 #[test]
+fn every_runtime_starts_the_engine_through_nautilus_engine_serve() {
+    let ir = validate(JAVA_CLIENT_SYNC_SCHEMA);
+    let java_files =
+        generate_java_client(&ir, "schema.nautilus", false).expect("generate_java_client failed");
+    let java = generated_java_file(&java_files, "internal/EngineProcess.java");
+    let runtimes = [
+        ("Java", java, "command.add(\"serve\");"),
+        (
+            "Python",
+            include_str!("../../templates/python/runtime/_engine.py"),
+            "\"engine\", \"serve\", \"--schema\"",
+        ),
+        (
+            "TypeScript",
+            include_str!("../../templates/js/runtime/_engine.ts"),
+            "'engine', 'serve', '--schema'",
+        ),
+        (
+            "JavaScript",
+            include_str!("../../templates/js/runtime/_engine.js"),
+            "'engine', 'serve', '--schema'",
+        ),
+    ];
+    for (runtime, source, serve) in runtimes {
+        assert!(
+            !source.contains("nautilus-engine"),
+            "the {runtime} runtime must not look for the standalone nautilus-engine binary"
+        );
+        assert!(
+            source.contains(serve),
+            "the {runtime} runtime must start `nautilus engine serve`:\n{source}"
+        );
+    }
+}
+
+#[test]
 fn test_java_runtime_exposes_engine_pool_options() {
     let ir = validate(JAVA_CLIENT_SYNC_SCHEMA);
     let files =

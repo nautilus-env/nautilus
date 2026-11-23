@@ -20,6 +20,13 @@ directory could therefore choose the binary. The lookup is now
 `target/` search is kept for working on Nautilus itself and only runs with
 `NAUTILUS_DEV_ENGINE=1`.
 
+The clients only start the engine as `nautilus engine serve`. They no longer
+look for the standalone `nautilus-engine` binary, and an `enginePath` or
+`NAUTILUS_ENGINE_PATH` that names it fails to start: point it at `nautilus`.
+The release no longer ships `nautilus-orm-engine` archives, installers or MSI;
+`cargo install nautilus-orm-engine` still builds that binary for running the
+engine by hand.
+
 ### ⚠️ Breaking — client request timeouts
 
 Every client now waits 30 seconds for an engine response and cancels the

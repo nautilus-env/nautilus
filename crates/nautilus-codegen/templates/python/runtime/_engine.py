@@ -12,7 +12,6 @@ from pathlib import Path
 from typing import Optional
 
 _BINARY_NAME = "nautilus.exe" if platform.system() == "Windows" else "nautilus"
-_LEGACY_BINARY_NAME = "nautilus-engine.exe" if platform.system() == "Windows" else "nautilus-engine"
 _ENGINE_PATH_ENV = "NAUTILUS_ENGINE_PATH"
 _DEV_ENGINE_ENV = "NAUTILUS_DEV_ENGINE"
 _STDERR_BUFFER_LIMIT = 64 * 1024
@@ -84,9 +83,6 @@ class EngineProcess:
             pool_options: Optional engine-level pool overrides.
         """
         self._resolved = engine_path
-        self._is_legacy = bool(
-            engine_path and os.path.basename(engine_path).startswith("nautilus-engine")
-        )
         self.migrate = migrate
         self.pool_options = pool_options or EnginePoolOptions()
         self._process: Optional[asyncio.subprocess.Process] = None
@@ -112,19 +108,11 @@ class EngineProcess:
 
         if self._resolved is None:
             self._resolved = self._find_engine(schema_path)
-            self._is_legacy = os.path.basename(self._resolved).startswith("nautilus-engine")
 
-        pool_args = self.pool_options.to_cli_args()
-        if self._is_legacy:
-            cmd = [self._resolved, "--schema", schema_path]
-            if self.migrate:
-                cmd.append("--migrate")
-            cmd.extend(pool_args)
-        else:
-            cmd = [self._resolved, "engine", "serve", "--schema", schema_path]
-            if self.migrate:
-                cmd.append("--migrate")
-            cmd.extend(pool_args)
+        cmd = [self._resolved, "engine", "serve", "--schema", schema_path]
+        if self.migrate:
+            cmd.append("--migrate")
+        cmd.extend(self.pool_options.to_cli_args())
 
         self._process = await asyncio.create_subprocess_exec(
             *cmd,
@@ -336,10 +324,9 @@ class EngineProcess:
         if explicit:
             return explicit
 
-        for binary_name in (_BINARY_NAME, _LEGACY_BINARY_NAME):
-            found = shutil.which(binary_name)
-            if found:
-                return found
+        found = shutil.which(_BINARY_NAME)
+        if found:
+            return found
 
         if os.environ.get(_DEV_ENGINE_ENV) == "1":
             local_binary = self._find_workspace_binary(schema_path)
@@ -356,10 +343,9 @@ class EngineProcess:
         """Look for a locally built binary under target/{debug,release} near the schema/workspace."""
         for root in self._search_roots(schema_path):
             for build_dir in ("debug", "release"):
-                for binary_name in (_BINARY_NAME, _LEGACY_BINARY_NAME):
-                    candidate = root / "target" / build_dir / binary_name
-                    if candidate.is_file() and os.access(candidate, os.X_OK):
-                        return str(candidate)
+                candidate = root / "target" / build_dir / _BINARY_NAME
+                if candidate.is_file() and os.access(candidate, os.X_OK):
+                    return str(candidate)
         return None
 
     @staticmethod

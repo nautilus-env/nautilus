@@ -19,9 +19,7 @@ import java.util.concurrent.TimeUnit;
 
 public final class EngineProcess {
     private static final String WINDOWS_BINARY = "nautilus.exe";
-    private static final String WINDOWS_LEGACY_BINARY = "nautilus-engine.exe";
     private static final String UNIX_BINARY = "nautilus";
-    private static final String UNIX_LEGACY_BINARY = "nautilus-engine";
     private static final String ENGINE_PATH_ENV = "NAUTILUS_ENGINE_PATH";
     private static final String DEV_ENGINE_ENV = "NAUTILUS_DEV_ENGINE";
     private static final long TERMINATE_TIMEOUT_SECONDS = 5L;
@@ -41,20 +39,12 @@ public final class EngineProcess {
             return;
         }
 
-        String resolved = resolveBinary(schemaPath);
-        boolean legacy = resolved.endsWith(WINDOWS_LEGACY_BINARY) || resolved.endsWith(UNIX_LEGACY_BINARY);
-
         List<String> command = new ArrayList<>();
-        command.add(resolved);
-        if (legacy) {
-            command.add("--schema");
-            command.add(schemaPath);
-        } else {
-            command.add("engine");
-            command.add("serve");
-            command.add("--schema");
-            command.add(schemaPath);
-        }
+        command.add(resolveBinary(schemaPath));
+        command.add("engine");
+        command.add("serve");
+        command.add("--schema");
+        command.add(schemaPath);
         if (this.options.migrate()) {
             command.add("--migrate");
         }
@@ -184,11 +174,9 @@ public final class EngineProcess {
             return explicit;
         }
 
-        for (String candidate : binaryCandidates()) {
-            Path resolved = findOnPath(candidate);
-            if (resolved != null) {
-                return resolved.toString();
-            }
+        Path onPath = findOnPath(binaryName());
+        if (onPath != null) {
+            return onPath.toString();
         }
 
         if ("1".equals(System.getenv(DEV_ENGINE_ENV))) {
@@ -255,23 +243,18 @@ public final class EngineProcess {
     private Optional<String> findWorkspaceBinary(String schemaPath) {
         for (Path root : searchRoots(schemaPath)) {
             for (String buildDir : List.of("debug", "release")) {
-                for (String binary : binaryCandidates()) {
-                    Path candidate = root.resolve("target").resolve(buildDir).resolve(binary);
-                    if (Files.isRegularFile(candidate)) {
-                        return Optional.of(candidate.toString());
-                    }
+                Path candidate = root.resolve("target").resolve(buildDir).resolve(binaryName());
+                if (Files.isRegularFile(candidate)) {
+                    return Optional.of(candidate.toString());
                 }
             }
         }
         return Optional.empty();
     }
 
-    private static List<String> binaryCandidates() {
+    private static String binaryName() {
         boolean windows = System.getProperty("os.name").toLowerCase(Locale.ROOT).contains("win");
-        if (windows) {
-            return List.of(WINDOWS_BINARY, WINDOWS_LEGACY_BINARY);
-        }
-        return List.of(UNIX_BINARY, UNIX_LEGACY_BINARY);
+        return windows ? WINDOWS_BINARY : UNIX_BINARY;
     }
 
     private static Path findOnPath(String binary) {

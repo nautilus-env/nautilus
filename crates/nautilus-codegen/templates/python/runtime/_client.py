@@ -130,7 +130,7 @@ class NautilusClient:
 
         Args:
             schema_path: Path to the Nautilus schema file.
-            engine_path: Optional path to nautilus-engine binary.
+            engine_path: Optional path to the nautilus binary.
             migrate: If True, run DDL migrations on engine startup.
             auto_register: If True, register this instance globally for model.nautilus access.
             pool_options: Optional engine-level pool overrides for the subprocess.

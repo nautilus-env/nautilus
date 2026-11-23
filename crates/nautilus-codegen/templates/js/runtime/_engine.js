@@ -3,7 +3,6 @@ import * as cp from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
 const BINARY_NAME = process.platform === 'win32' ? 'nautilus.exe' : 'nautilus';
-const LEGACY_BINARY_NAME = process.platform === 'win32' ? 'nautilus-engine.exe' : 'nautilus-engine';
 const ENGINE_PATH_ENV = 'NAUTILUS_ENGINE_PATH';
 const DEV_ENGINE_ENV = 'NAUTILUS_DEV_ENGINE';
 const STDERR_BUFFER_LIMIT = 64 * 1024;
@@ -24,11 +23,11 @@ export class EngineProcess {
         this.stderrSize = 0;
         this._loadDotenv(schemaPath);
         const resolved = this.enginePath ?? this._findEngine(schemaPath);
-        const isLegacy = path.basename(resolved).startsWith('nautilus-engine');
-        const poolArgs = this._poolArgs();
-        const args = isLegacy
-            ? ['--schema', schemaPath, ...(this.migrate ? ['--migrate'] : []), ...poolArgs]
-            : ['engine', 'serve', '--schema', schemaPath, ...(this.migrate ? ['--migrate'] : []), ...poolArgs];
+        const args = [
+            'engine', 'serve', '--schema', schemaPath,
+            ...(this.migrate ? ['--migrate'] : []),
+            ...this._poolArgs(),
+        ];
         this.proc = cp.spawn(resolved, args, {
             stdio: ['pipe', 'pipe', 'pipe'],
         });
@@ -182,11 +181,9 @@ export class EngineProcess {
         const explicit = process.env[ENGINE_PATH_ENV];
         if (explicit)
             return explicit;
-        for (const name of [BINARY_NAME, LEGACY_BINARY_NAME]) {
-            const found = this._which(name);
-            if (found)
-                return found;
-        }
+        const found = this._which(BINARY_NAME);
+        if (found)
+            return found;
         if (process.env[DEV_ENGINE_ENV] === '1') {
             const local = this._findWorkspaceBinary(schemaPath);
             if (local)
@@ -200,14 +197,12 @@ export class EngineProcess {
     _findWorkspaceBinary(schemaPath) {
         for (const root of this._searchRoots(schemaPath)) {
             for (const buildDir of ['debug', 'release']) {
-                for (const name of [BINARY_NAME, LEGACY_BINARY_NAME]) {
-                    const candidate = path.join(root, 'target', buildDir, name);
-                    try {
-                        fs.accessSync(candidate, fs.constants.X_OK);
-                        return candidate;
-                    }
-                    catch { /* keep searching */ }
+                const candidate = path.join(root, 'target', buildDir, BINARY_NAME);
+                try {
+                    fs.accessSync(candidate, fs.constants.X_OK);
+                    return candidate;
                 }
+                catch { /* keep searching */ }
             }
         }
         return null;

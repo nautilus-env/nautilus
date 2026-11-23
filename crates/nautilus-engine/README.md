@@ -18,16 +18,17 @@ It loads a validated schema, connects to a database, and serves requests on stdi
 
 ## Running it
 
-Via the dedicated binary:
-
-```bash
-cargo run -p nautilus-orm-engine -- --migrate
-```
-
-Via the main CLI:
+Via the main CLI, which is how generated clients start it:
 
 ```bash
 nautilus engine serve --migrate
+```
+
+Via the crate's own binary, which takes the same options but is not part of the
+release downloads (`cargo install nautilus-orm-engine` still builds it):
+
+```bash
+cargo run -p nautilus-orm-engine -- --migrate
 ```
 
 If `--schema` is omitted, the engine auto-detects the first `.nautilus` file
