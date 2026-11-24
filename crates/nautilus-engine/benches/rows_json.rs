@@ -2,14 +2,16 @@
 //!
 //! `data_result` is the hottest serialization path: every `findMany` /
 //! `findUnique` response flows through it, and what it returns is the text
-//! the transport writes.
+//! the transport writes. It runs once per row format: the keyed objects of
+//! protocol version 1 and the compact row set of version 2.
 
 use std::hint::black_box;
 
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 use nautilus_connector::Row;
 use nautilus_core::Value;
-use nautilus_engine::conversion::data_result;
+use nautilus_engine::conversion::{RowLayout, data_result};
+use nautilus_protocol::{IncludeColumn, MIN_PROTOCOL_VERSION, PROTOCOL_VERSION, RowColumn};
 
 /// Build `rows` rows with a 10-column shape representative of a typical model
 /// (ints, uuid, strings, bool, float, decimal, datetime, array, json).
@@ -61,14 +63,89 @@ fn bench_data_result(c: &mut Criterion) {
     let mut group = c.benchmark_group("data_result");
     for &rows in &[1_000usize, 10_000] {
         let data = build_rows(rows);
-        // Criterion reports per-iteration time; one iteration = one full
-        // result-set serialization.
-        group.bench_with_input(BenchmarkId::from_parameter(rows), &data, |b, data| {
-            b.iter(|| black_box(data_result(black_box(data)).expect("serialize")));
+        for (format, version) in [
+            ("keyed", MIN_PROTOCOL_VERSION),
+            ("compact", PROTOCOL_VERSION),
+        ] {
+            // Criterion reports per-iteration time; one iteration = one full
+            // result-set serialization.
+            group.bench_with_input(BenchmarkId::new(format, rows), &data, |b, data| {
+                b.iter(|| {
+                    black_box(
+                        data_result(black_box(data), RowLayout::flat(version)).expect("serialize"),
+                    )
+                });
+            });
+        }
+    }
+    group.finish();
+}
+
+/// `parents` author rows, each carrying `children` posts under `posts_json` as
+/// include hydration attaches them.
+fn build_rows_with_includes(parents: usize, children: usize) -> Vec<Row> {
+    (0..parents)
+        .map(|p| {
+            let posts = (0..children)
+                .map(|c| {
+                    serde_json::json!({
+                        "id": p * children + c,
+                        "title": format!("Post {c} of author {p}"),
+                        "views": c * 3,
+                        "published": c % 2 == 0,
+                        "score": c as f64 * 0.25,
+                        "authorId": p,
+                    })
+                })
+                .collect();
+            Row::new(vec![
+                ("authors__id".to_string(), Value::I64(p as i64)),
+                (
+                    "authors__name".to_string(),
+                    Value::String(format!("Author {p}")),
+                ),
+                (
+                    "authors__email".to_string(),
+                    Value::String(format!("author-{p}@example.com")),
+                ),
+                (
+                    "posts_json".to_string(),
+                    Value::Json(serde_json::Value::Array(posts)),
+                ),
+            ])
+        })
+        .collect()
+}
+
+fn bench_data_result_with_includes(c: &mut Criterion) {
+    let includes = vec![IncludeColumn {
+        name: "posts_json".to_string(),
+        many: true,
+        columns: ["id", "title", "views", "published", "score", "authorId"]
+            .into_iter()
+            .map(|name| RowColumn::Value(name.to_string()))
+            .collect(),
+    }];
+    let mut group = c.benchmark_group("data_result_with_includes");
+    let data = build_rows_with_includes(1_000, 10);
+    for (format, version) in [
+        ("keyed", MIN_PROTOCOL_VERSION),
+        ("compact", PROTOCOL_VERSION),
+    ] {
+        group.bench_with_input(BenchmarkId::new(format, "1000x10"), &data, |b, data| {
+            b.iter(|| {
+                black_box(
+                    data_result(
+                        black_box(data),
+                        RowLayout::with_includes(version, &includes),
+                    )
+                    .expect("serialize"),
+                )
+            });
         });
     }
     group.finish();
 }
 
-criterion_group!(benches, bench_data_result);
+criterion_group!(benches, bench_data_result, bench_data_result_with_includes);
 criterion_main!(benches);

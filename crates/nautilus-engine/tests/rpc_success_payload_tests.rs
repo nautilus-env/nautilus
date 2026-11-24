@@ -10,6 +10,10 @@
 //!
 //! Only values that differ from run to run are masked (`_`): transaction ids,
 //! timings, pool sizes and the bytecode addresses of SQLite's query plan.
+//!
+//! Requests speak the current protocol version, whose rows are compact row
+//! sets, except in the test for clients of version 1, which still get rows as
+//! keyed objects.
 
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -17,12 +21,12 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use nautilus_protocol::{
-    ENGINE_HANDSHAKE, ENGINE_METRICS, PROTOCOL_VERSION, QUERY_AGGREGATE, QUERY_COUNT, QUERY_CREATE,
-    QUERY_CREATE_MANY, QUERY_DELETE, QUERY_DELETE_MANY, QUERY_EXPLAIN, QUERY_FIND_FIRST,
-    QUERY_FIND_FIRST_OR_THROW, QUERY_FIND_MANY, QUERY_FIND_UNIQUE, QUERY_FIND_UNIQUE_OR_THROW,
-    QUERY_GROUP_BY, QUERY_RAW, QUERY_RAW_STMT, QUERY_UPDATE, QUERY_UPDATE_MANY, QUERY_UPSERT,
-    REQUEST_CANCEL, SCHEMA_VALIDATE, TRANSACTION_BATCH, TRANSACTION_COMMIT, TRANSACTION_ROLLBACK,
-    TRANSACTION_START,
+    ENGINE_HANDSHAKE, ENGINE_METRICS, MIN_PROTOCOL_VERSION, PROTOCOL_VERSION, QUERY_AGGREGATE,
+    QUERY_COUNT, QUERY_CREATE, QUERY_CREATE_MANY, QUERY_DELETE, QUERY_DELETE_MANY, QUERY_EXPLAIN,
+    QUERY_FIND_FIRST, QUERY_FIND_FIRST_OR_THROW, QUERY_FIND_MANY, QUERY_FIND_UNIQUE,
+    QUERY_FIND_UNIQUE_OR_THROW, QUERY_GROUP_BY, QUERY_RAW, QUERY_RAW_STMT, QUERY_UPDATE,
+    QUERY_UPDATE_MANY, QUERY_UPSERT, REQUEST_CANCEL, SCHEMA_VALIDATE, TRANSACTION_BATCH,
+    TRANSACTION_COMMIT, TRANSACTION_ROLLBACK, TRANSACTION_START,
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -88,6 +92,7 @@ struct Engine {
     replies: mpsc::Receiver<String>,
     stderr: Arc<Mutex<String>>,
     last_id: i64,
+    protocol_version: u32,
     _dir: TempDir,
 }
 
@@ -148,6 +153,7 @@ impl Engine {
             replies,
             stderr,
             last_id: 0,
+            protocol_version: PROTOCOL_VERSION,
             _dir: dir,
         }
     }
@@ -156,11 +162,13 @@ impl Engine {
         self.stderr.lock().expect("stderr buffer").clone()
     }
 
-    /// Write one request with the next id and the protocol version, without
-    /// waiting for its reply.
+    /// Write one request with the next id and, unless `params` names one, the
+    /// engine's protocol version, without waiting for its reply.
     fn send(&mut self, method: &str, mut params: Value) -> i64 {
         self.last_id += 1;
-        params["protocolVersion"] = json!(PROTOCOL_VERSION);
+        if params.get("protocolVersion").is_none() {
+            params["protocolVersion"] = json!(self.protocol_version);
+        }
         let request = json!({
             "jsonrpc": "2.0",
             "id": self.last_id,
@@ -285,14 +293,34 @@ fn masked(line: &str, keys: &[&str]) -> String {
 }
 
 const USERS: &str = concat!(
+    r#"{"count":2,"columns":["User__id","User__email","User__name"],"#,
+    r#""rows":[[1,"alice@example.com","Alice"],[2,"bob@example.com",null]]}"#,
+);
+
+const USERS_KEYED: &str = concat!(
     r#"{"count":2,"data":["#,
     r#"{"User__id":1,"User__email":"alice@example.com","User__name":"Alice"},"#,
     r#"{"User__id":2,"User__email":"bob@example.com","User__name":null}]}"#,
 );
 
+const USER_COLUMNS: &str = r#"["User__id","User__email","User__name"]"#;
+const POST_COLUMNS: &str = r#"["posts__id","posts__title","posts__view_count","posts__author_id"]"#;
+
+/// The columns of a post with its author and the author's posts included.
+const POST_AUTHOR_COLUMNS: &str = concat!(
+    r#"["posts__id","posts__title","posts__view_count","posts__author_id","#,
+    r#"{"name":"author_json","many":false,"columns":["id","email","name","#,
+    r#"{"name":"posts_json","many":true,"columns":["id","title","views","authorId"]}]}]"#,
+);
+
 /// Two users and five posts: First (10 views) and Second (25) by Alice, Third
 /// (5), Fourth (40) and Fifth (0) by Bob.
 fn seed_users_and_posts(engine: &mut Engine) {
+    let users = if engine.protocol_version == PROTOCOL_VERSION {
+        USERS
+    } else {
+        USERS_KEYED
+    };
     engine.expect(
         QUERY_CREATE_MANY,
         json!({
@@ -302,7 +330,7 @@ fn seed_users_and_posts(engine: &mut Engine) {
                 { "email": "bob@example.com", "name": null }
             ]
         }),
-        &[USERS],
+        &[users],
     );
     engine.expect(
         QUERY_CREATE_MANY,
@@ -380,24 +408,24 @@ fn engine_methods_answer_with_their_exact_payload() {
     engine.finish();
 }
 
+const SAMPLE_COLUMNS: &str = concat!(
+    r#"["samples__id","samples__label","samples__note","samples__role","samples__ratio","#,
+    r#""samples__single","samples__small","samples__amount","samples__big","samples__flag","#,
+    r#""samples__blob","samples__doc","samples__at_time","samples__stamp","samples__day","#,
+    r#""samples__clock","samples__ref","samples__tags"]"#,
+);
+
 const FULL_SAMPLE: &str = concat!(
-    r#"{"samples__id":1,"samples__label":"full","samples__note":"a \"quoted\" note\n","#,
-    r#""samples__role":"ADMIN","samples__ratio":1.5,"samples__single":0.1,"samples__small":-7,"#,
-    r#""samples__amount":"12.34","samples__big":9007199254740993,"samples__flag":true,"#,
-    r#""samples__blob":"AP8=","samples__doc":{"theme":"dark","n":[1,2.5,null]},"#,
-    r#""samples__at_time":"2026-01-02T03:04:05.006Z","samples__stamp":"2026-01-02T01:04:05Z","#,
-    r#""samples__day":"2026-01-02","samples__clock":"03:04:05.500","#,
-    r#""samples__ref":"550e8400-e29b-41d4-a716-446655440000","samples__tags":["a","b"]}"#,
+    r#"[1,"full","a \"quoted\" note\n","ADMIN",1.5,0.1,-7,"12.34",9007199254740993,true,"#,
+    r#""AP8=",{"theme":"dark","n":[1,2.5,null]},"2026-01-02T03:04:05.006Z","#,
+    r#""2026-01-02T01:04:05Z","2026-01-02","03:04:05.500","#,
+    r#""550e8400-e29b-41d4-a716-446655440000",["a","b"]]"#,
 );
 
 const EMPTY_SAMPLE: &str = concat!(
-    r#"{"samples__id":2,"samples__label":"empty","samples__note":null,"#,
-    r#""samples__role":"MEMBER","samples__ratio":-0.25,"samples__single":2.0,"samples__small":0,"#,
-    r#""samples__amount":"0","samples__big":0,"samples__flag":false,"#,
-    r#""samples__blob":null,"samples__doc":null,"#,
-    r#""samples__at_time":"2026-02-03T04:05:06Z","samples__stamp":"2026-02-03T04:05:06Z","#,
-    r#""samples__day":"2026-02-03","samples__clock":"00:00:00","#,
-    r#""samples__ref":"00000000-0000-0000-0000-000000000001","samples__tags":[]}"#,
+    r#"[2,"empty",null,"MEMBER",-0.25,2.0,0,"0",0,false,null,null,"#,
+    r#""2026-02-03T04:05:06Z","2026-02-03T04:05:06Z","2026-02-03","00:00:00","#,
+    r#""00000000-0000-0000-0000-000000000001",[]]"#,
 );
 
 #[test]
@@ -428,7 +456,9 @@ fn rows_carry_every_scalar_in_its_wire_spelling() {
                 "tags": ["a", "b"]
             }
         }),
-        &[&format!(r#"{{"count":1,"data":[{FULL_SAMPLE}]}}"#)],
+        &[&format!(
+            r#"{{"count":1,"columns":{SAMPLE_COLUMNS},"rows":[{FULL_SAMPLE}]}}"#
+        )],
     );
     engine.expect(
         QUERY_CREATE,
@@ -457,7 +487,9 @@ fn rows_carry_every_scalar_in_its_wire_spelling() {
     engine.expect(
         QUERY_FIND_MANY,
         json!({ "model": "Sample", "args": { "orderBy": [{ "id": "asc" }] } }),
-        &[&format!(r#"{{"data":[{FULL_SAMPLE},{EMPTY_SAMPLE}]}}"#)],
+        &[&format!(
+            r#"{{"columns":{SAMPLE_COLUMNS},"rows":[{FULL_SAMPLE},{EMPTY_SAMPLE}]}}"#
+        )],
     );
 
     engine.expect(
@@ -473,10 +505,9 @@ fn rows_carry_every_scalar_in_its_wire_spelling() {
             }
         }),
         &[concat!(
-            r#"{"data":[{"_count":{"_all":2,"note":1},"_avg":{"small":-3.5},"#,
-            r#""_sum":{"big":9007199254740993},"#,
-            r#""_min":{"ratio":-0.25,"at":"2026-01-02T03:04:05.006Z"},"#,
-            r#""_max":{"amount":"12.34","single":2.0}}]}"#,
+            r#"{"columns":["_count","_avg","_sum","_min","_max"],"rows":[["#,
+            r#"{"_all":2,"note":1},{"small":-3.5},{"big":9007199254740993},"#,
+            r#"{"ratio":-0.25,"at":"2026-01-02T03:04:05.006Z"},{"amount":"12.34","single":2.0}]]}"#,
         )],
     );
 
@@ -498,14 +529,11 @@ fn reads_answer_with_their_rows_counts_and_plans() {
             }
         }),
         &[concat!(
-            r#"{"data":["#,
-            r#"{"User__id":1,"User__email":"alice@example.com","User__name":"Alice","posts_json":["#,
-            r#"{"id":1,"title":"First","views":10,"authorId":1},"#,
-            r#"{"id":2,"title":"Second","views":25,"authorId":1}]},"#,
-            r#"{"User__id":2,"User__email":"bob@example.com","User__name":null,"posts_json":["#,
-            r#"{"id":3,"title":"Third","views":5,"authorId":2},"#,
-            r#"{"id":4,"title":"Fourth","views":40,"authorId":2},"#,
-            r#"{"id":5,"title":"Fifth","views":0,"authorId":2}]}]}"#,
+            r#"{"columns":["User__id","User__email","User__name","#,
+            r#"{"name":"posts_json","many":true,"columns":["id","title","views","authorId"]}],"#,
+            r#""rows":["#,
+            r#"[1,"alice@example.com","Alice",[[1,"First",10,1],[2,"Second",25,1]]],"#,
+            r#"[2,"bob@example.com",null,[[3,"Third",5,2],[4,"Fourth",40,2],[5,"Fifth",0,2]]]]}"#,
         )],
     );
 
@@ -517,9 +545,9 @@ fn reads_answer_with_their_rows_counts_and_plans() {
             "chunkSize": 2
         }),
         &[
-            r#"{"data":[{"posts__id":1,"posts__title":"First"},{"posts__id":2,"posts__title":"Second"}]}"#,
-            r#"{"data":[{"posts__id":3,"posts__title":"Third"},{"posts__id":4,"posts__title":"Fourth"}]}"#,
-            r#"{"data":[{"posts__id":5,"posts__title":"Fifth"}]}"#,
+            r#"{"columns":["posts__id","posts__title"],"rows":[[1,"First"],[2,"Second"]]}"#,
+            r#"{"columns":["posts__id","posts__title"],"rows":[[3,"Third"],[4,"Fourth"]]}"#,
+            r#"{"columns":["posts__id","posts__title"],"rows":[[5,"Fifth"]]}"#,
         ],
     );
 
@@ -539,20 +567,20 @@ fn reads_answer_with_their_rows_counts_and_plans() {
             "chunkSize": 2
         }),
         &[
-            concat!(
-                r#"{"data":["#,
-                r#"{"posts__id":1,"posts__title":"First","posts__view_count":10,"posts__author_id":1,"#,
-                r#""author_json":{"id":1,"email":"alice@example.com","name":"Alice","#,
-                r#""posts_json":[{"id":2,"title":"Second","views":25,"authorId":1}]}},"#,
-                r#"{"posts__id":2,"posts__title":"Second","posts__view_count":25,"posts__author_id":1,"#,
-                r#""author_json":{"id":1,"email":"alice@example.com","name":"Alice","#,
-                r#""posts_json":[{"id":2,"title":"Second","views":25,"authorId":1}]}}]}"#,
+            &format!(
+                concat!(
+                    r#"{{"columns":{POST_AUTHOR_COLUMNS},"rows":["#,
+                    r#"[1,"First",10,1,[1,"alice@example.com","Alice",[[2,"Second",25,1]]]],"#,
+                    r#"[2,"Second",25,1,[1,"alice@example.com","Alice",[[2,"Second",25,1]]]]]}}"#,
+                ),
+                POST_AUTHOR_COLUMNS = POST_AUTHOR_COLUMNS,
             ),
-            concat!(
-                r#"{"data":["#,
-                r#"{"posts__id":3,"posts__title":"Third","posts__view_count":5,"posts__author_id":2,"#,
-                r#""author_json":{"id":2,"email":"bob@example.com","name":null,"#,
-                r#""posts_json":[{"id":5,"title":"Fifth","views":0,"authorId":2}]}}]}"#,
+            &format!(
+                concat!(
+                    r#"{{"columns":{POST_AUTHOR_COLUMNS},"rows":["#,
+                    r#"[3,"Third",5,2,[2,"bob@example.com",null,[[5,"Fifth",0,2]]]]]}}"#,
+                ),
+                POST_AUTHOR_COLUMNS = POST_AUTHOR_COLUMNS,
             ),
         ],
     );
@@ -563,36 +591,35 @@ fn reads_answer_with_their_rows_counts_and_plans() {
             "model": "Post",
             "args": { "where": { "views": { "gt": 5 } }, "orderBy": [{ "views": "desc" }] }
         }),
-        &[concat!(
-            r#"{"data":[{"posts__id":4,"posts__title":"Fourth","#,
-            r#""posts__view_count":40,"posts__author_id":2}]}"#,
+        &[&format!(
+            r#"{{"columns":{POST_COLUMNS},"rows":[[4,"Fourth",40,2]]}}"#
         )],
     );
     engine.expect(
         QUERY_FIND_FIRST_OR_THROW,
         json!({ "model": "Post", "args": { "where": { "title": "Third" } } }),
-        &[concat!(
-            r#"{"data":[{"posts__id":3,"posts__title":"Third","#,
-            r#""posts__view_count":5,"posts__author_id":2}]}"#,
+        &[&format!(
+            r#"{{"columns":{POST_COLUMNS},"rows":[[3,"Third",5,2]]}}"#
         )],
     );
 
     engine.expect(
         QUERY_FIND_UNIQUE,
         json!({ "model": "User", "filter": { "email": "bob@example.com" } }),
-        &[r#"{"data":[{"User__id":2,"User__email":"bob@example.com","User__name":null}]}"#],
+        &[&format!(
+            r#"{{"columns":{USER_COLUMNS},"rows":[[2,"bob@example.com",null]]}}"#
+        )],
     );
     engine.expect(
         QUERY_FIND_UNIQUE,
         json!({ "model": "User", "filter": { "email": "nobody@example.com" } }),
-        &[r#"{"data":[]}"#],
+        &[r#"{"columns":[],"rows":[]}"#],
     );
     engine.expect(
         QUERY_FIND_UNIQUE_OR_THROW,
         json!({ "model": "Post", "filter": { "id": 2 } }),
-        &[concat!(
-            r#"{"data":[{"posts__id":2,"posts__title":"Second","#,
-            r#""posts__view_count":25,"posts__author_id":1}]}"#,
+        &[&format!(
+            r#"{{"columns":{POST_COLUMNS},"rows":[[2,"Second",25,1]]}}"#
         )],
     );
 
@@ -616,9 +643,9 @@ fn reads_answer_with_their_rows_counts_and_plans() {
             }
         }),
         &[concat!(
-            r#"{"data":["#,
-            r#"{"authorId":1,"_count":{"_all":2},"_avg":{"views":17.5},"_sum":{"views":35}},"#,
-            r#"{"authorId":2,"_count":{"_all":3},"_avg":{"views":15.0},"_sum":{"views":45}}]}"#,
+            r#"{"columns":["authorId","_count","_avg","_sum"],"rows":["#,
+            r#"[1,{"_all":2},{"views":17.5},{"views":35}],"#,
+            r#"[2,{"_all":3},{"views":15.0},{"views":45}]]}"#,
         )],
     );
 
@@ -640,7 +667,7 @@ fn reads_answer_with_their_rows_counts_and_plans() {
     engine.expect(
         QUERY_RAW,
         json!({ "sql": "SELECT 1 AS one, 'x' AS label, NULL AS missing, 2.5 AS half" }),
-        &[r#"{"data":[{"one":1,"label":"x","missing":null,"half":2.5}]}"#],
+        &[r#"{"columns":["one","label","missing","half"],"rows":[[1,"x",null,2.5]]}"#],
     );
     engine.expect(
         QUERY_RAW_STMT,
@@ -648,10 +675,7 @@ fn reads_answer_with_their_rows_counts_and_plans() {
             "sql": "SELECT title, view_count FROM posts WHERE view_count > ? ORDER BY id",
             "params": [20]
         }),
-        &[concat!(
-            r#"{"data":[{"title":"Second","view_count":25},"#,
-            r#"{"title":"Fourth","view_count":40}]}"#,
-        )],
+        &[r#"{"columns":["title","view_count"],"rows":[["Second",25],["Fourth",40]]}"#],
     );
 
     engine.finish();
@@ -669,9 +693,8 @@ fn writes_answer_with_the_count_and_the_rows_they_touched() {
             "filter": { "id": 1 },
             "data": { "title": "First (edited)", "views": { "increment": 1 } }
         }),
-        &[concat!(
-            r#"{"count":1,"data":[{"posts__id":1,"posts__title":"First (edited)","#,
-            r#""posts__view_count":11,"posts__author_id":1}]}"#,
+        &[&format!(
+            r#"{{"count":1,"columns":{POST_COLUMNS},"rows":[[1,"First (edited)",11,1]]}}"#
         )],
     );
     engine.expect(
@@ -698,20 +721,23 @@ fn writes_answer_with_the_count_and_the_rows_they_touched() {
     engine.expect(
         QUERY_UPSERT,
         carol.clone(),
-        &[r#"{"count":1,"data":[{"User__id":3,"User__email":"carol@example.com","User__name":null}]}"#],
+        &[&format!(
+            r#"{{"count":1,"columns":{USER_COLUMNS},"rows":[[3,"carol@example.com",null]]}}"#
+        )],
     );
     engine.expect(
         QUERY_UPSERT,
         carol,
-        &[r#"{"count":1,"data":[{"User__id":3,"User__email":"carol@example.com","User__name":"Carol"}]}"#],
+        &[&format!(
+            r#"{{"count":1,"columns":{USER_COLUMNS},"rows":[[3,"carol@example.com","Carol"]]}}"#
+        )],
     );
 
     engine.expect(
         QUERY_DELETE,
         json!({ "model": "Post", "filter": { "id": 5 } }),
-        &[concat!(
-            r#"{"count":1,"data":[{"posts__id":5,"posts__title":"Fifth","#,
-            r#""posts__view_count":100,"posts__author_id":2}]}"#,
+        &[&format!(
+            r#"{{"count":1,"columns":{POST_COLUMNS},"rows":[[5,"Fifth",100,2]]}}"#
         )],
     );
     engine.expect(
@@ -756,9 +782,8 @@ fn transactions_and_cancellation_answer_with_their_exact_payload() {
             "data": { "title": "In a transaction", "views": 1, "authorId": 1 },
             "transactionId": transaction
         }),
-        &[concat!(
-            r#"{"count":1,"data":[{"posts__id":6,"posts__title":"In a transaction","#,
-            r#""posts__view_count":1,"posts__author_id":1}]}"#,
+        &[&format!(
+            r#"{{"count":1,"columns":{POST_COLUMNS},"rows":[[6,"In a transaction",1,1]]}}"#
         )],
     );
 
@@ -811,12 +836,151 @@ fn transactions_and_cancellation_answer_with_their_exact_payload() {
                 }
             ]
         }),
+        &[&format!(
+            concat!(
+                r#"{{"results":["#,
+                r#"{{"count":1,"columns":{POST_COLUMNS},"rows":[[7,"Batched",7,2]]}},"#,
+                r#"{{"count":7}},"#,
+                r#"{{"columns":["posts__id","posts__title"],"rows":[[7,"Batched"]]}}]}}"#,
+            ),
+            POST_COLUMNS = POST_COLUMNS,
+        )],
+    );
+
+    engine.finish();
+}
+
+/// A client generated by Nautilus 1.x speaks version 1: the handshake answers
+/// with that version and every row comes back as an object keyed by column
+/// name, include children too. The version is the request's own, so a
+/// version 2 request in the same session gets a row set.
+#[test]
+fn version_1_requests_get_rows_as_keyed_objects() {
+    let mut engine = Engine::start(&[]);
+    engine.protocol_version = MIN_PROTOCOL_VERSION;
+
+    engine.expect(
+        ENGINE_HANDSHAKE,
+        json!({ "clientName": "nautilus-py", "clientVersion": "1.4.2" }),
+        &[&format!(
+            r#"{{"engineVersion":"{}","protocolVersion":1}}"#,
+            env!("CARGO_PKG_VERSION")
+        )],
+    );
+    seed_users_and_posts(&mut engine);
+
+    engine.expect(
+        QUERY_FIND_MANY,
+        json!({
+            "model": "Post",
+            "args": {
+                "where": { "id": { "lte": 3 } },
+                "orderBy": [{ "id": "asc" }],
+                "include": {
+                    "author": {
+                        "include": { "posts": { "orderBy": [{ "id": "desc" }], "take": 1 } }
+                    }
+                }
+            },
+            "chunkSize": 2
+        }),
+        &[
+            concat!(
+                r#"{"data":["#,
+                r#"{"posts__id":1,"posts__title":"First","posts__view_count":10,"posts__author_id":1,"#,
+                r#""author_json":{"id":1,"email":"alice@example.com","name":"Alice","#,
+                r#""posts_json":[{"id":2,"title":"Second","views":25,"authorId":1}]}},"#,
+                r#"{"posts__id":2,"posts__title":"Second","posts__view_count":25,"posts__author_id":1,"#,
+                r#""author_json":{"id":1,"email":"alice@example.com","name":"Alice","#,
+                r#""posts_json":[{"id":2,"title":"Second","views":25,"authorId":1}]}}]}"#,
+            ),
+            concat!(
+                r#"{"data":["#,
+                r#"{"posts__id":3,"posts__title":"Third","posts__view_count":5,"posts__author_id":2,"#,
+                r#""author_json":{"id":2,"email":"bob@example.com","name":null,"#,
+                r#""posts_json":[{"id":5,"title":"Fifth","views":0,"authorId":2}]}}]}"#,
+            ),
+        ],
+    );
+
+    engine.expect(
+        QUERY_FIND_MANY,
+        json!({
+            "model": "Post",
+            "args": { "orderBy": [{ "id": "asc" }], "select": { "id": true, "title": true } },
+            "chunkSize": 3
+        }),
+        &[
+            concat!(
+                r#"{"data":[{"posts__id":1,"posts__title":"First"},"#,
+                r#"{"posts__id":2,"posts__title":"Second"},{"posts__id":3,"posts__title":"Third"}]}"#,
+            ),
+            r#"{"data":[{"posts__id":4,"posts__title":"Fourth"},{"posts__id":5,"posts__title":"Fifth"}]}"#,
+        ],
+    );
+
+    engine.expect(
+        QUERY_FIND_UNIQUE,
+        json!({ "model": "User", "filter": { "email": "nobody@example.com" } }),
+        &[r#"{"data":[]}"#],
+    );
+    engine.expect(
+        QUERY_GROUP_BY,
+        json!({
+            "model": "Post",
+            "args": { "by": ["authorId"], "count": { "_all": true }, "orderBy": [{ "authorId": "asc" }] }
+        }),
+        &[concat!(
+            r#"{"data":[{"authorId":1,"_count":{"_all":2}},"#,
+            r#"{"authorId":2,"_count":{"_all":3}}]}"#,
+        )],
+    );
+    engine.expect(
+        QUERY_UPDATE,
+        json!({ "model": "Post", "filter": { "id": 1 }, "data": { "views": 11 } }),
+        &[concat!(
+            r#"{"count":1,"data":[{"posts__id":1,"posts__title":"First","#,
+            r#""posts__view_count":11,"posts__author_id":1}]}"#,
+        )],
+    );
+    engine.expect(
+        TRANSACTION_BATCH,
+        json!({
+            "operations": [
+                {
+                    "method": QUERY_DELETE,
+                    "params": {
+                        "protocolVersion": MIN_PROTOCOL_VERSION,
+                        "model": "Post",
+                        "filter": { "id": 5 }
+                    }
+                },
+                {
+                    "method": QUERY_RAW,
+                    "params": {
+                        "protocolVersion": MIN_PROTOCOL_VERSION,
+                        "sql": "SELECT COUNT(*) AS n FROM posts"
+                    }
+                }
+            ]
+        }),
         &[concat!(
             r#"{"results":["#,
-            r#"{"count":1,"data":[{"posts__id":7,"posts__title":"Batched","#,
-            r#""posts__view_count":7,"posts__author_id":2}]},"#,
-            r#"{"count":7},"#,
-            r#"{"data":[{"posts__id":7,"posts__title":"Batched"}]}]}"#,
+            r#"{"count":1,"data":[{"posts__id":5,"posts__title":"Fifth","#,
+            r#""posts__view_count":0,"posts__author_id":2}]},"#,
+            r#"{"data":[{"n":4}]}]}"#,
+        )],
+    );
+
+    engine.expect(
+        QUERY_FIND_UNIQUE,
+        json!({
+            "protocolVersion": PROTOCOL_VERSION,
+            "model": "User",
+            "filter": { "email": "bob@example.com" }
+        }),
+        &[&format!(
+            r#"{{"columns":{USER_COLUMNS},"rows":[[2,"bob@example.com",null]]}}"#
         )],
     );
 

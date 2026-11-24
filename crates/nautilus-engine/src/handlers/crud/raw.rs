@@ -3,7 +3,7 @@
 
 use nautilus_protocol::{ProtocolError, ResultJson, RpcRequest, check_protocol_version};
 
-use crate::conversion::{data_result, json_to_value};
+use crate::conversion::{RowLayout, data_result, json_to_value};
 use crate::handlers::parse_params;
 use crate::state::EngineState;
 
@@ -17,6 +17,7 @@ pub(in crate::handlers) async fn handle_raw_query(
     let params: RawQueryParams = parse_params(&request, "rawQuery")?;
 
     check_protocol_version(params.protocol_version)?;
+    let layout = RowLayout::flat(params.protocol_version);
 
     let sql = nautilus_dialect::Sql {
         text: params.sql,
@@ -26,7 +27,7 @@ pub(in crate::handlers) async fn handle_raw_query(
     let rows = state
         .execute_direct_query_on(&sql, "rawQuery", params.transaction_id.as_deref())
         .await?;
-    data_result(&rows)
+    data_result(&rows, layout)
 }
 
 /// Handle `query.rawStmtQuery`.
@@ -39,6 +40,7 @@ pub(in crate::handlers) async fn handle_raw_stmt_query(
     let params: RawStmtQueryParams = parse_params(&request, "rawStmtQuery")?;
 
     check_protocol_version(params.protocol_version)?;
+    let layout = RowLayout::flat(params.protocol_version);
 
     let values: Vec<nautilus_core::Value> = params
         .params
@@ -54,5 +56,5 @@ pub(in crate::handlers) async fn handle_raw_stmt_query(
     let rows = state
         .execute_direct_query_on(&sql, "rawStmtQuery", params.transaction_id.as_deref())
         .await?;
-    data_result(&rows)
+    data_result(&rows, layout)
 }

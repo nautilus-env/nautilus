@@ -1809,3 +1809,185 @@ fn generated_java_stream_many_early_break_cleans_up() {
     assert_eq!(values.get("partialData").map(String::as_str), Some("0"));
     assert_eq!(values.get("streams").map(String::as_str), Some("0"));
 }
+
+/// The models the row-shape tests read through each client: a to-many
+/// relation one way, an optional to-one the other.
+const ROWS_MODELS: &str = r#"
+model Author {
+  id    Int     @id
+  name  String
+  email String?
+  posts Post[]
+  @@map("authors")
+}
+
+model Post {
+  id       Int     @id
+  title    String
+  views    Int     @map("view_count")
+  authorId Int?    @map("author_id")
+  author   Author? @relation(fields: [authorId], references: [id])
+  @@map("posts")
+}
+"#;
+
+/// A directory holding `schema_source`, an empty SQLite database and the
+/// `.env` that names it.
+fn rows_fixture(schema_source: &str) -> (TempDir, PathBuf) {
+    let dir = tempfile::tempdir_in(workspace_root()).unwrap();
+    let schema_path = dir.path().join("schema.nautilus");
+    fs::write(&schema_path, schema_source).unwrap();
+    let database = dir.path().join("rows.sqlite");
+    fs::File::create(&database).unwrap();
+    fs::write(
+        dir.path().join(".env"),
+        format!(
+            "DATABASE_URL=sqlite:///{}\n",
+            database.to_string_lossy().replace('\\', "/")
+        ),
+    )
+    .unwrap();
+    (dir, schema_path)
+}
+
+/// The engine answers a client with compact row sets. Every shape still
+/// reaches the Python models: to-many, to-one, absent and nested includes,
+/// chunked and streamed reads, a projection, writes that return rows, an empty
+/// result, a raw query and the results of a batch.
+#[test]
+fn generated_python_reads_every_row_shape() {
+    let schema = format!(
+        r#"
+datasource db {{ provider = "sqlite" url = env("DATABASE_URL") }}
+generator client {{ provider = "nautilus-client-py" interface = "async" output = "./pyclient" }}
+{ROWS_MODELS}"#
+    );
+    let Some(values) = run_generated_python(
+        &schema,
+        "rows.sqlite",
+        (
+            "run_python_rows.py",
+            include_str!("fixtures/stream_runtime_e2e/run_python_rows.py"),
+        ),
+        "Python row shapes",
+    ) else {
+        return;
+    };
+    assert_eq!(values.get("rows").map(String::as_str), Some("ok"));
+}
+
+/// The shapes of [`generated_python_reads_every_row_shape`] through the
+/// JavaScript client, plus a raw column named `__proto__`, which has to stay a
+/// key of the row.
+#[test]
+fn generated_js_reads_every_row_shape() {
+    if !commands_available(&["node"]) {
+        return;
+    }
+    let schema_source = format!(
+        "datasource db {{ provider = \"sqlite\" url = env(\"DATABASE_URL\") }}\n{ROWS_MODELS}"
+    );
+    let (dir, schema_path) = rows_fixture(&schema_source);
+    let root = dir.path();
+    fs::write(root.join("package.json"), JS_PACKAGE_JSON).unwrap();
+    write_js_client(
+        &validate(&schema_source),
+        &root.join("jsclient"),
+        &schema_path.to_string_lossy().replace('\\', "/"),
+    );
+    let runner = root.join("run_js_rows.mjs");
+    fs::write(
+        &runner,
+        include_str!("fixtures/stream_runtime_e2e/run_js_rows.mjs"),
+    )
+    .unwrap();
+    let binary = ensure_nautilus_binary();
+    let output = run_checked(
+        Command::new("node")
+            .arg(&runner)
+            .current_dir(root)
+            .env("PATH", prefixed_path(binary.parent().unwrap())),
+        "JavaScript row shapes",
+    );
+    assert_eq!(
+        parse_key_values(&output).get("rows").map(String::as_str),
+        Some("ok")
+    );
+}
+
+/// The shapes of [`generated_python_reads_every_row_shape`] through the Java
+/// client.
+#[test]
+fn generated_java_reads_every_row_shape() {
+    if !commands_available(&["javac", "java"]) {
+        return;
+    }
+    let Some(classpath) = java_test_classpath() else {
+        skip_missing_prerequisite(&format!(
+            "set NAUTILUS_JAVA_TEST_CLASSPATH or cache Jackson jars under target/test-jars/jackson-{JAVA_JACKSON_VERSION}"
+        ));
+        return;
+    };
+    let schema_source = format!(
+        r#"
+datasource db {{ provider = "sqlite" url = env("DATABASE_URL") }}
+generator client {{
+  provider    = "nautilus-client-java"
+  output      = "./javaclient"
+  package     = "com.acme.db"
+  group_id    = "com.acme"
+  artifact_id = "db-client"
+  interface   = "sync"
+}}
+{ROWS_MODELS}"#
+    );
+    let (dir, schema_path) = rows_fixture(&schema_source);
+    let root = dir.path();
+    let output_dir = root.join("javaclient");
+    let files = generate_java_client(
+        &validate(&schema_source),
+        &schema_path.to_string_lossy().replace('\\', "/"),
+        false,
+    )
+    .expect("failed to generate Java client");
+    write_java_code(output_dir.to_str().unwrap(), &files)
+        .expect("failed to write generated Java client");
+    let runner_path = output_dir.join("src/main/java/com/acme/db/e2e/RowsE2e.java");
+    fs::create_dir_all(runner_path.parent().unwrap()).unwrap();
+    fs::write(
+        &runner_path,
+        include_str!("fixtures/stream_runtime_e2e/RowsE2e.java.tpl"),
+    )
+    .unwrap();
+
+    let classes_dir = root.join("javaclient-classes");
+    fs::create_dir_all(&classes_dir).unwrap();
+    let mut javac = Command::new("javac");
+    javac
+        .args(["--release", "21", "-cp"])
+        .arg(&classpath)
+        .arg("-d")
+        .arg(&classes_dir);
+    for source in collect_java_sources(&output_dir.join("src/main/java")) {
+        javac.arg(source);
+    }
+    run_checked(&mut javac, "javac row shapes e2e");
+
+    let runtime_classpath =
+        env::join_paths(std::iter::once(classes_dir.clone()).chain(env::split_paths(&classpath)))
+            .unwrap();
+    let binary = ensure_nautilus_binary();
+    let stdout = run_checked(
+        Command::new("java")
+            .arg("-cp")
+            .arg(runtime_classpath)
+            .arg("com.acme.db.e2e.RowsE2e")
+            .current_dir(root)
+            .env("NAUTILUS_BIN", &binary),
+        "java row shapes e2e",
+    );
+    assert_eq!(
+        parse_key_values(&stdout).get("rows").map(String::as_str),
+        Some("ok")
+    );
+}

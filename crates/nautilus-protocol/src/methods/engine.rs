@@ -25,7 +25,7 @@ pub const REQUEST_CANCEL: &str = "request.cancel";
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HandshakeParams {
-    /// Protocol version the client is using.
+    /// Protocol version the client speaks, and sends on every later request.
     pub protocol_version: u32,
 
     /// Optional client name (e.g., "nautilus-js").
@@ -44,7 +44,9 @@ pub struct HandshakeResult {
     /// Engine version.
     pub engine_version: String,
 
-    /// Protocol version the engine supports.
+    /// Protocol version of the session: the client's own, which the engine
+    /// accepted. A client of an older version gets its own version back, not
+    /// the engine's newest.
     pub protocol_version: u32,
 }
 

@@ -90,6 +90,7 @@ repository's own tests do this (`tests/common/mod.rs`).
 - Python supports `interface = "sync"` and `interface = "async"`.
 - `recursive_type_depth` is currently validated only for the Python target.
 - JS generation writes both runtime files and `.d.ts` declarations so the generated package works in plain JS and TS projects.
+- The Python, JavaScript and Java runtimes speak protocol version 2, whose results name their columns once and send each row as an array. They key every row set back into rows by column name as the reply is read (`keyed_rows` in `_internal/protocol.py`, `keyedRows` in `_internal/_protocol.js`, `JsonSupport.keyedRows`), so the generated decoders read rows as before. They need the engine of Nautilus 2.0 or later; an older one refuses the handshake.
 - Java generation writes a Maven module rooted at the configured `output` path and requires Java-specific generator fields: `package`, `group_id`, and `artifact_id`. Java also supports `mode = "jar"`, which compiles the generated sources, writes `output/dist/{artifact_id}.jar` plus `output/dist/lib/*.jar` for plain `javac` / `java` workflows, and removes its temporary `.nautilus-build` directory before returning.
 - The checked-in examples show the intended consumption pattern today: JS imports from `./generated/...`, Python imports from the generated output package on `sys.path`, Java imports from the generated Maven module or from the generated jar bundle, and `install = true` is optional.
 

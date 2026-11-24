@@ -104,7 +104,9 @@ pub struct ExplainResult {
     pub plan: Vec<Value>,
 }
 
-/// Query result containing data rows.
+/// Query result containing data rows, as protocol version 1 writes it.
+///
+/// From version 2 the rows are a [`RowSet`](crate::RowSet).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct QueryResult {
     /// Result data as JSON objects.

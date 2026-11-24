@@ -68,7 +68,7 @@ fn test_python_client_generation() {
 }
 
 #[test]
-fn test_js_client_exposes_batch_transactions_and_runtime_stays_on_protocol_v1() {
+fn test_js_client_exposes_batch_transactions_and_runtime_speaks_the_current_protocol() {
     let ir = validate(USER_SCHEMA);
     let (client_js, client_dts) = generate_js_client(&ir.models, "schema.nautilus")
         .expect("generate_js_client should succeed");
@@ -109,13 +109,21 @@ fn test_js_client_exposes_batch_transactions_and_runtime_stays_on_protocol_v1() 
         "expected generated JS declarations to expose $transactionBatch():\n{client_dts}"
     );
     assert!(
-        protocol_runtime.contains("export const PROTOCOL_VERSION = 1;")
-            && client_runtime.contains("protocolVersion: PROTOCOL_VERSION")
+        protocol_runtime.contains(&format!(
+            "export const PROTOCOL_VERSION = {};",
+            nautilus_protocol::PROTOCOL_VERSION
+        )) && client_runtime.contains("protocolVersion: PROTOCOL_VERSION")
             && client_runtime.contains("client expects ${PROTOCOL_VERSION}")
             && client_runtime.contains("transaction.batch")
             && client_runtime.contains("async *_streamRpc(")
             && client_runtime.contains("method: 'request.cancel'"),
         "expected JS runtime client to reuse the shared protocol version constant and expose transaction.batch:\n{client_runtime}\n\nProtocol:\n{protocol_runtime}"
+    );
+    assert!(
+        protocol_runtime.contains("export function keyedRows(result)")
+            && client_runtime.contains("response.result = keyedRows(response.result)")
+            && client_runtime.contains("result['results'].map(keyedRows)"),
+        "expected JS runtime client to key the rows of every reply and batch result:\n{client_runtime}"
     );
     assert!(
         error_runtime.contains("this.data = details?.data"),
@@ -128,7 +136,7 @@ fn test_js_client_exposes_batch_transactions_and_runtime_stays_on_protocol_v1() 
 }
 
 #[test]
-fn test_python_runtime_stays_on_protocol_v1_and_preserves_error_data() {
+fn test_python_runtime_speaks_the_current_protocol_and_preserves_error_data() {
     let runtime = python_runtime_files();
     let client_runtime = runtime
         .iter()
@@ -156,13 +164,21 @@ fn test_python_runtime_stays_on_protocol_v1_and_preserves_error_data() {
         .as_str();
 
     assert!(
-        protocol_runtime.contains("PROTOCOL_VERSION = 1")
-            && client_runtime.contains("\"protocolVersion\": PROTOCOL_VERSION")
+        protocol_runtime.contains(&format!(
+            "PROTOCOL_VERSION = {}\n",
+            nautilus_protocol::PROTOCOL_VERSION
+        )) && client_runtime.contains("\"protocolVersion\": PROTOCOL_VERSION")
             && client_runtime.contains("client expects {PROTOCOL_VERSION}")
             && client_runtime.contains("async def transaction_batch(")
             && client_runtime.contains("async def _stream_rpc(")
             && client_runtime.contains("method=\"request.cancel\""),
         "expected Python runtime client to reuse the shared protocol version constant and keep transaction_batch():\n{client_runtime}\n\nProtocol:\n{protocol_runtime}"
+    );
+    assert!(
+        protocol_runtime.contains("result=keyed_rows(d.get(\"result\"))")
+            && client_runtime
+                .contains("[keyed_rows(each) for each in result.get(\"results\", [])]"),
+        "expected Python runtime client to key the rows of every reply and batch result:\n{client_runtime}"
     );
     assert!(
         protocol_runtime.contains("self.error.data"),

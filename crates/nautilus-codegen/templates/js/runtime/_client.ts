@@ -1,7 +1,7 @@
 import type { EnginePoolOptions } from './_engine.js';
 import type { JsonRpcRequest, JsonRpcResponse } from './_protocol.js';
 import * as readline from 'readline';
-import { PROTOCOL_VERSION } from './_protocol.js';
+import { PROTOCOL_VERSION, keyedRows } from './_protocol.js';
 import { EngineProcess } from './_engine.js';
 import { IsolationLevel, TransactionClient } from './_transaction.js';
 import { errorFromCode, HandshakeError, ProtocolError } from './_errors.js';
@@ -333,6 +333,7 @@ export class NautilusClient {
 
       const id = response.id;
       if (id == null) return;
+      if (response.error == null) response.result = keyedRows(response.result);
 
       const stream = this.streams.get(id);
       if (stream) {
@@ -454,7 +455,7 @@ export class NautilusClient {
     if (options?.isolationLevel != null) params['isolationLevel'] = options.isolationLevel;
 
     const result = await this._rpc('transaction.batch', params) as Record<string, unknown> | undefined;
-    return Array.isArray(result?.['results']) ? result['results'] : [];
+    return Array.isArray(result?.['results']) ? result['results'].map(keyedRows) : [];
   }
 
   async $metrics(options: { reset?: boolean } | undefined = undefined): Promise<EngineMetrics> {

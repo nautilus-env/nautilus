@@ -15,7 +15,7 @@ use serde_json::Value as JsonValue;
 
 use super::input::{ensure_known_data_keys, insert_columns};
 use super::read_back::inserted_row_filter;
-use crate::conversion::{count_result, mutation_result};
+use crate::conversion::{RowLayout, count_result, mutation_result};
 use crate::handlers::crud::common::{MutationResultData, execute_mutation_result};
 use crate::handlers::crud::nested;
 use crate::handlers::crud::read::find_rows_by_expr;
@@ -141,8 +141,9 @@ pub(in crate::handlers) async fn handle_create(
 ) -> Result<ResultJson, ProtocolError> {
     let params: CreateParams = parse_params(&request, "create")?;
 
+    let layout = RowLayout::flat(params.protocol_version);
     match execute_create(state, params).await? {
-        MutationResultData::Rows(rows) => mutation_result(&rows),
+        MutationResultData::Rows(rows) => mutation_result(&rows, layout),
         MutationResultData::Count(count) => count_result(count),
     }
 }

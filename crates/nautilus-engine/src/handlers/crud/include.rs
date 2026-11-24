@@ -20,7 +20,7 @@ use std::collections::hash_map::Entry;
 use futures::stream::{self, StreamExt, TryStreamExt};
 use nautilus_connector::Row;
 use nautilus_core::{ColumnMarker, Expr, JoinClause, JoinType, PartitionWindow, SelectItem, Value};
-use nautilus_protocol::ProtocolError;
+use nautilus_protocol::{IncludeColumn, ProtocolError, RowColumn};
 use nautilus_schema::ir::ModelIr;
 use serde_json::Value as JsonValue;
 
@@ -164,6 +164,65 @@ impl IncludeProjection {
     }
 }
 
+/// The model a relation's children belong to.
+fn relation_target<'s>(
+    state: &'s EngineState,
+    rel_info: &RelationInfo,
+) -> Result<&'s ModelIr, ProtocolError> {
+    state
+        .models()
+        .get(&rel_info.target_logical_name)
+        .ok_or_else(|| {
+            ProtocolError::QueryPlanning(format!(
+                "Model '{}' not found",
+                rel_info.target_logical_name
+            ))
+        })
+}
+
+/// The include columns [`hydrate_rows_with_includes`] appends to rows of
+/// `model` for `includes`, in the order it appends them, each with the
+/// columns of the child objects [`row_to_json_value`] builds.
+///
+/// This is the layout a compact row set describes in its header, so it has to
+/// follow any change to what those two functions produce.
+pub(crate) fn include_columns(
+    state: &EngineState,
+    model: &ModelIr,
+    includes: &HashMap<String, IncludeNode>,
+) -> Result<Vec<IncludeColumn>, ProtocolError> {
+    if includes.is_empty() {
+        return Ok(Vec::new());
+    }
+    let relation_map = state.relation_map_for_model(model)?;
+    let mut entries: Vec<(&String, &IncludeNode)> = includes.iter().collect();
+    entries.sort_unstable_by_key(|(name, _)| *name);
+
+    let mut columns = Vec::with_capacity(entries.len());
+    for (field_name, include_node) in entries {
+        let Some(rel_info) = relation_map.get(field_name) else {
+            continue;
+        };
+        let target = relation_target(state, rel_info)?;
+        let mut child_columns: Vec<RowColumn> = IncludeProjection::for_model(target)
+            .fields
+            .into_iter()
+            .map(|(_, logical_name)| RowColumn::Value(logical_name))
+            .collect();
+        child_columns.extend(
+            include_columns(state, target, &include_node.nested)?
+                .into_iter()
+                .map(RowColumn::Include),
+        );
+        columns.push(IncludeColumn {
+            name: include_alias(field_name),
+            many: rel_info.is_array,
+            columns: child_columns,
+        });
+    }
+    Ok(columns)
+}
+
 /// Convert a child row into the JSON object attached to its parent, mapping
 /// qualified column aliases back to logical field names and carrying through
 /// any nested `<field>_json` include payloads.
@@ -287,15 +346,7 @@ async fn load_relation_include_value(
         return Ok(empty_relation_value(rel_info));
     };
 
-    let target_model = state
-        .models()
-        .get(&rel_info.target_logical_name)
-        .ok_or_else(|| {
-            ProtocolError::QueryPlanning(format!(
-                "Model '{}' not found",
-                rel_info.target_logical_name
-            ))
-        })?;
+    let target_model = relation_target(state, rel_info)?;
 
     let join_filter =
         Expr::Column(child_join_column(rel_info).into()).eq(Expr::param(parent_value));
@@ -396,15 +447,7 @@ async fn batch_load_relation_include(
         ));
     }
 
-    let target_model = state
-        .models()
-        .get(&rel_info.target_logical_name)
-        .ok_or_else(|| {
-            ProtocolError::QueryPlanning(format!(
-                "Model '{}' not found",
-                rel_info.target_logical_name
-            ))
-        })?;
+    let target_model = relation_target(state, rel_info)?;
 
     // Half the backend's bind limit, leaving room for the child filter's own parameters.
     let keys_per_query = (state.max_bind_parameters() / 2).max(1);

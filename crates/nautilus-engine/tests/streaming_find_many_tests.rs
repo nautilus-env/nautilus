@@ -1,6 +1,6 @@
 mod common;
 
-use common::{call_rpc_json, sqlite_state};
+use common::{call_rpc_json, keyed_result, sqlite_state};
 use nautilus_engine::handlers;
 use nautilus_protocol::{
     PROTOCOL_VERSION, QUERY_CREATE, QUERY_FIND_MANY, RpcId, RpcRequest, RpcResponse,
@@ -20,8 +20,10 @@ fn parse_result(response: RpcResponse) -> serde_json::Value {
         );
     }
 
-    serde_json::from_slice(response.result.expect("missing rpc result").as_bytes())
-        .expect("failed to parse rpc result")
+    keyed_result(
+        serde_json::from_slice(response.result.expect("missing rpc result").as_bytes())
+            .expect("failed to parse rpc result"),
+    )
 }
 
 fn schema_source() -> &'static str {

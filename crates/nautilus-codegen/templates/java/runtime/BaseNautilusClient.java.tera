@@ -253,7 +253,7 @@ public abstract class BaseNautilusClient implements RpcCaller, AutoCloseable {
         }
         params.set("operations", items);
         JsonNode result = rpc("transaction.batch", params);
-        return JsonSupport.asList(JsonSupport.firstPresent(result, "results"), JsonNode::deepCopy);
+        return JsonSupport.asList(JsonSupport.firstPresent(result, "results"), JsonSupport::keyedRows);
     }
 
     @Override
@@ -309,6 +309,9 @@ public abstract class BaseNautilusClient implements RpcCaller, AutoCloseable {
                     continue;
                 }
                 JsonNode response = JsonSupport.mapper().readTree(trimmed);
+                if (response instanceof ObjectNode responseObject && responseObject.has("result")) {
+                    responseObject.set("result", JsonSupport.keyedRows(responseObject.get("result")));
+                }
                 JsonNode idNode = JsonSupport.firstPresent(response, "id");
                 if (idNode == null || idNode.isNull()) {
                     continue;

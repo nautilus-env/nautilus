@@ -1,6 +1,6 @@
 mod common;
 
-use common::{call_rpc_response, sqlite_state};
+use common::{call_rpc_response, keyed_result, sqlite_state};
 use nautilus_protocol::{PROTOCOL_VERSION, QUERY_CREATE_MANY};
 use serde_json::json;
 
@@ -99,9 +99,10 @@ async fn create_many_treats_null_function_defaults_like_omitted_fields() {
         );
     }
 
-    let payload: serde_json::Value =
+    let payload = keyed_result(
         serde_json::from_slice(response.result.expect("missing rpc result").as_bytes())
-            .expect("failed to parse rpc result");
+            .expect("failed to parse rpc result"),
+    );
 
     assert_eq!(payload["count"], json!(2));
     let rows = payload["data"]
@@ -145,9 +146,10 @@ async fn create_many_populates_updated_at_for_missing_and_null_values() {
         );
     }
 
-    let payload: serde_json::Value =
+    let payload = keyed_result(
         serde_json::from_slice(response.result.expect("missing rpc result").as_bytes())
-            .expect("failed to parse rpc result");
+            .expect("failed to parse rpc result"),
+    );
 
     assert_eq!(payload["count"], json!(2));
     let rows = payload["data"]

@@ -14,7 +14,7 @@ mod serialize;
 pub use composite::json_to_value_composite;
 pub use input::{ensure_scalar_input, holds_structured_json, json_to_value, json_to_value_field};
 pub use normalize::{ValueHint, normalize_row_with_hints, normalize_rows_with_hints};
-pub use serialize::data_result;
+pub use serialize::{RowLayout, data_result};
 pub(crate) use serialize::{count_result, mutation_result, result_json};
 
 pub use crate::metadata::to_snake_case;

@@ -1,6 +1,6 @@
 use nautilus_engine::{EngineState, handlers};
 use nautilus_migrate::{DatabaseProvider, DdlGenerator};
-use nautilus_protocol::{RpcRequest, RpcResponse};
+use nautilus_protocol::{RowSet, RpcRequest, RpcResponse};
 use nautilus_schema::validate_schema_source;
 use tempfile::TempDir;
 
@@ -88,6 +88,33 @@ pub async fn call_rpc_json(
         panic!("RPC {method} failed ({}): {}", error.code, error.message);
     }
 
-    serde_json::from_slice(response.result.expect("missing rpc result").as_bytes())
-        .expect("failed to parse rpc result")
+    let result = serde_json::from_slice(response.result.expect("missing rpc result").as_bytes())
+        .expect("failed to parse rpc result");
+    keyed_result(result)
+}
+
+/// A result with its rows as version 1 writes them: a row set, in the result
+/// or in each result of a batch, becomes `"data"` with one object per row.
+#[allow(dead_code)]
+pub fn keyed_result(mut result: serde_json::Value) -> serde_json::Value {
+    if let Some(results) = result.get_mut("results").and_then(|r| r.as_array_mut()) {
+        for each in results {
+            *each = keyed_result(each.take());
+        }
+        return result;
+    }
+    let Some(object) = result.as_object_mut() else {
+        return result;
+    };
+    if !(object.contains_key("columns") && object.contains_key("rows")) {
+        return result;
+    }
+    let rows = RowSet {
+        columns: serde_json::from_value(object.remove("columns").unwrap())
+            .expect("row set columns"),
+        rows: serde_json::from_value(object.remove("rows").unwrap()).expect("row set rows"),
+    };
+    let keyed = rows.into_keyed().expect("rows that match their columns");
+    object.insert("data".to_string(), serde_json::Value::Array(keyed));
+    result
 }

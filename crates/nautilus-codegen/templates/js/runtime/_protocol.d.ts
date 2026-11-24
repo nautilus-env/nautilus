@@ -20,3 +20,21 @@ export interface JsonRpcResponse {
 }
 /** Rust generation replaces this placeholder with nautilus_protocol::PROTOCOL_VERSION. */
 export declare const PROTOCOL_VERSION: {{ protocol_version }};
+/** A column of a row set: its name, or the layout of a relation include. */
+export type RowColumn = string | IncludeColumn;
+/** The column of a relation include and the layout of its child rows. */
+export interface IncludeColumn {
+    name: string;
+    /** A to-many include holds an array of child rows, a to-one one a child row or null. */
+    many: boolean;
+    columns: RowColumn[];
+}
+/**
+ * Give a result the rows of protocol version 1.
+ *
+ * From version 2 the engine names a result's columns once and sends each row
+ * as an array in that order (`columns` and `rows`). This turns them into
+ * `data`, one object per row keyed by column name, with each include's
+ * children as objects too. Any other result is returned as it is.
+ */
+export declare function keyedRows(result: unknown): unknown;

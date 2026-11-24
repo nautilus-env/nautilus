@@ -208,6 +208,80 @@ public final class JsonSupport {
         return JsonNodeFactory.instance.arrayNode();
     }
 
+    /**
+     * Give a result the rows of protocol version 1.
+     *
+     * <p>From version 2 the engine names a result's columns once and sends each row as an
+     * array in that order ({@code columns} and {@code rows}). This turns them into
+     * {@code data}, one object per row keyed by column name, with each include's children as
+     * objects too. Any other result is returned as it is.
+     */
+    public static JsonNode keyedRows(JsonNode result) {
+        if (result == null || !result.isObject() || !result.has("columns") || !result.has("rows")) {
+            return result;
+        }
+        ArrayNode data = new RowLayout(result.get("columns")).rows(result.get("rows"));
+        ObjectNode keyed = object();
+        for (Map.Entry<String, JsonNode> field : result.properties()) {
+            switch (field.getKey()) {
+                case "columns" -> keyed.set("data", data);
+                case "rows" -> {
+                }
+                default -> keyed.set(field.getKey(), field.getValue());
+            }
+        }
+        return keyed;
+    }
+
+    /** The columns of a row set, read once for all of its rows. */
+    private static final class RowLayout {
+        private final String[] names;
+        private final RowLayout[] includes;
+        private final boolean[] many;
+
+        private RowLayout(JsonNode columns) {
+            int size = columns.size();
+            this.names = new String[size];
+            this.includes = new RowLayout[size];
+            this.many = new boolean[size];
+            for (int index = 0; index < size; index++) {
+                JsonNode column = columns.get(index);
+                if (column.isTextual()) {
+                    this.names[index] = column.asText();
+                } else {
+                    this.names[index] = column.path("name").asText();
+                    this.includes[index] = new RowLayout(column.path("columns"));
+                    this.many[index] = column.path("many").asBoolean();
+                }
+            }
+        }
+
+        private ArrayNode rows(JsonNode rows) {
+            ArrayNode keyed = JsonNodeFactory.instance.arrayNode(rows.size());
+            for (JsonNode cells : rows) {
+                keyed.add(row(cells));
+            }
+            return keyed;
+        }
+
+        private ObjectNode row(JsonNode cells) {
+            ObjectNode row = object();
+            for (int index = 0; index < this.names.length; index++) {
+                JsonNode cell = cells.path(index);
+                if (cell.isMissingNode()) {
+                    cell = NullNode.instance;
+                }
+                RowLayout include = this.includes[index];
+                if (include == null || cell.isNull()) {
+                    row.set(this.names[index], cell);
+                } else {
+                    row.set(this.names[index], this.many[index] ? include.rows(cell) : include.row(cell));
+                }
+            }
+            return row;
+        }
+    }
+
     public static JsonNode toJsonNode(Object value) {
         if (value == null) {
             return NullNode.instance;

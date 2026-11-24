@@ -149,7 +149,11 @@ pub struct DeleteManyParams {
     pub return_data: bool,
 }
 
-/// Mutation result with count of affected rows.
+/// Mutation result with count of affected rows, as protocol version 1 writes
+/// it.
+///
+/// From version 2 the returned rows are a [`RowSet`](crate::RowSet), with
+/// `count` in front of its fields.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MutationResult {
     /// Number of rows affected.

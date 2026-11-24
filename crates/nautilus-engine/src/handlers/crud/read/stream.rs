@@ -11,7 +11,7 @@ use nautilus_protocol::{ProtocolError, ResultJson, RpcId, RpcResponse};
 use tokio::sync::mpsc;
 
 use super::plan::FindManyPlan;
-use crate::conversion::{data_result, normalize_row_with_hints};
+use crate::conversion::{RowLayout, data_result, normalize_row_with_hints};
 use crate::filter::QueryArgs;
 use crate::state::{EngineState, connector_to_protocol};
 
@@ -49,11 +49,12 @@ pub(super) async fn emit_buffered_chunks(
     chunk_size: usize,
     request_id: Option<RpcId>,
     sender: mpsc::Sender<RpcResponse>,
+    layout: RowLayout<'_>,
 ) -> Result<Option<ResultJson>, ProtocolError> {
     let mut chunks = rows.chunks(chunk_size).peekable();
 
     while let Some(chunk) = chunks.next() {
-        let chunk_json = data_result(chunk)?;
+        let chunk_json = data_result(chunk, layout)?;
         if chunks.peek().is_none() {
             return Ok(Some(chunk_json));
         }
@@ -78,6 +79,7 @@ pub(super) async fn stream_find_many_chunked(
     chunk_size: usize,
     request_id: Option<RpcId>,
     sender: mpsc::Sender<RpcResponse>,
+    layout: RowLayout<'static>,
 ) -> Result<ResultJson, ProtocolError> {
     let result_aliases = plan.sql.aliases;
     let mut row_stream = state
@@ -103,7 +105,7 @@ pub(super) async fn stream_find_many_chunked(
         accum.push(row);
         if accum.len() >= chunk_size {
             if !pending.is_empty() {
-                let chunk_json = data_result(&pending)?;
+                let chunk_json = data_result(&pending, layout)?;
                 pending.clear();
                 send_partial(&sender, &request_id, chunk_json).await?;
             }
@@ -119,11 +121,11 @@ pub(super) async fn stream_find_many_chunked(
         pending
     } else {
         if !pending.is_empty() {
-            let chunk_json = data_result(&pending)?;
+            let chunk_json = data_result(&pending, layout)?;
             send_partial(&sender, &request_id, chunk_json).await?;
         }
         accum
     };
 
-    data_result(&final_chunk)
+    data_result(&final_chunk, layout)
 }

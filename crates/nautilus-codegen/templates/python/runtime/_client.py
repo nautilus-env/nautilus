@@ -30,7 +30,7 @@ _logger = logging.getLogger("nautilus")
 from .engine import EnginePoolOptions, EngineProcess
 from .codec import Interval, serialize_wire_value
 from ..errors.errors import HandshakeError, ProtocolError, TransactionError, TransactionTimeoutError
-from .protocol import PROTOCOL_VERSION, JsonRpcRequest, JsonRpcResponse
+from .protocol import PROTOCOL_VERSION, JsonRpcRequest, JsonRpcResponse, keyed_rows
 from .transaction import IsolationLevel, TransactionClient
 
 
@@ -625,7 +625,7 @@ class NautilusClient:
         if isolation_level is not None:
             params["isolationLevel"] = isolation_level.value
         result = await self._rpc("transaction.batch", params)
-        return cast(list[Any], result.get("results", []))
+        return [keyed_rows(each) for each in result.get("results", [])]
 
     async def metrics(self, *, reset: bool = False) -> Dict[str, Any]:
         """Snapshot the engine's runtime counters.

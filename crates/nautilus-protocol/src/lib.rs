@@ -10,7 +10,9 @@
 //!
 //! - **Transport**: Line-delimited JSON over stdin/stdout
 //! - **Format**: JSON-RPC 2.0
-//! - **Versioning**: Protocol version included in every request
+//! - **Versioning**: Protocol version included in every request; the
+//!   handshake settles the one a session speaks, and [`RowFormat`] says how
+//!   results carry rows in it
 //!
 //! ## Example Usage
 //!
@@ -35,6 +37,7 @@
 
 pub mod error;
 pub mod methods;
+pub mod rows;
 pub mod version;
 pub mod wire;
 
@@ -56,6 +59,7 @@ pub use methods::{
     TransactionRollbackResult, TransactionStartParams, TransactionStartResult, UpdateManyParams,
     UpdateParams, UpsertParams,
 };
+pub use rows::{IncludeColumn, RowColumn, RowFormat, RowSet};
 pub use version::{
     MIN_PROTOCOL_VERSION, PROTOCOL_VERSION, ProtocolVersion, check_protocol_version,
 };

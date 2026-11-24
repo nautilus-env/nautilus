@@ -1,10 +1,11 @@
 use nautilus_connector::Row;
 use nautilus_core::Value;
 use nautilus_engine::conversion::{
-    ValueHint, check_protocol_version, data_result, ensure_scalar_input, holds_structured_json,
-    json_to_value, json_to_value_field, normalize_row_with_hints, normalize_rows_with_hints,
-    to_snake_case,
+    RowLayout, ValueHint, check_protocol_version, data_result, ensure_scalar_input,
+    holds_structured_json, json_to_value, json_to_value_field, normalize_row_with_hints,
+    normalize_rows_with_hints, to_snake_case,
 };
+use nautilus_protocol::{MIN_PROTOCOL_VERSION, PROTOCOL_VERSION, RowSet};
 use nautilus_schema::ir::{ResolvedFieldType, ScalarType};
 use serde_json::json;
 
@@ -403,18 +404,34 @@ fn json_to_value_field_postgis_spatial_array() {
     );
 }
 
+const KEYED: RowLayout<'static> = RowLayout::flat(MIN_PROTOCOL_VERSION);
+const COMPACT: RowLayout<'static> = RowLayout::flat(PROTOCOL_VERSION);
+
+/// The rows of a version 1 result, after checking that the version 2 result
+/// for them keys back to the same objects.
 fn data_rows(rows: &[Row]) -> Vec<serde_json::Value> {
-    let result = data_result(rows).unwrap();
+    let result = data_result(rows, KEYED).unwrap();
     let mut body: serde_json::Value = serde_json::from_slice(result.as_bytes()).unwrap();
-    match body["data"].take() {
+    let keyed = match body["data"].take() {
         serde_json::Value::Array(rows) => rows,
         other => panic!("data should be an array: {other}"),
-    }
+    };
+    let compact: RowSet =
+        serde_json::from_slice(data_result(rows, COMPACT).unwrap().as_bytes()).unwrap();
+    assert_eq!(compact.into_keyed().unwrap(), keyed);
+    keyed
 }
 
 #[test]
 fn data_result_empty() {
-    assert_eq!(data_result(&[]).unwrap().as_bytes(), br#"{"data":[]}"#);
+    assert_eq!(
+        data_result(&[], KEYED).unwrap().as_bytes(),
+        br#"{"data":[]}"#
+    );
+    assert_eq!(
+        data_result(&[], COMPACT).unwrap().as_bytes(),
+        br#"{"columns":[],"rows":[]}"#
+    );
 }
 
 #[test]
@@ -436,8 +453,12 @@ fn data_result_multiple_rows() {
         Row::new(vec![("x".to_string(), Value::I32(20))]),
     ];
     assert_eq!(
-        data_result(&rows).unwrap().as_bytes(),
+        data_result(&rows, KEYED).unwrap().as_bytes(),
         br#"{"data":[{"x":10},{"x":20}]}"#
+    );
+    assert_eq!(
+        data_result(&rows, COMPACT).unwrap().as_bytes(),
+        br#"{"columns":["x"],"rows":[[10],[20]]}"#
     );
 }
 
