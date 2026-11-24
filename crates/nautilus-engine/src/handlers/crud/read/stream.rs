@@ -7,11 +7,11 @@
 use futures::stream::StreamExt;
 use nautilus_connector::Row;
 use nautilus_protocol::wire::ok_partial;
-use nautilus_protocol::{ProtocolError, ResultJson, RpcId, RpcResponse};
+use nautilus_protocol::{ProtocolError, ResultJson, RowFormat, RpcId, RpcResponse};
 use tokio::sync::mpsc;
 
 use super::plan::FindManyPlan;
-use crate::conversion::{RowLayout, data_result, normalize_row_with_hints};
+use crate::conversion::{ResultRows, data_result, normalize_row_with_hints};
 use crate::filter::QueryArgs;
 use crate::state::{EngineState, connector_to_protocol};
 
@@ -45,16 +45,16 @@ async fn send_partial(
 /// hold every row first. Returns the last chunk for the caller to send as the
 /// final reply, or `None` when there was nothing to chunk.
 pub(super) async fn emit_buffered_chunks(
-    rows: &[Row],
+    rows: ResultRows<'_>,
     chunk_size: usize,
     request_id: Option<RpcId>,
     sender: mpsc::Sender<RpcResponse>,
-    layout: RowLayout<'_>,
+    format: RowFormat,
 ) -> Result<Option<ResultJson>, ProtocolError> {
     let mut chunks = rows.chunks(chunk_size).peekable();
 
     while let Some(chunk) = chunks.next() {
-        let chunk_json = data_result(chunk, layout)?;
+        let chunk_json = data_result(chunk, format)?;
         if chunks.peek().is_none() {
             return Ok(Some(chunk_json));
         }
@@ -79,7 +79,7 @@ pub(super) async fn stream_find_many_chunked(
     chunk_size: usize,
     request_id: Option<RpcId>,
     sender: mpsc::Sender<RpcResponse>,
-    layout: RowLayout<'static>,
+    format: RowFormat,
 ) -> Result<ResultJson, ProtocolError> {
     let result_aliases = plan.sql.aliases;
     let mut row_stream = state
@@ -105,7 +105,7 @@ pub(super) async fn stream_find_many_chunked(
         accum.push(row);
         if accum.len() >= chunk_size {
             if !pending.is_empty() {
-                let chunk_json = data_result(&pending, layout)?;
+                let chunk_json = data_result(&pending, format)?;
                 pending.clear();
                 send_partial(&sender, &request_id, chunk_json).await?;
             }
@@ -121,11 +121,11 @@ pub(super) async fn stream_find_many_chunked(
         pending
     } else {
         if !pending.is_empty() {
-            let chunk_json = data_result(&pending, layout)?;
+            let chunk_json = data_result(&pending, format)?;
             send_partial(&sender, &request_id, chunk_json).await?;
         }
         accum
     };
 
-    data_result(&final_chunk, layout)
+    data_result(&final_chunk, format)
 }

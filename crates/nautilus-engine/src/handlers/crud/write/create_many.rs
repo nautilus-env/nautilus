@@ -9,7 +9,7 @@
 use nautilus_connector::Row;
 use nautilus_core::{Insert, InsertCapacity, Value};
 use nautilus_protocol::{
-    CreateManyParams, ProtocolError, ResultJson, RpcRequest, check_protocol_version,
+    CreateManyParams, ProtocolError, ResultJson, RowFormat, RpcRequest, check_protocol_version,
 };
 use nautilus_schema::ir::{FieldIr, ModelIr, ResolvedFieldType};
 use serde_json::{Map as JsonMap, Value as JsonValue};
@@ -18,7 +18,7 @@ use super::input::{
     FieldInputMode, ensure_known_data_keys, field_input_value, row_field_json,
     should_omit_server_default,
 };
-use crate::conversion::{RowLayout, count_result, mutation_result};
+use crate::conversion::{count_result, mutation_result};
 use crate::handlers::crud::common::{MutationResultData, execute_mutation_result};
 use crate::handlers::{field_marker, get_writable_model_or_error, parse_params};
 use crate::state::EngineState;
@@ -206,9 +206,9 @@ pub(in crate::handlers) async fn handle_create_many(
 ) -> Result<ResultJson, ProtocolError> {
     let params: CreateManyParams = parse_params(&request, "createMany")?;
 
-    let layout = RowLayout::flat(params.protocol_version);
+    let format = RowFormat::for_version(params.protocol_version);
     match execute_create_many(state, params).await? {
-        MutationResultData::Rows(rows) => mutation_result(&rows, layout),
+        MutationResultData::Rows(rows) => mutation_result(&rows, format),
         MutationResultData::Count(count) => count_result(count),
     }
 }

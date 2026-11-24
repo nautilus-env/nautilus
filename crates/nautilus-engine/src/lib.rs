@@ -28,12 +28,12 @@ pub use error::EngineError;
 pub use pool_options::EnginePoolOptions;
 pub use state::EngineState;
 
-/// Include-hydration helpers re-exported for the criterion benches only.
+/// Include-hydration types re-exported for the criterion benches only.
 /// Not part of the public engine API.
 #[doc(hidden)]
 pub mod bench {
-    pub use crate::handlers::crud::include::{
-        GroupKey, IncludeProjection, build_include_values, group_key,
+    pub use crate::conversion::hydrated::{
+        ChildField, GroupKey, HydratedRows, IncludeChildren, group_key,
     };
 }
 

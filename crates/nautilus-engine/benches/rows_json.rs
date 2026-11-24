@@ -10,8 +10,9 @@ use std::hint::black_box;
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 use nautilus_connector::Row;
 use nautilus_core::Value;
-use nautilus_engine::conversion::{RowLayout, data_result};
-use nautilus_protocol::{IncludeColumn, MIN_PROTOCOL_VERSION, PROTOCOL_VERSION, RowColumn};
+use nautilus_engine::bench::{ChildField, GroupKey, HydratedRows, IncludeChildren, group_key};
+use nautilus_engine::conversion::data_result;
+use nautilus_protocol::{MIN_PROTOCOL_VERSION, PROTOCOL_VERSION, RowFormat};
 
 /// Build `rows` rows with a 10-column shape representative of a typical model
 /// (ints, uuid, strings, bool, float, decimal, datetime, array, json).
@@ -72,7 +73,8 @@ fn bench_data_result(c: &mut Criterion) {
             group.bench_with_input(BenchmarkId::new(format, rows), &data, |b, data| {
                 b.iter(|| {
                     black_box(
-                        data_result(black_box(data), RowLayout::flat(version)).expect("serialize"),
+                        data_result(black_box(data), RowFormat::for_version(version))
+                            .expect("serialize"),
                     )
                 });
             });
@@ -81,23 +83,11 @@ fn bench_data_result(c: &mut Criterion) {
     group.finish();
 }
 
-/// `parents` author rows, each carrying `children` posts under `posts_json` as
-/// include hydration attaches them.
-fn build_rows_with_includes(parents: usize, children: usize) -> Vec<Row> {
-    (0..parents)
+/// `parents` author rows with their `children` posts each, as include
+/// hydration keeps them.
+fn build_rows_with_includes(parents: usize, children: usize) -> HydratedRows {
+    let authors: Vec<Row> = (0..parents)
         .map(|p| {
-            let posts = (0..children)
-                .map(|c| {
-                    serde_json::json!({
-                        "id": p * children + c,
-                        "title": format!("Post {c} of author {p}"),
-                        "views": c * 3,
-                        "published": c % 2 == 0,
-                        "score": c as f64 * 0.25,
-                        "authorId": p,
-                    })
-                })
-                .collect();
             Row::new(vec![
                 ("authors__id".to_string(), Value::I64(p as i64)),
                 (
@@ -108,24 +98,48 @@ fn build_rows_with_includes(parents: usize, children: usize) -> Vec<Row> {
                     "authors__email".to_string(),
                     Value::String(format!("author-{p}@example.com")),
                 ),
-                (
-                    "posts_json".to_string(),
-                    Value::Json(serde_json::Value::Array(posts)),
-                ),
             ])
         })
-        .collect()
+        .collect();
+    let posts: Vec<Row> = (0..parents * children)
+        .map(|n| {
+            let (p, c) = (n / children, n % children);
+            Row::new(vec![
+                ("posts__id".to_string(), Value::I64(n as i64)),
+                (
+                    "posts__title".to_string(),
+                    Value::String(format!("Post {c} of author {p}")),
+                ),
+                ("posts__views".to_string(), Value::I64(c as i64 * 3)),
+                (
+                    "posts__published".to_string(),
+                    Value::Bool(c.is_multiple_of(2)),
+                ),
+                ("posts__score".to_string(), Value::F64(c as f64 * 0.25)),
+                ("posts__author_id".to_string(), Value::I64(p as i64)),
+            ])
+        })
+        .collect();
+    let fields = ["id", "title", "views", "published", "score", "author_id"]
+        .into_iter()
+        .zip(["id", "title", "views", "published", "score", "authorId"])
+        .map(|(column, name)| ChildField::new(format!("posts__{column}"), name))
+        .collect();
+    let keys: Vec<Option<GroupKey>> = (0..parents)
+        .map(|p| Some(group_key(&Value::I64(p as i64))))
+        .collect();
+    let include = IncludeChildren::grouped(
+        "posts_json",
+        true,
+        fields,
+        HydratedRows::flat(posts),
+        "posts__author_id",
+        &keys,
+    );
+    HydratedRows::new(authors, vec![include])
 }
 
 fn bench_data_result_with_includes(c: &mut Criterion) {
-    let includes = vec![IncludeColumn {
-        name: "posts_json".to_string(),
-        many: true,
-        columns: ["id", "title", "views", "published", "score", "authorId"]
-            .into_iter()
-            .map(|name| RowColumn::Value(name.to_string()))
-            .collect(),
-    }];
     let mut group = c.benchmark_group("data_result_with_includes");
     let data = build_rows_with_includes(1_000, 10);
     for (format, version) in [
@@ -135,11 +149,8 @@ fn bench_data_result_with_includes(c: &mut Criterion) {
         group.bench_with_input(BenchmarkId::new(format, "1000x10"), &data, |b, data| {
             b.iter(|| {
                 black_box(
-                    data_result(
-                        black_box(data),
-                        RowLayout::with_includes(version, &includes),
-                    )
-                    .expect("serialize"),
+                    data_result(black_box(data), RowFormat::for_version(version))
+                        .expect("serialize"),
                 )
             });
         });

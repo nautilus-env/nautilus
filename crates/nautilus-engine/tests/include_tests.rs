@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use nautilus_core::{Column, FindManyArgs, FindUniqueArgs, IncludeRelation, OrderBy};
 use nautilus_engine::handlers;
-use nautilus_protocol::{PROTOCOL_VERSION, QUERY_CREATE, QUERY_FIND_MANY};
+use nautilus_protocol::{MIN_PROTOCOL_VERSION, PROTOCOL_VERSION, QUERY_CREATE, QUERY_FIND_MANY};
 use serde_json::json;
 
 fn schema_source() -> &'static str {
@@ -855,6 +855,202 @@ model Post {
         .map(|row| row["Author__id"].as_i64().unwrap())
         .collect();
     assert_eq!(with_posts, vec![0, 16_500, 32_999]);
+
+    drop(state);
+    drop(temp_dir);
+}
+
+/// The text of a successful reply's result.
+async fn result_text(
+    state: &nautilus_engine::EngineState,
+    method: &str,
+    params: serde_json::Value,
+) -> String {
+    let response = common::call_rpc_response(state, method, params).await;
+    let result = response
+        .result
+        .unwrap_or_else(|| panic!("{method} failed: {:?}", response.error));
+    String::from_utf8(result.as_bytes().to_vec()).expect("the result is UTF-8")
+}
+
+#[tokio::test]
+async fn a_child_column_whose_name_ends_in_json_is_written_once() {
+    let schema = r#"
+datasource db {
+  provider = "sqlite"
+  url      = "sqlite::memory:"
+}
+
+model Author {
+  id    Int    @id
+  posts Post[]
+}
+
+model Post {
+  id          Int    @id
+  payloadJson String @map("payload_json")
+  authorId    Int
+  author      Author @relation(fields: [authorId], references: [id])
+}
+"#;
+    let (state, temp_dir) = common::sqlite_state("include-json-column", schema).await;
+    for (model, data) in [
+        ("Author", json!({ "id": 1 })),
+        (
+            "Post",
+            json!({ "id": 2, "payloadJson": "{}", "authorId": 1 }),
+        ),
+    ] {
+        call_rpc_json(
+            &state,
+            QUERY_CREATE,
+            json!({ "protocolVersion": PROTOCOL_VERSION, "model": model, "data": data }),
+        )
+        .await;
+    }
+    let find = |version: u32| {
+        json!({
+            "protocolVersion": version,
+            "model": "Author",
+            "args": { "include": { "posts": true } }
+        })
+    };
+
+    assert_eq!(
+        result_text(&state, QUERY_FIND_MANY, find(MIN_PROTOCOL_VERSION)).await,
+        r#"{"data":[{"Author__id":1,"posts_json":[{"id":2,"payloadJson":"{}","authorId":1}]}]}"#
+    );
+    let handlers::EmbeddedResponse::Rows(rows) =
+        common::call_embedded(&state, QUERY_FIND_MANY, find(PROTOCOL_VERSION)).await
+    else {
+        panic!("an embedded findMany answers with rows");
+    };
+    assert_eq!(
+        serde_json::to_string(&rows[0].get("posts_json").unwrap().to_json_plain()).unwrap(),
+        r#"[{"id":2,"payloadJson":"{}","authorId":1}]"#
+    );
+
+    drop(state);
+    drop(temp_dir);
+}
+
+#[tokio::test]
+async fn an_include_without_children_still_describes_its_nested_columns() {
+    let (state, temp_dir) = sqlite_state("include-no-children", schema_source()).await;
+    call_rpc_json(
+        &state,
+        QUERY_CREATE,
+        json!({
+            "protocolVersion": PROTOCOL_VERSION,
+            "model": "User",
+            "data": { "email": "alice@example.com" }
+        }),
+    )
+    .await;
+    let find = |version: u32| {
+        json!({
+            "protocolVersion": version,
+            "model": "User",
+            "args": { "include": { "posts": { "include": { "comments": true } } } }
+        })
+    };
+
+    assert_eq!(
+        result_text(&state, QUERY_FIND_MANY, find(PROTOCOL_VERSION)).await,
+        concat!(
+            r#"{"columns":["User__id","User__email","#,
+            r#"{"name":"posts_json","many":true,"columns":["id","title","sort","authorId","#,
+            r#"{"name":"comments_json","many":true,"columns":["id","body","sort","postId"]}]}],"#,
+            r#""rows":[[1,"alice@example.com",[]]]}"#,
+        )
+    );
+    assert_eq!(
+        result_text(&state, QUERY_FIND_MANY, find(MIN_PROTOCOL_VERSION)).await,
+        r#"{"data":[{"User__id":1,"User__email":"alice@example.com","posts_json":[]}]}"#
+    );
+
+    drop(state);
+    drop(temp_dir);
+}
+
+#[tokio::test]
+async fn the_per_parent_fallback_keeps_each_parents_nested_children() {
+    let (state, temp_dir) = sqlite_state("include-fallback-nested", schema_source()).await;
+    for email in ["alice@example.com", "bob@example.com"] {
+        call_rpc_json(
+            &state,
+            QUERY_CREATE,
+            json!({ "protocolVersion": PROTOCOL_VERSION, "model": "User", "data": { "email": email } }),
+        )
+        .await;
+    }
+    for (title, author) in [("a1", 1), ("b1", 2), ("a2", 1)] {
+        call_rpc_json(
+            &state,
+            QUERY_CREATE,
+            json!({
+                "protocolVersion": PROTOCOL_VERSION,
+                "model": "Post",
+                "data": { "title": title, "sort": 0, "authorId": author }
+            }),
+        )
+        .await;
+    }
+
+    let found = call_rpc_json(
+        &state,
+        QUERY_FIND_MANY,
+        json!({
+            "protocolVersion": PROTOCOL_VERSION,
+            "model": "Post",
+            "args": {
+                "orderBy": [{ "id": "asc" }],
+                "include": {
+                    "author": {
+                        "skip": 0,
+                        "include": { "posts": { "orderBy": [{ "id": "asc" }] } }
+                    }
+                }
+            }
+        }),
+    )
+    .await;
+
+    let summary: Vec<(String, String, Vec<String>)> = found["data"]
+        .as_array()
+        .expect("rows")
+        .iter()
+        .map(|row| {
+            let author = &row["author_json"];
+            (
+                row["blog_posts__title"].as_str().unwrap().to_string(),
+                author["email"].as_str().unwrap().to_string(),
+                author["posts_json"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|post| post["title"].as_str().unwrap().to_string())
+                    .collect(),
+            )
+        })
+        .collect();
+    let titles = |titles: &[&str]| titles.iter().map(|t| t.to_string()).collect::<Vec<_>>();
+    assert_eq!(
+        summary,
+        vec![
+            (
+                "a1".into(),
+                "alice@example.com".into(),
+                titles(&["a1", "a2"])
+            ),
+            ("b1".into(), "bob@example.com".into(), titles(&["b1"])),
+            (
+                "a2".into(),
+                "alice@example.com".into(),
+                titles(&["a1", "a2"])
+            ),
+        ]
+    );
 
     drop(state);
     drop(temp_dir);

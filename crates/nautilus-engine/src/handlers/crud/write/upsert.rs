@@ -8,14 +8,14 @@
 use nautilus_connector::Row;
 use nautilus_core::{Assignment, Expr, Insert, InsertCapacity, OnConflict};
 use nautilus_protocol::{
-    ProtocolError, ResultJson, RpcRequest, UpsertParams, check_protocol_version,
+    ProtocolError, ResultJson, RowFormat, RpcRequest, UpsertParams, check_protocol_version,
 };
 use nautilus_schema::ir::{FieldIr, ModelIr};
 use serde_json::Value as JsonValue;
 
 use super::input::{insert_columns, update_assignments};
 use super::read_back::read_back_upserted_row;
-use crate::conversion::{RowLayout, count_result, mutation_result};
+use crate::conversion::{count_result, mutation_result};
 use crate::handlers::crud::common::{
     MutationResultData, execute_mutation_result, matching_unique_constraint, protocol_filter_body,
 };
@@ -181,9 +181,9 @@ pub(in crate::handlers) async fn handle_upsert(
 ) -> Result<ResultJson, ProtocolError> {
     let params: UpsertParams = parse_params(&request, "upsert")?;
 
-    let layout = RowLayout::flat(params.protocol_version);
+    let format = RowFormat::for_version(params.protocol_version);
     match execute_upsert(state, params).await? {
-        MutationResultData::Rows(rows) => mutation_result(&rows, layout),
+        MutationResultData::Rows(rows) => mutation_result(&rows, format),
         MutationResultData::Count(count) => count_result(count),
     }
 }

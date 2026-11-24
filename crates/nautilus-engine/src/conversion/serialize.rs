@@ -4,79 +4,151 @@
 //! writes: the [`ResultJson`] it becomes is never parsed or copied again on
 //! the way out. Rows go out in the [`RowFormat`] of the request they answer:
 //! objects keyed by column name for protocol version 1, a
-//! [`RowSet`](nautilus_protocol::RowSet) from version 2.
+//! [`RowSet`](nautilus_protocol::RowSet) from version 2. The children of a
+//! relation include are written from their own rows, in the same format.
 
 use std::sync::Arc;
 
 use nautilus_connector::Row;
-use nautilus_core::{PlainValueRef, Value};
-use nautilus_protocol::{IncludeColumn, ProtocolError, ResultJson, RowColumn, RowFormat};
+use nautilus_core::PlainValueRef;
+use nautilus_protocol::{ProtocolError, ResultJson, RowFormat};
 use serde::Serialize;
-use serde::ser::{Error as _, SerializeMap, SerializeSeq};
-use serde_json::Value as JsonValue;
+use serde::ser::{Error as _, SerializeMap, SerializeSeq, SerializeStruct};
+
+use super::hydrated::{HydratedRows, IncludeChildren};
 
 /// Most bytes [`write_each`] reserves ahead; a larger result grows as usual.
 const MAX_RESERVED_BYTES: usize = 16 * 1024 * 1024;
 
-/// How a result writes its rows: the format of the request's protocol version
-/// and the relation includes whose children the rows carry.
+/// The rows a result writes, with the children of their includes.
 #[derive(Debug, Clone, Copy)]
-pub struct RowLayout<'a> {
-    format: RowFormat,
-    includes: &'a [IncludeColumn],
+pub struct ResultRows<'a> {
+    rows: &'a [Row],
+    /// Where `rows` start among the rows `includes` hold children for.
+    offset: usize,
+    includes: &'a [IncludeChildren],
 }
 
-impl RowLayout<'static> {
-    /// Rows without include columns, answering a request of
-    /// `protocol_version`.
-    pub const fn flat(protocol_version: u32) -> Self {
-        Self::with_includes(protocol_version, &[])
+impl<'a> ResultRows<'a> {
+    /// These rows in results of at most `size` rows each, each with its own
+    /// rows' children.
+    pub(crate) fn chunks(self, size: usize) -> impl Iterator<Item = ResultRows<'a>> {
+        self.rows
+            .chunks(size)
+            .enumerate()
+            .map(move |(n, rows)| ResultRows {
+                rows,
+                offset: self.offset + n * size,
+                includes: self.includes,
+            })
     }
 }
 
-impl<'a> RowLayout<'a> {
-    /// Rows that carry the include columns `includes`, answering a request of
-    /// `protocol_version`.
-    ///
-    /// Every one of `includes` must be a column of the rows: a compact row set
-    /// describes it in its header and writes its children as rows.
-    pub const fn with_includes(protocol_version: u32, includes: &'a [IncludeColumn]) -> Self {
+impl<'a> From<&'a [Row]> for ResultRows<'a> {
+    fn from(rows: &'a [Row]) -> Self {
         Self {
-            format: RowFormat::for_version(protocol_version),
-            includes,
+            rows,
+            offset: 0,
+            includes: &[],
         }
     }
 }
 
-/// Serializes a [`Row`] as a JSON object keyed by column name, borrowing the
-/// names and values.
-struct RowRef<'a>(&'a Row);
+impl<'a, const N: usize> From<&'a [Row; N]> for ResultRows<'a> {
+    fn from(rows: &'a [Row; N]) -> Self {
+        Self::from(rows.as_slice())
+    }
+}
 
-impl Serialize for RowRef<'_> {
+impl<'a> From<&'a Vec<Row>> for ResultRows<'a> {
+    fn from(rows: &'a Vec<Row>) -> Self {
+        Self::from(rows.as_slice())
+    }
+}
+
+impl<'a> From<&'a HydratedRows> for ResultRows<'a> {
+    fn from(rows: &'a HydratedRows) -> Self {
+        Self {
+            rows: rows.rows(),
+            offset: 0,
+            includes: rows.includes(),
+        }
+    }
+}
+
+/// A row as an object keyed by column name, its includes after its columns.
+struct KeyedRow<'a> {
+    row: &'a Row,
+    index: usize,
+    includes: &'a [IncludeChildren],
+}
+
+impl Serialize for KeyedRow<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut map = serializer.serialize_map(Some(self.0.len()))?;
-        for (name, value) in self.0.iter() {
+        let mut map = serializer.serialize_map(Some(self.row.len() + self.includes.len()))?;
+        for (name, value) in self.row.iter() {
             map.serialize_entry(name, &PlainValueRef(value))?;
+        }
+        for include in self.includes {
+            map.serialize_entry(
+                include.column(),
+                &Children {
+                    include,
+                    parent: self.index,
+                    format: RowFormat::Keyed,
+                },
+            )?;
         }
         map.end()
     }
 }
 
-/// The `columns` of a row set: those of its first row, each by name or, for
-/// an include, by its layout.
+/// The `columns` of a row set: those of its first row by name, then its
+/// includes by their layout.
 struct Columns<'a> {
     first: &'a Row,
-    includes: &'a [Option<&'a IncludeColumn>],
+    includes: &'a [IncludeChildren],
 }
 
 impl Serialize for Columns<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut seq = serializer.serialize_seq(Some(self.includes.len()))?;
-        for ((name, _), include) in self.first.iter().zip(self.includes) {
-            match include {
-                Some(include) => seq.serialize_element(*include)?,
-                None => seq.serialize_element(name)?,
-            }
+        let mut seq = serializer.serialize_seq(Some(self.first.len() + self.includes.len()))?;
+        for (name, _) in self.first.iter() {
+            seq.serialize_element(name)?;
+        }
+        for include in self.includes {
+            seq.serialize_element(&IncludeLayout(include))?;
+        }
+        seq.end()
+    }
+}
+
+/// An include column as a row set describes it: the
+/// [`IncludeColumn`](nautilus_protocol::IncludeColumn) of its children.
+struct IncludeLayout<'a>(&'a IncludeChildren);
+
+impl Serialize for IncludeLayout<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut layout = serializer.serialize_struct("IncludeColumn", 3)?;
+        layout.serialize_field("name", self.0.column())?;
+        layout.serialize_field("many", &self.0.many())?;
+        layout.serialize_field("columns", &ChildColumns(self.0))?;
+        layout.end()
+    }
+}
+
+struct ChildColumns<'a>(&'a IncludeChildren);
+
+impl Serialize for ChildColumns<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let fields = self.0.fields();
+        let nested = self.0.children().includes();
+        let mut seq = serializer.serialize_seq(Some(fields.len() + nested.len()))?;
+        for field in fields {
+            seq.serialize_element(field.name())?;
+        }
+        for include in nested {
+            seq.serialize_element(&IncludeLayout(include))?;
         }
         seq.end()
     }
@@ -85,8 +157,9 @@ impl Serialize for Columns<'_> {
 /// A row as an array of cells, in the order of the first row's columns.
 struct CompactRow<'a> {
     row: &'a Row,
+    index: usize,
     first: &'a Row,
-    includes: &'a [Option<&'a IncludeColumn>],
+    includes: &'a [IncludeChildren],
 }
 
 impl Serialize for CompactRow<'_> {
@@ -104,115 +177,100 @@ impl Serialize for CompactRow<'_> {
             ));
         }
 
-        let mut seq = serializer.serialize_seq(Some(columns.len()))?;
-        for ((_, value), include) in columns.iter().zip(self.includes) {
-            match include {
-                Some(include) => seq.serialize_element(&IncludeCell { value, include })?,
-                None => seq.serialize_element(&PlainValueRef(value))?,
-            }
+        let mut seq = serializer.serialize_seq(Some(columns.len() + self.includes.len()))?;
+        for (_, value) in columns {
+            seq.serialize_element(&PlainValueRef(value))?;
+        }
+        for include in self.includes {
+            seq.serialize_element(&Children {
+                include,
+                parent: self.index,
+                format: RowFormat::Compact,
+            })?;
         }
         seq.end()
     }
 }
 
-/// The cell of an include column in a top-level row.
-struct IncludeCell<'a> {
-    value: &'a Value,
-    include: &'a IncludeColumn,
+/// The children one include holds for row `parent`: an array of child rows
+/// for a to-many include, one child row or `null` for a to-one include.
+struct Children<'a> {
+    include: &'a IncludeChildren,
+    parent: usize,
+    format: RowFormat,
 }
 
-impl Serialize for IncludeCell<'_> {
+impl Serialize for Children<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        match self.value {
-            Value::Null => serializer.serialize_unit(),
-            Value::Json(children) => ChildCell {
-                value: children,
-                include: self.include,
+        let members = self.include.children_of(self.parent);
+        let child = |index: usize| ChildRow {
+            include: self.include,
+            index,
+            format: self.format,
+        };
+        if self.include.many() {
+            let mut seq = serializer.serialize_seq(Some(members.len()))?;
+            for &index in members {
+                seq.serialize_element(&child(index))?;
             }
-            .serialize(serializer),
-            _ => Err(S::Error::custom(format!(
-                "include column '{}' holds a value instead of child rows",
-                self.include.name
-            ))),
+            seq.end()
+        } else {
+            match members.first() {
+                Some(&index) => child(index).serialize(serializer),
+                None => serializer.serialize_unit(),
+            }
         }
     }
 }
 
-/// The children of one include, held as the objects version 1 writes: an
-/// array of child rows for a to-many include, one child row or `null` for a
-/// to-one include.
-struct ChildCell<'a> {
-    value: &'a JsonValue,
-    include: &'a IncludeColumn,
-}
-
-impl Serialize for ChildCell<'_> {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let columns = &self.include.columns;
-        match (self.value, self.include.many) {
-            (JsonValue::Null, _) => serializer.serialize_unit(),
-            (JsonValue::Array(children), true) => {
-                let mut seq = serializer.serialize_seq(Some(children.len()))?;
-                for child in children {
-                    seq.serialize_element(&ChildRow {
-                        value: child,
-                        include: self.include,
-                        columns,
-                    })?;
-                }
-                seq.end()
-            }
-            (JsonValue::Object(_), false) => ChildRow {
-                value: self.value,
-                include: self.include,
-                columns,
-            }
-            .serialize(serializer),
-            _ => Err(S::Error::custom(format!(
-                "include column '{}' does not hold its children as expected",
-                self.include.name
-            ))),
-        }
-    }
-}
-
-/// A child object written as an array in the order of its include's columns.
+/// Child row `index` of an include: its fields, then its own includes. Keyed
+/// by field name in version 1, an array in the include's column order from
+/// version 2.
 struct ChildRow<'a> {
-    value: &'a JsonValue,
-    include: &'a IncludeColumn,
-    columns: &'a [RowColumn],
+    include: &'a IncludeChildren,
+    index: usize,
+    format: RowFormat,
 }
 
 impl Serialize for ChildRow<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let JsonValue::Object(fields) = self.value else {
-            return Err(S::Error::custom(format!(
-                "a child row of include column '{}' is not an object",
-                self.include.name
-            )));
+        let children = self.include.children();
+        let row = &children.rows()[self.index];
+        let fields = self.include.fields();
+        let nested = children.includes();
+        let len = Some(fields.len() + nested.len());
+        let children_of = |include| Children {
+            include,
+            parent: self.index,
+            format: self.format,
         };
-        // The object holds its fields in the include's column order, so each
-        // cell is the next entry; a lookup only covers an object that differs.
-        let mut entries = fields.iter();
-        let mut seq = serializer.serialize_seq(Some(self.columns.len()))?;
-        for column in self.columns {
-            let name = column.name();
-            let cell = match entries.next() {
-                Some((key, value)) if key == name => value,
-                _ => fields.get(name).ok_or_else(|| {
-                    S::Error::custom(format!(
-                        "a child row of include column '{}' has no '{name}'",
-                        self.include.name
-                    ))
-                })?,
-            };
-            match column {
-                RowColumn::Value(_) => seq.serialize_element(cell)?,
-                RowColumn::Include(include) => seq.serialize_element(&ChildCell {
-                    value: cell,
-                    include,
-                })?,
+
+        if self.format == RowFormat::Keyed {
+            let mut map = serializer.serialize_map(len)?;
+            for field in fields {
+                if let Some(value) = field.value_in(row) {
+                    map.serialize_entry(field.name(), &PlainValueRef(value))?;
+                }
             }
+            for include in nested {
+                map.serialize_entry(include.column(), &children_of(include))?;
+            }
+            return map.end();
+        }
+
+        let mut seq = serializer.serialize_seq(len)?;
+        for field in fields {
+            let value = field.value_in(row).ok_or_else(|| {
+                S::Error::custom(format!(
+                    "a child row of include column '{}' has no '{}'",
+                    self.include.column(),
+                    field.name()
+                ))
+            })?;
+            seq.serialize_element(&PlainValueRef(value))?;
+        }
+        for include in nested {
+            seq.serialize_element(&children_of(include))?;
         }
         seq.end()
     }
@@ -228,7 +286,8 @@ fn write_json<T: Serialize + ?Sized>(out: &mut Vec<u8>, value: &T) -> Result<(),
         .map_err(|e| ProtocolError::Internal(format!("Failed to serialize the result: {e}")))
 }
 
-/// Write `items` as a JSON array, each with `write`.
+/// Write `items` as a JSON array, each with `write`, which gets the item's
+/// position in `items` too.
 ///
 /// The buffer is sized from the first item, with an eighth to spare, so a
 /// large result is not regrown on the way; the reservation is capped because
@@ -236,18 +295,18 @@ fn write_json<T: Serialize + ?Sized>(out: &mut Vec<u8>, value: &T) -> Result<(),
 fn write_each<T>(
     out: &mut Vec<u8>,
     items: &[T],
-    mut write: impl FnMut(&mut Vec<u8>, &T) -> Result<(), ProtocolError>,
+    mut write: impl FnMut(&mut Vec<u8>, usize, &T) -> Result<(), ProtocolError>,
 ) -> Result<(), ProtocolError> {
     out.push(b'[');
-    let mut items = items.iter();
-    if let Some(first) = items.next() {
+    let mut items = items.iter().enumerate();
+    if let Some((index, first)) = items.next() {
         let start = out.len();
-        write(out, first)?;
+        write(out, index, first)?;
         let rest = (out.len() - start + 1).saturating_mul(items.len());
         out.reserve(rest.saturating_add(rest / 8).min(MAX_RESERVED_BYTES) + 2);
-        for item in items {
+        for (index, item) in items {
             out.push(b',');
-            write(out, item)?;
+            write(out, index, item)?;
         }
     }
     out.push(b']');
@@ -256,47 +315,45 @@ fn write_each<T>(
 
 /// Write the members of a result object that carry `rows`: `"data"` for
 /// keyed rows, `"columns"` and `"rows"` for a compact row set.
-fn write_rows(out: &mut Vec<u8>, rows: &[Row], layout: RowLayout<'_>) -> Result<(), ProtocolError> {
-    if layout.format == RowFormat::Keyed {
+fn write_rows(
+    out: &mut Vec<u8>,
+    rows: ResultRows<'_>,
+    format: RowFormat,
+) -> Result<(), ProtocolError> {
+    let ResultRows {
+        rows,
+        offset,
+        includes,
+    } = rows;
+    if format == RowFormat::Keyed {
         out.extend_from_slice(b"\"data\":");
-        return write_each(out, rows, |out, row| write_json(out, &RowRef(row)));
+        return write_each(out, rows, |out, index, row| {
+            write_json(
+                out,
+                &KeyedRow {
+                    row,
+                    index: offset + index,
+                    includes,
+                },
+            )
+        });
     }
 
     let Some(first) = rows.first() else {
         out.extend_from_slice(b"\"columns\":[],\"rows\":[]");
         return Ok(());
     };
-    let includes: Vec<Option<&IncludeColumn>> = first
-        .iter()
-        .map(|(name, _)| layout.includes.iter().find(|include| include.name == name))
-        .collect();
-    if let Some(missing) = layout
-        .includes
-        .iter()
-        .find(|include| !first.iter().any(|(name, _)| name == include.name))
-    {
-        return Err(ProtocolError::Internal(format!(
-            "the rows carry no include column '{}'",
-            missing.name
-        )));
-    }
-
     out.extend_from_slice(b"\"columns\":");
-    write_json(
-        out,
-        &Columns {
-            first,
-            includes: &includes,
-        },
-    )?;
+    write_json(out, &Columns { first, includes })?;
     out.extend_from_slice(b",\"rows\":");
-    write_each(out, rows, |out, row| {
+    write_each(out, rows, |out, index, row| {
         write_json(
             out,
             &CompactRow {
                 row,
+                index: offset + index,
                 first,
-                includes: &includes,
+                includes,
             },
         )
     })
@@ -311,10 +368,13 @@ pub(crate) fn result_json<T: Serialize + ?Sized>(value: &T) -> Result<ResultJson
 
 /// The rows a read answers with: `{"data":[…]}` in version 1,
 /// `{"columns":[…],"rows":[…]}` from version 2.
-pub fn data_result(rows: &[Row], layout: RowLayout<'_>) -> Result<ResultJson, ProtocolError> {
+pub fn data_result<'a>(
+    rows: impl Into<ResultRows<'a>>,
+    format: RowFormat,
+) -> Result<ResultJson, ProtocolError> {
     let mut out = Vec::with_capacity(256);
     out.push(b'{');
-    write_rows(&mut out, rows, layout)?;
+    write_rows(&mut out, rows.into(), format)?;
     out.push(b'}');
     Ok(ResultJson::from_serialized(out))
 }
@@ -323,13 +383,13 @@ pub fn data_result(rows: &[Row], layout: RowLayout<'_>) -> Result<ResultJson, Pr
 /// version 1, `{"count":N,"columns":[…],"rows":[…]}` from version 2.
 pub(crate) fn mutation_result(
     rows: &[Row],
-    layout: RowLayout<'_>,
+    format: RowFormat,
 ) -> Result<ResultJson, ProtocolError> {
     let mut out = Vec::with_capacity(256);
     out.extend_from_slice(b"{\"count\":");
     write_json(&mut out, &rows.len())?;
     out.push(b',');
-    write_rows(&mut out, rows, layout)?;
+    write_rows(&mut out, rows.into(), format)?;
     out.push(b'}');
     Ok(ResultJson::from_serialized(out))
 }
@@ -341,13 +401,15 @@ pub(crate) fn count_result<T: Serialize>(count: T) -> Result<ResultJson, Protoco
 
 #[cfg(test)]
 mod tests {
-    use nautilus_protocol::{MIN_PROTOCOL_VERSION, PROTOCOL_VERSION, RowSet};
-    use serde_json::json;
+    use nautilus_core::Value;
+    use nautilus_protocol::RowSet;
+    use serde_json::{Value as JsonValue, json};
 
     use super::*;
+    use crate::conversion::hydrated::{ChildField, GroupKey};
 
-    const KEYED: u32 = MIN_PROTOCOL_VERSION;
-    const COMPACT: u32 = PROTOCOL_VERSION;
+    const KEYED: RowFormat = RowFormat::Keyed;
+    const COMPACT: RowFormat = RowFormat::Compact;
 
     fn row(id: i64, name: &str) -> Row {
         Row::new(vec![
@@ -362,35 +424,97 @@ mod tests {
 
     /// The `data` a version 1 result carries and the rows of the version 2
     /// result for the same rows, keyed back.
-    fn keyed_both_ways(rows: &[Row], includes: &[IncludeColumn]) -> (JsonValue, JsonValue) {
-        let keyed: JsonValue = serde_json::from_slice(
-            data_result(rows, RowLayout::with_includes(KEYED, includes))
-                .unwrap()
-                .as_bytes(),
-        )
-        .unwrap();
-        let compact: RowSet = serde_json::from_slice(
-            data_result(rows, RowLayout::with_includes(COMPACT, includes))
-                .unwrap()
-                .as_bytes(),
-        )
-        .unwrap();
+    fn keyed_both_ways<'a>(rows: impl Into<ResultRows<'a>>) -> (JsonValue, JsonValue) {
+        let rows = rows.into();
+        let keyed: JsonValue =
+            serde_json::from_slice(data_result(rows, KEYED).unwrap().as_bytes()).unwrap();
+        let compact: RowSet =
+            serde_json::from_slice(data_result(rows, COMPACT).unwrap().as_bytes()).unwrap();
         (keyed["data"].clone(), json!(compact.into_keyed().unwrap()))
     }
 
-    fn include(name: &str, many: bool, columns: Vec<RowColumn>) -> IncludeColumn {
-        IncludeColumn {
-            name: name.to_string(),
-            many,
-            columns,
-        }
+    fn keyed_rows(rows: Vec<(&str, Value)>) -> Row {
+        Row::new(
+            rows.into_iter()
+                .map(|(name, value)| (name.to_string(), value))
+                .collect(),
+        )
     }
 
-    fn plain(names: &[&str]) -> Vec<RowColumn> {
-        names
-            .iter()
-            .map(|name| RowColumn::Value((*name).to_string()))
-            .collect()
+    /// Comments with their author (to-one, with the author's posts) and the
+    /// tags all three share.
+    fn comments_with_author_and_tags() -> HydratedRows {
+        let posts = HydratedRows::flat(vec![
+            keyed_rows(vec![
+                ("posts__id", Value::I64(5)),
+                ("posts__title", Value::String("One".to_string())),
+                ("posts__author_id", Value::I64(10)),
+            ]),
+            keyed_rows(vec![
+                ("posts__id", Value::I64(6)),
+                ("posts__title", Value::String("Two".to_string())),
+                ("posts__author_id", Value::I64(10)),
+            ]),
+        ]);
+        let authors = HydratedRows::new(
+            vec![
+                keyed_rows(vec![
+                    ("authors__id", Value::I64(10)),
+                    ("authors__name", Value::String("Alice".to_string())),
+                ]),
+                keyed_rows(vec![
+                    ("authors__id", Value::I64(11)),
+                    ("authors__name", Value::Null),
+                ]),
+            ],
+            vec![IncludeChildren::grouped(
+                "posts_json",
+                true,
+                vec![
+                    ChildField::new("posts__id", "id"),
+                    ChildField::new("posts__title", "title"),
+                ],
+                posts,
+                "posts__author_id",
+                &[Some(GroupKey::Int(10)), Some(GroupKey::Int(11))],
+            )],
+        );
+        let tags = HydratedRows::flat(vec![
+            keyed_rows(vec![
+                ("tags__label", Value::String("x".to_string())),
+                ("tags__set_id", Value::I64(7)),
+            ]),
+            keyed_rows(vec![
+                ("tags__label", Value::String("y".to_string())),
+                ("tags__set_id", Value::I64(7)),
+            ]),
+        ]);
+        let comment = |id: i64| keyed_rows(vec![("comments__id", Value::I64(id))]);
+
+        HydratedRows::new(
+            vec![comment(1), comment(2), comment(3)],
+            vec![
+                IncludeChildren::grouped(
+                    "author_json",
+                    false,
+                    vec![
+                        ChildField::new("authors__id", "id"),
+                        ChildField::new("authors__name", "name"),
+                    ],
+                    authors,
+                    "authors__id",
+                    &[Some(GroupKey::Int(10)), None, Some(GroupKey::Int(11))],
+                ),
+                IncludeChildren::grouped(
+                    "tags_json",
+                    true,
+                    vec![ChildField::new("tags__label", "label")],
+                    tags,
+                    "tags__set_id",
+                    &vec![Some(GroupKey::Int(7)); 3],
+                ),
+            ],
+        )
     }
 
     #[test]
@@ -412,29 +536,26 @@ mod tests {
                 .collect::<Vec<_>>()
         });
 
-        let written = text(data_result(&rows, RowLayout::flat(KEYED)).unwrap());
+        let written = text(data_result(&rows, KEYED).unwrap());
 
         assert_eq!(
             serde_json::from_str::<serde_json::Value>(&written).unwrap(),
             expected
         );
         assert_eq!(written, serde_json::to_string(&expected).unwrap());
-        let (keyed, compact) = keyed_both_ways(&rows, &[]);
+        let (keyed, compact) = keyed_both_ways(&rows);
         assert_eq!(compact, keyed);
     }
 
     #[test]
     fn each_result_shape_is_one_json_object() {
+        assert_eq!(text(data_result(&[], KEYED).unwrap()), r#"{"data":[]}"#);
         assert_eq!(
-            text(data_result(&[], RowLayout::flat(KEYED)).unwrap()),
-            r#"{"data":[]}"#
-        );
-        assert_eq!(
-            text(mutation_result(&[row(7, "x")], RowLayout::flat(KEYED)).unwrap()),
+            text(mutation_result(&[row(7, "x")], KEYED).unwrap()),
             r#"{"count":1,"data":[{"users__id":7,"users__name":"x"}]}"#
         );
         assert_eq!(
-            text(mutation_result(&[], RowLayout::flat(KEYED)).unwrap()),
+            text(mutation_result(&[], KEYED).unwrap()),
             r#"{"count":0,"data":[]}"#
         );
         assert_eq!(text(count_result(42_i64).unwrap()), r#"{"count":42}"#);
@@ -447,65 +568,42 @@ mod tests {
     #[test]
     fn a_compact_result_names_its_columns_once() {
         assert_eq!(
-            text(data_result(&[row(1, "a"), row(2, "b")], RowLayout::flat(COMPACT)).unwrap()),
+            text(data_result(&[row(1, "a"), row(2, "b")], COMPACT).unwrap()),
             r#"{"columns":["users__id","users__name"],"rows":[[1,"a"],[2,"b"]]}"#
         );
         assert_eq!(
-            text(data_result(&[], RowLayout::flat(COMPACT)).unwrap()),
+            text(data_result(&[], COMPACT).unwrap()),
             r#"{"columns":[],"rows":[]}"#
         );
         assert_eq!(
-            text(mutation_result(&[row(7, "x")], RowLayout::flat(COMPACT)).unwrap()),
+            text(mutation_result(&[row(7, "x")], COMPACT).unwrap()),
             r#"{"count":1,"columns":["users__id","users__name"],"rows":[[7,"x"]]}"#
         );
         assert_eq!(
-            text(mutation_result(&[], RowLayout::flat(COMPACT)).unwrap()),
+            text(mutation_result(&[], COMPACT).unwrap()),
             r#"{"count":0,"columns":[],"rows":[]}"#
         );
     }
 
     #[test]
-    fn a_compact_result_writes_include_children_as_rows_of_their_own() {
-        let author = |id: i64, name: Option<&str>, posts: JsonValue| {
-            Value::Json(json!({ "id": id, "name": name, "posts_json": posts }))
-        };
-        let comment = |id: i64, author: Value| {
-            Row::new(vec![
-                ("comments__id".to_string(), Value::I64(id)),
-                ("author_json".to_string(), author),
-                (
-                    "tags_json".to_string(),
-                    Value::Json(json!([{ "label": "x" }, { "label": "y" }])),
-                ),
-            ])
-        };
-        let rows = vec![
-            comment(
-                1,
-                author(
-                    10,
-                    Some("Alice"),
-                    json!([{ "id": 5, "title": "One" }, { "id": 6, "title": "Two" }]),
-                ),
-            ),
-            comment(2, Value::Null),
-            comment(3, author(11, None, json!([]))),
-        ];
-        let includes = vec![
-            include(
-                "author_json",
-                false,
-                vec![
-                    RowColumn::Value("id".to_string()),
-                    RowColumn::Value("name".to_string()),
-                    RowColumn::Include(include("posts_json", true, plain(&["id", "title"]))),
-                ],
-            ),
-            include("tags_json", true, plain(&["label"])),
-        ];
+    fn include_children_are_written_from_their_rows_in_both_formats() {
+        let rows = comments_with_author_and_tags();
 
         assert_eq!(
-            text(data_result(&rows, RowLayout::with_includes(COMPACT, &includes)).unwrap()),
+            text(data_result(&rows, KEYED).unwrap()),
+            concat!(
+                r#"{"data":[{"comments__id":1,"#,
+                r#""author_json":{"id":10,"name":"Alice","#,
+                r#""posts_json":[{"id":5,"title":"One"},{"id":6,"title":"Two"}]},"#,
+                r#""tags_json":[{"label":"x"},{"label":"y"}]},"#,
+                r#"{"comments__id":2,"author_json":null,"#,
+                r#""tags_json":[{"label":"x"},{"label":"y"}]},"#,
+                r#"{"comments__id":3,"author_json":{"id":11,"name":null,"posts_json":[]},"#,
+                r#""tags_json":[{"label":"x"},{"label":"y"}]}]}"#,
+            )
+        );
+        assert_eq!(
+            text(data_result(&rows, COMPACT).unwrap()),
             concat!(
                 r#"{"columns":["comments__id","#,
                 r#"{"name":"author_json","many":false,"columns":["id","name","#,
@@ -516,7 +614,7 @@ mod tests {
                 r#"[3,[11,null,[]],[["x"],["y"]]]]}"#,
             )
         );
-        let (keyed, compact) = keyed_both_ways(&rows, &includes);
+        let (keyed, compact) = keyed_both_ways(&rows);
         assert_eq!(
             serde_json::to_string(&compact).unwrap(),
             serde_json::to_string(&keyed).unwrap()
@@ -524,25 +622,63 @@ mod tests {
     }
 
     #[test]
-    fn a_child_row_follows_its_columns_whatever_order_its_object_holds() {
-        let mut parent = row(1, "a");
-        parent.push_column(
-            "posts_json",
-            Value::Json(json!([
-                { "id": 1, "title": "In order" },
-                { "title": "Reversed", "id": 2 },
-                { "extra": true, "id": 3, "title": "With an extra field" }
-            ])),
+    fn keyed_children_are_the_json_an_embedded_caller_reads() {
+        let direct = text(data_result(&comments_with_author_and_tags(), KEYED).unwrap());
+        let embedded = comments_with_author_and_tags().into_rows();
+
+        assert_eq!(direct, text(data_result(&embedded, KEYED).unwrap()));
+    }
+
+    #[test]
+    fn each_chunk_writes_the_children_of_its_own_rows() {
+        let rows = comments_with_author_and_tags();
+        let chunks: Vec<String> = ResultRows::from(&rows)
+            .chunks(2)
+            .map(|chunk| text(data_result(chunk, COMPACT).unwrap()))
+            .collect();
+
+        assert_eq!(chunks.len(), 2);
+        assert!(
+            chunks[0].contains(r#""rows":[[1,[10,"Alice","#),
+            "{}",
+            chunks[0]
         );
-        let includes = vec![include("posts_json", true, plain(&["id", "title"]))];
+        assert!(
+            chunks[1].ends_with(r#""rows":[[3,[11,null,[]],[["x"],["y"]]]]}"#),
+            "{}",
+            chunks[1]
+        );
+    }
+
+    #[test]
+    fn an_include_without_children_still_describes_its_columns() {
+        let nested = IncludeChildren::new(
+            "comments_json",
+            true,
+            vec![ChildField::new("comments__id", "id")],
+            HydratedRows::default(),
+        );
+        let mut posts = IncludeChildren::new(
+            "posts_json",
+            true,
+            vec![ChildField::new("posts__id", "id")],
+            HydratedRows::new(Vec::new(), vec![nested]),
+        );
+        posts.push_row(None);
+        let rows = HydratedRows::new(vec![row(1, "a")], vec![posts]);
 
         assert_eq!(
-            text(data_result(&[parent], RowLayout::with_includes(COMPACT, &includes)).unwrap()),
+            text(data_result(&rows, COMPACT).unwrap()),
             concat!(
                 r#"{"columns":["users__id","users__name","#,
-                r#"{"name":"posts_json","many":true,"columns":["id","title"]}],"#,
-                r#""rows":[[1,"a",[[1,"In order"],[2,"Reversed"],[3,"With an extra field"]]]]}"#,
+                r#"{"name":"posts_json","many":true,"columns":["id","#,
+                r#"{"name":"comments_json","many":true,"columns":["id"]}]}],"#,
+                r#""rows":[[1,"a",[]]]}"#,
             )
+        );
+        assert_eq!(
+            text(data_result(&rows, KEYED).unwrap()),
+            r#"{"data":[{"users__id":1,"users__name":"a","posts_json":[]}]}"#
         );
     }
 
@@ -551,7 +687,7 @@ mod tests {
         let mut longer = row(2, "b");
         longer.push_column("users__extra", Value::Bool(true));
         assert_eq!(
-            data_result(&[row(1, "a"), longer], RowLayout::flat(COMPACT))
+            data_result(&[row(1, "a"), longer], COMPACT)
                 .unwrap_err()
                 .to_string(),
             "Internal engine error: Failed to serialize the result: \
@@ -562,30 +698,35 @@ mod tests {
             ("users__id".to_string(), Value::I64(2)),
             ("users__email".to_string(), Value::Null),
         ]);
-        assert!(data_result(&[row(1, "a"), renamed], RowLayout::flat(COMPACT)).is_err());
+        assert!(data_result(&[row(1, "a"), renamed], COMPACT).is_err());
 
-        let includes = vec![include("posts_json", true, plain(&["id", "title"]))];
-        let error = data_result(&[row(1, "a")], RowLayout::with_includes(COMPACT, &includes))
-            .unwrap_err()
-            .to_string();
-        assert_eq!(
-            error,
-            "Internal engine error: the rows carry no include column 'posts_json'"
+        let short_child = HydratedRows::flat(vec![keyed_rows(vec![
+            ("posts__id", Value::I64(1)),
+            ("posts__author_id", Value::I64(1)),
+        ])]);
+        let rows = HydratedRows::new(
+            vec![row(1, "a")],
+            vec![IncludeChildren::grouped(
+                "posts_json",
+                true,
+                vec![
+                    ChildField::new("posts__id", "id"),
+                    ChildField::new("posts__title", "title"),
+                ],
+                short_child,
+                "posts__author_id",
+                &[Some(GroupKey::Int(1))],
+            )],
         );
-
-        let mut short_child = row(1, "a");
-        short_child.push_column("posts_json", Value::Json(json!([{ "id": 1 }])));
-        let error = data_result(&[short_child], RowLayout::with_includes(COMPACT, &includes))
-            .unwrap_err()
-            .to_string();
+        let error = data_result(&rows, COMPACT).unwrap_err().to_string();
         assert!(
             error.ends_with("a child row of include column 'posts_json' has no 'title'"),
             "{error}"
         );
-
-        let mut scalar = row(1, "a");
-        scalar.push_column("posts_json", Value::I64(3));
-        assert!(data_result(&[scalar], RowLayout::with_includes(COMPACT, &includes)).is_err());
+        assert_eq!(
+            text(data_result(&rows, KEYED).unwrap()),
+            r#"{"data":[{"users__id":1,"users__name":"a","posts_json":[{"id":1}]}]}"#
+        );
     }
 
     #[test]
@@ -595,7 +736,17 @@ mod tests {
             .collect();
         let mut out = Vec::new();
 
-        write_each(&mut out, &rows, |out, row| write_json(out, &RowRef(row))).unwrap();
+        write_each(&mut out, &rows, |out, index, row| {
+            write_json(
+                out,
+                &KeyedRow {
+                    row,
+                    index,
+                    includes: &[],
+                },
+            )
+        })
+        .unwrap();
 
         assert!(
             out.capacity() <= 2 * MAX_RESERVED_BYTES,

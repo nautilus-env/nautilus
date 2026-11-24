@@ -9,29 +9,31 @@ use std::sync::Arc;
 use nautilus_connector::Row;
 use nautilus_dialect::{Sql, SqlOutput};
 use nautilus_protocol::{
-    FindFirstParams, FindManyParams, IncludeColumn, ProtocolError, ResultJson, RpcRequest,
-    RpcResponse, check_protocol_version,
+    FindFirstParams, FindManyParams, ProtocolError, ResultJson, RowFormat, RpcRequest, RpcResponse,
+    check_protocol_version,
 };
 use nautilus_schema::ir::ModelIr;
 use tokio::sync::mpsc;
 
 use super::plan::{build_find_many_plan, find_many_cache_request};
 use super::stream;
-use crate::conversion::{RowLayout, data_result, normalize_rows_with_hints};
+use crate::conversion::hydrated::HydratedRows;
+use crate::conversion::{ResultRows, data_result, normalize_rows_with_hints};
 use crate::filter::{QueryArgs, SchemaContext};
-use crate::handlers::crud::include::{hydrate_rows_with_includes, include_columns};
+use crate::handlers::crud::include::hydrate_rows_with_includes;
 use crate::handlers::{get_model_or_error, parse_params};
 use crate::plan_cache::CachedReadPlan;
 use crate::state::EngineState;
 
 /// Run a parsed `findMany`, from either the plan cache or a freshly built
-/// plan, and apply the transformations the plan could not push into the SQL.
+/// plan, and apply the transformations the plan could not push into the SQL,
+/// relation includes among them.
 pub(in crate::handlers::crud) async fn execute_find_many_rows(
     state: &EngineState,
     model: &ModelIr,
     query_args: QueryArgs,
     tx_id: Option<&str>,
-) -> Result<Vec<Row>, ProtocolError> {
+) -> Result<HydratedRows, ProtocolError> {
     if let Some((cache_key, params)) = find_many_cache_request(state, model, &query_args) {
         if let Some(plan) = state.plan_cache().get_find_many(&cache_key) {
             let sql = SqlOutput {
@@ -44,7 +46,8 @@ pub(in crate::handlers::crud) async fn execute_find_many_rows(
             return normalize_rows_with_hints(
                 state.execute_output_on(&sql, "Query", tx_id).await?,
                 &plan.row_hints,
-            );
+            )
+            .map(HydratedRows::flat);
         }
 
         let plan = build_find_many_plan(state, model, query_args)?;
@@ -59,7 +62,8 @@ pub(in crate::handlers::crud) async fn execute_find_many_rows(
         return normalize_rows_with_hints(
             state.execute_output_on(&plan.sql, "Query", tx_id).await?,
             &plan.row_hints,
-        );
+        )
+        .map(HydratedRows::flat);
     }
 
     let plan = build_find_many_plan(state, model, query_args)?;
@@ -79,18 +83,11 @@ pub(in crate::handlers::crud) async fn execute_find_many_rows(
     hydrate_rows_with_includes(state, model, rows, &plan.include, tx_id).await
 }
 
-/// The rows a `findMany` or `findFirst` answers with, and what it needs to
-/// write them.
+/// The rows a `findMany` or `findFirst` answers with, and the format of the
+/// request.
 struct FoundRows {
-    rows: Vec<Row>,
-    includes: Vec<IncludeColumn>,
-    protocol_version: u32,
-}
-
-impl FoundRows {
-    fn layout(&self) -> RowLayout<'_> {
-        RowLayout::with_includes(self.protocol_version, &self.includes)
-    }
+    rows: HydratedRows,
+    format: RowFormat,
 }
 
 async fn execute_find_many_params(
@@ -110,12 +107,10 @@ async fn execute_find_many_params(
         SchemaContext::with_state(state),
     )?;
 
-    let includes = include_columns(state, model, &query_args.include)?;
     let rows = execute_find_many_rows(state, model, query_args, tx_id.as_deref()).await?;
     Ok(FoundRows {
         rows,
-        includes,
-        protocol_version: params.protocol_version,
+        format: RowFormat::for_version(params.protocol_version),
     })
 }
 
@@ -129,7 +124,9 @@ pub(in crate::handlers) async fn execute_find_many_typed(
     let metadata = state.model_metadata(model);
     let query_args = QueryArgs::from_find_many_args(args, metadata.field_types())?;
 
-    execute_find_many_rows(state, model, query_args, transaction_id).await
+    execute_find_many_rows(state, model, query_args, transaction_id)
+        .await
+        .map(HydratedRows::into_rows)
 }
 
 /// Handle `query.findMany`.
@@ -137,7 +134,7 @@ pub(in crate::handlers) async fn execute_find_many_typed(
 /// Builds a SELECT for the requested model, applying optional `where`, `orderBy`,
 /// `take`, `skip`, `cursor`, `distinct`, `select`, and `include` arguments.
 /// Relation includes are hydrated after the parent rows load so child ordering
-/// and pagination execute on the related query before JSON serialization.
+/// and pagination execute on the related query before serialization.
 /// Answers with the rows in the format of the request's protocol version.
 /// Supports transactional execution via `transactionId`.
 ///
@@ -159,7 +156,7 @@ pub(in crate::handlers) async fn handle_find_many(
     }
     let chunk_size = params.chunk_size;
     check_protocol_version(params.protocol_version)?;
-    let protocol_version = params.protocol_version;
+    let format = RowFormat::for_version(params.protocol_version);
     let tx_id = params.transaction_id;
     let model = get_model_or_error(state, &params.model)?;
     let metadata = state.model_metadata(model);
@@ -183,23 +180,22 @@ pub(in crate::handlers) async fn handle_find_many(
             chunk_size.expect("checked above"),
             request_id,
             sender.expect("checked above"),
-            RowLayout::flat(protocol_version),
+            format,
         )
         .await;
     }
 
-    let includes = include_columns(state, model, &query_args.include)?;
-    let layout = RowLayout::with_includes(protocol_version, &includes);
     let rows = execute_find_many_rows(state, model, query_args, tx_id.as_deref()).await?;
 
     if let (Some(size), Some(channel)) = (chunk_size, sender)
         && let Some(last) =
-            stream::emit_buffered_chunks(&rows, size, request_id, channel, layout).await?
+            stream::emit_buffered_chunks(ResultRows::from(&rows), size, request_id, channel, format)
+                .await?
     {
         return Ok(last);
     }
 
-    data_result(&rows, layout)
+    data_result(&rows, format)
 }
 
 pub(in crate::handlers) async fn handle_find_many_embedded(
@@ -207,7 +203,10 @@ pub(in crate::handlers) async fn handle_find_many_embedded(
     request: RpcRequest,
 ) -> Result<Vec<Row>, ProtocolError> {
     let params: FindManyParams = parse_params(&request, "findMany")?;
-    Ok(execute_find_many_params(state, params).await?.rows)
+    Ok(execute_find_many_params(state, params)
+        .await?
+        .rows
+        .into_rows())
 }
 
 /// The rows of a `findFirst`: a `findMany` with `take` set to 1.
@@ -242,7 +241,7 @@ pub(in crate::handlers) async fn handle_find_first(
     request: RpcRequest,
 ) -> Result<ResultJson, ProtocolError> {
     let found = find_first_rows(state, request).await?;
-    data_result(&found.rows, found.layout())
+    data_result(&found.rows, found.format)
 }
 
 /// Handle `query.findFirstOrThrow`.
@@ -256,5 +255,5 @@ pub(in crate::handlers) async fn handle_find_first_or_throw(
             "findFirstOrThrow: no record found matching the given filter".to_string(),
         ));
     }
-    data_result(&found.rows, found.layout())
+    data_result(&found.rows, found.format)
 }

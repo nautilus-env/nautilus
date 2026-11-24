@@ -1,6 +1,6 @@
-//! Include hydration: load relation children for a set of parent rows and attach
-//! them to each row as a `<field>_json` column, `<field>` being the include key
-//! exactly as the request spelled it.
+//! Include hydration: load relation children for a set of parent rows and keep
+//! them with those rows as a [`HydratedRows`], written as a `<field>_json`
+//! column, `<field>` being the include key exactly as the request spelled it.
 //!
 //! Two execution strategies coexist:
 //!
@@ -14,17 +14,18 @@
 //!
 //! Nested includes recurse through `execute_find_many_rows`, so each nesting
 //! level is itself batched whenever it qualifies.
-use std::collections::HashMap;
-use std::collections::hash_map::Entry;
+use std::collections::{HashMap, HashSet};
 
 use futures::stream::{self, StreamExt, TryStreamExt};
 use nautilus_connector::Row;
 use nautilus_core::{ColumnMarker, Expr, JoinClause, JoinType, PartitionWindow, SelectItem, Value};
-use nautilus_protocol::{IncludeColumn, ProtocolError, RowColumn};
+use nautilus_protocol::ProtocolError;
 use nautilus_schema::ir::ModelIr;
-use serde_json::Value as JsonValue;
 
 use super::read::execute_find_many_rows;
+use crate::conversion::hydrated::{
+    ChildField, GroupKey, HydratedRows, IncludeChildren, column_position, column_value, group_key,
+};
 use crate::filter::{IncludeNode, QueryArgs, RelationInfo, RelationJoin};
 use crate::state::EngineState;
 
@@ -99,71 +100,6 @@ fn relation_join(
     }))
 }
 
-fn empty_include_value(is_array: bool) -> Value {
-    if is_array {
-        Value::Json(JsonValue::Array(vec![]))
-    } else {
-        Value::Null
-    }
-}
-
-fn empty_relation_value(rel_info: &RelationInfo) -> Value {
-    empty_include_value(rel_info.is_array)
-}
-
-/// Lightweight grouping key derived from a PK/FK `Value` without rendering it
-/// to JSON. Integer widths are normalized so `I32(5)` and `I64(5)` group
-/// together, matching the historic JSON-string key behavior.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub enum GroupKey {
-    Int(i64),
-    Uuid(uuid::Uuid),
-    Str(String),
-}
-
-/// Stable key for grouping by a SQL value. PKs are I32/I64/Uuid/String in
-/// real schemas; anything else falls back to its plain-JSON rendering.
-pub fn group_key(value: &Value) -> GroupKey {
-    match value {
-        Value::I32(v) => GroupKey::Int(i64::from(*v)),
-        Value::I64(v) => GroupKey::Int(*v),
-        Value::Uuid(v) => GroupKey::Uuid(*v),
-        Value::String(v) => GroupKey::Str(v.clone()),
-        Value::Enum { value, .. } => GroupKey::Str(value.clone()),
-        other => GroupKey::Str(other.to_json_plain().to_string()),
-    }
-}
-
-/// Precomputed projection for converting child rows into JSON objects: one
-/// `(qualified column alias, logical field name)` pair per scalar field,
-/// built once per relation load instead of re-formatting the alias for every
-/// cell of every row.
-pub struct IncludeProjection {
-    fields: Vec<(String, String)>,
-}
-
-impl IncludeProjection {
-    /// Build a projection from explicit `(alias, logical name)` pairs.
-    pub fn new(fields: Vec<(String, String)>) -> Self {
-        Self { fields }
-    }
-
-    /// Build the projection for a model's scalar fields.
-    pub fn for_model(model: &ModelIr) -> Self {
-        Self {
-            fields: model
-                .scalar_fields()
-                .map(|field| {
-                    (
-                        format!("{}__{}", model.db_name, field.db_name),
-                        field.logical_name.clone(),
-                    )
-                })
-                .collect(),
-        }
-    }
-}
-
 /// The model a relation's children belong to.
 fn relation_target<'s>(
     state: &'s EngineState,
@@ -180,127 +116,58 @@ fn relation_target<'s>(
         })
 }
 
-/// The include columns [`hydrate_rows_with_includes`] appends to rows of
-/// `model` for `includes`, in the order it appends them, each with the
-/// columns of the child objects [`row_to_json_value`] builds.
-///
-/// This is the layout a compact row set describes in its header, so it has to
-/// follow any change to what those two functions produce.
-pub(crate) fn include_columns(
+/// The includes of `includes` that name a relation of `model`, in field-name
+/// order: the order their columns follow the row's own.
+fn sorted_includes<'s, 'i>(
+    state: &'s EngineState,
+    model: &ModelIr,
+    includes: &'i HashMap<String, IncludeNode>,
+) -> Result<Vec<(&'i String, &'i IncludeNode, &'s RelationInfo)>, ProtocolError> {
+    let relation_map = state.relation_map_for_model(model)?;
+    let mut entries: Vec<_> = includes
+        .iter()
+        .filter_map(|(field_name, include_node)| {
+            let rel_info = relation_map.get(field_name)?;
+            Some((field_name, include_node, rel_info))
+        })
+        .collect();
+    entries.sort_unstable_by_key(|(field_name, _, _)| *field_name);
+    Ok(entries)
+}
+
+/// No rows of `model`, carrying the includes `includes` asks for: the layout
+/// a result describes even when nothing was found.
+fn empty_rows(
     state: &EngineState,
     model: &ModelIr,
     includes: &HashMap<String, IncludeNode>,
-) -> Result<Vec<IncludeColumn>, ProtocolError> {
+) -> Result<HydratedRows, ProtocolError> {
     if includes.is_empty() {
-        return Ok(Vec::new());
+        return Ok(HydratedRows::default());
     }
-    let relation_map = state.relation_map_for_model(model)?;
-    let mut entries: Vec<(&String, &IncludeNode)> = includes.iter().collect();
-    entries.sort_unstable_by_key(|(name, _)| *name);
-
-    let mut columns = Vec::with_capacity(entries.len());
-    for (field_name, include_node) in entries {
-        let Some(rel_info) = relation_map.get(field_name) else {
-            continue;
-        };
-        let target = relation_target(state, rel_info)?;
-        let mut child_columns: Vec<RowColumn> = IncludeProjection::for_model(target)
-            .fields
-            .into_iter()
-            .map(|(_, logical_name)| RowColumn::Value(logical_name))
-            .collect();
-        child_columns.extend(
-            include_columns(state, target, &include_node.nested)?
-                .into_iter()
-                .map(RowColumn::Include),
-        );
-        columns.push(IncludeColumn {
-            name: include_alias(field_name),
-            many: rel_info.is_array,
-            columns: child_columns,
-        });
-    }
-    Ok(columns)
-}
-
-/// Convert a child row into the JSON object attached to its parent, mapping
-/// qualified column aliases back to logical field names and carrying through
-/// any nested `<field>_json` include payloads.
-pub(crate) fn row_to_json_value(projection: &IncludeProjection, row: &Row) -> JsonValue {
-    let mut obj = serde_json::Map::with_capacity(row.len());
-    for (alias, logical_name) in &projection.fields {
-        if let Some(value) = row.get(alias) {
-            obj.insert(logical_name.clone(), value.to_json_plain());
-        }
-    }
-    for (name, value) in row.iter() {
-        if name.ends_with("_json") {
-            obj.insert(name.to_string(), value.to_json_plain());
-        }
-    }
-    JsonValue::Object(obj)
-}
-
-/// Group `child_rows` by FK and produce the per-parent include value, in the
-/// same order as `row_keys`. `key_counts` carries how many parents share each
-/// key so the grouped children can be moved out (not cloned) on the last use;
-/// cloning only happens for keys genuinely shared by multiple parents.
-pub fn build_include_values(
-    row_keys: Vec<Option<GroupKey>>,
-    mut key_counts: HashMap<GroupKey, usize>,
-    child_rows: &[Row],
-    child_join: &str,
-    projection: &IncludeProjection,
-    is_array: bool,
-) -> Vec<Value> {
-    let mut grouped: HashMap<GroupKey, Vec<JsonValue>> = HashMap::with_capacity(key_counts.len());
-    for child_row in child_rows {
-        let Some(fk_value) = child_row.get(child_join) else {
-            continue;
-        };
-        grouped
-            .entry(group_key(fk_value))
-            .or_default()
-            .push(row_to_json_value(projection, child_row));
-    }
-
-    row_keys
+    let built = sorted_includes(state, model, includes)?
         .into_iter()
-        .map(|maybe_key| {
-            let Some(key) = maybe_key else {
-                return empty_include_value(is_array);
-            };
-            let shared = key_counts
-                .get_mut(&key)
-                .map(|count| {
-                    *count -= 1;
-                    *count > 0
-                })
-                .unwrap_or(false);
-            if is_array {
-                let children = if shared {
-                    grouped.get(&key).cloned().unwrap_or_default()
-                } else {
-                    grouped.remove(&key).unwrap_or_default()
-                };
-                Value::Json(JsonValue::Array(children))
-            } else if shared {
-                grouped
-                    .get(&key)
-                    .and_then(|children| children.first().cloned())
-                    .map(Value::Json)
-                    .unwrap_or(Value::Null)
-            } else {
-                grouped
-                    .remove(&key)
-                    .into_iter()
-                    .flatten()
-                    .next()
-                    .map(Value::Json)
-                    .unwrap_or(Value::Null)
-            }
+        .map(|(field_name, include_node, rel_info)| {
+            empty_include(state, field_name, rel_info, include_node)
         })
-        .collect()
+        .collect::<Result<_, _>>()?;
+    Ok(HydratedRows::new(Vec::new(), built))
+}
+
+/// The include `field_name` for no rows yet.
+fn empty_include(
+    state: &EngineState,
+    field_name: &str,
+    rel_info: &RelationInfo,
+    include_node: &IncludeNode,
+) -> Result<IncludeChildren, ProtocolError> {
+    let target = relation_target(state, rel_info)?;
+    Ok(IncludeChildren::new(
+        include_alias(field_name),
+        rel_info.is_array,
+        ChildField::for_model(target),
+        empty_rows(state, target, &include_node.nested)?,
+    ))
 }
 
 /// Signals that an include node cannot be served by the batched path.
@@ -333,17 +200,19 @@ fn partition_window_for(
 }
 
 /// Single-parent fallback path. Used when the batched path cannot run safely
-/// (e.g. a to-one relation carrying per-parent `take`/`skip`).
+/// (e.g. a to-one relation carrying per-parent `take`/`skip`). `None` for a
+/// parent without a key, which no child can reference.
 async fn load_relation_include_value(
     state: &EngineState,
     parent_row: &Row,
     rel_info: &RelationInfo,
     include_node: &IncludeNode,
     tx_id: Option<&str>,
-) -> Result<Value, ProtocolError> {
+) -> Result<Option<HydratedRows>, ProtocolError> {
     let parent_join = parent_join_column(rel_info);
-    let Some(parent_value) = parent_row.get(&parent_join).cloned() else {
-        return Ok(empty_relation_value(rel_info));
+    let parent_value = match parent_row.get(&parent_join) {
+        Some(Value::Null) | None => return Ok(None),
+        Some(value) => value.clone(),
     };
 
     let target_model = relation_target(state, rel_info)?;
@@ -366,7 +235,7 @@ async fn load_relation_include_value(
         },
         skip: include_node.skip,
         include: include_node.nested.clone(),
-        select: std::collections::HashSet::new(),
+        select: HashSet::new(),
         cursor: None,
         backward: false,
         distinct: vec![],
@@ -382,76 +251,50 @@ async fn load_relation_include_value(
         tx_id,
     ))
     .await?;
-
-    let projection = IncludeProjection::for_model(target_model);
-    if rel_info.is_array {
-        Ok(Value::Json(JsonValue::Array(
-            child_rows
-                .iter()
-                .map(|row| row_to_json_value(&projection, row))
-                .collect(),
-        )))
-    } else {
-        Ok(child_rows
-            .first()
-            .map(|row| Value::Json(row_to_json_value(&projection, row)))
-            .unwrap_or(Value::Null))
-    }
+    Ok(Some(child_rows))
 }
 
 /// Batched path: load all children for `parent_rows` in one query, then group
-/// in memory. Returns the per-parent include value in the same order as
-/// `parent_rows`. Returns `Ok(None)` when the caller should fall back to
+/// them by parent. Returns `Ok(None)` when the caller should fall back to
 /// per-parent execution.
 async fn batch_load_relation_include(
     state: &EngineState,
     parent_rows: &[Row],
+    field_name: &str,
     rel_info: &RelationInfo,
     include_node: &IncludeNode,
     tx_id: Option<&str>,
-) -> Result<Option<Vec<Value>>, ProtocolError> {
+) -> Result<Option<IncludeChildren>, ProtocolError> {
     let window = match partition_window_for(rel_info, include_node) {
         Ok(window) => window,
         Err(Unwindowable) => return Ok(None),
     };
 
     let parent_join = parent_join_column(rel_info);
+    let parent_position = column_position(parent_rows.first(), &parent_join);
 
     let mut row_keys: Vec<Option<GroupKey>> = Vec::with_capacity(parent_rows.len());
-    let mut key_counts: HashMap<GroupKey, usize> = HashMap::with_capacity(parent_rows.len());
+    let mut seen: HashSet<GroupKey> = HashSet::with_capacity(parent_rows.len());
     let mut unique_values: Vec<Value> = Vec::with_capacity(parent_rows.len());
 
     for parent_row in parent_rows {
-        match parent_row.get(&parent_join) {
+        match column_value(parent_row, &parent_join, parent_position) {
             Some(Value::Null) | None => row_keys.push(None),
             Some(value) => {
                 let key = group_key(value);
-                match key_counts.entry(key.clone()) {
-                    Entry::Vacant(entry) => {
-                        entry.insert(1);
-                        unique_values.push(value.clone());
-                    }
-                    Entry::Occupied(mut entry) => *entry.get_mut() += 1,
+                if seen.insert(key.clone()) {
+                    unique_values.push(value.clone());
                 }
                 row_keys.push(Some(key));
             }
         }
     }
 
-    if unique_values.is_empty() {
-        return Ok(Some(
-            parent_rows
-                .iter()
-                .map(|_| empty_relation_value(rel_info))
-                .collect(),
-        ));
-    }
-
     let target_model = relation_target(state, rel_info)?;
 
     // Half the backend's bind limit, leaving room for the child filter's own parameters.
     let keys_per_query = (state.max_bind_parameters() / 2).max(1);
-    let mut child_rows = Vec::new();
+    let mut children: Option<HydratedRows> = None;
     let mut remaining_keys = unique_values.into_iter();
     loop {
         let keys: Vec<Value> = remaining_keys.by_ref().take(keys_per_query).collect();
@@ -472,7 +315,7 @@ async fn batch_load_relation_include(
             take: None,
             skip: None,
             include: include_node.nested.clone(),
-            select: std::collections::HashSet::new(),
+            select: HashSet::new(),
             cursor: None,
             backward: false,
             distinct: vec![],
@@ -481,29 +324,34 @@ async fn batch_load_relation_include(
             join: relation_join(state, rel_info)?,
         };
 
-        let mut rows = Box::pin(execute_find_many_rows(
+        let rows = Box::pin(execute_find_many_rows(
             state,
             target_model,
             query_args,
             tx_id,
         ))
         .await?;
-        child_rows.append(&mut rows);
+        match children.as_mut() {
+            Some(loaded) => loaded.append(rows),
+            None => children = Some(rows),
+        }
     }
+    let children = match children {
+        Some(children) => children,
+        None => empty_rows(state, target_model, &include_node.nested)?,
+    };
 
-    let projection = IncludeProjection::for_model(target_model);
-    let child_join = child_join_column(rel_info).alias();
-    Ok(Some(build_include_values(
-        row_keys,
-        key_counts,
-        &child_rows,
-        &child_join,
-        &projection,
+    Ok(Some(IncludeChildren::grouped(
+        include_alias(field_name),
         rel_info.is_array,
+        ChildField::for_model(target_model),
+        children,
+        &child_join_column(rel_info).alias(),
+        &row_keys,
     )))
 }
 
-/// Load the per-parent include values for one relation: batched query when
+/// Load the children of one relation for every row: batched query when
 /// possible, per-parent fallback otherwise. The fallback runs its child
 /// queries concurrently (bounded, order-preserving) outside transactions and
 /// sequentially inside them, where a single connection is available.
@@ -513,236 +361,87 @@ async fn batch_load_relation_include(
 async fn load_relation_values(
     state: &EngineState,
     rows: &[Row],
+    field_name: &str,
     rel_info: &RelationInfo,
     include_node: &IncludeNode,
     tx_id: Option<&str>,
-) -> Result<Vec<Value>, ProtocolError> {
-    if let Some(values) =
-        batch_load_relation_include(state, rows, rel_info, include_node, tx_id).await?
+) -> Result<IncludeChildren, ProtocolError> {
+    if let Some(include) =
+        batch_load_relation_include(state, rows, field_name, rel_info, include_node, tx_id).await?
     {
-        return Ok(values);
+        return Ok(include);
     }
 
-    if tx_id.is_none() {
+    let per_parent: Vec<Option<HydratedRows>> = if tx_id.is_none() {
         let child_loads: Vec<_> = rows
             .iter()
             .map(|parent_row| {
                 load_relation_include_value(state, parent_row, rel_info, include_node, None)
             })
             .collect();
-        return stream::iter(child_loads)
+        stream::iter(child_loads)
             .buffered(PER_PARENT_CONCURRENCY)
             .try_collect()
-            .await;
-    }
+            .await?
+    } else {
+        let mut loaded = Vec::with_capacity(rows.len());
+        for parent_row in rows {
+            loaded.push(
+                load_relation_include_value(state, parent_row, rel_info, include_node, tx_id)
+                    .await?,
+            );
+        }
+        loaded
+    };
 
-    let mut values = Vec::with_capacity(rows.len());
-    for parent_row in rows {
-        values.push(
-            load_relation_include_value(state, parent_row, rel_info, include_node, tx_id).await?,
-        );
+    let mut include = empty_include(state, field_name, rel_info, include_node)?;
+    for children in per_parent {
+        include.push_row(children);
     }
-    Ok(values)
+    Ok(include)
 }
 
-/// Attach include payloads (one column per relation field) to every row in
-/// `rows`, preferring a single batched child query per relation. Falls back to
-/// per-parent execution when the include node carries `take`/`skip`.
-/// Relations are processed in field-name order so the appended `<field>_json`
-/// columns (and the child queries) are deterministic across runs. Outside
-/// transactions, sibling relations load in parallel (they are independent
-/// queries on pooled connections); inside a transaction the single connection
-/// forces sequential execution.
+/// Load the children of every include for `rows`, preferring a single batched
+/// child query per relation. Falls back to per-parent execution when the
+/// include node carries `take`/`skip`. Relations are processed in field-name
+/// order so the `<field>_json` columns (and the child queries) are
+/// deterministic across runs. Outside transactions, sibling relations load in
+/// parallel (they are independent queries on pooled connections); inside a
+/// transaction the single connection forces sequential execution.
 pub(super) async fn hydrate_rows_with_includes(
     state: &EngineState,
     model: &ModelIr,
     rows: Vec<Row>,
     includes: &HashMap<String, IncludeNode>,
     tx_id: Option<&str>,
-) -> Result<Vec<Row>, ProtocolError> {
-    if rows.is_empty() || includes.is_empty() {
-        return Ok(rows);
+) -> Result<HydratedRows, ProtocolError> {
+    if includes.is_empty() {
+        return Ok(HydratedRows::flat(rows));
+    }
+    if rows.is_empty() {
+        return empty_rows(state, model, includes);
     }
 
-    let relation_map = state.relation_map_for_model(model)?;
-
-    let mut include_entries: Vec<(&String, &IncludeNode)> = includes.iter().collect();
-    include_entries.sort_unstable_by_key(|(a, _)| *a);
-
-    let mut per_relation_values: Vec<(String, Vec<Value>)> = if tx_id.is_none() {
+    let entries = sorted_includes(state, model, includes)?;
+    let loaded = if tx_id.is_none() {
         let rows_ref = &rows;
-        let loads: Vec<_> = include_entries
-            .into_iter()
-            .filter_map(|(field_name, include_node)| {
-                let rel_info = relation_map.get(field_name)?;
-                Some(async move {
-                    let values =
-                        load_relation_values(state, rows_ref, rel_info, include_node, None).await?;
-                    Ok::<_, ProtocolError>((field_name.clone(), values))
-                })
+        let loads: Vec<_> = entries
+            .iter()
+            .map(|(field_name, include_node, rel_info)| {
+                load_relation_values(state, rows_ref, field_name, rel_info, include_node, None)
             })
             .collect();
         futures::future::try_join_all(loads).await?
     } else {
-        let mut acc = Vec::with_capacity(includes.len());
-        for (field_name, include_node) in include_entries {
-            let Some(rel_info) = relation_map.get(field_name) else {
-                continue;
-            };
-            let values = load_relation_values(state, &rows, rel_info, include_node, tx_id).await?;
-            acc.push((field_name.clone(), values));
+        let mut loaded = Vec::with_capacity(entries.len());
+        for (field_name, include_node, rel_info) in &entries {
+            loaded.push(
+                load_relation_values(state, &rows, field_name, rel_info, include_node, tx_id)
+                    .await?,
+            );
         }
-        acc
+        loaded
     };
 
-    let mut hydrated = Vec::with_capacity(rows.len());
-    for (idx, row) in rows.into_iter().enumerate() {
-        let mut hydrated_row = row;
-        for (field_name, values) in &mut per_relation_values {
-            let value = std::mem::replace(&mut values[idx], Value::Null);
-            hydrated_row.push_column(include_alias(field_name), value);
-        }
-        hydrated.push(hydrated_row);
-    }
-
-    Ok(hydrated)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn child_row(fk: i64, title: &str) -> Row {
-        Row::new(vec![
-            (
-                "blog_posts__title".to_string(),
-                Value::String(title.to_string()),
-            ),
-            ("blog_posts__author_id".to_string(), Value::I64(fk)),
-        ])
-    }
-
-    fn test_projection() -> IncludeProjection {
-        IncludeProjection::new(vec![
-            ("blog_posts__title".to_string(), "title".to_string()),
-            ("blog_posts__author_id".to_string(), "authorId".to_string()),
-        ])
-    }
-
-    #[test]
-    fn group_key_normalizes_integer_widths() {
-        assert_eq!(group_key(&Value::I32(5)), group_key(&Value::I64(5)));
-        assert_ne!(group_key(&Value::I64(5)), group_key(&Value::I64(6)));
-        assert_ne!(
-            group_key(&Value::I64(5)),
-            group_key(&Value::String("5".to_string()))
-        );
-    }
-
-    #[test]
-    fn group_key_matches_enum_and_string_variants() {
-        assert_eq!(
-            group_key(&Value::Enum {
-                value: "ADMIN".to_string(),
-                type_name: "role".to_string(),
-            }),
-            group_key(&Value::String("ADMIN".to_string()))
-        );
-    }
-
-    #[test]
-    fn build_include_values_groups_children_per_parent() {
-        let row_keys = vec![
-            Some(GroupKey::Int(1)),
-            None,
-            Some(GroupKey::Int(2)),
-            Some(GroupKey::Int(3)),
-        ];
-        let key_counts = HashMap::from([
-            (GroupKey::Int(1), 1usize),
-            (GroupKey::Int(2), 1),
-            (GroupKey::Int(3), 1),
-        ]);
-        let child_rows = vec![child_row(1, "a1"), child_row(1, "a2"), child_row(3, "c1")];
-
-        let values = build_include_values(
-            row_keys,
-            key_counts,
-            &child_rows,
-            "blog_posts__author_id",
-            &test_projection(),
-            true,
-        );
-
-        assert_eq!(values.len(), 4);
-        let Value::Json(JsonValue::Array(first)) = &values[0] else {
-            panic!(
-                "array relation should produce a JSON array, got {:?}",
-                values[0]
-            );
-        };
-        assert_eq!(first.len(), 2);
-        assert_eq!(first[0]["title"], "a1");
-        assert_eq!(first[0]["authorId"], 1);
-        assert_eq!(values[1], Value::Json(JsonValue::Array(vec![])));
-        assert_eq!(values[2], Value::Json(JsonValue::Array(vec![])));
-        let Value::Json(JsonValue::Array(last)) = &values[3] else {
-            panic!(
-                "array relation should produce a JSON array, got {:?}",
-                values[3]
-            );
-        };
-        assert_eq!(last.len(), 1);
-        assert_eq!(last[0]["title"], "c1");
-    }
-
-    #[test]
-    fn build_include_values_duplicates_children_for_shared_keys() {
-        // Two parents share PK value 1 (e.g. self-join shapes); both must get
-        // the full child set even though the last use moves instead of cloning.
-        let row_keys = vec![Some(GroupKey::Int(1)), Some(GroupKey::Int(1))];
-        let key_counts = HashMap::from([(GroupKey::Int(1), 2usize)]);
-        let child_rows = vec![child_row(1, "a1"), child_row(1, "a2")];
-
-        let values = build_include_values(
-            row_keys,
-            key_counts,
-            &child_rows,
-            "blog_posts__author_id",
-            &test_projection(),
-            true,
-        );
-
-        for value in &values {
-            let Value::Json(JsonValue::Array(children)) = value else {
-                panic!("array relation should produce a JSON array, got {value:?}");
-            };
-            assert_eq!(children.len(), 2);
-        }
-    }
-
-    #[test]
-    fn build_include_values_takes_first_child_for_to_one_relations() {
-        let row_keys = vec![Some(GroupKey::Int(1)), Some(GroupKey::Int(2))];
-        let key_counts = HashMap::from([(GroupKey::Int(1), 1usize), (GroupKey::Int(2), 1)]);
-        let child_rows = vec![child_row(1, "first"), child_row(1, "second")];
-
-        let values = build_include_values(
-            row_keys,
-            key_counts,
-            &child_rows,
-            "blog_posts__author_id",
-            &test_projection(),
-            false,
-        );
-
-        let Value::Json(JsonValue::Object(obj)) = &values[0] else {
-            panic!(
-                "to-one relation should produce a JSON object, got {:?}",
-                values[0]
-            );
-        };
-        assert_eq!(obj["title"], "first");
-        assert_eq!(values[1], Value::Null);
-    }
+    Ok(HydratedRows::new(rows, loaded))
 }

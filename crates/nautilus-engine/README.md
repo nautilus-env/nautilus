@@ -163,7 +163,7 @@ Paths below are relative to `src/`.
 | `handlers/crud/include.rs`, `handlers/crud/aggregation.rs`, `handlers/crud/raw.rs` | Relation hydration, aggregate/group queries and raw execution |
 | `filter/` | JSON and typed argument adapters, shared checks, predicates, ordering and includes |
 | `metadata/` | Cached field hints, logical/physical names and relation maps |
-| `conversion/` | Request values, row normalization/serialization, extensions and composite literals |
+| `conversion/` | Request values, row normalization/serialization, include children kept with their rows, extensions and composite literals |
 | `state/` | State construction, database clients, statement execution and transaction lifetime |
 | `plan_cache.rs`, `metrics.rs`, `observability.rs` | Cached read plans, measurements and tracing configuration |
 | `transport.rs` | Stdin/stdout concurrency, response delivery and request cancellation |

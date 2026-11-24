@@ -324,9 +324,8 @@ formats. For crates that depend on Nautilus directly:
   turns a row set into the objects version 1 writes.
 - `HandshakeResult::protocol_version` is the version of the session, the
   client's own, instead of the engine's newest.
-- `conversion::data_result` takes a `RowLayout`: `RowLayout::flat(version)`,
-  or `RowLayout::with_includes(version, &includes)` for rows that carry
-  include columns.
+- `conversion::data_result` takes the `RowFormat` of the request after the
+  rows: `data_result(&rows, RowFormat::for_version(version))`.
 
 ### Security
 
@@ -370,8 +369,26 @@ formats. For crates that depend on Nautilus directly:
 - `SECURITY.md` says how to report a vulnerability and what the engine, raw SQL
   and filters built from request bodies expect of the application.
 
+### Changed
+
+- **Includes are written from their child rows.** The engine turned every child
+  row of an include into a JSON object, with its own copy of each field name and
+  value, copied that object again for every parent that shared it (posts with
+  the same author) and once more at each level of nesting, and then wrote the
+  objects out. It now keeps the rows the child query read and writes them
+  straight into the result; parents with the same key share them. Results are
+  the same bytes as before. On SQLite, 200 authors with their 100 posts each
+  answer in 60 ms instead of 77, 2,000 posts with their author in 22 ms instead
+  of 28, and 40 authors with their posts and the posts' comments and tags in
+  13 ms instead of 19.
+
 ### Fixed
 
+- **A child field stored in a column whose name ends in `_json`.** Each child
+  object of an include in a version 1 result held such a field twice, the second
+  time under its column alias: `"payloadJson":"…","Post__payload_json":"…"` for
+  `payloadJson String @map("payload_json")`. So did the rows an embedded Rust
+  client reads. The field is now written once, under its name.
 - **`transaction.batch` results.** Each result reached the client wrapped as
   `{"$serde_json::private::RawValue": "..."}` with the real result as a string
   inside, because the engine serialized the batch with a serializer that does not

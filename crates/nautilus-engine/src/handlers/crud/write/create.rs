@@ -8,14 +8,14 @@
 use nautilus_connector::Row;
 use nautilus_core::{Insert, InsertCapacity};
 use nautilus_protocol::{
-    CreateParams, ProtocolError, ResultJson, RpcRequest, check_protocol_version,
+    CreateParams, ProtocolError, ResultJson, RowFormat, RpcRequest, check_protocol_version,
 };
 use nautilus_schema::ir::ModelIr;
 use serde_json::Value as JsonValue;
 
 use super::input::{ensure_known_data_keys, insert_columns};
 use super::read_back::inserted_row_filter;
-use crate::conversion::{RowLayout, count_result, mutation_result};
+use crate::conversion::{count_result, mutation_result};
 use crate::handlers::crud::common::{MutationResultData, execute_mutation_result};
 use crate::handlers::crud::nested;
 use crate::handlers::crud::read::find_rows_by_expr;
@@ -141,9 +141,9 @@ pub(in crate::handlers) async fn handle_create(
 ) -> Result<ResultJson, ProtocolError> {
     let params: CreateParams = parse_params(&request, "create")?;
 
-    let layout = RowLayout::flat(params.protocol_version);
+    let format = RowFormat::for_version(params.protocol_version);
     match execute_create(state, params).await? {
-        MutationResultData::Rows(rows) => mutation_result(&rows, layout),
+        MutationResultData::Rows(rows) => mutation_result(&rows, format),
         MutationResultData::Count(count) => count_result(count),
     }
 }

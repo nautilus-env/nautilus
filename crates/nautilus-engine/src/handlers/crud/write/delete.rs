@@ -7,10 +7,11 @@
 
 use nautilus_core::{Delete, DeleteCapacity};
 use nautilus_protocol::{
-    DeleteManyParams, DeleteParams, ProtocolError, ResultJson, RpcRequest, check_protocol_version,
+    DeleteManyParams, DeleteParams, ProtocolError, ResultJson, RowFormat, RpcRequest,
+    check_protocol_version,
 };
 
-use crate::conversion::{RowLayout, count_result, mutation_result};
+use crate::conversion::{count_result, mutation_result};
 use crate::handlers::crud::common::{
     MutationResultData, ensure_single_record_filter, execute_mutation_result,
     parse_optional_model_filter,
@@ -87,9 +88,9 @@ pub(in crate::handlers) async fn handle_delete(
     let params: DeleteParams = parse_params(&request, "delete")?;
     ensure_single_record_filter("delete", &params.filter)?;
 
-    let layout = RowLayout::flat(params.protocol_version);
+    let format = RowFormat::for_version(params.protocol_version);
     match execute_delete(state, params).await? {
-        MutationResultData::Rows(rows) => mutation_result(&rows, layout),
+        MutationResultData::Rows(rows) => mutation_result(&rows, format),
         MutationResultData::Count(count) => count_result(count),
     }
 }

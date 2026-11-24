@@ -1,11 +1,11 @@
 use nautilus_connector::Row;
 use nautilus_core::Value;
 use nautilus_engine::conversion::{
-    RowLayout, ValueHint, check_protocol_version, data_result, ensure_scalar_input,
-    holds_structured_json, json_to_value, json_to_value_field, normalize_row_with_hints,
-    normalize_rows_with_hints, to_snake_case,
+    ValueHint, check_protocol_version, data_result, ensure_scalar_input, holds_structured_json,
+    json_to_value, json_to_value_field, normalize_row_with_hints, normalize_rows_with_hints,
+    to_snake_case,
 };
-use nautilus_protocol::{MIN_PROTOCOL_VERSION, PROTOCOL_VERSION, RowSet};
+use nautilus_protocol::{MIN_PROTOCOL_VERSION, PROTOCOL_VERSION, RowFormat, RowSet};
 use nautilus_schema::ir::{ResolvedFieldType, ScalarType};
 use serde_json::json;
 
@@ -404,8 +404,8 @@ fn json_to_value_field_postgis_spatial_array() {
     );
 }
 
-const KEYED: RowLayout<'static> = RowLayout::flat(MIN_PROTOCOL_VERSION);
-const COMPACT: RowLayout<'static> = RowLayout::flat(PROTOCOL_VERSION);
+const KEYED: RowFormat = RowFormat::for_version(MIN_PROTOCOL_VERSION);
+const COMPACT: RowFormat = RowFormat::for_version(PROTOCOL_VERSION);
 
 /// The rows of a version 1 result, after checking that the version 2 result
 /// for them keys back to the same objects.

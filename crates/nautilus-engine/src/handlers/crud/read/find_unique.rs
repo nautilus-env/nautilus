@@ -13,14 +13,14 @@ use nautilus_connector::Row;
 use nautilus_core::{Expr, Select, SelectCapacity, SelectItem};
 use nautilus_dialect::{Sql, SqlOutput};
 use nautilus_protocol::{
-    FindUniqueParams, ProtocolError, ResultJson, RpcRequest, check_protocol_version,
+    FindUniqueParams, ProtocolError, ResultJson, RowFormat, RpcRequest, check_protocol_version,
 };
 use nautilus_schema::ir::ModelIr;
 use serde_json::Value as JsonValue;
 
 use super::find_many::execute_find_many_typed;
 use super::plan::find_unique_plan_key;
-use crate::conversion::{RowLayout, ValueHint, data_result, normalize_rows_with_hints};
+use crate::conversion::{ValueHint, data_result, normalize_rows_with_hints};
 use crate::filter::qualify_filter_columns;
 use crate::handlers::crud::common::{ensure_unique_filter, parse_and_qualify_model_filter};
 use crate::handlers::{get_model_or_error, parse_params};
@@ -205,11 +205,11 @@ pub(in crate::handlers) async fn execute_find_unique_typed(
 async fn find_unique_rows(
     state: &EngineState,
     request: RpcRequest,
-) -> Result<(Vec<Row>, RowLayout<'static>), ProtocolError> {
+) -> Result<(Vec<Row>, RowFormat), ProtocolError> {
     let params: FindUniqueParams = parse_params(&request, "findUnique")?;
 
     check_protocol_version(params.protocol_version)?;
-    let layout = RowLayout::flat(params.protocol_version);
+    let format = RowFormat::for_version(params.protocol_version);
     let tx_id = params.transaction_id;
 
     let model = get_model_or_error(state, &params.model)?;
@@ -229,7 +229,7 @@ async fn find_unique_rows(
         tx_id.as_deref(),
     )
     .await?;
-    Ok((rows, layout))
+    Ok((rows, format))
 }
 
 /// Handle `query.findUnique`.
@@ -237,8 +237,8 @@ pub(in crate::handlers) async fn handle_find_unique(
     state: &EngineState,
     request: RpcRequest,
 ) -> Result<ResultJson, ProtocolError> {
-    let (rows, layout) = find_unique_rows(state, request).await?;
-    data_result(&rows, layout)
+    let (rows, format) = find_unique_rows(state, request).await?;
+    data_result(&rows, format)
 }
 
 /// Handle `query.findUniqueOrThrow`.
@@ -246,13 +246,13 @@ pub(in crate::handlers) async fn handle_find_unique_or_throw(
     state: &EngineState,
     request: RpcRequest,
 ) -> Result<ResultJson, ProtocolError> {
-    let (rows, layout) = find_unique_rows(state, request).await?;
+    let (rows, format) = find_unique_rows(state, request).await?;
     if rows.is_empty() {
         return Err(ProtocolError::RecordNotFound(
             "findUniqueOrThrow: no record found matching the given filter".to_string(),
         ));
     }
-    data_result(&rows, layout)
+    data_result(&rows, format)
 }
 
 /// Load up to `limit` rows of `model` matching `filter`, projecting every

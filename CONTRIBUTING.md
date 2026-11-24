@@ -99,8 +99,9 @@ benchmark for the path actually changed.
    handler answers through `conversion/serialize.rs` (`data_result`,
    `mutation_result`, `count_result`, `result_json`), which writes the result
    once into the bytes the transport sends. Rows go out in the format of the
-   request's `protocolVersion`: pass a `RowLayout` built from it, with the
-   `include_columns` of a read that hydrates includes.
+   request's `protocolVersion`: pass `RowFormat::for_version` of it. A read
+   that hydrates includes passes its `HydratedRows`, which keep each include's
+   child rows with their parents until they are written.
 3. **Reuse planning and execution.** Reads share `read/plan.rs`; streaming has
    its own consumer in `read/stream.rs`. Add SQL-independent query structure in
    [core](crates/nautilus-core/src/) and rendering in

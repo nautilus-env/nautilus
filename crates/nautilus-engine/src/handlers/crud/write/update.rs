@@ -10,14 +10,15 @@
 use nautilus_connector::Row;
 use nautilus_core::{Update, UpdateCapacity};
 use nautilus_protocol::{
-    ProtocolError, ResultJson, RpcRequest, UpdateManyParams, UpdateParams, check_protocol_version,
+    ProtocolError, ResultJson, RowFormat, RpcRequest, UpdateManyParams, UpdateParams,
+    check_protocol_version,
 };
 use nautilus_schema::ir::ModelIr;
 use serde_json::Value as JsonValue;
 
 use super::input::{ensure_known_data_keys, update_assignments};
 use super::read_back::updated_rows_filter;
-use crate::conversion::{RowLayout, count_result, mutation_result};
+use crate::conversion::{count_result, mutation_result};
 use crate::handlers::crud::common::{
     MutationResultData, ensure_single_record_filter, execute_mutation_result,
     parse_optional_model_filter,
@@ -191,9 +192,9 @@ pub(in crate::handlers) async fn handle_update(
     let params: UpdateParams = parse_params(&request, "update")?;
     ensure_single_record_filter("update", &params.filter)?;
 
-    let layout = RowLayout::flat(params.protocol_version);
+    let format = RowFormat::for_version(params.protocol_version);
     match execute_update(state, params).await? {
-        MutationResultData::Rows(rows) => mutation_result(&rows, layout),
+        MutationResultData::Rows(rows) => mutation_result(&rows, format),
         MutationResultData::Count(count) => count_result(count),
     }
 }

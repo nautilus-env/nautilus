@@ -5,14 +5,15 @@ use std::collections::HashMap;
 
 use nautilus_core::{Expr, Select, SelectCapacity, SelectItem, Value};
 use nautilus_protocol::{
-    AggregateParams, GroupByParams, ProtocolError, ResultJson, RpcRequest, check_protocol_version,
+    AggregateParams, GroupByParams, ProtocolError, ResultJson, RowFormat, RpcRequest,
+    check_protocol_version,
 };
 use nautilus_schema::ir::{FieldIr, ModelIr, ResolvedFieldType, ScalarType};
 use serde_json::Value as JsonValue;
 
 use nautilus_connector::Row;
 
-use crate::conversion::{RowLayout, ValueHint, data_result};
+use crate::conversion::{ValueHint, data_result};
 use crate::filter::{
     aggregate_call, parse_group_by_order_by, parse_having, qualify_filter_columns,
 };
@@ -505,9 +506,9 @@ pub(in crate::handlers) async fn handle_aggregate(
     request: RpcRequest,
 ) -> Result<ResultJson, ProtocolError> {
     let params: AggregateParams = parse_params(&request, "aggregate")?;
-    let layout = RowLayout::flat(params.protocol_version);
+    let format = RowFormat::for_version(params.protocol_version);
     let rows = execute_aggregate_rows(state, params).await?;
-    data_result(&rows, layout)
+    data_result(&rows, format)
 }
 
 pub(in crate::handlers) async fn handle_aggregate_typed(
@@ -592,9 +593,9 @@ pub(in crate::handlers) async fn handle_group_by(
     request: RpcRequest,
 ) -> Result<ResultJson, ProtocolError> {
     let params: GroupByParams = parse_params(&request, "groupBy")?;
-    let layout = RowLayout::flat(params.protocol_version);
+    let format = RowFormat::for_version(params.protocol_version);
     let rows = execute_group_by_rows(state, params).await?;
-    data_result(&rows, layout)
+    data_result(&rows, format)
 }
 
 pub(in crate::handlers) async fn handle_group_by_embedded(
