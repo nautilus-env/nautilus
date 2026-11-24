@@ -21,6 +21,10 @@ pub struct PostgresDialect;
 /// The deepest offset PostgreSQL binds; see [`PostgresDialect::binds_offset`].
 const MAX_BOUND_OFFSET: u32 = 1_000;
 
+/// The shortest list PostgreSQL binds as one array; see
+/// [`PostgresDialect::binds_list_as_array`].
+const MIN_ARRAY_LIST_LEN: usize = 10;
+
 impl Dialect for PostgresDialect {
     fn supports_distinct_on(&self) -> bool {
         true
@@ -39,6 +43,20 @@ impl Dialect for PostgresDialect {
     /// statement: see [`Sql::persistent`].
     fn binds_offset(&self, skip: u32) -> bool {
         skip <= MAX_BOUND_OFFSET
+    }
+
+    /// Binds a list of at least ten values of one array element type as one
+    /// array, rendered `= ANY($1)` / `<> ALL($1)`, and leaves a shorter list,
+    /// or one holding a `NULL` or a value with no array type, an `IN` list.
+    ///
+    /// PostgreSQL plans a prepared `= ANY($1)` generically as if the array
+    /// held ten elements. For a shorter array the plan made for its own values
+    /// always costs less, so the statement would be planned again on every
+    /// execution, where a short `IN` list moves to its generic plan after five.
+    /// From ten values up, lists of every length share one statement and one
+    /// generic plan.
+    fn binds_list_as_array(&self, values: &[Value]) -> bool {
+        is_array_list(values.iter().map(Some))
     }
     fn render_select_owned(&self, select: Select) -> Result<Sql> {
         Self::render_select_with_aliases(select, OutputAliases::default()).map(|output| output.sql)
@@ -302,7 +320,33 @@ fn render_expr_owned(ctx: &mut RenderContext, expr: &mut Expr) {
             }
         }
         Expr::Binary { left, op, right } => {
-            if matches!(*op, BinaryOp::In | BinaryOp::NotIn) {
+            if matches!(*op, BinaryOp::In | BinaryOp::NotIn)
+                && let Expr::List(exprs) = right.as_mut()
+                && is_array_list(exprs.iter().map(list_param))
+            {
+                let array = Value::Array(
+                    std::mem::take(exprs)
+                        .into_iter()
+                        .filter_map(|expr| match expr {
+                            Expr::Param(value) => Some(value),
+                            _ => None,
+                        })
+                        .collect(),
+                );
+                let cast = postgres_param_cast(&array);
+                ctx.sql.push('(');
+                render_expr_owned(ctx, left.as_mut());
+                ctx.sql.push_str(if matches!(*op, BinaryOp::In) {
+                    " = ANY("
+                } else {
+                    " <> ALL("
+                });
+                ctx.push_param(array);
+                if let Some(cast) = cast {
+                    cast.push_sql(&mut ctx.sql);
+                }
+                ctx.sql.push_str("))");
+            } else if matches!(*op, BinaryOp::In | BinaryOp::NotIn) {
                 ctx.sql.push('(');
                 render_expr_owned(ctx, left.as_mut());
                 ctx.sql.push(' ');
@@ -486,6 +530,72 @@ fn homogeneous_text_array_type(items: &[Value]) -> Option<String> {
             _ => false,
         })
         .then(|| type_name.clone())
+}
+
+fn list_param(expr: &Expr) -> Option<&Value> {
+    match expr {
+        Expr::Param(value) => Some(value),
+        _ => None,
+    }
+}
+
+/// Whether a list of bound values (`None` for an item that is not one) is
+/// long enough to bind as an array and every value is an element of the same
+/// array type. See [`PostgresDialect::binds_list_as_array`].
+fn is_array_list<'a>(mut items: impl ExactSizeIterator<Item = Option<&'a Value>>) -> bool {
+    if items.len() < MIN_ARRAY_LIST_LEN {
+        return false;
+    }
+    let Some(Some(first)) = items.next() else {
+        return false;
+    };
+    is_array_element(first)
+        && items.all(|item| item.is_some_and(|item| same_element_type(first, item)))
+}
+
+/// The values the connector binds as elements of a typed array: those with
+/// an array type of their own, and the ones sent as text whose array the
+/// dialect casts to (enum labels, extension scalars, PostGIS values).
+fn is_array_element(value: &Value) -> bool {
+    matches!(
+        value,
+        Value::Bool(_)
+            | Value::I32(_)
+            | Value::I64(_)
+            | Value::F32(_)
+            | Value::F64(_)
+            | Value::Decimal(_)
+            | Value::DateTime(_)
+            | Value::DateTimeTz(_)
+            | Value::Date(_)
+            | Value::Time(_)
+            | Value::Interval(_)
+            | Value::Uuid(_)
+            | Value::String(_)
+            | Value::Hstore(_)
+            | Value::Geometry(_)
+            | Value::Geography(_)
+            | Value::Extension { .. }
+            | Value::Enum { .. }
+    )
+}
+
+fn same_element_type(first: &Value, item: &Value) -> bool {
+    match (first, item) {
+        (
+            Value::Enum { type_name, .. },
+            Value::Enum {
+                type_name: other, ..
+            },
+        )
+        | (
+            Value::Extension { type_name, .. },
+            Value::Extension {
+                type_name: other, ..
+            },
+        ) => type_name == other,
+        _ => std::mem::discriminant(first) == std::mem::discriminant(item),
+    }
 }
 
 fn is_homogeneous_geometry_array(value: &Value) -> bool {
@@ -706,6 +816,209 @@ mod tests {
                 assert_eq!(arr[1], Value::I32(200));
             }
             _ => panic!("Expected Array value"),
+        }
+    }
+
+    fn ids(range: std::ops::Range<i64>) -> Vec<Value> {
+        range.map(Value::I64).collect()
+    }
+
+    fn render_filter(filter: Expr) -> Sql {
+        let select = Select::from_table("posts").filter(filter).build().unwrap();
+        PostgresDialect.render_select(&select).unwrap()
+    }
+
+    fn in_list(values: Vec<Value>) -> Expr {
+        Expr::qualified_column("posts", "author_id")
+            .in_list(values.into_iter().map(Expr::param).collect())
+    }
+
+    #[test]
+    fn a_list_of_ten_values_binds_as_one_array() {
+        let sql = render_filter(in_list(ids(1..11)));
+        assert_eq!(
+            sql.text,
+            "SELECT * FROM \"posts\" WHERE (\"posts\".\"author_id\" = ANY($1))"
+        );
+        assert_eq!(sql.params, vec![Value::Array(ids(1..11))]);
+
+        let sql = render_filter(
+            Expr::qualified_column("posts", "author_id")
+                .not_in_list(ids(1..11).into_iter().map(Expr::param).collect()),
+        );
+        assert_eq!(
+            sql.text,
+            "SELECT * FROM \"posts\" WHERE (\"posts\".\"author_id\" <> ALL($1))"
+        );
+        assert_eq!(sql.params, vec![Value::Array(ids(1..11))]);
+    }
+
+    #[test]
+    fn a_list_of_nine_values_stays_an_in_list() {
+        let sql = render_filter(in_list(ids(1..10)));
+        assert_eq!(
+            sql.text,
+            "SELECT * FROM \"posts\" WHERE (\"posts\".\"author_id\" IN ($1, $2, $3, $4, $5, $6, $7, $8, $9))"
+        );
+        assert_eq!(sql.params, ids(1..10));
+        assert!(!PostgresDialect.binds_list_as_array(&ids(1..10)));
+    }
+
+    #[test]
+    fn lists_of_every_length_from_ten_share_one_statement() {
+        let texts: Vec<String> = [10, 11, 250, 70_000]
+            .into_iter()
+            .map(|len| render_filter(in_list(ids(0..len))).text)
+            .collect();
+        assert!(texts.iter().all(|text| *text == texts[0]), "{texts:?}");
+
+        let sql = render_filter(in_list(ids(0..70_000)));
+        assert_eq!(
+            sql.params.len(),
+            1,
+            "past the 65,535 parameters of one statement"
+        );
+    }
+
+    #[test]
+    fn an_array_list_is_numbered_among_the_other_parameters() {
+        let filter = Expr::qualified_column("posts", "status")
+            .eq(Expr::param(Value::I32(1)))
+            .and(in_list(ids(1..13)))
+            .and(Expr::qualified_column("posts", "views").gt(Expr::param(Value::I32(5))));
+        let sql = render_filter(filter);
+        assert_eq!(
+            sql.text,
+            "SELECT * FROM \"posts\" WHERE (((\"posts\".\"status\" = $1) AND (\"posts\".\"author_id\" = ANY($2))) AND (\"posts\".\"views\" > $3))"
+        );
+        assert_eq!(
+            sql.params,
+            vec![Value::I32(1), Value::Array(ids(1..13)), Value::I32(5)]
+        );
+    }
+
+    #[test]
+    fn an_array_list_takes_the_cast_of_its_element_type() {
+        let label = |value: &str| Value::Enum {
+            value: value.to_string(),
+            type_name: "orderstatus".to_string(),
+        };
+        let labels: Vec<Value> = (0..10).map(|i| label(&format!("S{i}"))).collect();
+        assert_eq!(
+            render_filter(in_list(labels)).text,
+            "SELECT * FROM \"posts\" WHERE (\"posts\".\"author_id\" = ANY($1::\"orderstatus\"[]))",
+            "the labels bind as text[], which PostgreSQL compares with no enum"
+        );
+
+        let slugs: Vec<Value> = (0..10)
+            .map(|i| Value::Extension {
+                value: format!("slug-{i}"),
+                type_name: "citext".to_string(),
+            })
+            .collect();
+        assert_eq!(
+            render_filter(in_list(slugs)).text,
+            "SELECT * FROM \"posts\" WHERE (\"posts\".\"author_id\" = ANY($1::\"citext\"[]))",
+            "without the cast citext = text compares case sensitively"
+        );
+
+        let uuids: Vec<Value> = (0..10)
+            .map(|i| Value::Uuid(uuid::Uuid::from_u128(i)))
+            .collect();
+        let sql = render_filter(in_list(uuids.clone()));
+        assert_eq!(
+            sql.text,
+            "SELECT * FROM \"posts\" WHERE (\"posts\".\"author_id\" = ANY($1))"
+        );
+        assert_eq!(sql.params, vec![Value::Array(uuids)]);
+    }
+
+    #[test]
+    fn a_list_with_no_common_array_type_stays_an_in_list() {
+        let with_null = ids(1..12)
+            .into_iter()
+            .chain([Value::Null])
+            .collect::<Vec<_>>();
+        let mixed = ids(1..11)
+            .into_iter()
+            .chain([Value::I32(11)])
+            .collect::<Vec<_>>();
+        let two_enums = (0..10)
+            .map(|i| Value::Enum {
+                value: "A".to_string(),
+                type_name: if i == 9 { "b" } else { "a" }.to_string(),
+            })
+            .collect::<Vec<_>>();
+        let enum_and_text = (0..10)
+            .map(|i| match i {
+                0 => Value::String("A".to_string()),
+                _ => Value::Enum {
+                    value: "A".to_string(),
+                    type_name: "a".to_string(),
+                },
+            })
+            .collect::<Vec<_>>();
+        let json = (0..10)
+            .map(|i| Value::Json(serde_json::json!(i)))
+            .collect::<Vec<_>>();
+        let bytes = (0..10u8).map(|i| Value::Bytes(vec![i])).collect::<Vec<_>>();
+        let vectors = (0..10)
+            .map(|i| Value::Vector(vec![i as f32]))
+            .collect::<Vec<_>>();
+        for values in [
+            with_null,
+            mixed,
+            two_enums,
+            enum_and_text,
+            json,
+            bytes,
+            vectors,
+        ] {
+            assert!(!PostgresDialect.binds_list_as_array(&values), "{values:?}");
+            let sql = render_filter(in_list(values.clone()));
+            assert!(sql.text.contains(" IN ($1"), "{}", sql.text);
+            assert!(!sql.text.contains("ANY"), "{}", sql.text);
+            assert_eq!(
+                sql.params.len(),
+                values.iter().filter(|v| **v != Value::Null).count()
+            );
+        }
+
+        let mut exprs: Vec<Expr> = ids(1..12).into_iter().map(Expr::param).collect();
+        exprs.push(Expr::qualified_column("posts", "id"));
+        let sql = render_filter(Expr::qualified_column("posts", "author_id").in_list(exprs));
+        assert!(sql.text.ends_with(", \"posts\".\"id\"))"), "{}", sql.text);
+        assert_eq!(sql.params, ids(1..12));
+    }
+
+    #[test]
+    fn every_scalar_with_an_array_type_binds_as_one() {
+        let at = time::macros::datetime!(2026-01-02 03:04:05);
+        let samples = [
+            Value::Bool(true),
+            Value::I32(1),
+            Value::I64(1),
+            Value::F32(0.5),
+            Value::F64(0.5),
+            Value::Decimal(rust_decimal::Decimal::new(150, 2)),
+            Value::DateTime(at),
+            Value::DateTimeTz(at.assume_utc()),
+            Value::Date(at.date()),
+            Value::Time(at.time()),
+            Value::Interval(nautilus_core::Interval::new(1, 2, 3)),
+            Value::Uuid(uuid::Uuid::from_u128(1)),
+            Value::String("a".to_string()),
+            Value::Hstore(std::collections::BTreeMap::new()),
+            Value::Geometry("POINT(1 2)".to_string()),
+            Value::Geography("POINT(1 2)".to_string()),
+        ];
+        for sample in samples {
+            let values = vec![sample; 10];
+            assert!(PostgresDialect.binds_list_as_array(&values), "{values:?}");
+            assert!(
+                render_filter(in_list(values)).text.contains("= ANY($1"),
+                "rendering and binds_list_as_array agree"
+            );
         }
     }
 

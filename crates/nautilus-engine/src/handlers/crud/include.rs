@@ -4,9 +4,11 @@
 //!
 //! Two execution strategies coexist:
 //!
-//! - **Batched**: a single `WHERE child_fk IN (parent_pks...)` query loads
-//!   children for every parent at once, then groups them in memory. This
-//!   eliminates the N+1 query pattern on includes. Per-parent `take`/`skip` stays
+//! - **Batched**: a single `WHERE child_fk IN (parent_pks...)` query (one
+//!   `= ANY($1)` array on PostgreSQL from ten keys up) loads children for every
+//!   parent at once, then groups them in memory. This eliminates the N+1 query
+//!   pattern on includes; keys bound one parameter each are split into
+//!   chunks that fit the backend's bind limit. Per-parent `take`/`skip` stays
 //!   on this path by way of a `ROW_NUMBER() OVER (PARTITION BY child_fk)` window.
 //! - **Per-parent fallback**: used for the cases the window cannot express —
 //!   to-one relations and negative `take` — where each parent triggers its own
@@ -20,7 +22,7 @@ use futures::stream::{self, StreamExt, TryStreamExt};
 use nautilus_connector::Row;
 use nautilus_core::{ColumnMarker, Expr, JoinClause, JoinType, PartitionWindow, SelectItem, Value};
 use nautilus_protocol::ProtocolError;
-use nautilus_schema::ir::ModelIr;
+use nautilus_schema::ir::{ModelIr, ResolvedFieldType, ScalarType};
 
 use super::read::execute_find_many_rows;
 use crate::conversion::hydrated::{
@@ -53,6 +55,34 @@ fn child_join_column(rel_info: &RelationInfo) -> ColumnMarker {
     match &rel_info.via {
         Some(via) => ColumnMarker::new(&via.table.name, &via.parent_column),
         None => ColumnMarker::new(&rel_info.target_table.name, &rel_info.fk_db),
+    }
+}
+
+/// Whether the parent keys bind as `I32` against the child column they are
+/// compared with, as a filter on that `Int` or `SmallInt` field binds them.
+///
+/// PostgreSQL decodes every integer column as `I64`, and sqlx prepares a
+/// statement once per SQL text with the parameter types of its first
+/// execution: a child query and a `findMany` that filters the same column
+/// with the same text must bind the same type, or the later one is refused.
+/// Keys matched through a join table stay as decoded, since only include
+/// queries filter on its columns.
+fn binds_keys_as_i32(target_model: &ModelIr, rel_info: &RelationInfo) -> bool {
+    rel_info.via.is_none()
+        && target_model.fields.iter().any(|field| {
+            field.db_name == rel_info.fk_db
+                && matches!(
+                    field.field_type,
+                    ResolvedFieldType::Scalar(ScalarType::Int | ScalarType::SmallInt)
+                )
+        })
+}
+
+/// A parent key as the child query binds it; see [`binds_keys_as_i32`].
+fn bound_key(key: &Value, as_i32: bool) -> Value {
+    match key {
+        Value::I64(key) if as_i32 => i32::try_from(*key).map_or(Value::I64(*key), Value::I32),
+        key => key.clone(),
     }
 }
 
@@ -209,13 +239,12 @@ async fn load_relation_include_value(
     include_node: &IncludeNode,
     tx_id: Option<&str>,
 ) -> Result<Option<HydratedRows>, ProtocolError> {
+    let target_model = relation_target(state, rel_info)?;
     let parent_join = parent_join_column(rel_info);
     let parent_value = match parent_row.get(&parent_join) {
         Some(Value::Null) | None => return Ok(None),
-        Some(value) => value.clone(),
+        Some(value) => bound_key(value, binds_keys_as_i32(target_model, rel_info)),
     };
-
-    let target_model = relation_target(state, rel_info)?;
 
     let join_filter =
         Expr::Column(child_join_column(rel_info).into()).eq(Expr::param(parent_value));
@@ -270,6 +299,8 @@ async fn batch_load_relation_include(
         Err(Unwindowable) => return Ok(None),
     };
 
+    let target_model = relation_target(state, rel_info)?;
+    let keys_as_i32 = binds_keys_as_i32(target_model, rel_info);
     let parent_join = parent_join_column(rel_info);
     let parent_position = column_position(parent_rows.first(), &parent_join);
 
@@ -283,17 +314,21 @@ async fn batch_load_relation_include(
             Some(value) => {
                 let key = group_key(value);
                 if seen.insert(key.clone()) {
-                    unique_values.push(value.clone());
+                    unique_values.push(bound_key(value, keys_as_i32));
                 }
                 row_keys.push(Some(key));
             }
         }
     }
 
-    let target_model = relation_target(state, rel_info)?;
-
-    // Half the backend's bind limit, leaving room for the child filter's own parameters.
-    let keys_per_query = (state.max_bind_parameters() / 2).max(1);
+    // Keys bound as one array take one parameter however many they are; one
+    // parameter each, half the backend's bind limit leaves room for the
+    // child filter's own.
+    let keys_per_query = if state.dialect().binds_list_as_array(&unique_values) {
+        unique_values.len()
+    } else {
+        (state.max_bind_parameters() / 2).max(1)
+    };
     let mut children: Option<HydratedRows> = None;
     let mut remaining_keys = unique_values.into_iter();
     loop {

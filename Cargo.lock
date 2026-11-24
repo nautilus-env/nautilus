@@ -1700,6 +1700,10 @@ version = "1.4.2"
 dependencies = [
  "criterion",
  "nautilus-orm-core",
+ "rust_decimal",
+ "serde_json",
+ "time",
+ "uuid",
 ]
 
 [[package]]

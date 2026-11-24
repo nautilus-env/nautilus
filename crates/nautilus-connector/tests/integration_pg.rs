@@ -469,6 +469,105 @@ async fn test_shallow_pages_share_one_statement_and_deep_pages_leave_none() {
     pg_common::teardown_test_users_table(&executor).await.ok();
 }
 
+/// `IN` lists of ten values or more share one prepared statement whatever
+/// their length, past the 65,535 parameters of a statement too; a shorter
+/// list prepares a statement of its own, as before.
+#[tokio::test]
+#[ignore = "requires a running PostgreSQL instance (run `docker-compose up -d` first)"]
+async fn test_long_in_lists_share_one_statement() {
+    use nautilus_core::{ColumnMarker, ColumnRef, Expr, OrderDir, Select, SelectItem};
+    use nautilus_dialect::{Dialect, PostgresDialect};
+
+    let pool_options = ConnectorPoolOptions::default()
+        .max_connections(1)
+        .min_connections(1);
+    let executor = PgExecutor::new_with_options(&pg_common::database_url(), pool_options)
+        .await
+        .expect("Failed to create executor");
+    pg_common::setup_test_users_table(&executor)
+        .await
+        .expect("Failed to setup table");
+    let seed = Sql::new(
+        "INSERT INTO test_users (id, name) SELECT g, 'user' || g FROM generate_series(1, 100) AS g",
+        vec![],
+    );
+    execute_all(&executor, &seed)
+        .await
+        .expect("Failed to insert");
+
+    let select = |len: i64, negated: bool| {
+        let column = Expr::qualified_column("test_users", "id");
+        let values = (1..=len).map(|id| Expr::param(Value::I64(id))).collect();
+        let filter = if negated {
+            column.not_in_list(values)
+        } else {
+            column.in_list(values)
+        };
+        let select = Select::from_table("test_users")
+            .item(SelectItem::from(ColumnMarker::new("test_users", "id")))
+            .filter(filter)
+            .order_by(ColumnRef::qualified("test_users", "id"), OrderDir::Asc)
+            .build()
+            .unwrap();
+        PostgresDialect.render_select(&select).unwrap()
+    };
+    let ids = |rows: Vec<nautilus_connector::Row>| -> Vec<i64> {
+        rows.iter()
+            .map(|row| match row.get("test_users__id") {
+                Some(Value::I64(id)) => *id,
+                other => panic!("expected an id, got {other:?}"),
+            })
+            .collect()
+    };
+    let prepared = || async {
+        execute_all(
+            &executor,
+            &Sql::new(
+                "SELECT statement FROM pg_prepared_statements WHERE statement LIKE '%FROM \"test_users\"%' AND statement NOT LIKE '%pg_prepared_statements%'",
+                vec![],
+            ),
+        )
+        .await
+        .expect("pg_prepared_statements should be readable")
+        .len()
+    };
+
+    for len in [10, 25, 100, 70_000] {
+        let sql = select(len, false);
+        assert_eq!(sql.params.len(), 1);
+        let expected: Vec<i64> = (1..=len.min(100)).collect();
+        assert_eq!(ids(execute_all(&executor, &sql).await.unwrap()), expected);
+    }
+    assert_eq!(
+        prepared().await,
+        1,
+        "long lists of every length share one statement"
+    );
+
+    let sql = select(12, true);
+    assert_eq!(
+        ids(execute_all(&executor, &sql).await.unwrap()),
+        (13..=100).collect::<Vec<_>>()
+    );
+    assert_eq!(prepared().await, 2, "NOT IN binds as one array too");
+
+    for len in [3, 9] {
+        let sql = select(len, false);
+        assert_eq!(sql.params.len(), len as usize);
+        assert_eq!(
+            ids(execute_all(&executor, &sql).await.unwrap()),
+            (1..=len).collect::<Vec<_>>()
+        );
+    }
+    assert_eq!(
+        prepared().await,
+        4,
+        "short lists prepare one statement each"
+    );
+
+    pg_common::teardown_test_users_table(&executor).await.ok();
+}
+
 /// Drop a streaming `execute()` mid-iteration and verify the pool stays
 /// usable. With a single-connection pool, a connection that was leaked or
 /// returned dirty after the drop would surface here as an acquire timeout on

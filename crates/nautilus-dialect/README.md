@@ -106,6 +106,27 @@ prepared statement per connection, instead of one for every page.
 `Sql::persistent` tells the connector whether it may keep a statement prepared;
 everything but those deep PostgreSQL pages is `true`, and `Sql::new` builds one.
 
+## `IN` lists
+
+MySQL and SQLite render `IN (?, ?, …)` with one parameter per value. PostgreSQL
+binds a list of ten values or more as one array, `"col" = ANY($1)` (`NOT IN`:
+`"col" <> ALL($1)`), when every value has the same array element type: then
+lists of every length share one statement, and a list may hold more values
+than the 65,535 parameters of a statement. `Dialect::binds_list_as_array` says
+whether a list of values binds that way; the engine loads an include's
+children in one query when it does.
+
+- A shorter list stays an `IN` list. PostgreSQL plans a prepared
+  `= ANY($1)` generically as if the array held ten elements, so for a shorter
+  array the plan for its own values always looks cheaper and the statement is
+  planned again on every execution (about 0.03 ms each time), where an `IN`
+  list of a fixed length moves to its generic plan after five executions.
+- A list holding a `NULL` stays an `IN` list, and so does one whose values have
+  no array element type: `Json`, `Bytes`, vectors, composites, or values of
+  different variants (enum labels or extension values of two named types
+  count as different). Enum labels and extension values bind as `text[]` with
+  a cast to the array of their type, like any other array parameter.
+
 ## Array operators
 
 PostgreSQL natively supports `@>` (contains), `<@` (contained by), and `&&`

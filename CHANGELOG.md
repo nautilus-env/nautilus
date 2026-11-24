@@ -448,8 +448,36 @@ For crates that depend on Nautilus directly:
   answer in 60 ms instead of 77, 2,000 posts with their author in 22 ms instead
   of 28, and 40 authors with their posts and the posts' comments and tags in
   13 ms instead of 19.
+- **Long `in` lists bind as one array on PostgreSQL.** An `in` or `notIn` list
+  of ten values or more, and the parent keys of a batched include, are bound as
+  one array: `"authorId" = ANY($1)` (or `<> ALL($1)`) instead of
+  `"authorId" IN ($1, …, $n)`. Lists of every length share one prepared
+  statement per connection instead of preparing one per length and pushing
+  other statements out of the statement cache, and a list may hold more values
+  than the 65,535 parameters of a statement, which failed with `too many
+  arguments for query`; an include no longer splits its keys into chunks
+  there. A shorter list stays an `IN` list, because PostgreSQL plans a prepared
+  `= ANY($1)` as if the array held ten values and would plan a shorter one again
+  on every execution. So does a list holding a `null`, or values with no
+  PostgreSQL array type (`Json`, `Bytes`, vectors). Results are the same bytes.
+  On one connection, 200 lists of 10 to 59 values take 256 ms instead of 283, a
+  list of 20,000 values 13.7 ms instead of 18.5, and 20,000 authors with their
+  posts 317 ms instead of 420; short lists and an include over one parent as
+  before. MySQL and SQLite are unchanged. `Dialect::binds_list_as_array` says
+  whether a dialect binds a list this way.
 
 ### Fixed
+
+- **An include beside a filter on the same column, on PostgreSQL.** The child
+  query of an include and a `findMany` that filters the foreign key with `in`
+  can render the same SQL. A connection prepares a statement once per SQL text,
+  with the parameter types of its first execution: the include bound the parent
+  keys as 64-bit integers, as PostgreSQL returns them, and the filter on an
+  `Int` field 32-bit ones, so whichever ran second on that connection failed
+  with `incorrect binary data format in bind parameter 1`. The include now binds
+  its keys with the width of the field, as a filter does. This was already the
+  case in 1.4.2; with long lists sharing one statement it would have been far
+  more frequent.
 
 - **A child field stored in a column whose name ends in `_json`.** Each child
   object of an include in a version 1 result held such a field twice, the second

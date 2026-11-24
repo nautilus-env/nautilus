@@ -115,6 +115,13 @@ pub trait Dialect {
         true
     }
 
+    /// Whether an `IN` / `NOT IN` list of these values binds as one array
+    /// parameter instead of one parameter per value. Such a list counts as a
+    /// single parameter toward the backend's bind limit, however long it is.
+    fn binds_list_as_array(&self, _values: &[Value]) -> bool {
+        false
+    }
+
     /// Render an owned SELECT query into SQL, moving bound values out of the AST
     /// instead of cloning them. Use [`Self::render_select_output_owned`] when
     /// returned field names must survive provider identifier limits.
