@@ -381,8 +381,14 @@ pub fn select_option(prompt: &str, options: &[&str]) -> Option<usize> {
 /// Prompt for explicit confirmation before a destructive operation.
 /// Returns `true` only if the user types `y` or `yes`.
 pub fn confirm_destructive() -> bool {
+    confirm("Apply destructive changes? This will cause data loss.")
+}
+
+/// Ask `question` and wait for an answer; `true` only if the user types `y`
+/// or `yes`, `false` on anything else that is not invalid or at end of input.
+pub fn confirm(question: &str) -> bool {
     loop {
-        print!("  ? Apply destructive changes? This will cause data loss. [y/N] ");
+        print!("  ? {question} [y/N] ");
         let _ = io::stdout().flush();
 
         let line = match read_stdin_line() {

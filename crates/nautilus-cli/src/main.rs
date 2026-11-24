@@ -80,6 +80,8 @@ enum Command {
     },
     /// Manage the Nautilus Studio Next.js app checkout/build and launch it
     Studio(commands::studio::StudioArgs),
+    /// Update nautilus with the channel that installed it (pip, npm, cargo, installer, ...)
+    Update(commands::update::UpdateArgs),
 }
 
 impl Command {
@@ -88,7 +90,7 @@ impl Command {
             self,
             Command::Engine {
                 subcommand: commands::engine::EngineCommand::Serve { .. }
-            }
+            } | Command::Update(_)
         )
     }
 
@@ -103,7 +105,8 @@ impl Command {
             | Command::Engine { .. }
             | Command::Format { .. }
             | Command::Python { .. }
-            | Command::Studio(_) => None,
+            | Command::Studio(_)
+            | Command::Update(_) => None,
         }
     }
 }
@@ -135,6 +138,15 @@ fn main() {
 }
 
 async fn run(cli: Cli) -> anyhow::Result<()> {
+    let serves_engine = matches!(
+        cli.command,
+        Command::Engine {
+            subcommand: commands::engine::EngineCommand::Serve { .. }
+        }
+    );
+    if cfg!(windows) && !serves_engine {
+        commands::update::remove_leftovers();
+    }
     if !cli.no_update_check && !cli.command.skips_update_check() {
         let _ = tokio::task::spawn_blocking(update_check::check_for_update).await;
     }
@@ -162,6 +174,7 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
         Command::Migrate(args) => commands::migrate::run(args).await,
         Command::Python { subcommand } => commands::python::run(subcommand).await,
         Command::Studio(args) => commands::studio::run(args).await,
+        Command::Update(args) => commands::update::run(args).await,
     }
 }
 
@@ -239,6 +252,7 @@ mod tests {
             &["validate"],
             &["format"],
             &["engine", "serve"],
+            &["update"],
         ] {
             assert_eq!(dotenv_schema(command), None, "{command:?}");
         }
@@ -327,6 +341,30 @@ mod tests {
             .expect("engine serve should parse");
 
         assert!(cli.command.skips_update_check());
+    }
+
+    #[test]
+    fn update_takes_an_optional_version_and_skips_the_update_check() {
+        let parse = |args: &[&str]| {
+            let cli = Cli::try_parse_from(std::iter::once("nautilus").chain(args.iter().copied()))
+                .expect("update should parse");
+            assert!(cli.command.skips_update_check());
+            match cli.command {
+                Command::Update(args) => args,
+                other => panic!(
+                    "expected update command, got {:?}",
+                    std::mem::discriminant(&other)
+                ),
+            }
+        };
+
+        let latest = parse(&["update"]);
+        assert_eq!(latest.target_version, None);
+        assert!(!latest.check && !latest.yes);
+
+        let chosen = parse(&["update", "2.0.1", "--check", "-y"]);
+        assert_eq!(chosen.target_version.as_deref(), Some("2.0.1"));
+        assert!(chosen.check && chosen.yes);
     }
 
     #[test]

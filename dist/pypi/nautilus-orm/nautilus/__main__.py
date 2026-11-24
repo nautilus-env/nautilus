@@ -9,6 +9,7 @@ def main() -> None:
     binary = importlib.resources.files("nautilus") / binary_name
     env = dict(os.environ)
     env["NAUTILUS_PYTHON_WRAPPER"] = "1"
+    env["NAUTILUS_PYTHON_EXECUTABLE"] = sys.executable
     argv = [str(binary), *sys.argv[1:]]
     if sys.platform == "win32":
         raise SystemExit(subprocess.run(argv, env=env).returncode)

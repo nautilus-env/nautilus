@@ -113,6 +113,15 @@ curl --proto '=https' --tlsv1.2 -LsSf https://github.com/nautilus-env/nautilus/r
 powershell -ExecutionPolicy ByPass -c "irm https://github.com/nautilus-env/nautilus/releases/latest/download/nautilus-orm-installer.ps1 | iex"
 ```
 
+### Updating
+
+`nautilus update` updates the CLI with the channel that installed it (pip, pipx,
+uv, npm, `cargo install`, the installer scripts or Homebrew), to the latest
+release or to the version it is given, and updates `nautilus-lsp` with it when
+the same channel installed both. An install that a project's lock file pins
+(npm or Python dependencies of a project) and the MSI only get the command
+printed. `nautilus update --check` shows what would run.
+
 
 ## Define your schema
 
@@ -1150,6 +1159,7 @@ or package names you import at runtime.
 | `engine serve` | Starts the JSON-RPC engine used by generated clients |
 | `python install`, `python uninstall` | Installs or removes a Python shim so `python -m nautilus` works without pip packaging |
 | `studio` | Downloads the latest platform-specific (`windows` / `linux` / `macos`) Nautilus Studio release, refreshes or uninstalls it, installs runtime deps, and starts the Next.js app |
+| `update` | Updates the CLI (and `nautilus-lsp`) with the channel that installed it |
 
 See [crates/nautilus-cli/README.md](crates/nautilus-cli/README.md) for the command-level breakdown.
 

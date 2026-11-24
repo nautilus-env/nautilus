@@ -327,6 +327,36 @@ formats. For crates that depend on Nautilus directly:
 - `conversion::data_result` takes the `RowFormat` of the request after the
   rows: `data_result(&rows, RowFormat::for_version(version))`.
 
+### Added
+
+- **`nautilus update`.** The CLI only said that a newer version existed and
+  linked the release page, and every channel updates with a different command.
+  `nautilus update` recognises the channel that installed the running binary
+  from its path and the files the channel leaves, and runs that channel's
+  command with the version named exactly: pip (also pipx) with the interpreter
+  of the environment, `uv pip` in an environment without pip, `npm install
+  --global` with the install's prefix, `cargo install --root` with the recorded
+  features, the release's installer script (checked against its SHA-256) for
+  the same directory, or `brew upgrade`. `nautilus-lsp` is updated in the same
+  run when the same channel installed it. A dependency of a project (in
+  `package.json`, or a `pyproject.toml` managed by uv, Poetry or PDM) and the
+  MSI get the command printed instead, and a binary no channel claims gets the
+  command of each channel.
+
+  It takes the latest release, or the version it is given (`nautilus update
+  1.4.1`, older ones too), shows the channel and what it will run, and asks
+  first: `--yes` skips the question and is needed without a terminal, `--check`
+  only shows. It stops before changing anything when PyPI, npm or crates.io
+  does not have the version yet. On Windows the running `nautilus.exe` (and the
+  Python launcher and `nautilus-lsp.exe`) move aside before the package manager
+  runs, with a copy left in their place, since pip would otherwise fail
+  half-way, with the wrapper and the binary package at different versions, and
+  npm would leave the old package behind; an update that fails or is killed
+  leaves a working binary.
+  The update-available notice now suggests `nautilus update`.
+- The Python wrapper passes its interpreter to the binary in
+  `NAUTILUS_PYTHON_EXECUTABLE`.
+
 ### Security
 
 - The CLI no longer prints the database password. A failed connection in the

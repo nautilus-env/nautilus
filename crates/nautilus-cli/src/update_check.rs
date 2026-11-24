@@ -14,7 +14,7 @@ use crate::{
     local_paths, tui,
 };
 
-const GITHUB_REPO: &str = "nautilus-env/nautilus";
+pub(crate) const GITHUB_REPO: &str = "nautilus-env/nautilus";
 const DISABLE_ENV: &str = "NAUTILUS_NO_UPDATE_CHECK";
 const CACHE_FILE_NAME: &str = "update-check.json";
 const UPDATE_CHECK_TTL: Duration = Duration::from_secs(24 * 60 * 60);
@@ -45,10 +45,14 @@ pub fn check_for_update() {
         return;
     };
 
-    tui::eprint_warning(&format!(
-        "A newer Nautilus version is available: {} -> {}. See {}",
+    tui::eprint_warning(&notice_message(&notice));
+}
+
+fn notice_message(notice: &UpdateNotice) -> String {
+    format!(
+        "A newer Nautilus version is available: {} -> {}. Run `nautilus update`, or see {}",
         notice.current_version, notice.latest_tag, notice.release_url
-    ));
+    )
 }
 
 fn resolve_update_notice(current_version: &str, now: SystemTime) -> Option<UpdateNotice> {
@@ -186,7 +190,7 @@ fn unix_timestamp(now: SystemTime) -> u64 {
 mod tests {
     use super::{
         UPDATE_CHECK_TTL, UpdateCheckCache, cache_is_fresh, cached_notice_if_fresh,
-        is_truthy_opt_out,
+        is_truthy_opt_out, notice_message,
     };
     use crate::github_release::normalized_version_label;
     use semver::Version;
@@ -214,6 +218,19 @@ mod tests {
             cached_notice_if_fresh(&cache, &current, now).expect("fresh cache should be used");
 
         assert_eq!(notice.latest_tag, "v1.3.0");
+    }
+
+    #[test]
+    fn the_notice_points_at_nautilus_update_and_the_release() {
+        let now = UNIX_EPOCH + Duration::from_secs(100_000);
+        let current = Version::parse("1.2.2").expect("current version");
+        let notice = cached_notice_if_fresh(&cache(99_900, "v1.3.0"), &current, now)
+            .expect("fresh cache should be used");
+
+        assert_eq!(
+            notice_message(&notice),
+            "A newer Nautilus version is available: 1.2.2 -> v1.3.0. Run `nautilus update`, or see https://github.com/nautilus-env/nautilus/releases/tag/v1.3.0"
+        );
     }
 
     #[test]

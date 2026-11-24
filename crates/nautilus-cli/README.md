@@ -22,6 +22,7 @@
 | `nautilus engine serve [--schema <path>]` | Starts the JSON-RPC engine on stdin/stdout |
 | `nautilus python install` / `uninstall` | Installs or removes a `.pth` shim so `python -m nautilus` resolves to the CLI binary |
 | `nautilus studio [--update] [--uninstall] [--host <addr>] [--port <port>]` | Downloads the latest built Studio release on first run, optionally refreshes or removes it, installs runtime dependencies, and starts it on `127.0.0.1` unless `--host` says otherwise |
+| `nautilus update [VERSION] [--check] [--yes]` | Updates the binary with the channel that installed it, to the latest release or to `VERSION`; see [Updating](#updating) |
 
 ## Day-to-day workflows
 
@@ -104,9 +105,55 @@ plain Java bundle at `output/dist/{artifact_id}.jar` plus `output/dist/lib/*.jar
 - For JS and Python, `nautilus generate` produces local source packages first. The normal workflow is to import the generated `output` directory; `install = true` only copies the same files into local `site-packages/nautilus` or `node_modules/nautilus` for convenience.
 - For Java, `nautilus generate` writes a Maven module to the configured `output` directory by default. When the schema sets `mode = "jar"`, generation also builds `output/dist/{artifact_id}.jar` plus `output/dist/lib/*.jar` for plain `java` / `javac` usage, then removes the temporary `.nautilus-build` directory. `install = true` is currently ignored for the Java generator.
 - For Rust, `nautilus generate` writes a crate whose `Cargo.toml` depends on the Nautilus crates on crates.io at the CLI's version, and adds it to the members of the Cargo workspace that contains `output`. `--no-install` leaves the workspace manifest alone; `--standalone` (Rust only) makes the crate a workspace of its own instead.
-- User-facing commands perform a best-effort GitHub release check before running and cache the result for 24 hours in the local Nautilus data directory. The internal `engine serve` command is excluded so JSON-RPC clients never receive extra output or startup latency. Use the global `--no-update-check` flag or `NAUTILUS_NO_UPDATE_CHECK=1` to disable the check.
+- User-facing commands perform a best-effort GitHub release check before running and cache the result for 24 hours in the local Nautilus data directory. The internal `engine serve` command is excluded so JSON-RPC clients never receive extra output or startup latency. Use the global `--no-update-check` flag or `NAUTILUS_NO_UPDATE_CHECK=1` to disable the check. `nautilus update` does not run it either.
 - The Python shim command is intentionally separate from code generation. It exists to make the installed CLI reachable from Python as `python -m nautilus`; it does not install or publish generated ORM clients.
 - `nautilus studio` looks up the latest GitHub Release for `STUDIO_GITHUB_REPO`, downloads the ZIP asset for the current platform named `nautilus-orm-studio-${tag}-${os}.zip` (`windows`, `linux`, or `macos`), extracts it into the local Nautilus data directory, installs runtime dependencies from the packaged `package-lock.json`, and launches Next from the project directory where `nautilus studio` was invoked while pointing it at the cached Studio app.
+
+## Updating
+
+`nautilus update` finds the channel that installed the running binary from its
+path and the files the channel leaves, takes the version from the GitHub
+releases (the latest one, or `VERSION`, older ones included) and names it
+exactly in the command it runs:
+
+| Installed with | Recognised by | Runs |
+| --- | --- | --- |
+| pip, pipx | `site-packages/nautilus/nautilus` beside a `nautilus_orm*.dist-info` | `<python> -m pip install nautilus-orm==<v>` with the environment's interpreter |
+| uv (`uv venv`, `uv tool`) | the same, in an environment without pip | `uv pip install --python <python> nautilus-orm==<v>` |
+| npm, globally | `node_modules/@y0gm4/nautilus-orm/node_modules/.bin_real/` with no `package.json` above `node_modules` | `npm install --global --prefix <prefix> @y0gm4/nautilus-orm@<v>` |
+| `cargo install` | `<root>/bin` and `nautilus-orm` in `<root>/.crates2.json` | `cargo install --root <root> --locked --version <v> nautilus-orm`, with the recorded features |
+| the installer scripts | the receipt `nautilus-orm/nautilus-orm-receipt.json` in `$XDG_CONFIG_HOME`, `%LOCALAPPDATA%` or `~/.config` | the release's `nautilus-orm-installer.ps1` / `.sh`, checked against its SHA-256, for the same directory |
+| Homebrew | `Cellar/nautilus-orm/<v>/bin` | `brew upgrade nautilus-orm` (no `VERSION`) |
+
+`nautilus-lsp` is updated in the same run when the same channel installed it
+(`nautilus-orm-lsp` in `.crates2.json`, its own receipt, its formula). An
+install that belongs to a project (a dependency in `package.json`, or in a
+`pyproject.toml` managed by uv, Poetry or PDM) gets the project's command
+printed, because it has to change the lock file; so does the MSI, which installs
+for every user and needs an administrator. A binary no channel claims, such as a
+copied one or a `target/debug` build, is left alone with the update command of
+each channel.
+
+The command shows the channel, the versions and what it runs, then asks for
+confirmation: `--yes` skips it and is needed without a terminal, `--check` stops
+before it. It fails before changing anything when PyPI, npm or crates.io does
+not have the version yet (the release workflow publishes there after the GitHub
+release). After the update it runs the binary to check its version, and it
+reminds you to regenerate your clients after a new major version.
+
+On Windows a running executable cannot be overwritten, and pip fails half-way
+when it meets one, so before the package manager runs, the binaries it replaces
+(`nautilus.exe`, the `Scripts\nautilus.exe` launcher of a Python environment,
+`nautilus-lsp.exe`) move to `%LOCALAPPDATA%\nautilus\old` and a copy of each
+takes its place. The package manager replaces the copies, which nothing runs;
+if the update fails or is interrupted, even by killing `nautilus`, the install
+keeps a working binary. The moved ones are deleted once nothing runs them, at
+the latest by the next `nautilus` command. Ctrl+C stops the package manager,
+not `nautilus`, which then reports the failure.
+
+The Python wrapper passes its interpreter to the binary as
+`NAUTILUS_PYTHON_EXECUTABLE`; for wrappers older than 2.0 the interpreter is
+found from the environment's layout.
 
 ## Command configuration
 
