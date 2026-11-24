@@ -67,26 +67,23 @@ model User {
 }
 
 fn insert_user_sql(name: &str) -> Sql {
-    Sql {
-        text: r#"INSERT INTO "User" ("name") VALUES (?)"#.to_string(),
-        params: vec![Value::String(name.to_string())],
-    }
+    Sql::new(
+        r#"INSERT INTO "User" ("name") VALUES (?)"#.to_string(),
+        vec![Value::String(name.to_string())],
+    )
 }
 
 fn long_running_sql(iterations: usize) -> Sql {
-    Sql {
-        text: format!(
+    Sql::new(
+        format!(
             "WITH RECURSIVE cnt(x) AS (SELECT 0 UNION ALL SELECT x + 1 FROM cnt WHERE x < {iterations}) SELECT MAX(x) AS value FROM cnt"
         ),
-        params: vec![],
-    }
+        vec![],
+    )
 }
 
 async fn count_users(state: &EngineState) -> usize {
-    let sql = Sql {
-        text: r#"SELECT "id" FROM "User""#.to_string(),
-        params: vec![],
-    };
+    let sql = Sql::new(r#"SELECT "id" FROM "User""#.to_string(), vec![]);
     state
         .execute_query_on(&sql, "count users", None)
         .await
@@ -250,10 +247,7 @@ async fn registered_external_transaction_exposes_uncommitted_rows_to_engine_quer
 
     let rows = state
         .execute_query_on(
-            &Sql {
-                text: r#"SELECT "name" FROM "User""#.to_string(),
-                params: vec![],
-            },
+            &Sql::new(r#"SELECT "name" FROM "User""#.to_string(), vec![]),
             "select users in tx",
             Some(&tx_id),
         )
@@ -448,6 +442,72 @@ async fn find_many_typed_caches_parametric_plans_per_shape() {
         .expect("non-cacheable filter should still execute");
     assert_eq!(rows.len(), 2);
     assert_eq!(state.plan_cache().find_many_len(), 2);
+
+    drop(state);
+    drop(temp_dir);
+}
+
+#[tokio::test]
+async fn every_page_of_a_listing_shares_one_cached_plan() {
+    use nautilus_core::{ColumnRef, FindManyArgs, OrderBy};
+
+    let (state, temp_dir) = sqlite_state(schema_source()).await;
+    let names = ["Alice", "Bob", "Cara", "Dan", "Eve"];
+    for name in names {
+        state
+            .execute_affected_on(&insert_user_sql(name), "insert user", None)
+            .await
+            .expect("seed insert should succeed");
+    }
+
+    let page = |skip: Option<u32>| FindManyArgs {
+        order_by: vec![OrderBy::asc(ColumnRef::new("id"))],
+        take: Some(2),
+        skip,
+        ..Default::default()
+    };
+    let page_names = |rows: &[nautilus_connector::Row]| {
+        rows.iter()
+            .map(|row| match row.get("User__name") {
+                Some(Value::String(name)) => name.clone(),
+                other => panic!("unexpected name {other:?}"),
+            })
+            .collect::<Vec<_>>()
+    };
+
+    for (index, skip) in [2, 4, 1, 3].into_iter().enumerate() {
+        let rows = crate::handlers::handle_find_many_typed(&state, "User", &page(Some(skip)), None)
+            .await
+            .expect("paged findMany should succeed");
+        let expected: Vec<String> = names
+            .iter()
+            .skip(skip as usize)
+            .take(2)
+            .map(|name| name.to_string())
+            .collect();
+        assert_eq!(
+            page_names(&rows),
+            expected,
+            "page at offset {skip} must bind its own offset"
+        );
+        assert_eq!(state.plan_cache().find_many_len(), 1);
+        let metrics = state.plan_cache().metrics().find_many;
+        assert_eq!((metrics.hits, metrics.misses), (index as u64, 1));
+    }
+
+    for skip in [Some(0), None] {
+        let rows = crate::handlers::handle_find_many_typed(&state, "User", &page(skip), None)
+            .await
+            .expect("first page should succeed");
+        assert_eq!(page_names(&rows), ["Alice", "Bob"]);
+        assert_eq!(
+            state.plan_cache().find_many_len(),
+            2,
+            "a first page shares the statement without OFFSET"
+        );
+    }
+    let metrics = state.plan_cache().metrics().find_many;
+    assert_eq!((metrics.hits, metrics.misses), (4, 2));
 
     drop(state);
     drop(temp_dir);

@@ -202,10 +202,7 @@ impl TransactionExecutor {
             return Ok(());
         };
 
-        let sql = Sql {
-            text: isolation_level.set_transaction_sql().to_string(),
-            params: vec![],
-        };
+        let sql = Sql::new(isolation_level.set_transaction_sql().to_string(), vec![]);
         crate::execute_all(self, &sql).await?;
         Ok(())
     }
@@ -231,7 +228,13 @@ impl TransactionExecutor {
     /// Used when `return_data = false` so no RETURNING clause is emitted and
     /// the affected-row count comes from the database execution result.
     pub async fn execute_affected(&self, sql: &Sql) -> Result<usize> {
-        tx_affected!(&self.inner, sql.text.clone(), sql.params.clone()).await
+        tx_affected!(
+            &self.inner,
+            sql.text.clone(),
+            sql.params.clone(),
+            sql.persistent
+        )
+        .await
     }
 
     /// Execute a SQL query with sqlx statement persistence disabled.
@@ -265,7 +268,7 @@ impl Executor for TransactionExecutor {
             &self.inner,
             sql.text.clone(),
             sql.params.clone(),
-            true,
+            sql.persistent,
             "Query failed"
         ))
     }
@@ -281,7 +284,7 @@ impl Executor for TransactionExecutor {
             &self.inner,
             sql.text,
             sql.params,
-            true,
+            sql.persistent,
             "Query failed"
         ))
     }
@@ -305,7 +308,7 @@ impl Executor for TransactionExecutor {
             &self.inner,
             sql.text.clone(),
             sql.params.clone(),
-            true,
+            sql.persistent,
             "Query failed"
         )
     }
@@ -320,8 +323,7 @@ impl Executor for TransactionExecutor {
         Box::pin(async move {
             let row = tx_single!(
                 &self.inner,
-                sql.text.clone(),
-                sql.params.clone(),
+                sql.clone(),
                 "Query failed",
                 SingleRowExpectation::ExactlyOne
             )
@@ -342,8 +344,7 @@ impl Executor for TransactionExecutor {
     {
         tx_single!(
             &self.inner,
-            sql.text.clone(),
-            sql.params.clone(),
+            sql.clone(),
             "Query failed",
             SingleRowExpectation::ZeroOrOne
         )

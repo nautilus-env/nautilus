@@ -19,10 +19,7 @@ pub(in crate::handlers) async fn handle_raw_query(
     check_protocol_version(params.protocol_version)?;
     let format = RowFormat::for_version(params.protocol_version);
 
-    let sql = nautilus_dialect::Sql {
-        text: params.sql,
-        params: vec![],
-    };
+    let sql = nautilus_dialect::Sql::new(params.sql, vec![]);
 
     let rows = state
         .execute_direct_query_on(&sql, "rawQuery", params.transaction_id.as_deref())
@@ -48,10 +45,7 @@ pub(in crate::handlers) async fn handle_raw_stmt_query(
         .map(json_to_value)
         .collect::<Result<_, _>>()?;
 
-    let sql = nautilus_dialect::Sql {
-        text: params.sql,
-        params: values,
-    };
+    let sql = nautilus_dialect::Sql::new(params.sql, values);
 
     let rows = state
         .execute_direct_query_on(&sql, "rawStmtQuery", params.transaction_id.as_deref())

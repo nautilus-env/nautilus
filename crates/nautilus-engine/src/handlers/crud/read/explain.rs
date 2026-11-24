@@ -105,10 +105,11 @@ async fn execute_explain(
     tx_id: Option<&str>,
 ) -> Result<ExplainResult, ProtocolError> {
     let plan = build_find_many_plan(state, model, query_args)?;
-    let explain_sql = Sql {
-        text: explain_statement(state.provider(), &plan.sql.text, analyze),
-        params: plan.sql.params.clone(),
-    };
+    let mut explain_sql = Sql::new(
+        explain_statement(state.provider(), &plan.sql.text, analyze),
+        plan.sql.params.clone(),
+    );
+    explain_sql.persistent = plan.sql.persistent;
 
     let rows = state
         .execute_query_on(&explain_sql, "Explain", tx_id)

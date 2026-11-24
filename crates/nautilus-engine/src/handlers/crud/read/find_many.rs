@@ -36,11 +36,10 @@ pub(in crate::handlers::crud) async fn execute_find_many_rows(
 ) -> Result<HydratedRows, ProtocolError> {
     if let Some((cache_key, params)) = find_many_cache_request(state, model, &query_args) {
         if let Some(plan) = state.plan_cache().get_find_many(&cache_key) {
+            let mut sql = Sql::new(plan.sql_text.clone(), params);
+            sql.persistent = plan.persistent;
             let sql = SqlOutput {
-                sql: Sql {
-                    text: plan.sql_text.clone(),
-                    params,
-                },
+                sql,
                 aliases: plan.result_aliases.clone(),
             };
             return normalize_rows_with_hints(
@@ -57,6 +56,7 @@ pub(in crate::handlers::crud) async fn execute_find_many_rows(
                 sql_text: plan.sql.text.clone(),
                 result_aliases: plan.sql.aliases.clone(),
                 row_hints: plan.row_hints.clone(),
+                persistent: plan.sql.persistent,
             }),
         );
         return normalize_rows_with_hints(

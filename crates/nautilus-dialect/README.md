@@ -44,7 +44,8 @@ The crate is organized as follows:
 - **`lib.rs`** — Facade: the modules below and the public `Dialect`, `Sql`,
   `PostgresDialect`, `MysqlDialect` and `SqliteDialect`.
 
-- **`dialect.rs`** — The `Dialect` trait and the `Sql` struct it returns.
+- **`dialect.rs`** — The `Dialect` trait and the `Sql` struct it returns, which
+  says whether the statement may stay prepared.
 
 - **`macros/`** — The shared rendering macros, grouped by what they render:
   `write.rs` for INSERT, UPDATE and DELETE with their assignment and ON
@@ -55,8 +56,9 @@ The crate is organized as follows:
 
 - **`clauses.rs`** — The clause fragments that bind nothing and render no
   expression, as plain functions over the SQL buffer: column lists, `DISTINCT`,
-  `GROUP BY`, `ORDER BY` directions, `RETURNING`, `LIMIT`/`OFFSET` and the
-  partition-window projection and bounds.
+  `GROUP BY`, `ORDER BY` directions, `RETURNING`, `LIMIT` and the `OFFSET`
+  keyword (each dialect writes the offset itself) and the partition-window
+  projection and bounds.
 
 - **`ident.rs`** — Text written straight into a statement rather than bound:
   identifiers, column aliases, JSON path keys, string literals and integers.
@@ -77,6 +79,32 @@ The crate is organized as follows:
 - **`sqlite.rs`** — SQLite renderer. Uses `?` placeholders and ANSI double-quote
   quoting. Supports `RETURNING` (SQLite 3.35+) and native `FILTER (WHERE ...)`
   on aggregates.
+
+## `LIMIT` and `OFFSET`
+
+`LIMIT` is written into the text and `OFFSET` is bound, so the pages of a
+listing share one statement: one plan in the engine's plan cache and one
+prepared statement per connection, instead of one for every page.
+
+- The limit stays a literal. PostgreSQL would plan a statement with a bound
+  `LIMIT` on every execution (its generic plan assumes the limit keeps a tenth
+  of the rows, so it always looks dearer than the custom one), and SQLite only
+  uses a constant limit when it plans a query. Page sizes are few.
+- PostgreSQL binds an offset up to 1,000 (`Dialect::binds_offset`). A prepared
+  statement may switch to a generic plan after five executions, built as if the
+  offset skipped a tenth of the rows, and keep it for every later offset: after
+  a few deep pages, a first page that reads 20 index entries can become a scan
+  and a sort of the whole table (0.05 ms to 63 ms on a million rows the planner
+  does not expect to find in cache). Offsets up
+  to 1,000 allow that only on results under about 10,000 rows. A deeper offset
+  is written into the text and the statement has `Sql::persistent = false`, so
+  it runs unnamed, planned for its own offset, without filling the statement
+  cache.
+- MySQL optimizes a prepared statement again on every execution and SQLite does
+  not use the offset when it plans one, so both bind every offset.
+
+`Sql::persistent` tells the connector whether it may keep a statement prepared;
+everything but those deep PostgreSQL pages is `true`, and `Sql::new` builds one.
 
 ## Array operators
 

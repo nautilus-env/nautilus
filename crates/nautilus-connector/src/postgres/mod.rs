@@ -208,7 +208,7 @@ impl PgExecutor {
         &'conn self,
         sql: &'conn Sql,
     ) -> BoxFuture<'conn, Result<Vec<Row>>> {
-        self.execute_collect_internal_with_persistence(sql, true)
+        self.execute_collect_internal_with_persistence(sql, sql.persistent)
     }
 
     /// Execute a SQL query with sqlx statement persistence disabled.
@@ -234,7 +234,8 @@ impl PgExecutor {
                 .await
                 .map_err(|e| Error::connection(e, "Failed to acquire connection"))?;
 
-            let mut mutation_query = sqlx::query(sqlx::AssertSqlSafe(mutation.text.as_str()));
+            let mut mutation_query = sqlx::query(sqlx::AssertSqlSafe(mutation.text.as_str()))
+                .persistent(mutation.persistent);
             for param in &mutation.params {
                 mutation_query = bind_value(mutation_query, param)?;
             }
@@ -244,7 +245,8 @@ impl PgExecutor {
                 .await
                 .map_err(|e| Error::database(e, "Mutation failed"))?;
 
-            let mut fetch_query = sqlx::query(sqlx::AssertSqlSafe(fetch.text.as_str()));
+            let mut fetch_query =
+                sqlx::query(sqlx::AssertSqlSafe(fetch.text.as_str())).persistent(fetch.persistent);
             for param in &fetch.params {
                 fetch_query = bind_value(fetch_query, param)?;
             }
@@ -286,7 +288,7 @@ impl Executor for PgExecutor {
             bind: bind_value,
             decode: crate::postgres::streaming_decoder(),
             query_context: "Query execution failed",
-            persistent: true,
+            persistent: sql.persistent,
         })
     }
 
@@ -302,7 +304,7 @@ impl Executor for PgExecutor {
             bind: bind_value,
             decode: crate::postgres::streaming_decoder(),
             query_context: "Query execution failed",
-            persistent: true,
+            persistent: sql.persistent,
         })
     }
 
@@ -340,8 +342,7 @@ impl Executor for PgExecutor {
 
             let row = fetch_single_row::<sqlx::Postgres, _, _, _>(
                 &mut *conn,
-                sqlx::AssertSqlSafe(sql.text.as_str()),
-                &sql.params,
+                sql,
                 bind_value,
                 crate::postgres::decode_row_internal,
                 "Query execution failed",
@@ -372,8 +373,7 @@ impl Executor for PgExecutor {
 
             let row = fetch_single_row::<sqlx::Postgres, _, _, _>(
                 &mut *conn,
-                sqlx::AssertSqlSafe(sql.text.as_str()),
-                &sql.params,
+                sql,
                 bind_value,
                 crate::postgres::decode_row_internal,
                 "Query execution failed",

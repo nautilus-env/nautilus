@@ -111,7 +111,7 @@ impl QueryArgs {
             filter: args.where_.clone(),
             order_by: normalize_order_by(&args.order_by),
             take,
-            skip: args.skip,
+            skip: args.skip.filter(|&skip| skip > 0),
             include,
             select,
             cursor,

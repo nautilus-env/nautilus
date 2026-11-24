@@ -314,8 +314,13 @@ fn resolved_projection(
 /// for a `findMany`/`findFirst` request, or `None` when the request is not
 /// cacheable: cursor, backward pagination, distinct, vector ordering, a joined
 /// relation table and includes change the SQL or the post-processing in ways
-/// the cached replay does not cover, and the filter must be a flat parametric
-/// AND chain.
+/// the cached replay does not cover, an offset the dialect writes into the
+/// text makes a statement of its own, and the filter must be a flat
+/// parametric AND chain.
+///
+/// The values follow the order the dialect binds them in: the filter's, then
+/// the offset, which comes last in the statement because the ordering of a
+/// cacheable request names columns only.
 pub(super) fn find_many_cache_request(
     state: &EngineState,
     model: &ModelIr,
@@ -328,11 +333,14 @@ pub(super) fn find_many_cache_request(
         || query_args.join.is_some()
         || !query_args.distinct.is_empty()
         || !query_args.include.is_empty()
+        || query_args
+            .skip
+            .is_some_and(|skip| !state.dialect().binds_offset(skip))
     {
         return None;
     }
 
-    let (filter_shape, params) = match &query_args.filter {
+    let (filter_shape, mut params) = match &query_args.filter {
         None => (Vec::new(), Vec::new()),
         Some(filter) => {
             let shape = crate::plan_cache::extract_param_filter(filter)?;
@@ -346,6 +354,10 @@ pub(super) fn find_many_cache_request(
             )
         }
     };
+
+    if let Some(skip) = query_args.skip {
+        params.push(Value::I64(i64::from(skip)));
+    }
 
     let metadata = state.model_metadata(model);
     let selected_refs: std::collections::HashSet<&str> =
@@ -362,7 +374,7 @@ pub(super) fn find_many_cache_request(
                 .map(|order| (order.column.clone(), order.direction))
                 .collect(),
             take: query_args.take,
-            skip: query_args.skip,
+            has_skip: query_args.skip.is_some(),
         },
         params,
     ))

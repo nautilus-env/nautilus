@@ -25,17 +25,14 @@ model User {
 }
 
 fn insert_user_sql(name: &str) -> Sql {
-    Sql {
-        text: r#"INSERT INTO "User" ("name") VALUES (?)"#.to_string(),
-        params: vec![Value::String(name.to_string())],
-    }
+    Sql::new(
+        r#"INSERT INTO "User" ("name") VALUES (?)"#.to_string(),
+        vec![Value::String(name.to_string())],
+    )
 }
 
 async fn count_users(state: &EngineState) -> usize {
-    let sql = Sql {
-        text: r#"SELECT "id" FROM "User""#.to_string(),
-        params: vec![],
-    };
+    let sql = Sql::new(r#"SELECT "id" FROM "User""#.to_string(), vec![]);
     state
         .execute_query_on(&sql, "count users", None)
         .await

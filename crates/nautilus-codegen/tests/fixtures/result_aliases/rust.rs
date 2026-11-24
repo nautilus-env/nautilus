@@ -11,10 +11,7 @@ use std::panic::AssertUnwindSafe;
 async fn sql(client: &Client<PgExecutor>, text: &str) {
     nautilus_client::execute_all(
         client.executor(),
-        &Sql {
-            text: text.into(),
-            params: vec![],
-        },
+        &Sql::new(text, vec![]),
     )
     .await
     .unwrap();

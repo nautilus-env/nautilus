@@ -718,6 +718,35 @@ fn unknown_top_level_arg_is_rejected() {
 }
 
 #[test]
+fn a_skip_of_zero_is_no_skip() {
+    let (relations, field_types, models) = user_query_context(VECTOR_USER_SCHEMA);
+    let parse = |args| {
+        QueryArgs::parse_with_context(
+            Some(args),
+            &relations,
+            &field_types,
+            SchemaContext::with_models(&models),
+        )
+        .expect("args should parse")
+        .skip
+    };
+    assert_eq!(parse(json!({ "skip": 0 })), None);
+    assert_eq!(parse(json!({ "skip": 1 })), Some(1));
+
+    let typed = |skip| {
+        let args = FindManyArgs {
+            skip,
+            ..Default::default()
+        };
+        QueryArgs::from_find_many_args(&args, &field_types)
+            .expect("typed args should convert")
+            .skip
+    };
+    assert_eq!(typed(Some(0)), None);
+    assert_eq!(typed(Some(1)), Some(1));
+}
+
+#[test]
 fn prisma_spelling_of_an_argument_names_the_engine_spelling() {
     let (relations, field_types, models) = user_query_context(VECTOR_USER_SCHEMA);
 

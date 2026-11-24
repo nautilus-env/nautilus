@@ -19,10 +19,7 @@ use nautilus_dialect::Sql;
 async fn insert_probe(tx: &TransactionExecutor) -> ConnectorResult<()> {
     execute_all(
         tx,
-        &Sql {
-            text: "INSERT INTO isolation_probe VALUES (1)".to_string(),
-            params: vec![],
-        },
+        &Sql::new("INSERT INTO isolation_probe VALUES (1)".to_string(), vec![]),
     )
     .await?;
     Ok(())

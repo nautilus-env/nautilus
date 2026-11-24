@@ -316,10 +316,7 @@ mod tests {
                 },
                 |tx| {
                     Box::pin(async move {
-                        let sql = nautilus_dialect::Sql {
-                            text: "SELECT 1 AS one".to_string(),
-                            params: vec![],
-                        };
+                        let sql = nautilus_dialect::Sql::new("SELECT 1 AS one".to_string(), vec![]);
                         let rows = crate::execute_all(tx.executor(), &sql).await?;
                         assert_eq!(rows.len(), 1);
                         Ok(())

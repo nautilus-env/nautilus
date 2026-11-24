@@ -6,12 +6,33 @@ use nautilus_core::{Delete, Insert, Result, Select, Update, Value};
 ///
 /// Separates the SQL text from parameter values for use with prepared statements.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 #[must_use]
 pub struct Sql {
     /// The SQL query text with parameter placeholders.
     pub text: String,
     /// The parameter values to bind to the query.
     pub params: Vec<Value>,
+    /// Whether the connector may keep the statement prepared on the
+    /// connection and reuse it for later executions of the same text.
+    ///
+    /// The PostgreSQL dialect clears it for a SELECT whose offset is too deep
+    /// to bind (see [`Dialect::binds_offset`]) and goes into the text: such a
+    /// page is rarely asked for twice, and an unnamed statement is planned
+    /// for the offset it carries without taking a place in the statement
+    /// cache.
+    pub persistent: bool,
+}
+
+impl Sql {
+    /// A statement the connector may keep prepared.
+    pub fn new(text: impl Into<String>, params: Vec<Value>) -> Self {
+        Self {
+            text: text.into(),
+            params,
+            persistent: true,
+        }
+    }
 }
 
 /// Rendered SQL with the original names of shortened result aliases.
@@ -84,6 +105,14 @@ pub trait Dialect {
     /// itself; the engine deduplicates the decoded rows instead.
     fn supports_distinct_on(&self) -> bool {
         false
+    }
+
+    /// Whether a SELECT that skips `skip` rows binds its offset, so the pages
+    /// of a listing share one statement text, rather than writing it into the
+    /// text. A statement with a written-in offset cannot be replayed for
+    /// another one.
+    fn binds_offset(&self, _skip: u32) -> bool {
+        true
     }
 
     /// Render an owned SELECT query into SQL, moving bound values out of the AST

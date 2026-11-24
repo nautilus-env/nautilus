@@ -327,6 +327,43 @@ formats. For crates that depend on Nautilus directly:
 - `conversion::data_result` takes the `RowFormat` of the request after the
   rows: `data_result(&rows, RowFormat::for_version(version))`.
 
+### ⚠️ Breaking — pages bind their offset
+
+`skip` used to be written into the SQL (`LIMIT 20 OFFSET 40`), so every page of
+a listing was a statement of its own: a new entry in the engine's plan cache,
+which holds 1,024 and then evicts the least recently used, and a new prepared
+statement on each connection, pushing others out of its statement cache. The
+offset is now bound (`LIMIT 20 OFFSET $2`), and the pages of a listing share
+one plan and one prepared statement. The limit stays in the text: page sizes
+are few, and PostgreSQL would plan a statement with a bound limit on every
+execution.
+
+- **PostgreSQL binds offsets up to 1,000.** A prepared statement can switch to
+  a generic plan after five executions, built as if the offset skipped a tenth
+  of the rows, and keep it: after a few deep pages, a first page that reads 20
+  index entries became a scan and a sort of the whole table, 0.05 ms → 63 ms on
+  a million rows. A deeper offset is written into the text and the page runs as
+  an unnamed statement, planned for its own offset and kept out of the
+  statement cache; asking for the same deep page again costs one round trip
+  more than before. MySQL and SQLite bind every offset.
+- `skip: 0` runs the same statement as no `skip`.
+- Walking 1,500 pages of 20 rows on one connection, with written-in offsets
+  and bound ones: SQLite 830 → 772 ms, PostgreSQL 4.08 → 3.72 s, MySQL
+  5.63 → 5.08 s; the plan cache
+  ends with 2 plans instead of filling up and evicting 896. Asking for the same
+  page again takes as long as before, except a PostgreSQL page past the first
+  1,000 rows (0.94 → 1.18 ms).
+
+For crates that depend on Nautilus directly:
+
+- `nautilus_dialect::Sql` has a `persistent` field and is `#[non_exhaustive]`:
+  build one with `Sql::new(text, params)` instead of a struct literal.
+  `persistent` starts `true`; `false` runs the statement unnamed, and every
+  executor of the connector, pooled or in a transaction, honours it. Generated
+  Rust clients use `Sql::new`, so **regenerate them**.
+- `Dialect::binds_offset(skip)` says whether a dialect binds an offset; the
+  engine's plan cache skips a page whose offset is written into the text.
+
 ### Added
 
 - **`nautilus update`.** The CLI only said that a newer version existed and

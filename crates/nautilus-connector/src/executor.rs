@@ -300,10 +300,7 @@ mod tests {
             execute_calls: Arc::clone(&execute_calls),
             collect_calls: Arc::clone(&collect_calls),
         };
-        let sql = Sql {
-            text: "SELECT 1".to_string(),
-            params: vec![],
-        };
+        let sql = Sql::new("SELECT 1".to_string(), vec![]);
 
         let rows = execute_all(&executor, &sql).await.expect("collect rows");
 
@@ -314,10 +311,7 @@ mod tests {
 
     #[tokio::test]
     async fn execute_one_requires_exactly_one_row() {
-        let sql = Sql {
-            text: "SELECT 1".to_string(),
-            params: vec![],
-        };
+        let sql = Sql::new("SELECT 1".to_string(), vec![]);
 
         let one = StreamingExecutor { row_count: 1 };
         let row = execute_one(&one, &sql).await.expect("one row");
@@ -338,10 +332,7 @@ mod tests {
 
     #[tokio::test]
     async fn execute_optional_allows_zero_or_one_row() {
-        let sql = Sql {
-            text: "SELECT 1".to_string(),
-            params: vec![],
-        };
+        let sql = Sql::new("SELECT 1".to_string(), vec![]);
 
         let none = StreamingExecutor { row_count: 0 };
         assert!(

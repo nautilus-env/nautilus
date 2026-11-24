@@ -94,7 +94,9 @@ pub struct QueryArgs {
     pub order_by: Vec<OrderBy>,
     /// Absolute number of rows to fetch (direction is in `backward`).
     pub take: Option<i32>,
-    /// Number of rows to skip (OFFSET).
+    /// Number of rows to skip (OFFSET); `None` for zero, so a first page runs
+    /// the statement of the same query without `skip`, which PostgreSQL plans
+    /// once rather than on every execution as it does a bound offset.
     pub skip: Option<u32>,
     /// Relation fields to eager-load. Key = logical field name.
     pub include: HashMap<String, IncludeNode>,

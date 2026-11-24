@@ -1987,7 +1987,7 @@ where
     ) -> nautilus_core::Result<Vec<std::collections::HashMap<String, serde_json::Value>>> {
         let _c = self.client.clone();
         tokio::task::block_in_place(|| tokio::runtime::Handle::current().block_on(async move {
-        let sql_obj = nautilus_dialect::Sql { text: sql.into(), params: vec![] };
+        let sql_obj = nautilus_dialect::Sql::new(sql, vec![]);
         let stream = _c.executor().execute(&sql_obj);
         futures::pin_mut!(stream);
         let mut results: Vec<std::collections::HashMap<String, serde_json::Value>> = Vec::new();
@@ -2019,7 +2019,7 @@ where
     ) -> nautilus_core::Result<Vec<std::collections::HashMap<String, serde_json::Value>>> {
         let _c = self.client.clone();
         tokio::task::block_in_place(|| tokio::runtime::Handle::current().block_on(async move {
-        let sql_obj = nautilus_dialect::Sql { text: sql.into(), params };
+        let sql_obj = nautilus_dialect::Sql::new(sql, params);
         let stream = _c.executor().execute(&sql_obj);
         futures::pin_mut!(stream);
         let mut results: Vec<std::collections::HashMap<String, serde_json::Value>> = Vec::new();

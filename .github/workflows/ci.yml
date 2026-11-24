@@ -427,6 +427,12 @@ jobs:
           NAUTILUS_TEST_MYSQL_URL: mysql://nautilus:nautilus@localhost:3306/nautilus_test
         run: cargo test --locked -p nautilus-orm-engine --test dunder_name_tests -- --ignored --nocapture
 
+      - name: Run offset paging tests
+        env:
+          NAUTILUS_TEST_POSTGRES_URL: postgres://nautilus:nautilus@localhost:5432/nautilus_test
+          NAUTILUS_TEST_MYSQL_URL: mysql://nautilus:nautilus@localhost:3306/nautilus_test
+        run: cargo test --locked -p nautilus-orm-engine --test offset_paging_tests -- --ignored --test-threads=1 --nocapture
+
       - name: Run date, time, interval and network scalar tests
         env:
           NAUTILUS_TEST_POSTGRES_URL: postgres://nautilus:nautilus@localhost:5432/nautilus_test

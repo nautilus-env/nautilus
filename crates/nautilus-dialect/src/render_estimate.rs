@@ -112,8 +112,9 @@ pub(crate) fn estimate_select_render(select: &Select) -> RenderEstimate {
         estimate.add_sql(27);
     }
 
-    if let Some(skip) = select.skip {
-        estimate.add_sql(8 + decimal_len_u64(u64::from(skip)));
+    if select.skip.is_some() {
+        estimate.add_sql(14);
+        estimate.add_param(true);
     }
 
     if let Some(window) = select.partition_window.as_ref() {

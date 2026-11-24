@@ -13,10 +13,7 @@ const HOUR: i64 = 3_600_000_000;
 async fn sql(client: &Client<PgExecutor>, text: &str) {
     nautilus_client::execute_all(
         client.executor(),
-        &Sql {
-            text: text.into(),
-            params: vec![],
-        },
+        &Sql::new(text, vec![]),
     )
     .await
     .unwrap();

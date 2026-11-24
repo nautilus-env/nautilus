@@ -30,10 +30,7 @@ model User {
 }
 
 async fn count_users(state: &EngineState) -> usize {
-    let sql = Sql {
-        text: r#"SELECT "id" FROM "User""#.to_string(),
-        params: vec![],
-    };
+    let sql = Sql::new(r#"SELECT "id" FROM "User""#.to_string(), vec![]);
     state
         .execute_query_on(&sql, "count users", None)
         .await

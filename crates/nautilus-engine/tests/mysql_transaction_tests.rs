@@ -65,10 +65,7 @@ model Probe {
             mysql_isolation::assert_level(&observer, id, level.as_sql()).await;
             state
                 .execute_query_on(
-                    &Sql {
-                        text: "INSERT INTO isolation_probe VALUES (1)".to_string(),
-                        params: vec![],
-                    },
+                    &Sql::new("INSERT INTO isolation_probe VALUES (1)".to_string(), vec![]),
                     "isolation probe",
                     Some("override"),
                 )

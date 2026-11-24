@@ -345,11 +345,130 @@ fn check_take_and_skip(h: &Harness) {
     let sql = h.dialect.render_select(&select).unwrap();
     assert_eq!(
         sql.text,
-        format!("SELECT * FROM {} LIMIT 10 OFFSET 20", (h.q)("users")),
+        format!(
+            "SELECT * FROM {} LIMIT 10 OFFSET {}",
+            (h.q)("users"),
+            (h.p)(1)
+        ),
         "[{}]",
         h.name
     );
+    assert_eq!(sql.params, vec![Value::I64(20)], "[{}]", h.name);
+}
+
+/// Only PostgreSQL keeps a generic plan for a prepared statement, so only it
+/// writes a deep offset into the text and runs that page unnamed.
+fn check_only_postgres_writes_a_deep_offset_in(h: &Harness) {
+    let page = |skip| {
+        let select = Select::from_table("users")
+            .take(10)
+            .skip(skip)
+            .build()
+            .unwrap();
+        h.dialect.render_select(&select).unwrap()
+    };
+
+    for skip in [0, 1_000] {
+        let sql = page(skip);
+        assert_eq!(
+            sql.text,
+            format!(
+                "SELECT * FROM {} LIMIT 10 OFFSET {}",
+                (h.q)("users"),
+                (h.p)(1)
+            ),
+            "[{}]",
+            h.name
+        );
+        assert_eq!(
+            sql.params,
+            vec![Value::I64(i64::from(skip))],
+            "[{}]",
+            h.name
+        );
+        assert!(sql.persistent, "[{}]", h.name);
+        assert!(h.dialect.binds_offset(skip), "[{}]", h.name);
+    }
+
+    let deep = page(1_001);
+    if h.name == "postgres" {
+        assert_eq!(deep.text, r#"SELECT * FROM "users" LIMIT 10 OFFSET 1001"#);
+        assert!(deep.params.is_empty());
+        assert!(!deep.persistent);
+        assert!(!h.dialect.binds_offset(1_001));
+    } else {
+        assert_eq!(deep.params, vec![Value::I64(1_001)], "[{}]", h.name);
+        assert!(deep.persistent, "[{}]", h.name);
+        assert!(h.dialect.binds_offset(u32::MAX), "[{}]", h.name);
+    }
+
+    let limited = Select::from_table("users").take(10).build().unwrap();
+    let sql = h.dialect.render_select(&limited).unwrap();
     assert!(sql.params.is_empty(), "[{}]", h.name);
+    assert!(sql.persistent, "[{}] a LIMIT alone is a literal", h.name);
+}
+
+fn check_offset_is_bound_after_the_filter_in_a_nested_select(h: &Harness) {
+    let q = h.q;
+    let p = h.p;
+    let inner = Select::from_table("posts")
+        .item(SelectItem::from(ColumnMarker::new("posts", "author_id")))
+        .filter(Expr::qualified_column("posts", "published").eq(Expr::param(Value::Bool(true))))
+        .order_by(ColumnRef::qualified("posts", "id"), OrderDir::Asc)
+        .skip(40)
+        .build()
+        .unwrap();
+    let select = Select::from_table("users")
+        .filter(
+            Expr::qualified_column("users", "active")
+                .eq(Expr::param(Value::Bool(true)))
+                .and(Expr::exists(inner)),
+        )
+        .take(5)
+        .skip(10)
+        .build()
+        .unwrap();
+    let sql = h.dialect.render_select(&select).unwrap();
+    let inner_limit = match h.name {
+        "mysql" => " LIMIT 18446744073709551615",
+        "sqlite" => " LIMIT -1",
+        _ => "",
+    };
+    assert_eq!(
+        sql.text,
+        format!(
+            "SELECT * FROM {} WHERE (({}.{} = {}) AND EXISTS (SELECT {}.{} AS {} FROM {} WHERE ({}.{} = {}) ORDER BY {}.{} ASC{} OFFSET {})) LIMIT 5 OFFSET {}",
+            q("users"),
+            q("users"),
+            q("active"),
+            p(1),
+            q("posts"),
+            q("author_id"),
+            q("posts__author_id"),
+            q("posts"),
+            q("posts"),
+            q("published"),
+            p(2),
+            q("posts"),
+            q("id"),
+            inner_limit,
+            p(3),
+            p(4),
+        ),
+        "[{}]",
+        h.name
+    );
+    assert_eq!(
+        sql.params,
+        vec![
+            Value::Bool(true),
+            Value::Bool(true),
+            Value::I64(40),
+            Value::I64(10)
+        ],
+        "[{}]",
+        h.name
+    );
 }
 
 fn check_partition_window_take_and_skip(h: &Harness) {
@@ -493,7 +612,7 @@ fn check_all_features(h: &Harness) {
     assert_eq!(
         sql.text,
         format!(
-            "SELECT {}.{} AS {}, {}.{} AS {}, {}.{} AS {} FROM {} WHERE (({} >= {}) AND ({} = {})) ORDER BY {} ASC LIMIT 50 OFFSET 100",
+            "SELECT {}.{} AS {}, {}.{} AS {}, {}.{} AS {} FROM {} WHERE (({} >= {}) AND ({} = {})) ORDER BY {} ASC LIMIT 50 OFFSET {}",
             q("users"),
             q("id"),
             q("users__id"),
@@ -509,13 +628,14 @@ fn check_all_features(h: &Harness) {
             q("active"),
             (h.p)(2),
             q("name"),
+            (h.p)(3),
         ),
         "[{}]",
         h.name
     );
     assert_eq!(
         sql.params,
-        vec![Value::I64(21), Value::Bool(true)],
+        vec![Value::I64(21), Value::Bool(true), Value::I64(100)],
         "[{}]",
         h.name
     );
@@ -1463,6 +1583,20 @@ fn mixed_order_by_preserves_sequence() {
 fn take_and_skip() {
     for h in all_harnesses() {
         check_take_and_skip(&h);
+    }
+}
+
+#[test]
+fn only_postgres_writes_a_deep_offset_in() {
+    for h in all_harnesses() {
+        check_only_postgres_writes_a_deep_offset_in(&h);
+    }
+}
+
+#[test]
+fn offset_is_bound_after_the_filter_in_a_nested_select() {
+    for h in all_harnesses() {
+        check_offset_is_bound_after_the_filter_in_a_nested_select(&h);
     }
 }
 

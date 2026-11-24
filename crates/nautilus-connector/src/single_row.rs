@@ -2,6 +2,7 @@ use crate::SqlxQuery;
 use crate::error::{ConnectorError as Error, Result};
 use futures::TryStreamExt;
 use nautilus_core::Value;
+use nautilus_dialect::Sql;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SingleRowExpectation {
@@ -33,22 +34,21 @@ impl SingleRowExpectation {
 
 pub(crate) async fn fetch_single_row<'e, DB, Exec, Bind, Decode>(
     executor: Exec,
-    sql_text: impl sqlx::SqlSafeStr,
-    params: &[Value],
+    sql: &Sql,
     bind: Bind,
     decode: Decode,
     query_context: &'static str,
     expectation: SingleRowExpectation,
 ) -> Result<Option<crate::Row>>
 where
-    DB: sqlx::Database,
+    DB: sqlx::Database + sqlx::database::HasStatementCache,
     Exec: sqlx::Executor<'e, Database = DB>,
     <DB as sqlx::Database>::Arguments: sqlx::IntoArguments<DB>,
     Bind: Fn(SqlxQuery<DB>, &Value) -> Result<SqlxQuery<DB>> + Copy,
     Decode: Fn(<DB as sqlx::Database>::Row) -> Result<crate::Row> + Copy,
 {
-    let mut query = sqlx::query(sql_text);
-    for param in params {
+    let mut query = sqlx::query(sqlx::AssertSqlSafe(sql.text.as_str())).persistent(sql.persistent);
+    for param in &sql.params {
         query = bind(query, param)?;
     }
 

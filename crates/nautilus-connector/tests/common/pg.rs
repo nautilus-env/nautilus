@@ -5,10 +5,7 @@ async fn execute_sql<E>(executor: &E, text: &str) -> ConnectorResult<()>
 where
     E: Executor + ?Sized,
 {
-    let sql = Sql {
-        text: text.to_string(),
-        params: vec![],
-    };
+    let sql = Sql::new(text.to_string(), vec![]);
     execute_all(executor, &sql).await?;
     Ok(())
 }

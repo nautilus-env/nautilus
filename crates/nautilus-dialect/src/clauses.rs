@@ -103,14 +103,21 @@ pub(crate) fn push_returning(sql: &mut String, returning: &[ColumnMarker], quote
     }
 }
 
-/// Append the statement's `LIMIT` and `OFFSET`.
+/// Append the statement's `LIMIT`, and the `OFFSET` keyword its caller writes
+/// the offset after.
+///
+/// The limit stays a literal: PostgreSQL would plan a statement with a bound
+/// `LIMIT` on every execution, since the generic plan it weighs against the
+/// custom one assumes the limit keeps a tenth of the rows, and SQLite only
+/// uses a constant limit when it chooses a plan. Page sizes are few, so
+/// keeping them in the text costs few statements.
 ///
 /// A negative `take` asks for backward pagination, which the caller serves by
 /// reversing the ordering, so only its magnitude reaches the SQL. MySQL and
 /// SQLite reject a bare `OFFSET`, so a provider that needs one passes the
 /// largest limit it accepts as `offset_limit_sentinel`; an empty sentinel
 /// writes the `OFFSET` alone.
-pub(crate) fn push_limit_offset(
+pub(crate) fn push_limit_offset_keywords(
     sql: &mut String,
     take: Option<i32>,
     skip: Option<u32>,
@@ -124,9 +131,8 @@ pub(crate) fn push_limit_offset(
         sql.push_str(offset_limit_sentinel);
     }
 
-    if let Some(skip) = skip {
+    if skip.is_some() {
         sql.push_str(" OFFSET ");
-        push_u32(sql, skip);
     }
 }
 

@@ -20,10 +20,7 @@ impl Dialect for SqliteDialect {
         let mut ctx =
             RenderContext::with_estimate(crate::render_estimate::estimate_select_render(&select));
         render_select_body_core_mut!(&mut ctx, &mut select, '"', render_expr_owned, false, "-1");
-        Ok(Sql {
-            text: ctx.sql,
-            params: ctx.params,
-        })
+        Ok(ctx.finish())
     }
 
     fn render_insert_owned(&self, mut insert: Insert) -> Result<Sql> {
@@ -37,10 +34,7 @@ impl Dialect for SqliteDialect {
             crate::expr::no_param_cast,
             render_on_conflict
         );
-        Ok(Sql {
-            text: ctx.sql,
-            params: ctx.params,
-        })
+        Ok(ctx.finish())
     }
 
     fn render_update_owned(&self, mut update: Update) -> Result<Sql> {
@@ -54,20 +48,14 @@ impl Dialect for SqliteDialect {
             true,
             crate::expr::no_param_cast
         );
-        Ok(Sql {
-            text: ctx.sql,
-            params: ctx.params,
-        })
+        Ok(ctx.finish())
     }
 
     fn render_delete_owned(&self, mut delete: Delete) -> Result<Sql> {
         let mut ctx =
             RenderContext::with_estimate(crate::render_estimate::estimate_delete_render(&delete));
         render_delete_body_mut!(&mut ctx, &mut delete, '"', render_expr_owned, true);
-        Ok(Sql {
-            text: ctx.sql,
-            params: ctx.params,
-        })
+        Ok(ctx.finish())
     }
 }
 
@@ -117,6 +105,17 @@ impl RenderContext {
 
     fn take_param(&mut self, value: &mut Value) {
         self.push_param(std::mem::replace(value, Value::Null));
+    }
+
+    /// Bind a SELECT's offset. SQLite plans a statement when it prepares it,
+    /// and the offset plays no part in the plan, so the statement stays
+    /// reusable.
+    fn push_offset(&mut self, skip: u32) {
+        self.push_param(Value::I64(i64::from(skip)));
+    }
+
+    fn finish(self) -> Sql {
+        Sql::new(self.sql, self.params)
     }
 }
 

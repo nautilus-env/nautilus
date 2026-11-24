@@ -121,6 +121,13 @@ impl RenderContext {
         self.push_param(std::mem::replace(value, Value::Null));
     }
 
+    /// Bind a SELECT's offset. MySQL optimizes a prepared statement again on
+    /// every execution, with the values it is given, so the statement stays
+    /// reusable.
+    fn push_offset(&mut self, skip: u32) {
+        self.push_param(Value::I64(i64::from(skip)));
+    }
+
     fn fail(&mut self, message: impl Into<String>) {
         if self.error.is_none() {
             self.error = Some(Error::InvalidQuery(message.into()));
@@ -132,10 +139,7 @@ impl RenderContext {
             return Err(err);
         }
 
-        Ok(Sql {
-            text: self.sql,
-            params: self.params,
-        })
+        Ok(Sql::new(self.sql, self.params))
     }
 }
 
@@ -453,9 +457,10 @@ mod tests {
 
         assert_eq!(
             sql.text,
-            "SELECT * FROM `users` LIMIT 18446744073709551615 OFFSET 20"
+            "SELECT * FROM `users` LIMIT 18446744073709551615 OFFSET ?"
         );
-        assert!(sql.params.is_empty());
+        assert_eq!(sql.params, vec![Value::I64(20)]);
+        assert!(sql.persistent);
     }
 
     #[test]

@@ -91,10 +91,12 @@ async fn execute_count_params(
             .map_err(|e| {
                 ProtocolError::QueryPlanning(format!("Failed to render inner count query: {}", e))
             })?;
-        Sql {
-            text: format!("SELECT COUNT(*) FROM ({}) AS _cntq", inner_rendered.text),
-            params: inner_rendered.params,
-        }
+        let mut sql = Sql::new(
+            format!("SELECT COUNT(*) FROM ({}) AS _cntq", inner_rendered.text),
+            inner_rendered.params,
+        );
+        sql.persistent = inner_rendered.persistent;
+        sql
     } else {
         let mut builder = Select::from_table(model_table(model))
             .with_capacity(SelectCapacity {

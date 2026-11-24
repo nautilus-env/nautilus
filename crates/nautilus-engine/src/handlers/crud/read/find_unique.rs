@@ -148,10 +148,10 @@ pub(in crate::handlers) async fn execute_find_unique_typed(
         let cache_key = find_unique_plan_key(model, metadata, &selected_fields, &shape);
         if let Some(plan) = state.plan_cache().get_find_unique(&cache_key) {
             let sql = SqlOutput {
-                sql: Sql {
-                    text: plan.sql_text.clone(),
-                    params: shape.values.iter().map(|v| (*v).clone()).collect(),
-                },
+                sql: Sql::new(
+                    plan.sql_text.clone(),
+                    shape.values.iter().map(|v| (*v).clone()).collect(),
+                ),
                 aliases: plan.result_aliases.clone(),
             };
             return normalize_rows_with_hints(
@@ -175,6 +175,7 @@ pub(in crate::handlers) async fn execute_find_unique_typed(
                 sql_text: sql.text.clone(),
                 result_aliases: sql.aliases.clone(),
                 row_hints: row_hints.clone(),
+                persistent: sql.persistent,
             }),
         );
         return normalize_rows_with_hints(

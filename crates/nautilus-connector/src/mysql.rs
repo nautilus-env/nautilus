@@ -152,7 +152,8 @@ impl MysqlExecutor {
                 .await
                 .map_err(|e| Error::connection(e, "Failed to acquire connection"))?;
 
-            let mut query = sqlx::query(sqlx::AssertSqlSafe(sql.text.as_str()));
+            let mut query =
+                sqlx::query(sqlx::AssertSqlSafe(sql.text.as_str())).persistent(sql.persistent);
             for param in &sql.params {
                 query = bind_value(query, param)?;
             }
@@ -182,7 +183,8 @@ impl MysqlExecutor {
                 .await
                 .map_err(|e| Error::connection(e, "Failed to acquire connection"))?;
 
-            let mut mutation_query = sqlx::query(sqlx::AssertSqlSafe(mutation.text.as_str()));
+            let mut mutation_query = sqlx::query(sqlx::AssertSqlSafe(mutation.text.as_str()))
+                .persistent(mutation.persistent);
             for param in &mutation.params {
                 mutation_query = bind_value(mutation_query, param)?;
             }
@@ -192,7 +194,8 @@ impl MysqlExecutor {
                 .await
                 .map_err(|e| Error::database(e, "Mutation failed"))?;
 
-            let mut fetch_query = sqlx::query(sqlx::AssertSqlSafe(fetch.text.as_str()));
+            let mut fetch_query =
+                sqlx::query(sqlx::AssertSqlSafe(fetch.text.as_str())).persistent(fetch.persistent);
             for param in &fetch.params {
                 fetch_query = bind_value(fetch_query, param)?;
             }
@@ -234,7 +237,7 @@ impl Executor for MysqlExecutor {
             bind: bind_value,
             decode: crate::mysql_stream::streaming_decoder(),
             query_context: "Query execution failed",
-            persistent: true,
+            persistent: sql.persistent,
         })
     }
 
@@ -250,7 +253,7 @@ impl Executor for MysqlExecutor {
             bind: bind_value,
             decode: crate::mysql_stream::streaming_decoder(),
             query_context: "Query execution failed",
-            persistent: true,
+            persistent: sql.persistent,
         })
     }
 
@@ -288,8 +291,7 @@ impl Executor for MysqlExecutor {
 
             let row = fetch_single_row::<sqlx::MySql, _, _, _>(
                 &mut *conn,
-                sqlx::AssertSqlSafe(sql.text.as_str()),
-                &sql.params,
+                sql,
                 bind_value,
                 crate::mysql_stream::decode_row_internal,
                 "Query execution failed",
@@ -320,8 +322,7 @@ impl Executor for MysqlExecutor {
 
             let row = fetch_single_row::<sqlx::MySql, _, _, _>(
                 &mut *conn,
-                sqlx::AssertSqlSafe(sql.text.as_str()),
-                &sql.params,
+                sql,
                 bind_value,
                 crate::mysql_stream::decode_row_internal,
                 "Query execution failed",

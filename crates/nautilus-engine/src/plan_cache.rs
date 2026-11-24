@@ -3,10 +3,11 @@
 //! When a typed `findUnique` — or any `findMany`/`findFirst` without
 //! include/cursor/distinct — receives a request whose argument shape has
 //! already been seen (same model, same projection, same flat AND chain of
-//! `Column <op> Param` predicates, same ORDER BY / LIMIT / OFFSET), we reuse
-//! the previously rendered SQL text and the precomputed scalar value hints.
-//! Only the parameter values are bound per call, skipping the AST build, the
-//! filter qualification clone and the dialect render entirely.
+//! `Column <op> Param` predicates, same ORDER BY and LIMIT, an OFFSET or not),
+//! we reuse the previously rendered SQL text and the precomputed scalar value
+//! hints. Only the parameter values, the offset among them, are bound per
+//! call, skipping the AST build, the filter qualification clone and the
+//! dialect render entirely.
 //!
 //! Both cache sections are bounded ([`PLAN_CACHE_CAP`]) and reclaim their
 //! least-recently-used entries in batches ([`EVICTION_BATCH`]), so adversarial
@@ -62,9 +63,10 @@ pub(crate) type FilterPredicateShape = (ColumnRef, BinaryOp, Discriminant<Value>
 ///
 /// Two requests share a plan when they target the same model and resolved
 /// projection, their filters have the same [`FilterPredicateShape`] list (flat
-/// AND chain, in input order) and they request the same ORDER BY, LIMIT and
-/// OFFSET. `take`/`skip` render as SQL literals — not placeholders — so their
-/// *values* are part of the key; real workloads use a handful of page sizes.
+/// AND chain, in input order) and they request the same ORDER BY and LIMIT,
+/// with or without an OFFSET. The limit renders as a SQL literal, so its
+/// *value* is part of the key (real workloads use a handful of page sizes);
+/// the offset is bound, so every page of a listing shares one plan.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct FindManyPlanKey {
     pub(crate) model_db_name: String,
@@ -72,7 +74,7 @@ pub(crate) struct FindManyPlanKey {
     pub(crate) filter_shape: Vec<FilterPredicateShape>,
     pub(crate) order_by: Vec<(ColumnRef, OrderDir)>,
     pub(crate) take: Option<i32>,
-    pub(crate) skip: Option<u32>,
+    pub(crate) has_skip: bool,
 }
 
 /// SQL plan reusable across calls with the same cache key.
@@ -81,6 +83,8 @@ pub(crate) struct CachedReadPlan {
     pub(crate) result_aliases: Vec<(String, Arc<str>)>,
     pub(crate) sql_text: String,
     pub(crate) row_hints: Vec<Option<ValueHint>>,
+    /// The rendered statement's [`nautilus_dialect::Sql::persistent`].
+    pub(crate) persistent: bool,
 }
 
 #[derive(Debug)]
@@ -520,6 +524,7 @@ mod tests {
             result_aliases: vec![],
             sql_text: sql.to_string(),
             row_hints: vec![None],
+            persistent: true,
         })
     }
 
@@ -530,7 +535,7 @@ mod tests {
             filter_shape: Vec::new(),
             order_by: Vec::new(),
             take: None,
-            skip: None,
+            has_skip: false,
         }
     }
 

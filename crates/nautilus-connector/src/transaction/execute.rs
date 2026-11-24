@@ -102,10 +102,8 @@ where
 
 pub(super) fn and_fetch_on<DB, Tx, Bind, Decode>(
     tx_arc: TxHandle<Tx>,
-    mutation_text: String,
-    mutation_params: Vec<Value>,
-    fetch_text: String,
-    fetch_params: Vec<Value>,
+    mutation: nautilus_dialect::Sql,
+    fetch: nautilus_dialect::Sql,
     bind: Bind,
     decode: Decode,
 ) -> BoxFuture<'static, Result<Vec<Row>>>
@@ -118,8 +116,10 @@ where
     Decode: Fn(&[<DB as sqlx::Database>::Row]) -> Result<Vec<Row>> + Send + 'static,
 {
     Box::pin(async move {
-        let mutation_query = bind_query::<DB, Bind>(mutation_text, &mutation_params, true, bind)?;
-        let fetch_query = bind_query::<DB, Bind>(fetch_text, &fetch_params, true, bind)?;
+        let mutation_query =
+            bind_query::<DB, Bind>(mutation.text, &mutation.params, mutation.persistent, bind)?;
+        let fetch_query =
+            bind_query::<DB, Bind>(fetch.text, &fetch.params, fetch.persistent, bind)?;
         let mut guard = tx_arc.lock().await;
         let tx = guard
             .as_mut()
@@ -143,8 +143,7 @@ where
 
 pub(super) fn single_on<DB, Tx, Bind, Decode>(
     tx_arc: TxHandle<Tx>,
-    sql_text: String,
-    params: Vec<Value>,
+    sql: nautilus_dialect::Sql,
     bind: Bind,
     decode: Decode,
     query_context: &'static str,
@@ -152,7 +151,7 @@ pub(super) fn single_on<DB, Tx, Bind, Decode>(
 ) -> BoxFuture<'static, Result<Option<Row>>>
 where
     Tx: DerefMut<Target = DB::Connection> + Send + 'static,
-    DB: sqlx::Database + Send + 'static,
+    DB: sqlx::Database + sqlx::database::HasStatementCache + Send + 'static,
     for<'c> &'c mut <DB as sqlx::Database>::Connection: sqlx::Executor<'c, Database = DB>,
     <DB as sqlx::Database>::Arguments: sqlx::IntoArguments<DB>,
     Bind: Fn(SqlxQuery<DB>, &Value) -> Result<SqlxQuery<DB>> + Copy + Send + 'static,
@@ -164,28 +163,20 @@ where
             .as_mut()
             .ok_or_else(|| Error::database_msg("Transaction already closed"))?;
 
-        fetch_single_row::<DB, _, _, _>(
-            &mut **tx,
-            sqlx::AssertSqlSafe(sql_text),
-            &params,
-            bind,
-            decode,
-            query_context,
-            expectation,
-        )
-        .await
+        fetch_single_row::<DB, _, _, _>(&mut **tx, &sql, bind, decode, query_context, expectation)
+            .await
     })
 }
 
 /// Run a mutation and answer with the number of rows it affected.
 macro_rules! tx_affected {
-    ($inner:expr, $text:expr, $params:expr) => {
+    ($inner:expr, $text:expr, $params:expr, $persistent:expr) => {
         match $inner {
             TransactionInner::Postgres(handle) => execute::affected_on(
                 std::sync::Arc::clone(handle),
                 $text,
                 $params,
-                true,
+                $persistent,
                 crate::postgres::bind_value,
                 |result: sqlx::postgres::PgQueryResult| result.rows_affected(),
             ),
@@ -193,7 +184,7 @@ macro_rules! tx_affected {
                 std::sync::Arc::clone(handle),
                 $text,
                 $params,
-                true,
+                $persistent,
                 crate::mysql::bind_value,
                 |result: sqlx::mysql::MySqlQueryResult| result.rows_affected(),
             ),
@@ -201,7 +192,7 @@ macro_rules! tx_affected {
                 std::sync::Arc::clone(handle),
                 $text,
                 $params,
-                true,
+                $persistent,
                 crate::sqlite::bind_value,
                 |result: sqlx::sqlite::SqliteQueryResult| result.rows_affected(),
             ),
@@ -250,28 +241,22 @@ macro_rules! tx_and_fetch {
         match $inner {
             TransactionInner::Postgres(handle) => execute::and_fetch_on(
                 std::sync::Arc::clone(handle),
-                $mutation.text.clone(),
-                $mutation.params.clone(),
-                $fetch.text.clone(),
-                $fetch.params.clone(),
+                $mutation.clone(),
+                $fetch.clone(),
                 crate::postgres::bind_value,
                 crate::postgres::decode_rows,
             ),
             TransactionInner::Mysql(handle) => execute::and_fetch_on(
                 std::sync::Arc::clone(handle),
-                $mutation.text.clone(),
-                $mutation.params.clone(),
-                $fetch.text.clone(),
-                $fetch.params.clone(),
+                $mutation.clone(),
+                $fetch.clone(),
                 crate::mysql::bind_value,
                 crate::mysql_stream::decode_rows,
             ),
             TransactionInner::Sqlite(handle) => execute::and_fetch_on(
                 std::sync::Arc::clone(handle),
-                $mutation.text.clone(),
-                $mutation.params.clone(),
-                $fetch.text.clone(),
-                $fetch.params.clone(),
+                $mutation.clone(),
+                $fetch.clone(),
                 crate::sqlite::bind_value,
                 crate::sqlite_stream::decode_rows,
             ),
@@ -281,12 +266,11 @@ macro_rules! tx_and_fetch {
 
 /// Run a query that must answer with at most one row.
 macro_rules! tx_single {
-    ($inner:expr, $text:expr, $params:expr, $context:expr, $expectation:expr) => {
+    ($inner:expr, $sql:expr, $context:expr, $expectation:expr) => {
         match $inner {
             TransactionInner::Postgres(handle) => execute::single_on(
                 std::sync::Arc::clone(handle),
-                $text,
-                $params,
+                $sql,
                 crate::postgres::bind_value,
                 crate::postgres::decode_row_internal,
                 $context,
@@ -294,8 +278,7 @@ macro_rules! tx_single {
             ),
             TransactionInner::Mysql(handle) => execute::single_on(
                 std::sync::Arc::clone(handle),
-                $text,
-                $params,
+                $sql,
                 crate::mysql::bind_value,
                 crate::mysql_stream::decode_row_internal,
                 $context,
@@ -303,8 +286,7 @@ macro_rules! tx_single {
             ),
             TransactionInner::Sqlite(handle) => execute::single_on(
                 std::sync::Arc::clone(handle),
-                $text,
-                $params,
+                $sql,
                 crate::sqlite::bind_value,
                 crate::sqlite_stream::decode_row_internal,
                 $context,

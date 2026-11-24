@@ -51,7 +51,8 @@ macro_rules! impl_execute_affected {
             &self,
             sql: &nautilus_dialect::Sql,
         ) -> $crate::error::Result<usize> {
-            let mut query = sqlx::query(sqlx::AssertSqlSafe(sql.text.as_str()));
+            let mut query =
+                sqlx::query(sqlx::AssertSqlSafe(sql.text.as_str())).persistent(sql.persistent);
             for param in &sql.params {
                 query = bind_value(query, param)?;
             }

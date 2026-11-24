@@ -18,9 +18,27 @@ use nautilus_core::{BinaryOp, Delete, Expr, Insert, OnConflict, Result, Select, 
 #[derive(Debug, Clone, Copy)]
 pub struct PostgresDialect;
 
+/// The deepest offset PostgreSQL binds; see [`PostgresDialect::binds_offset`].
+const MAX_BOUND_OFFSET: u32 = 1_000;
+
 impl Dialect for PostgresDialect {
     fn supports_distinct_on(&self) -> bool {
         true
+    }
+
+    /// Binds an offset up to 1,000 and writes a deeper one into the text.
+    ///
+    /// After five executions PostgreSQL may switch a prepared statement to a
+    /// generic plan, built as if the offset skipped a tenth of the rows, and
+    /// keep it for every later offset: once deep pages have run, a shallow
+    /// page could be served by a scan and a sort of the whole table instead of
+    /// a few index entries. The generic plan can only win when the offsets the
+    /// statement sees reach a tenth of its rows, so offsets up to 1,000 allow
+    /// it only for a result of fewer than about 10,000 rows, where every plan
+    /// is cheap. A deeper page is planned for its own offset, as an unnamed
+    /// statement: see [`Sql::persistent`].
+    fn binds_offset(&self, skip: u32) -> bool {
+        skip <= MAX_BOUND_OFFSET
     }
     fn render_select_owned(&self, select: Select) -> Result<Sql> {
         Self::render_select_with_aliases(select, OutputAliases::default()).map(|output| output.sql)
@@ -104,6 +122,7 @@ struct RenderContext {
     sql: String,
     params: Vec<Value>,
     aliases: OutputAliases,
+    persistent: bool,
 }
 
 impl RenderContext {
@@ -112,8 +131,20 @@ impl RenderContext {
             sql: Sql {
                 text: self.sql,
                 params: self.params,
+                persistent: self.persistent,
             },
             aliases: self.aliases.into_restored(),
+        }
+    }
+
+    /// Bind a SELECT's offset, or write a deep one into the text and keep
+    /// the statement from being prepared: see [`PostgresDialect::binds_offset`].
+    fn push_offset(&mut self, skip: u32) {
+        if PostgresDialect.binds_offset(skip) {
+            self.push_param(Value::I64(i64::from(skip)));
+        } else {
+            crate::ident::push_u32(&mut self.sql, skip);
+            self.persistent = false;
         }
     }
 
@@ -214,6 +245,7 @@ impl RenderContext {
             sql: String::with_capacity(estimate.sql_capacity),
             params: Vec::with_capacity(estimate.params_capacity),
             aliases: OutputAliases::default(),
+            persistent: true,
         }
     }
 

@@ -157,12 +157,15 @@ macro_rules! render_select_body_core_mut {
                 $render_expr,
                 " "
             );
-            crate::clauses::push_limit_offset(
+            crate::clauses::push_limit_offset_keywords(
                 &mut $ctx.sql,
                 select.take,
                 select.skip,
                 $offset_limit_sentinel,
             );
+            if let Some(skip) = select.skip {
+                $ctx.push_offset(skip);
+            }
         }
     }};
 }

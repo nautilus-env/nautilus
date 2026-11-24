@@ -167,10 +167,9 @@ impl QueryArgs {
             (None, false)
         };
 
-        let skip = if let Some(skip_value) = args.get("skip") {
-            Some(parse_int(skip_value, "skip")?)
-        } else {
-            None
+        let skip = match args.get("skip") {
+            Some(skip_value) => Some(parse_int(skip_value, "skip")?).filter(|&skip| skip > 0),
+            None => None,
         };
 
         let cursor = if let Some(cursor_value) = args.get("cursor") {

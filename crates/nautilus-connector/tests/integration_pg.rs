@@ -40,10 +40,10 @@ async fn test_execute_query_no_results() {
         .await
         .expect("Failed to setup table");
 
-    let sql = Sql {
-        text: "SELECT * FROM test_users WHERE id = $1".to_string(),
-        params: vec![Value::I64(999)],
-    };
+    let sql = Sql::new(
+        "SELECT * FROM test_users WHERE id = $1".to_string(),
+        vec![Value::I64(999)],
+    );
 
     let rows = execute_all(&executor, &sql)
         .await
@@ -63,9 +63,9 @@ async fn test_insert_and_select() {
         .await
         .expect("Failed to setup table");
 
-    let insert = Sql {
-        text: "INSERT INTO test_users (id, name, email, age, score, active, data) VALUES ($1, $2, $3, $4, $5, $6, $7)".to_string(),
-        params: vec![
+    let insert = Sql::new(
+        "INSERT INTO test_users (id, name, email, age, score, active, data) VALUES ($1, $2, $3, $4, $5, $6, $7)".to_string(),
+        vec![
             Value::I64(1),
             Value::String("Alice".to_string()),
             Value::String("alice@example.com".to_string()),
@@ -74,16 +74,16 @@ async fn test_insert_and_select() {
             Value::Bool(true),
             Value::Bytes(vec![1, 2, 3]),
         ],
-    };
+    );
     execute_all(&executor, &insert)
         .await
         .expect("Failed to insert");
 
-    let select = Sql {
-        text: "SELECT id, name, email, age, score, active, data FROM test_users WHERE id = $1"
+    let select = Sql::new(
+        "SELECT id, name, email, age, score, active, data FROM test_users WHERE id = $1"
             .to_string(),
-        params: vec![Value::I64(1)],
-    };
+        vec![Value::I64(1)],
+    );
 
     let rows = execute_all(&executor, &select)
         .await
@@ -115,25 +115,25 @@ async fn test_row_positional_access() {
         .await
         .expect("Failed to setup table");
 
-    let insert = Sql {
-        text: "INSERT INTO test_users (id, name, age, score, active) VALUES ($1, $2, $3, $4, $5)"
+    let insert = Sql::new(
+        "INSERT INTO test_users (id, name, age, score, active) VALUES ($1, $2, $3, $4, $5)"
             .to_string(),
-        params: vec![
+        vec![
             Value::I64(2),
             Value::String("Bob".to_string()),
             Value::I64(25),
             Value::F64(88.0),
             Value::Bool(false),
         ],
-    };
+    );
     execute_all(&executor, &insert)
         .await
         .expect("Failed to insert");
 
-    let select = Sql {
-        text: "SELECT id, name, email FROM test_users WHERE id = $1".to_string(),
-        params: vec![Value::I64(2)],
-    };
+    let select = Sql::new(
+        "SELECT id, name, email FROM test_users WHERE id = $1".to_string(),
+        vec![Value::I64(2)],
+    );
 
     let rows = execute_all(&executor, &select)
         .await
@@ -154,9 +154,9 @@ async fn test_row_iterator() {
         .await
         .expect("Failed to setup table");
 
-    let insert = Sql {
-        text: "INSERT INTO test_users (id, name, email, age, score, active, data) VALUES ($1, $2, $3, $4, $5, $6, $7)".to_string(),
-        params: vec![
+    let insert = Sql::new(
+        "INSERT INTO test_users (id, name, email, age, score, active, data) VALUES ($1, $2, $3, $4, $5, $6, $7)".to_string(),
+        vec![
             Value::I64(3),
             Value::String("Charlie".to_string()),
             Value::String("charlie@example.com".to_string()),
@@ -165,15 +165,15 @@ async fn test_row_iterator() {
             Value::Bool(true),
             Value::Bytes(vec![]),
         ],
-    };
+    );
     execute_all(&executor, &insert)
         .await
         .expect("Failed to insert");
 
-    let select = Sql {
-        text: "SELECT id, name FROM test_users WHERE id = $1".to_string(),
-        params: vec![Value::I64(3)],
-    };
+    let select = Sql::new(
+        "SELECT id, name FROM test_users WHERE id = $1".to_string(),
+        vec![Value::I64(3)],
+    );
 
     let rows = execute_all(&executor, &select)
         .await
@@ -200,22 +200,22 @@ async fn test_null_values() {
         .await
         .expect("Failed to setup table");
 
-    let insert = Sql {
-        text: "INSERT INTO test_users (id, name, email, age, score, active, data) VALUES ($1, $2, DEFAULT, DEFAULT, DEFAULT, DEFAULT, DEFAULT)".to_string(),
-        params: vec![
+    let insert = Sql::new(
+        "INSERT INTO test_users (id, name, email, age, score, active, data) VALUES ($1, $2, DEFAULT, DEFAULT, DEFAULT, DEFAULT, DEFAULT)".to_string(),
+        vec![
             Value::I64(4),
             Value::String("David".to_string()),
         ],
-    };
+    );
     execute_all(&executor, &insert)
         .await
         .expect("Failed to insert");
 
-    let select = Sql {
-        text: "SELECT id, name, email, age, score, active, data FROM test_users WHERE id = $1"
+    let select = Sql::new(
+        "SELECT id, name, email, age, score, active, data FROM test_users WHERE id = $1"
             .to_string(),
-        params: vec![Value::I64(4)],
-    };
+        vec![Value::I64(4)],
+    );
 
     let rows = execute_all(&executor, &select)
         .await
@@ -235,9 +235,9 @@ async fn test_duplicate_column_names() {
         .await
         .expect("Failed to setup table");
 
-    let insert = Sql {
-        text: "INSERT INTO test_users (id, name, email, age, score, active) VALUES ($1, $2, $3, $4, $5, $6)".to_string(),
-        params: vec![
+    let insert = Sql::new(
+        "INSERT INTO test_users (id, name, email, age, score, active) VALUES ($1, $2, $3, $4, $5, $6)".to_string(),
+        vec![
             Value::I64(5),
             Value::String("Eve".to_string()),
             Value::String("eve@example.com".to_string()),
@@ -245,15 +245,15 @@ async fn test_duplicate_column_names() {
             Value::F64(90.0),
             Value::Bool(true),
         ],
-    };
+    );
     execute_all(&executor, &insert)
         .await
         .expect("Failed to insert");
 
-    let select = Sql {
-        text: "SELECT id, name, id FROM test_users WHERE id = $1".to_string(),
-        params: vec![Value::I64(5)],
-    };
+    let select = Sql::new(
+        "SELECT id, name, id FROM test_users WHERE id = $1".to_string(),
+        vec![Value::I64(5)],
+    );
 
     let rows = execute_all(&executor, &select)
         .await
@@ -274,9 +274,9 @@ async fn test_multiple_rows() {
         .expect("Failed to setup table");
 
     for i in 10..15 {
-        let insert = Sql {
-            text: "INSERT INTO test_users (id, name, email, age, score, active) VALUES ($1, $2, $3, $4, $5, $6)".to_string(),
-            params: vec![
+        let insert = Sql::new(
+            "INSERT INTO test_users (id, name, email, age, score, active) VALUES ($1, $2, $3, $4, $5, $6)".to_string(),
+            vec![
                 Value::I64(i),
                 Value::String(format!("User{}", i)),
                 Value::String(format!("user{}@example.com", i)),
@@ -284,16 +284,16 @@ async fn test_multiple_rows() {
                 Value::F64(80.0 + i as f64),
                 Value::Bool(i % 2 == 0),
             ],
-        };
+        );
         execute_all(&executor, &insert)
             .await
             .expect("Failed to insert");
     }
 
-    let select = Sql {
-        text: "SELECT id, name FROM test_users WHERE id >= $1 ORDER BY id".to_string(),
-        params: vec![Value::I64(10)],
-    };
+    let select = Sql::new(
+        "SELECT id, name FROM test_users WHERE id >= $1 ORDER BY id".to_string(),
+        vec![Value::I64(10)],
+    );
 
     let rows = execute_all(&executor, &select)
         .await
@@ -315,9 +315,9 @@ async fn test_streaming_execution() {
         .expect("Failed to setup table");
 
     for i in 20..25 {
-        let insert = Sql {
-            text: "INSERT INTO test_users (id, name, email, age, score, active) VALUES ($1, $2, $3, $4, $5, $6)".to_string(),
-            params: vec![
+        let insert = Sql::new(
+            "INSERT INTO test_users (id, name, email, age, score, active) VALUES ($1, $2, $3, $4, $5, $6)".to_string(),
+            vec![
                 Value::I64(i),
                 Value::String(format!("StreamUser{}", i)),
                 Value::String(format!("stream{}@example.com", i)),
@@ -325,16 +325,16 @@ async fn test_streaming_execution() {
                 Value::F64(80.0 + i as f64),
                 Value::Bool(true),
             ],
-        };
+        );
         execute_all(&executor, &insert)
             .await
             .expect("Failed to insert");
     }
 
-    let select = Sql {
-        text: "SELECT id, name FROM test_users WHERE id >= $1 ORDER BY id".to_string(),
-        params: vec![Value::I64(20)],
-    };
+    let select = Sql::new(
+        "SELECT id, name FROM test_users WHERE id >= $1 ORDER BY id".to_string(),
+        vec![Value::I64(20)],
+    );
 
     let mut stream = executor.execute(&select);
     let mut count = 0;
@@ -352,6 +352,119 @@ async fn test_streaming_execution() {
 
     assert_eq!(count, 5, "Expected 5 rows from stream");
     assert_eq!(collected_ids, vec![20, 21, 22, 23, 24]);
+
+    pg_common::teardown_test_users_table(&executor).await.ok();
+}
+
+/// The pages of a listing up to the deepest bound offset share one prepared
+/// statement on every path, pooled or in a transaction; a deeper page runs as
+/// an unnamed statement, planned for its own offset, and leaves nothing
+/// prepared on the connection.
+#[tokio::test]
+#[ignore = "requires a running PostgreSQL instance (run `docker-compose up -d` first)"]
+async fn test_shallow_pages_share_one_statement_and_deep_pages_leave_none() {
+    use nautilus_connector::TransactionExecutor;
+    use nautilus_core::{ColumnMarker, ColumnRef, OrderDir, Select, SelectItem};
+    use nautilus_dialect::{Dialect, PostgresDialect};
+
+    let pool_options = ConnectorPoolOptions::default()
+        .max_connections(1)
+        .min_connections(1);
+    let executor = PgExecutor::new_with_options(&pg_common::database_url(), pool_options)
+        .await
+        .expect("Failed to create executor");
+    pg_common::setup_test_users_table(&executor)
+        .await
+        .expect("Failed to setup table");
+    let seed = Sql::new(
+        "INSERT INTO test_users (id, name) SELECT g, 'user' || g FROM generate_series(1, 1100) AS g",
+        vec![],
+    );
+    execute_all(&executor, &seed)
+        .await
+        .expect("Failed to insert");
+
+    let select = |skip: Option<u32>| {
+        let mut builder = Select::from_table("test_users")
+            .item(SelectItem::from(ColumnMarker::new("test_users", "id")))
+            .order_by(ColumnRef::qualified("test_users", "id"), OrderDir::Asc)
+            .take(1);
+        if let Some(skip) = skip {
+            builder = builder.skip(skip);
+        }
+        PostgresDialect
+            .render_select(&builder.build().unwrap())
+            .unwrap()
+    };
+    let id_of = |rows: &[nautilus_connector::Row]| match rows {
+        [row] => row.get("test_users__id").cloned(),
+        _ => panic!("expected one row, got {}", rows.len()),
+    };
+    let prepared_selects = || async {
+        let rows = execute_all(
+            &executor,
+            &Sql::new(
+                "SELECT statement FROM pg_prepared_statements WHERE statement LIKE '%FROM \"test_users\"%' AND statement NOT LIKE '%pg_prepared_statements%'",
+                vec![],
+            ),
+        )
+        .await
+        .expect("pg_prepared_statements should be readable");
+        rows.len()
+    };
+    let run_everywhere = |sql: Sql, skip: u32| {
+        let executor = &executor;
+        async move {
+            let expected = Some(Value::I64(i64::from(skip) + 1));
+            assert_eq!(id_of(&execute_all(executor, &sql).await.unwrap()), expected);
+            let streamed: Vec<_> = executor
+                .execute(&sql)
+                .map(|row| row.expect("streamed row"))
+                .collect()
+                .await;
+            assert_eq!(id_of(&streamed), expected);
+            let optional = nautilus_connector::execute_optional(executor, &sql)
+                .await
+                .unwrap();
+            assert_eq!(id_of(&optional.into_iter().collect::<Vec<_>>()), expected);
+
+            let tx = TransactionExecutor::begin_postgres(executor.pool(), None)
+                .await
+                .unwrap();
+            assert_eq!(id_of(&execute_all(&tx, &sql).await.unwrap()), expected);
+            tx.rollback().await.unwrap();
+        }
+    };
+
+    for skip in [0, 3, 1_000] {
+        let page = select(Some(skip));
+        assert!(page.persistent);
+        run_everywhere(page, skip).await;
+    }
+    assert_eq!(
+        prepared_selects().await,
+        1,
+        "shallow pages share one statement"
+    );
+
+    for skip in [1_001, 1_050, 1_001] {
+        let page = select(Some(skip));
+        assert!(!page.persistent);
+        run_everywhere(page, skip).await;
+    }
+    assert_eq!(
+        prepared_selects().await,
+        1,
+        "deep pages leave nothing prepared"
+    );
+
+    let unpaged = select(None);
+    assert!(unpaged.persistent);
+    assert_eq!(
+        id_of(&execute_all(&executor, &unpaged).await.unwrap()),
+        Some(Value::I64(1))
+    );
+    assert_eq!(prepared_selects().await, 2);
 
     pg_common::teardown_test_users_table(&executor).await.ok();
 }
@@ -377,9 +490,9 @@ async fn test_streaming_drop_mid_iteration_keeps_pool_usable() {
         .expect("Failed to setup table");
 
     for i in 100..120 {
-        let insert = Sql {
-            text: "INSERT INTO test_users (id, name, email, age, score, active) VALUES ($1, $2, $3, $4, $5, $6)".to_string(),
-            params: vec![
+        let insert = Sql::new(
+            "INSERT INTO test_users (id, name, email, age, score, active) VALUES ($1, $2, $3, $4, $5, $6)".to_string(),
+            vec![
                 Value::I64(i),
                 Value::String(format!("DropUser{}", i)),
                 Value::String(format!("drop{}@example.com", i)),
@@ -387,16 +500,16 @@ async fn test_streaming_drop_mid_iteration_keeps_pool_usable() {
                 Value::F64(80.0 + i as f64),
                 Value::Bool(true),
             ],
-        };
+        );
         execute_all(&executor, &insert)
             .await
             .expect("Failed to insert");
     }
 
-    let select = Sql {
-        text: "SELECT id FROM test_users WHERE id >= $1 ORDER BY id".to_string(),
-        params: vec![Value::I64(100)],
-    };
+    let select = Sql::new(
+        "SELECT id FROM test_users WHERE id >= $1 ORDER BY id".to_string(),
+        vec![Value::I64(100)],
+    );
 
     for _ in 0..5 {
         let mut stream = executor.execute(&select);
@@ -424,10 +537,7 @@ async fn test_vector_column_round_trips_through_the_binary_protocol() {
         .await
         .expect("Failed to create executor");
 
-    let create_extension = Sql {
-        text: "CREATE EXTENSION IF NOT EXISTS vector".to_string(),
-        params: vec![],
-    };
+    let create_extension = Sql::new("CREATE EXTENSION IF NOT EXISTS vector".to_string(), vec![]);
     if let Err(error) = execute_all(&executor, &create_extension).await {
         let message = error.to_string();
         assert!(
@@ -444,34 +554,28 @@ async fn test_vector_column_round_trips_through_the_binary_protocol() {
         "DROP TABLE IF EXISTS test_vectors",
         "CREATE TABLE test_vectors (id INT PRIMARY KEY, embedding vector(3))",
     ] {
-        execute_all(
-            &executor,
-            &Sql {
-                text: statement.to_string(),
-                params: vec![],
-            },
-        )
-        .await
-        .unwrap_or_else(|e| panic!("failed to run '{statement}': {e:?}"));
+        execute_all(&executor, &Sql::new(statement.to_string(), vec![]))
+            .await
+            .unwrap_or_else(|e| panic!("failed to run '{statement}': {e:?}"));
     }
 
     let embedding = vec![1.0f32, 2.5, -3.25];
     execute_all(
         &executor,
-        &Sql {
-            text: "INSERT INTO test_vectors (id, embedding) VALUES ($1, $2::vector)".to_string(),
-            params: vec![Value::I32(1), Value::Vector(embedding.clone())],
-        },
+        &Sql::new(
+            "INSERT INTO test_vectors (id, embedding) VALUES ($1, $2::vector)".to_string(),
+            vec![Value::I32(1), Value::Vector(embedding.clone())],
+        ),
     )
     .await
     .expect("failed to insert a vector value");
 
     let rows = execute_all(
         &executor,
-        &Sql {
-            text: "SELECT embedding FROM test_vectors WHERE id = $1".to_string(),
-            params: vec![Value::I32(1)],
-        },
+        &Sql::new(
+            "SELECT embedding FROM test_vectors WHERE id = $1".to_string(),
+            vec![Value::I32(1)],
+        ),
     )
     .await
     .expect("failed to read the vector value back");
@@ -485,10 +589,7 @@ async fn test_vector_column_round_trips_through_the_binary_protocol() {
 
     execute_all(
         &executor,
-        &Sql {
-            text: "DROP TABLE IF EXISTS test_vectors".to_string(),
-            params: vec![],
-        },
+        &Sql::new("DROP TABLE IF EXISTS test_vectors".to_string(), vec![]),
     )
     .await
     .ok();
