@@ -2,13 +2,30 @@
 
 from __future__ import annotations
 
+import importlib
+import json
 from dataclasses import dataclass
 from itertools import repeat
-from typing import Any, Callable, Dict, List, Optional, Union
+from typing import Any, Callable, Dict, List, Optional, Union, cast
 
 PROTOCOL_VERSION = {{ protocol_version }}
 
 _RowExpander = Callable[[List[List[Any]]], List[Dict[str, Any]]]
+
+
+def _message_parser() -> Callable[[bytes], Any]:
+    try:
+        return cast(Callable[[bytes], Any], importlib.import_module("orjson").loads)
+    except ImportError:
+        return json.loads
+
+
+parse_message = _message_parser()
+"""Parse one engine message: with ``orjson`` when it is installed, else ``json``.
+
+Both read the engine's JSON the same way, ``orjson`` faster on a large
+result. A malformed message raises :class:`json.JSONDecodeError` either way.
+"""
 
 
 def _row_expander(columns: List[Any]) -> _RowExpander:
@@ -32,6 +49,10 @@ def _row_expander(columns: List[Any]) -> _RowExpander:
     return expand
 
 
+def _is_row_set(result: Any) -> bool:
+    return isinstance(result, dict) and "rows" in result and "columns" in result
+
+
 def keyed_rows(result: Any) -> Any:
     """Give a result the rows of protocol version 1.
 
@@ -40,11 +61,47 @@ def keyed_rows(result: Any) -> Any:
     ``data``, one dict per row keyed by column name, with each include's
     children as dicts too. Any other result is returned as it is.
     """
-    if not isinstance(result, dict) or "rows" not in result or "columns" not in result:
+    if not _is_row_set(result):
         return result
     keyed = {key: value for key, value in result.items() if key != "columns" and key != "rows"}
     keyed["data"] = _row_expander(result["columns"])(result["rows"])
     return keyed
+
+
+def result_rows(result: Any) -> List[Dict[str, Any]]:
+    """The rows of a result as dicts keyed by column name, none if it has no rows.
+
+    Model reads take the rows as the engine sends them instead (each model's
+    ``_reader``); this is for the rows a caller gets as dicts, and for those of
+    ``select``, ``group_by`` and ``aggregate``.
+    """
+    if not _is_row_set(result):
+        return []
+    return _row_expander(result["columns"])(result["rows"])
+
+
+def merge_row_sets(results: List[Any]) -> Any:
+    """One result holding the rows of ``results``, the chunks of one reply.
+
+    Every chunk of a reply names the same columns; a chunk without rows names
+    none. The other keys come from the last chunk, the one that ends the reply.
+    """
+    columns: Optional[List[Any]] = None
+    rows: List[Any] = []
+    for chunk in results:
+        if not _is_row_set(chunk) or not chunk["columns"]:
+            continue
+        if columns is None:
+            columns = chunk["columns"]
+        elif chunk["columns"] != columns:
+            from ..errors.errors import ProtocolError
+
+            raise ProtocolError("the chunks of one reply name different columns")
+        rows.extend(chunk["rows"])
+    last = results[-1]
+    if columns is None or not isinstance(last, dict):
+        return last
+    return {**last, "columns": columns, "rows": rows}
 
 
 @dataclass
@@ -107,7 +164,7 @@ class JsonRpcResponse:
         return cls(
             jsonrpc=d["jsonrpc"],
             id=d.get("id"),
-            result=keyed_rows(d.get("result")),
+            result=d.get("result"),
             error=error,
             partial=d.get("partial"),
         )

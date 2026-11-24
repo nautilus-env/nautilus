@@ -63,6 +63,7 @@ pub(super) fn build_relation_fields(
                 base_type: String::new(),
                 raw_base_type: String::new(),
                 extension_coercer: String::new(),
+                wire_coercer: String::new(),
                 extension_input_serializer: String::new(),
                 is_optional: true,
                 is_array: relation.is_array(),

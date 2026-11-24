@@ -42,10 +42,9 @@
         result = {% if is_async %}await self._client._rpc({% else %}self._client._sync_rpc({% endif %}"query.upsert", _payload)
         if not return_data:
             return None
-        data_rows = result.get("data", [])
-        if not data_rows:
+        record = _{{ snake_name }}_first(result)
+        if record is None:
             raise RuntimeError("upsert: engine returned no data")
-        record = _{{ table_name }}_from_row(data_rows[0])
         if include:
             rows = {% if is_async %}await {% endif %}self.find_many(where=where, take=1, include=include)
             return rows[0] if rows else record

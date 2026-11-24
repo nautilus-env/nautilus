@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pydantic import BaseModel, Field
-from typing import TYPE_CHECKING, Any, AsyncIterator, Callable, Dict, List, Literal, Never, NotRequired, Optional, Required, ClassVar, TypedDict, Union, cast, overload
+from typing import TYPE_CHECKING, Any, AsyncIterator, Callable, Dict, List, Literal, Never, NotRequired, Optional, Required, ClassVar, Tuple, TypedDict, Union, cast, overload
 {%- if needs_typeddict %}
 from datetime import datetime
 from uuid import UUID

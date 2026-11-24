@@ -175,10 +175,11 @@ fn test_python_runtime_speaks_the_current_protocol_and_preserves_error_data() {
         "expected Python runtime client to reuse the shared protocol version constant and keep transaction_batch():\n{client_runtime}\n\nProtocol:\n{protocol_runtime}"
     );
     assert!(
-        protocol_runtime.contains("result=keyed_rows(d.get(\"result\"))")
+        protocol_runtime.contains("result=d.get(\"result\")")
+            && client_runtime.contains("result = merge_row_sets(chunks + [result])")
             && client_runtime
                 .contains("[keyed_rows(each) for each in result.get(\"results\", [])]"),
-        "expected Python runtime client to key the rows of every reply and batch result:\n{client_runtime}"
+        "expected Python runtime client to keep the row sets of a reply for the models and key the rows of a batch result:\n{client_runtime}"
     );
     assert!(
         protocol_runtime.contains("self.error.data"),

@@ -15,11 +15,9 @@ from ._{{ snake_name }}_codec import (
     _serialize_{{ snake_name }}_include_args as _serialize_{{ snake_name }}_include_args,
     _serialize_{{ snake_name }}_include as _serialize_{{ snake_name }}_include,
     _coerce_{{ snake_name }}_scalar as _coerce_{{ snake_name }}_scalar,
-    _hydrate_{{ snake_name }}_relation as _hydrate_{{ snake_name }}_relation,
-    _{{ snake_name }}_from_wire as _{{ snake_name }}_from_wire,
+    _{{ snake_name }}_reader as _{{ snake_name }}_reader,
+    _{{ snake_name }}_models as _{{ snake_name }}_models,
+    _{{ snake_name }}_first as _{{ snake_name }}_first,
     _{{ snake_name }}_projection_from_wire as _{{ snake_name }}_projection_from_wire,
-    _{{ table_name }}_from_row as _{{ table_name }}_from_row,
-{%- if table_name != snake_name %}
-    _{{ snake_name }}_from_row as _{{ snake_name }}_from_row,
-{%- endif %}
+    _{{ snake_name }}_projections as _{{ snake_name }}_projections,
 )

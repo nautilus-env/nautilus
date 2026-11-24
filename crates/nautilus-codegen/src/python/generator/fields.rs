@@ -26,6 +26,9 @@ pub(super) struct PythonFieldContext {
     pub(super) base_type: String,
     pub(super) raw_base_type: String,
     pub(super) extension_coercer: String,
+    /// The Python expression that decodes the field's wire value, empty when
+    /// the JSON value is already the field's value.
+    pub(super) wire_coercer: String,
     pub(super) extension_input_serializer: String,
     pub(super) is_optional: bool,
     pub(super) is_array: bool,
@@ -286,6 +289,14 @@ fn scalar_field_context(
         (false, String::new())
     };
 
+    let extension_coercer = extension_wire_adapter(field, extension_type, "from_wire");
+    let wire_coercer = wire_coercer(
+        scalar.is_enum(),
+        field.is_array,
+        &output_base_type,
+        &extension_coercer,
+    );
+
     PythonFieldContext {
         name: field.logical_name.to_snake_case(),
         logical_name: field.logical_name.clone(),
@@ -295,7 +306,8 @@ fn scalar_field_context(
         input_python_type,
         base_type: output_base_type,
         raw_base_type,
-        extension_coercer: extension_wire_adapter(field, extension_type, "from_wire"),
+        extension_coercer,
+        wire_coercer,
         extension_input_serializer: extension_wire_adapter(field, extension_type, "to_wire_input"),
         is_optional: !field.is_required,
         is_array: field.is_array,
@@ -308,6 +320,38 @@ fn scalar_field_context(
         default: default_val.unwrap_or_default(),
         index: scalar.index,
     }
+}
+
+/// The Python expression that decodes a field's wire value: the types JSON
+/// cannot carry (enums, dates, decimals, bytes, …) and extension types.
+///
+/// Empty for a value JSON already carries as it is (text, numbers, JSON
+/// documents), which the generated models take without conversion.
+fn wire_coercer(is_enum: bool, is_array: bool, base_type: &str, extension_coercer: &str) -> String {
+    if is_enum {
+        return if is_array {
+            format!("lambda v: [{base_type}(item) for item in v] if isinstance(v, list) else v")
+        } else {
+            base_type.to_string()
+        };
+    }
+    if !extension_coercer.is_empty() {
+        return extension_coercer.to_string();
+    }
+    let coercer = match base_type {
+        "bool" => "_coerce_boolean_value",
+        "bytes" => "_coerce_bytes_value",
+        "Decimal" => "_coerce_decimal_value",
+        "UUID" => "_coerce_uuid_value",
+        "datetime" => "_coerce_datetime_value",
+        "Date" => "_coerce_date_value",
+        "Time" => "_coerce_time_value",
+        "Interval" => "_coerce_interval_value",
+        "IPvAnyInterface" => "_coerce_inet_value",
+        "IPvAnyNetwork" => "_coerce_cidr_value",
+        _ => "",
+    };
+    coercer.to_string()
 }
 
 /// The Python expression that converts a field between its wire form and its

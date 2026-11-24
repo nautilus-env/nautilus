@@ -18,6 +18,9 @@ dependencies = [
     "nautilus-orm-win-amd64==0.0.0-dev; sys_platform=='win32'",
 ]
 
+[project.optional-dependencies]
+orjson = ["orjson>=3"]
+
 [project.urls]
 Repository = "https://github.com/nautilus-env/nautilus"
 

@@ -36,7 +36,7 @@
             result = {% if is_async %}await self._client._rpc({% else %}self._client._sync_rpc({% endif %}_method, _payload)
             _decoded: Union[List[{{ model_name }}], int]
             if return_data:
-                _decoded = [_{{ table_name }}_from_row(row) for row in result.get("data", [])]
+                _decoded = _{{ snake_name }}_models(result)
             else:
                 _decoded = cast(int, result.get("count", 0))
 

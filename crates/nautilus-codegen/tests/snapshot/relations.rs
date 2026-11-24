@@ -115,26 +115,21 @@ fn test_python_hydrates_relation_json_payloads_recursively() {
         .expect("comment model missing");
 
     assert!(
-        user_code.contains(r#"_get_wire_value(row, "users__display_name", "displayName")"#),
-        "expected Python hydration to read nested logical scalar keys for mapped fields:\n{user_code}"
+        user_code.contains(r#"("display_name", "users__display_name", "displayName"),"#),
+        "expected Python rows to find a mapped field by its column, or by its logical name in an include:\n{user_code}"
     );
     assert!(
-        user_code
-            .contains(r#"kwargs["display_name"] = _coerce_user_scalar("display_name", value)"#),
-        "expected Python hydration to map logical scalar keys back to snake_case model fields:\n{user_code}"
+        post_code.contains(r#"if column["name"] in ("author_json",):"#),
+        "expected Python rows to read relation columns on nested models:\n{post_code}"
     );
     assert!(
-        post_code.contains(r#"relation_value = _get_wire_value(row, "author_json")"#),
-        "expected Python hydration to read relation JSON columns on nested models"
+        post_code.contains(r#"from .user import _user_reader"#),
+        "expected Python nested include rows to recurse into related models"
     );
     assert!(
-        post_code.contains(r#"from .user import _user_from_wire"#),
-        "expected Python nested include hydration to recurse into related models"
-    );
-    assert!(
-        comment_code.contains(r#"relation_value = _get_wire_value(row, "post_json")"#)
-            && comment_code.contains(r#"relation_value = _get_wire_value(row, "user_json")"#),
-        "expected Python top-level include hydration to read multiple relation JSON columns:\n{comment_code}"
+        comment_code.contains(r#"if column["name"] in ("post_json",):"#)
+            && comment_code.contains(r#"if column["name"] in ("user_json",):"#),
+        "expected Python top-level include rows to read multiple relation columns:\n{comment_code}"
     );
 }
 

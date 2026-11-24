@@ -53,6 +53,6 @@
             "model": "{{ model_name }}",
             "args": args,
         })
-        rows = result.get("data", [])
+        rows = _result_rows(result)
         return _{{ snake_name }}_aggregate_from_wire(rows[0], requested) if rows else {}
 

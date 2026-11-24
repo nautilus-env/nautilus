@@ -12,35 +12,17 @@ _{{ table_name }}_fields: frozenset[str] = frozenset({
 
 _{{ table_name }}_scalar_coercers: Dict[str, Any] = {
 {%- for f in scalar_fields %}
-{%- if f.is_enum and f.is_array %}
-    "{{ f.name }}": lambda v: [{{ f.base_type }}(item) for item in v] if isinstance(v, list) else v,
-{%- elif f.is_enum %}
-    "{{ f.name }}": {{ f.base_type }},
-{%- elif f.extension_coercer %}
-    "{{ f.name }}": {{ f.extension_coercer }},
-{%- elif f.base_type == "bool" %}
-    "{{ f.name }}": _coerce_boolean_value,
-{%- elif f.base_type == "bytes" %}
-    "{{ f.name }}": _coerce_bytes_value,
-{%- elif f.base_type == "Decimal" %}
-    "{{ f.name }}": _coerce_decimal_value,
-{%- elif f.base_type == "UUID" %}
-    "{{ f.name }}": _coerce_uuid_value,
-{%- elif f.base_type == "datetime" %}
-    "{{ f.name }}": _coerce_datetime_value,
-{%- elif f.base_type == "Date" %}
-    "{{ f.name }}": _coerce_date_value,
-{%- elif f.base_type == "Time" %}
-    "{{ f.name }}": _coerce_time_value,
-{%- elif f.base_type == "Interval" %}
-    "{{ f.name }}": _coerce_interval_value,
-{%- elif f.base_type == "IPvAnyInterface" %}
-    "{{ f.name }}": _coerce_inet_value,
-{%- elif f.base_type == "IPvAnyNetwork" %}
-    "{{ f.name }}": _coerce_cidr_value,
+{%- if f.wire_coercer %}
+    "{{ f.name }}": {{ f.wire_coercer }},
 {%- endif %}
 {%- endfor %}
 }
+
+_{{ table_name }}_wire_columns: Tuple[Tuple[str, str, str], ...] = (
+{%- for f in scalar_fields %}
+    ("{{ f.name }}", "{{ table_name }}__{{ f.db_name }}", "{{ f.logical_name }}"),
+{%- endfor %}
+)
 
 _{{ table_name }}_py_to_db: Dict[str, str] = {
 {%- for f in scalar_fields %}

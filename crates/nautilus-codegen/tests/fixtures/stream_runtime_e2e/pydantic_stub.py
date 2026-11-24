@@ -1,4 +1,6 @@
 class BaseModel:
+    __slots__ = ("__dict__", "__pydantic_fields_set__", "__pydantic_extra__", "__pydantic_private__")
+
     def __init__(self, **data):
         annotations = {}
         for cls in reversed(type(self).mro()):
@@ -13,6 +15,11 @@ class BaseModel:
             setattr(self, name, value)
         for name, value in data.items():
             setattr(self, name, value)
+        object.__setattr__(self, "__pydantic_fields_set__", set(data))
+
+    @property
+    def model_fields_set(self):
+        return self.__pydantic_fields_set__
 
     def model_dump(self):
         return dict(self.__dict__)

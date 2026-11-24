@@ -14,8 +14,14 @@ from dataclasses import asdict, is_dataclass
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from enum import Enum
-from typing import Any, Callable, Dict, FrozenSet, List, Mapping, Optional, Union
+from operator import itemgetter
+from typing import Any, Callable, Dict, FrozenSet, List, Mapping, Optional, Sequence, Set, Tuple, Type, TypeVar, Union
 from uuid import UUID
+
+ModelT = TypeVar("ModelT")
+
+_object_new = object.__new__
+_object_setattr = object.__setattr__
 
 JsonPrimitive = Union[str, int, float, bool, None]
 JsonValue = Union[JsonPrimitive, Dict[str, Any], List[Any]]
@@ -379,15 +385,67 @@ def object_equality_requires_explicit_equals(field_name: str) -> None:
     )
 
 
-def first_data_row(result: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-    """Return the first row of a response, or ``None`` when there is none."""
-    data = result.get("data")
-    if not isinstance(data, list) or not data:
+_Reader = Callable[[List[Any]], Callable[[List[Any]], ModelT]]
+
+
+def column_positions(columns: List[Any]) -> Dict[str, int]:
+    """Where each column of a row set sits in its rows, by name."""
+    return {
+        (column if isinstance(column, str) else column["name"]): position
+        for position, column in enumerate(columns)
+    }
+
+
+def scalar_cells(
+    positions: Mapping[str, int], wire_columns: Sequence[Tuple[str, str, str]]
+) -> Tuple[Callable[[List[Any]], Tuple[Any, ...]], Set[str]]:
+    """The function that takes a model's scalar cells out of a row, in field order.
+
+    ``wire_columns`` names each field and the columns that may carry it: its
+    ``table__column`` name, as in the model's own rows, then its logical name,
+    as in the rows of an include. A field the rows do not carry reads as
+    ``None``. Also returns the fields the rows carry.
+    """
+    found = [positions.get(wire, positions.get(logical)) for _, wire, logical in wire_columns]
+    carried = {name for (name, _, _), position in zip(wire_columns, found) if position is not None}
+    if len(carried) < len(found):
+        return (lambda row: tuple(None if p is None else row[p] for p in found)), carried
+    if len(found) == 1:
+        only = found[0]
+        return (lambda row: (row[only],)), carried
+    return itemgetter(*found), carried
+
+
+def built_model(cls: Type[ModelT], values: Dict[str, Any], fields_set: Set[str]) -> ModelT:
+    """A ``cls`` that holds ``values`` as they are, without validating them.
+
+    What Pydantic's ``model_construct`` does, without its walk over every
+    field to find the missing ones: ``values`` has every field, in the order
+    the model declares them, so the instance compares, prints and dumps as a
+    validated one would.
+    """
+    model = _object_new(cls)
+    _object_setattr(model, "__dict__", values)
+    _object_setattr(model, "__pydantic_fields_set__", fields_set)
+    _object_setattr(model, "__pydantic_extra__", None)
+    _object_setattr(model, "__pydantic_private__", None)
+    return model
+
+
+def models_of(result: Any, reader: _Reader[ModelT]) -> List[ModelT]:
+    """The models of a row set result, each row read by ``reader(columns)``."""
+    columns = result.get("columns") if isinstance(result, dict) else None
+    if not columns:
+        return []
+    return list(map(reader(columns), result["rows"]))
+
+
+def first_model_of(result: Any, reader: _Reader[ModelT]) -> Optional[ModelT]:
+    """The first model of a row set result, or ``None`` when it has no rows."""
+    columns = result.get("columns") if isinstance(result, dict) else None
+    if not columns or not result["rows"]:
         return None
-    row = data[0]
-    if not isinstance(row, dict):
-        return None
-    return row
+    return reader(columns)(result["rows"][0])
 
 
 def get_wire_value(row: Dict[str, Any], *keys: str) -> Any:

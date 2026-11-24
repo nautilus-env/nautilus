@@ -106,6 +106,6 @@
 
         result = {% if is_async %}await self._client._rpc({% else %}self._client._sync_rpc({% endif %}"query.findMany", payload)
         if select is not None:
-            return [_{{ snake_name }}_projection_from_wire(row) for row in result.get("data", [])]
-        return [_{{ table_name }}_from_row(row) for row in result.get("data", [])]
+            return _{{ snake_name }}_projections(result)
+        return _{{ snake_name }}_models(result)
 

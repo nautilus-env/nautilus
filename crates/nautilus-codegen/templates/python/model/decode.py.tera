@@ -4,50 +4,74 @@ def _coerce_{{ snake_name }}_scalar(py_key: str, value: Any) -> Any:
     return value
 
 
-def _hydrate_{{ snake_name }}_relation(field_name: str, value: Any) -> Any:
-{%- for field in include_fields %}
-    if field_name == "{{ field.name }}":
-        from .{{ field.target_snake }} import _{{ field.target_snake }}_from_wire
+def _{{ snake_name }}_reader(columns: List[Any]) -> Callable[[List[Any]], "{{ model_name }}"]:
+    """Build the function that reads {{ model_name }} from rows with ``columns``.
 
-{%- if field.is_array %}
-        if value is None:
-            return []
-        if isinstance(value, list):
-            return [
-                _{{ field.target_snake }}_from_wire(item)
-                for item in value
-                if isinstance(item, dict)
-            ]
-        return []
-{%- else %}
-        if value is None:
-            return None
-        if isinstance(value, dict):
-            return _{{ field.target_snake }}_from_wire(value)
-        return None
+    The engine sends values already typed, so each cell becomes its field as
+    it is, without validation: only what JSON cannot carry (dates, decimals,
+    enums, …) is decoded, and a NULL list reads as an empty list. Every column
+    the rows carry counts as set, NULL ones included, and so does each
+    relation they include.
+    """
+    cells, fields_set = _scalar_cells(_column_positions(columns), _{{ table_name }}_wire_columns)
+{%- for f in scalar_fields %}
+{%- if f.wire_coercer %}
+    decode_{{ loop.index0 }} = _{{ table_name }}_scalar_coercers["{{ f.name }}"]
 {%- endif %}
 {%- endfor %}
-    return value
-
-
-def _{{ snake_name }}_from_wire(row: Dict[str, Any]) -> "{{ model_name }}":
-    """Convert engine rows and nested include payloads to {{ model_name }}."""
-    kwargs: Dict[str, Any] = {}
-{%- for f in scalar_fields %}
-    value = _get_wire_value(row, "{{ table_name }}__{{ f.db_name }}", "{{ f.logical_name }}")
-    if value is not _MISSING:
-        if value is not None:
-            kwargs["{{ f.name }}"] = _coerce_{{ snake_name }}_scalar("{{ f.name }}", value)
-{%- endfor %}
+{%- if include_fields %}
+    relations: List[Tuple[str, int, bool, Callable[[List[Any]], Any]]] = []
+    for position, column in enumerate(columns):
+        if isinstance(column, str):
+            continue
 {%- for field in include_fields %}
-    relation_value = _get_wire_value(row, "{{ field.name }}_json"{% if field.name != field.logical_name %}, "{{ field.logical_name }}_json"{% endif %})
-    if relation_value is not _MISSING:
-        kwargs["{{ field.name }}"] = _hydrate_{{ snake_name }}_relation(
-            "{{ field.name }}",
-            relation_value,
-        )
+        if column["name"] in ("{{ field.name }}_json",{% if field.name != field.logical_name %} "{{ field.logical_name }}_json"{% endif %}):
+            from .{{ field.target_snake }} import _{{ field.target_snake }}_reader
+
+            relations.append(
+                ("{{ field.name }}", position, {% if field.is_array %}True{% else %}False{% endif %}, _{{ field.target_snake }}_reader(column["columns"]))
+            )
+            fields_set.add("{{ field.name }}")
 {%- endfor %}
-    return {{ model_name }}(**kwargs)
+{%- endif %}
+
+    def read(row: List[Any]) -> "{{ model_name }}":
+        {% for f in scalar_fields %}cell_{{ loop.index0 }}, {% endfor %}= cells(row)
+        values: Dict[str, Any] = {
+{%- for f in scalar_fields %}
+{%- if f.wire_coercer %}
+            "{{ f.name }}": {% if f.is_array %}[]{% else %}None{% endif %} if cell_{{ loop.index0 }} is None else decode_{{ loop.index0 }}(cell_{{ loop.index0 }}),
+{%- elif f.is_array %}
+            "{{ f.name }}": [] if cell_{{ loop.index0 }} is None else cell_{{ loop.index0 }},
+{%- else %}
+            "{{ f.name }}": cell_{{ loop.index0 }},
+{%- endif %}
+{%- endfor %}
+{%- for f in relation_fields %}
+            "{{ f.name }}": {% if f.is_array %}[]{% else %}None{% endif %},
+{%- endfor %}
+        }
+{%- if include_fields %}
+        for name, position, many, child in relations:
+            cell = row[position]
+            if many:
+                values[name] = [] if cell is None else list(map(child, cell))
+            else:
+                values[name] = None if cell is None else child(cell)
+{%- endif %}
+        return _built_model({{ model_name }}, values, set(fields_set))
+
+    return read
+
+
+def _{{ snake_name }}_models(result: Any) -> List["{{ model_name }}"]:
+    """The {{ model_name }} rows of a result."""
+    return _models_of(result, _{{ snake_name }}_reader)
+
+
+def _{{ snake_name }}_first(result: Any) -> Optional["{{ model_name }}"]:
+    """The first {{ model_name }} row of a result, or ``None`` when it has none."""
+    return _first_model_of(result, _{{ snake_name }}_reader)
 
 
 def _{{ snake_name }}_projection_from_wire(row: Dict[str, Any]) -> "{{ model_name }}Projection":
@@ -65,6 +89,11 @@ def _{{ snake_name }}_projection_from_wire(row: Dict[str, Any]) -> "{{ model_nam
     return cast("{{ model_name }}Projection", payload)
 
 
+def _{{ snake_name }}_projections(result: Any) -> List["{{ model_name }}Projection"]:
+    """The rows of a ``select`` result, as partial {{ model_name }} projections."""
+    return [_{{ snake_name }}_projection_from_wire(row) for row in _result_rows(result)]
+
+
 def _{{ snake_name }}_aggregate_from_wire(
     row: Dict[str, Any], requested: Dict[str, Dict[str, str]]
 ) -> Any:
@@ -72,15 +101,5 @@ def _{{ snake_name }}_aggregate_from_wire(
     return _aggregate_row_from_wire(
         row, _{{ table_name }}_logical_to_py, _coerce_{{ snake_name }}_scalar, requested
     )
-
-
-def _{{ table_name }}_from_row(row: Dict[str, Any]) -> "{{ model_name }}":
-    """Convert engine row (table__column keys) to {{ model_name }} dataclass."""
-    return _{{ snake_name }}_from_wire(row)
-
-
-def _{{ snake_name }}_from_row(row: Dict[str, Any]) -> "{{ model_name }}":
-    """Compatibility wrapper keyed by model snake_case."""
-    return _{{ snake_name }}_from_wire(row)
 
 

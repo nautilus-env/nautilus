@@ -44,7 +44,7 @@
             if not return_data:
                 _decoded: Union[List[{{ model_name }}], int] = cast(int, result.get("count", 0))
             else:
-                _decoded = [_{{ table_name }}_from_row(row) for row in result.get("data", [])]
+                _decoded = _{{ snake_name }}_models(result)
 
             _after_ctx = _{{ snake_name }}_event_context(
                 self._client,

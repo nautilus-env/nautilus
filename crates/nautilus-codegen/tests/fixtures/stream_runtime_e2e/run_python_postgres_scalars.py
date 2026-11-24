@@ -7,6 +7,20 @@ from pyclient import Interval, Nautilus
 HOUR = 3_600_000_000
 
 
+def types_of(value):
+    if isinstance(value, list):
+        return [types_of(item) for item in value]
+    return type(value)
+
+
+def same_as_validated(model):
+    validated = type(model).model_validate(model.model_dump())
+    assert model == validated and repr(model) == repr(validated), (model, validated)
+    assert {key: types_of(value) for key, value in model.__dict__.items()} == {
+        key: types_of(value) for key, value in validated.__dict__.items()
+    }, (model, validated)
+
+
 async def main() -> None:
     async with Nautilus() as db:
         await db.host.raw_query(
@@ -43,6 +57,7 @@ async def main() -> None:
             )
 
             for found in [row, await db.host.find_unique(where={"id": 1})]:
+                same_as_validated(found)
                 assert type(found.date) is date and found.date == date(2026, 1, 2), found.date
                 assert found.time == time(3, 4, 5), found.time
                 assert found.at == datetime(2026, 1, 2, 3, 4, 5, tzinfo=timezone.utc), found.at
@@ -54,6 +69,7 @@ async def main() -> None:
                 assert found.seats == 7 and found.ratio == 0.25, (found.seats, found.ratio)
 
             second = await db.host.find_unique(where={"id": 2})
+            same_as_validated(second)
             assert second.address == ipaddress.ip_interface("::1/128"), second.address
             assert second.network is None and second.time is None, second
             assert second.uptime.to_timedelta() == timedelta(minutes=90), second.uptime
@@ -86,6 +102,7 @@ async def main() -> None:
                 where={"id": 2}, data={"seats": {"increment": 10}, "uptime": Interval(months=-1)}
             )
             assert updated[0].seats == 7 and updated[0].uptime == Interval(months=-1), updated
+            same_as_validated(updated[0])
 
             try:
                 Interval(months=1).to_timedelta()

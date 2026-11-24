@@ -7,7 +7,7 @@ expression: snapshot_value
 from __future__ import annotations
 
 from pydantic import BaseModel, Field
-from typing import TYPE_CHECKING, Any, AsyncIterator, Callable, Dict, List, Literal, Never, NotRequired, Optional, Required, ClassVar, TypedDict, Union, cast, overload
+from typing import TYPE_CHECKING, Any, AsyncIterator, Callable, Dict, List, Literal, Never, NotRequired, Optional, Required, ClassVar, Tuple, TypedDict, Union, cast, overload
 from datetime import datetime
 from uuid import UUID
 from decimal import Decimal
@@ -34,13 +34,18 @@ from .._internal.codec import (
     MISSING as _MISSING,
     ModelInputCodec as _ModelInputCodec,
     aggregate_row_from_wire as _aggregate_row_from_wire,
+    built_model as _built_model,
     coerce_boolean_value as _coerce_boolean_value,
-    first_data_row as _first_data_row,
+    column_positions as _column_positions,
+    first_model_of as _first_model_of,
     get_wire_value as _get_wire_value,
     logical_aggregate_args as _logical_aggregate_args,
+    models_of as _models_of,
     process_select_fields as _process_select_fields,
+    scalar_cells as _scalar_cells,
     serialize_include_args as _serialize_include_args,
 )
+from .._internal.protocol import result_rows as _result_rows
 class User(BaseModel):
     """User model mapped to 'User' table."""
     __nautilus_model_name__: ClassVar[str] = "User"
@@ -250,6 +255,11 @@ _User_fields: frozenset[str] = frozenset({
 
 _User_scalar_coercers: Dict[str, Any] = {
 }
+
+_User_wire_columns: Tuple[Tuple[str, str, str], ...] = (
+    ("id", "User__id", "id"),
+    ("name", "User__name", "name"),
+)
 
 _User_py_to_db: Dict[str, str] = {
     "id": "id",
@@ -762,22 +772,36 @@ def _coerce_user_scalar(py_key: str, value: Any) -> Any:
     return value
 
 
-def _hydrate_user_relation(field_name: str, value: Any) -> Any:
-    return value
+def _user_reader(columns: List[Any]) -> Callable[[List[Any]], "User"]:
+    """Build the function that reads User from rows with ``columns``.
+
+    The engine sends values already typed, so each cell becomes its field as
+    it is, without validation: only what JSON cannot carry (dates, decimals,
+    enums, …) is decoded, and a NULL list reads as an empty list. Every column
+    the rows carry counts as set, NULL ones included, and so does each
+    relation they include.
+    """
+    cells, fields_set = _scalar_cells(_column_positions(columns), _User_wire_columns)
+
+    def read(row: List[Any]) -> "User":
+        cell_0, cell_1, = cells(row)
+        values: Dict[str, Any] = {
+            "id": cell_0,
+            "name": cell_1,
+        }
+        return _built_model(User, values, set(fields_set))
+
+    return read
 
 
-def _user_from_wire(row: Dict[str, Any]) -> "User":
-    """Convert engine rows and nested include payloads to User."""
-    kwargs: Dict[str, Any] = {}
-    value = _get_wire_value(row, "User__id", "id")
-    if value is not _MISSING:
-        if value is not None:
-            kwargs["id"] = _coerce_user_scalar("id", value)
-    value = _get_wire_value(row, "User__name", "name")
-    if value is not _MISSING:
-        if value is not None:
-            kwargs["name"] = _coerce_user_scalar("name", value)
-    return User(**kwargs)
+def _user_models(result: Any) -> List["User"]:
+    """The User rows of a result."""
+    return _models_of(result, _user_reader)
+
+
+def _user_first(result: Any) -> Optional["User"]:
+    """The first User row of a result, or ``None`` when it has none."""
+    return _first_model_of(result, _user_reader)
 
 
 def _user_projection_from_wire(row: Dict[str, Any]) -> "UserProjection":
@@ -800,6 +824,11 @@ def _user_projection_from_wire(row: Dict[str, Any]) -> "UserProjection":
     return cast("UserProjection", payload)
 
 
+def _user_projections(result: Any) -> List["UserProjection"]:
+    """The rows of a ``select`` result, as partial User projections."""
+    return [_user_projection_from_wire(row) for row in _result_rows(result)]
+
+
 def _user_aggregate_from_wire(
     row: Dict[str, Any], requested: Dict[str, Dict[str, str]]
 ) -> Any:
@@ -807,16 +836,6 @@ def _user_aggregate_from_wire(
     return _aggregate_row_from_wire(
         row, _User_logical_to_py, _coerce_user_scalar, requested
     )
-
-
-def _User_from_row(row: Dict[str, Any]) -> "User":
-    """Convert engine row (table__column keys) to User dataclass."""
-    return _user_from_wire(row)
-
-
-def _user_from_row(row: Dict[str, Any]) -> "User":
-    """Compatibility wrapper keyed by model snake_case."""
-    return _user_from_wire(row)
 
 
 class UserDelegate:
@@ -930,8 +949,8 @@ class UserDelegate:
 
         result = self._client._sync_rpc("query.findMany", payload)
         if select is not None:
-            return [_user_projection_from_wire(row) for row in result.get("data", [])]
-        return [_User_from_row(row) for row in result.get("data", [])]
+            return _user_projections(result)
+        return _user_models(result)
 
     
 
@@ -987,11 +1006,10 @@ class UserDelegate:
             "args": args,
         }
         result = self._client._sync_rpc("query.findFirst", payload)
-        row = _first_data_row(result)
-        if row is None:
-            return None
-        decoder = _user_projection_from_wire if select is not None else _User_from_row
-        return decoder(row)
+        if select is not None:
+            projections = _user_projections(result)
+            return projections[0] if projections else None
+        return _user_first(result)
 
     @overload
     def find_unique(
@@ -1032,8 +1050,7 @@ class UserDelegate:
             "filter": _process_where_filters(where, _User_py_to_db),
         }
         result = self._client._sync_rpc("query.findUnique", payload)
-        row = _first_data_row(result)
-        return _User_from_row(row) if row is not None else None
+        return _user_first(result)
 
     @overload
     def find_unique_or_throw(
@@ -1157,10 +1174,9 @@ class UserDelegate:
             if not return_data:
                 _decoded = None
             else:
-                data_rows = result.get("data", [])
-                if not data_rows:
+                _decoded = _user_first(result)
+                if _decoded is None:
                     raise RuntimeError("Create operation returned no data")
-                _decoded = _User_from_row(data_rows[0])
 
             _after_ctx = _user_event_context(
                 self._client,
@@ -1222,9 +1238,7 @@ class UserDelegate:
                 return cast("List[User]", resolve_stop_result(_stop, default_cud_result("createMany", return_data)))
 
             result = self._client._sync_rpc("query.createMany", _payload)
-            _decoded = [] if not return_data else [
-                _User_from_row(row) for row in result.get("data", [])
-            ]
+            _decoded = [] if not return_data else _user_models(result)
 
             _after_ctx = _user_event_context(
                 self._client,
@@ -1297,7 +1311,7 @@ class UserDelegate:
             if not return_data:
                 _decoded: Union[List[User], int] = cast(int, result.get("count", 0))
             else:
-                _decoded = [_User_from_row(row) for row in result.get("data", [])]
+                _decoded = _user_models(result)
 
             _after_ctx = _user_event_context(
                 self._client,
@@ -1376,10 +1390,8 @@ class UserDelegate:
 
             result = self._client._sync_rpc("query.delete", _payload)
             if return_data:
-                data_rows = result.get("data", [])
-                if data_rows:
-                    _decoded = _User_from_row(data_rows[0])
-                else:
+                _decoded = _user_first(result)
+                if _decoded is None:
                     _decoded = record
             else:
                 _decoded = None
@@ -1447,7 +1459,7 @@ class UserDelegate:
             result = self._client._sync_rpc(_method, _payload)
             _decoded: Union[List[User], int]
             if return_data:
-                _decoded = [_User_from_row(row) for row in result.get("data", [])]
+                _decoded = _user_models(result)
             else:
                 _decoded = cast(int, result.get("count", 0))
 
@@ -1595,7 +1607,7 @@ class UserDelegate:
             "model": "User",
             "args": args,
         })
-        rows = result.get("data", [])
+        rows = _result_rows(result)
         return _user_aggregate_from_wire(rows[0], requested) if rows else {}
 
     def explain(
@@ -1772,7 +1784,7 @@ class UserDelegate:
         })
         return [
             _user_aggregate_from_wire(row, requested)
-            for row in result.get("data", [])
+            for row in _result_rows(result)
         ]
 
     def raw_query(
@@ -1795,7 +1807,7 @@ class UserDelegate:
             "protocolVersion": PROTOCOL_VERSION,
             "sql": sql,
         })
-        return cast(List[Dict[str, Any]], result.get("data", []))
+        return _result_rows(result)
 
     def raw_stmt_query(
         self,
@@ -1819,7 +1831,7 @@ class UserDelegate:
             "sql": sql,
             "params": params or [],
         })
-        return cast(List[Dict[str, Any]], result.get("data", []))
+        return _result_rows(result)
     def upsert(
         self,
         *,
@@ -1863,10 +1875,9 @@ class UserDelegate:
         result = self._client._sync_rpc("query.upsert", _payload)
         if not return_data:
             return None
-        data_rows = result.get("data", [])
-        if not data_rows:
+        record = _user_first(result)
+        if record is None:
             raise RuntimeError("upsert: engine returned no data")
-        record = _User_from_row(data_rows[0])
         if include:
             rows = self.find_many(where=where, take=1, include=include)
             return rows[0] if rows else record

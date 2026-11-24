@@ -91,6 +91,10 @@ are separate from the generator's own dependencies.
 pip install nautilus-orm
 ```
 
+Generated clients parse the engine's replies with [orjson](https://pypi.org/project/orjson/)
+when it is installed (`pip install "nautilus-orm[orjson]"`), and with the standard `json`
+module otherwise.
+
 ### JavaScript / TypeScript
 
 ```bash

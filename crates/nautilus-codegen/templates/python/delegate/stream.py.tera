@@ -99,8 +99,8 @@
         }
 
         async for chunk in self._client._stream_rpc("query.findMany", payload):
-            decoder = _{{ snake_name }}_projection_from_wire if select is not None else _{{ table_name }}_from_row
-            for row in chunk.get("data", []):
-                yield decoder(row)
+            records = _{{ snake_name }}_projections(chunk) if select is not None else _{{ snake_name }}_models(chunk)
+            for record in records:
+                yield record
     {% endif %}
 

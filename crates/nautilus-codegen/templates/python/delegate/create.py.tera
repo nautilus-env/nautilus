@@ -32,10 +32,9 @@
             if not return_data:
                 _decoded = None
             else:
-                data_rows = result.get("data", [])
-                if not data_rows:
+                _decoded = _{{ snake_name }}_first(result)
+                if _decoded is None:
                     raise RuntimeError("Create operation returned no data")
-                _decoded = _{{ table_name }}_from_row(data_rows[0])
 
             _after_ctx = _{{ snake_name }}_event_context(
                 self._client,

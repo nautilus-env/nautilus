@@ -30,7 +30,14 @@ _logger = logging.getLogger("nautilus")
 from .engine import EnginePoolOptions, EngineProcess
 from .codec import Interval, serialize_wire_value
 from ..errors.errors import HandshakeError, ProtocolError, TransactionError, TransactionTimeoutError
-from .protocol import PROTOCOL_VERSION, JsonRpcRequest, JsonRpcResponse, keyed_rows
+from .protocol import (
+    PROTOCOL_VERSION,
+    JsonRpcRequest,
+    JsonRpcResponse,
+    keyed_rows,
+    merge_row_sets,
+    parse_message,
+)
 from .transaction import IsolationLevel, TransactionClient
 
 
@@ -423,12 +430,11 @@ class NautilusClient:
                     self._fail_streams(ProtocolError(error_msg))
                     break
 
-                line = line_bytes.decode("utf-8").strip()
-                if not line:
+                if line_bytes.isspace():
                     continue
 
                 try:
-                    response_dict = json.loads(line)
+                    response_dict = parse_message(line_bytes)
                     response = JsonRpcResponse.from_dict(response_dict)
 
                     if isinstance(response.id, int):
@@ -452,22 +458,20 @@ class NautilusClient:
                         pending_future = self._pending.get(req_id)
                         if pending_future and not pending_future.done():
                             if response.partial is True:
-                                chunk_data = (response.result or {}).get("data", [])
-                                self._partial_data.setdefault(req_id, []).extend(chunk_data)
+                                self._partial_data.setdefault(req_id, []).append(response.result)
                             else:
                                 try:
                                     result = response.unwrap()
                                     if req_id in self._partial_data:
-                                        accumulated = self._partial_data.pop(req_id)
-                                        if isinstance(result, dict) and "data" in result:
-                                            result = {**result, "data": accumulated + result["data"]}
+                                        chunks = self._partial_data.pop(req_id)
+                                        result = merge_row_sets(chunks + [result])
                                     pending_future.set_result(result)
                                 except Exception as e:
                                     self._partial_data.pop(req_id, None)
                                     pending_future.set_exception(e)
 
                 except json.JSONDecodeError as e:
-                    _logger.error("Failed to parse a %d-character engine response: %s", len(line), e)
+                    _logger.error("Failed to parse a %d-byte engine response: %s", len(line_bytes), e)
                 except Exception as e:
                     _logger.error("Error processing engine response: %s", e)
 

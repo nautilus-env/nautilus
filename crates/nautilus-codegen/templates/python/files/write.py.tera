@@ -12,7 +12,8 @@ from ._{{ snake_name }}_inputs import (
 )
 from ._{{ snake_name }}_codec import (
     _{{ table_name }}_py_to_db, _{{ snake_name }}_event_context,
-    _process_create_data, _process_where_filters, _{{ table_name }}_from_row,
+    _process_create_data, _process_where_filters,
+    _{{ snake_name }}_models, _{{ snake_name }}_first,
 )
 from ._{{ snake_name }}_read import _{{ model_name }}Read
 

@@ -823,6 +823,53 @@ fn run_generated_python(
     let python = env::var("NAUTILUS_PYTHON")
         .ok()
         .or_else(|| python_executable().map(str::to_string))?;
+    let postgres = database.starts_with("postgresql://") || database.starts_with("postgres://");
+    let mut runs = run_generated_python_with(
+        &python,
+        schema,
+        database,
+        runner,
+        context,
+        !postgres,
+        &[&[]],
+    );
+    Some(runs.remove(0))
+}
+
+/// A Python interpreter that has Pydantic itself, for the tests that check
+/// what Pydantic does with the models. `None` when there is none, which
+/// fails under `NAUTILUS_REQUIRE_E2E`.
+fn python_with_pydantic() -> Option<String> {
+    let python = env::var("NAUTILUS_PYTHON")
+        .ok()
+        .or_else(|| python_executable().map(str::to_string));
+    let python = python.filter(|python| python_imports(python, "pydantic"));
+    assert!(
+        python.is_some() || env::var_os("NAUTILUS_REQUIRE_E2E").is_none(),
+        "Python with pydantic is required"
+    );
+    python
+}
+
+fn python_imports(python: &str, module: &str) -> bool {
+    Command::new(python)
+        .args(["-c", &format!("import {module}")])
+        .output()
+        .is_ok_and(|output| output.status.success())
+}
+
+/// [`run_generated_python`] with a given interpreter, with or without the
+/// Pydantic stub, running `runner` once per entry of `runs` with that entry
+/// as its arguments.
+fn run_generated_python_with(
+    python: &str,
+    schema: &str,
+    database: &str,
+    runner: (&str, &str),
+    context: &str,
+    pydantic_stub: bool,
+    runs: &[&[&str]],
+) -> Vec<BTreeMap<String, String>> {
     let dir = tempfile::tempdir_in(workspace_root()).unwrap();
     let root = dir.path();
     let schema_path = root.join("schema.nautilus");
@@ -852,21 +899,26 @@ fn run_generated_python(
         },
     )
     .unwrap();
-    if !postgres {
+    if pydantic_stub {
         fs::write(root.join("pydantic.py"), PYDANTIC_STUB).unwrap();
     }
     let (runner_name, runner_source) = runner;
     let runner_path = root.join(runner_name);
     fs::write(&runner_path, runner_source).unwrap();
     let binary = ensure_nautilus_binary();
-    let output = run_checked(
-        Command::new(python)
-            .arg(&runner_path)
-            .env("PYTHONPATH", root)
-            .env("PATH", prefixed_path(binary.parent().unwrap())),
-        context,
-    );
-    Some(parse_key_values(&output))
+    runs.iter()
+        .map(|args| {
+            let output = run_checked(
+                Command::new(python)
+                    .arg(&runner_path)
+                    .args(*args)
+                    .env("PYTHONPATH", root)
+                    .env("PATH", prefixed_path(binary.parent().unwrap())),
+                context,
+            );
+            parse_key_values(&output)
+        })
+        .collect()
 }
 
 #[test]
@@ -1147,9 +1199,10 @@ model Shift {
     assert_eq!(values.get("temporal_types").map(String::as_str), Some("ok"));
 }
 
-/// With Pydantic itself validating the rows: `Interval`, `Inet` and `Cidr`
-/// fields become `Interval` and `ipaddress` values, inputs take `timedelta`
-/// and `ipaddress` objects, and a field named `date` keeps its `date` type.
+/// With Pydantic itself: `Interval`, `Inet` and `Cidr` fields become
+/// `Interval` and `ipaddress` values, the same models validation would build
+/// from them, inputs take `timedelta` and `ipaddress` objects, and a field
+/// named `date` keeps its `date` type.
 #[test]
 #[ignore = "requires PostgreSQL and Pydantic; set NAUTILUS_TEST_POSTGRES_URL"]
 fn generated_python_postgres_interval_and_network_types() {
@@ -1874,6 +1927,111 @@ generator client {{ provider = "nautilus-client-py" interface = "async" output =
         return;
     };
     assert_eq!(values.get("rows").map(String::as_str), Some("ok"));
+}
+
+/// The Python runtime takes a model's cells out of a row by position, also
+/// from the logical names of an include and when a column is missing, merges
+/// the chunks of one reply into one row set (skipping a chunk without rows,
+/// refusing chunks that name different columns), and reads no model out of a
+/// result without rows.
+#[test]
+fn generated_python_runtime_reads_row_sets() {
+    let Some(values) = run_generated_python(
+        r#"
+datasource db { provider = "sqlite" url = env("DATABASE_URL") }
+generator client { provider = "nautilus-client-py" interface = "async" output = "./pyclient" }
+model Note {
+  id Int @id
+  @@map("notes")
+}
+"#,
+        "row_sets.sqlite",
+        (
+            "run_python_row_sets.py",
+            include_str!("fixtures/stream_runtime_e2e/run_python_row_sets.py"),
+        ),
+        "Python row sets",
+    ) else {
+        return;
+    };
+    assert_eq!(values.get("row_sets").map(String::as_str), Some("ok"));
+}
+
+/// The Python client builds its models from the rows without validating
+/// them. With Pydantic itself, every model of every read and write — each
+/// scalar type SQLite has, NULLs, includes nested and chunked, a stream —
+/// equals the model validation builds from its dump, holds values of the
+/// same types, prints, serializes, pickles and copies the same, and counts
+/// as set every column it was read with and the relations it includes. Once
+/// with the standard `json` decoder, once with `orjson` when installed.
+#[test]
+fn generated_python_models_are_the_models_validation_builds() {
+    let Some(python) = python_with_pydantic() else {
+        return;
+    };
+    let schema = r#"
+datasource db { provider = "sqlite" url = env("DATABASE_URL") }
+generator client { provider = "nautilus-client-py" interface = "async" output = "./pyclient" }
+enum Role {
+  ADMIN
+  MEMBER
+}
+model Account {
+  id        Int            @id
+  name      String
+  nickname  String?
+  big       BigInt
+  small     SmallInt
+  ratio     Float
+  narrow    Float4
+  price     Decimal(10, 2)
+  active    Boolean
+  createdAt DateTime       @map("created_at")
+  startsAt  DateTimeTz     @map("starts_at")
+  day       Date
+  opens     Time
+  avatar    Bytes?
+  settings  Json?
+  token     Uuid
+  role      Role
+  roles     Role[]         @store(json)
+  tags      String[]       @store(json)
+  scores    Float[]        @store(json)
+  entries   Entry[]
+  @@map("accounts")
+}
+model Entry {
+  id        Int      @id
+  title     String
+  accountId Int?     @map("account_id")
+  account   Account? @relation(fields: [accountId], references: [id])
+  @@map("entries")
+}
+"#;
+    let mut decoders: Vec<&[&str]> = vec![&["json"]];
+    if python_imports(&python, "orjson") {
+        decoders.push(&["orjson"]);
+    }
+    let runs = run_generated_python_with(
+        &python,
+        schema,
+        "unvalidated.sqlite",
+        (
+            "run_python_unvalidated_models.py",
+            include_str!("fixtures/stream_runtime_e2e/run_python_unvalidated_models.py"),
+        ),
+        "Python models without validation",
+        false,
+        &decoders,
+    );
+    for (values, decoder) in runs.iter().zip(&decoders) {
+        assert_eq!(
+            values
+                .get(&format!("unvalidated_models_{}", decoder[0]))
+                .map(String::as_str),
+            Some("ok")
+        );
+    }
 }
 
 /// The shapes of [`generated_python_reads_every_row_shape`] through the

@@ -57,11 +57,10 @@
             "args": args,
         }
         result = {% if is_async %}await self._client._rpc({% else %}self._client._sync_rpc({% endif %}"query.findFirst", payload)
-        row = _first_data_row(result)
-        if row is None:
-            return None
-        decoder = _{{ snake_name }}_projection_from_wire if select is not None else _{{ table_name }}_from_row
-        return decoder(row)
+        if select is not None:
+            projections = _{{ snake_name }}_projections(result)
+            return projections[0] if projections else None
+        return _{{ snake_name }}_first(result)
 
     @overload
     {% if is_async %}async {% endif %}def find_unique(
@@ -102,8 +101,7 @@
             "filter": _process_where_filters(where, _{{ table_name }}_py_to_db),
         }
         result = {% if is_async %}await self._client._rpc({% else %}self._client._sync_rpc({% endif %}"query.findUnique", payload)
-        row = _first_data_row(result)
-        return _{{ table_name }}_from_row(row) if row is not None else None
+        return _{{ snake_name }}_first(result)
 
     @overload
     {% if is_async %}async {% endif %}def find_unique_or_throw(

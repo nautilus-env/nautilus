@@ -300,11 +300,13 @@ two thirds; long text values leave less to save. The engine serializes rows
 large read is spent in the database, so its time to answer barely moves. The
 JavaScript client reads 20,000 rows in 76 ms instead of 83 and 200 authors with
 100 posts each in 107 ms instead of 114; in the Python client building the
-models dominates and the time is unchanged.
+models dominated, and its time did not move.
 
-- **Generated clients speak version 2.** They turn each result back into rows
-  keyed by column name as the reply arrives, so the generated code and the
-  public API read rows as before, `transaction_batch` results included.
+- **Generated clients speak version 2.** The JavaScript and Java clients turn
+  each result back into rows keyed by column name as the reply arrives; the
+  Python client reads the rows into its models as they come (see "Python
+  models are built straight from the rows"). The public API reads rows as
+  before, `transaction_batch` results included.
   **Regenerate clients**, and keep `nautilus` at 2.0 or later: an older engine
   refuses the handshake with `Unsupported protocol version: 2, expected 1`.
 - **The engine still speaks version 1.** A request carrying
@@ -363,6 +365,42 @@ For crates that depend on Nautilus directly:
   Rust clients use `Sql::new`, so **regenerate them**.
 - `Dialect::binds_offset(skip)` says whether a dialect binds an offset; the
   engine's plan cache skips a page whose offset is written into the text.
+
+### ⚠️ Breaking — Python models are built straight from the rows
+
+The Python client turned every row of a reply back into a dict keyed by column
+name, looked each field up in it, and built the model with `Model(**fields)`,
+so Pydantic validated again every value the engine had already typed. It now
+reads each row by position into its model and does not validate it: values
+JSON cannot carry (dates, decimals, UUIDs, enums, bytes, intervals, network
+addresses, extension types) are decoded as before, and the rest become the
+fields as they are. The models are the ones validation would build; the codegen
+tests compare them field by field, value types included. On SQLite, 20,000 rows
+take 124 ms instead of 171, 200 authors with 100 posts each 130 ms instead of
+193, and 2,000 posts with their author 15 ms instead of 29. (Pydantic's
+`model_construct` skips validation too, but walks every field in Python: it is
+slower than validating.)
+
+- **A NULL column now counts as set.** `model_fields_set` names every column a
+  row was read with, and each relation it includes; a NULL column used to be
+  left out, so `model_dump(exclude_unset=True)` now has it as `None`.
+- **A value is no longer checked against its field's type.** The engine sends
+  each column with its declared type, so this only shows where the declared
+  type and the data disagree: a composite value is the object the engine sends,
+  keyed by the schema's field names, where it used to be validated against its
+  `TypedDict` (which failed when a field's name is not one lowercase word).
+- **orjson, when installed.** Replies are parsed with `orjson` if the
+  environment has it (`pip install "nautilus-orm[orjson]"`), and with `json`
+  otherwise. It parses a 1.7 MB reply in 4.7 ms instead of 7.8, which is within
+  the noise of a whole read.
+- The private row helpers of the generated modules are replaced:
+  `_<model>_from_wire`, `_<table>_from_row`, `_<model>_from_row` and
+  `_hydrate_<model>_relation` by `_<model>_reader(columns)`,
+  `_<model>_models(result)` and `_<model>_first(result)`, and `first_data_row`
+  of `_internal/codec.py` by `models_of` / `first_model_of`. Inside the client a
+  reply keeps its row set (`columns` and `rows`); `result_rows` in
+  `_internal/protocol.py` keys its rows, as raw queries, `select`, `group_by` and
+  `aggregate` return them. `transaction_batch` results are keyed as before.
 
 ### Added
 

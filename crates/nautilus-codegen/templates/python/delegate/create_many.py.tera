@@ -33,9 +33,7 @@
                 return cast("List[{{ model_name }}]", resolve_stop_result(_stop, default_cud_result("createMany", return_data)))
 
             result = {% if is_async %}await self._client._rpc({% else %}self._client._sync_rpc({% endif %}"query.createMany", _payload)
-            _decoded = [] if not return_data else [
-                _{{ table_name }}_from_row(row) for row in result.get("data", [])
-            ]
+            _decoded = [] if not return_data else _{{ snake_name }}_models(result)
 
             _after_ctx = _{{ snake_name }}_event_context(
                 self._client,

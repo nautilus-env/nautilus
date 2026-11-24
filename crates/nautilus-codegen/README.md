@@ -90,7 +90,7 @@ repository's own tests do this (`tests/common/mod.rs`).
 - Python supports `interface = "sync"` and `interface = "async"`.
 - `recursive_type_depth` is currently validated only for the Python target.
 - JS generation writes both runtime files and `.d.ts` declarations so the generated package works in plain JS and TS projects.
-- The Python, JavaScript and Java runtimes speak protocol version 2, whose results name their columns once and send each row as an array. They key every row set back into rows by column name as the reply is read (`keyed_rows` in `_internal/protocol.py`, `keyedRows` in `_internal/_protocol.js`, `JsonSupport.keyedRows`), so the generated decoders read rows as before. They need the engine of Nautilus 2.0 or later; an older one refuses the handshake.
+- The Python, JavaScript and Java runtimes speak protocol version 2, whose results name their columns once and send each row as an array. JavaScript and Java key every row set back into rows by column name as the reply is read (`keyedRows` in `_internal/_protocol.js`, `JsonSupport.keyedRows`), so the generated decoders read rows as before. Python keeps the row sets and builds each model straight from its row by position, without Pydantic validation (see [Template layout](#template-layout)); it keys rows by column name (`result_rows` in `_internal/protocol.py`) only for raw queries, `select` projections, `group_by`, `aggregate` and `transaction_batch`. They need the engine of Nautilus 2.0 or later; an older one refuses the handshake.
 - Java generation writes a Maven module rooted at the configured `output` path and requires Java-specific generator fields: `package`, `group_id`, and `artifact_id`. Java also supports `mode = "jar"`, which compiles the generated sources, writes `output/dist/{artifact_id}.jar` plus `output/dist/lib/*.jar` for plain `javac` / `java` workflows, and removes its temporary `.nautilus-build` directory before returning.
 - The checked-in examples show the intended consumption pattern today: JS imports from `./generated/...`, Python imports from the generated output package on `sys.path`, Java imports from the generated Maven module or from the generated jar bundle, and `install = true` is optional.
 
@@ -238,6 +238,24 @@ when adding a relation or a new input type. `generate_python_model`,
 `generate_all_python_models`, and `write_python_code` keep their source-only
 behavior, sharing the same operation bodies with the modular output.
 
+A Python model's codec has a reader, `_<model>_reader(columns)`, built once per row
+set from its `columns`: it finds each scalar field by its `table__column` name
+(a model's own rows) or its logical name (an include's child rows), and each
+include column by `<relation>_json`, with the reader of the related model for
+its children. The function it returns turns a row into a model with
+`built_model`: the cells become the fields as they are, decoded only where
+JSON cannot carry the type (the `_<table>_scalar_coercers`: enums, dates,
+decimals, UUIDs, bytes, intervals, network addresses, extension types), and the
+instance is set up the way Pydantic's `model_construct` would, without
+validation. The engine already sends every value with its declared type;
+`model_construct` itself is not used because it walks every field in Python
+and costs more than validating. The dict a reader builds holds every field in
+declaration order, defaults included, so a new kind of field needs its default
+in `decode.py.tera` as well as in `record.py.tera`. `_<model>_models(result)` and `_<model>_first(result)`
+are what the delegates call; the runtime merges the chunks of a reply into one
+row set (`merge_row_sets`). Replies are parsed with `orjson` when it is
+installed, otherwise with `json` (`parse_message`).
+
 Java's `templates/java/delegate.java.tera` and `dsl.java.tera` are assemblies of
 partials. `delegate/` splits the class into its constructor, the async and sync
 public surfaces, streaming, and the read, write and aggregate implementations
@@ -362,6 +380,11 @@ runtime: symbols, `__all__`, model annotations, and delegate signatures match
 for relations, views, enums, composites, and extensions. It uses the existing
 Pydantic stub and does not need a database; real Pydantic integration is also
 exercised by the generated-client examples.
+`generated_python_models_are_the_models_validation_builds` needs real Pydantic
+(it fails under `NAUTILUS_REQUIRE_E2E` without it): every model the client
+builds without validation, for each scalar type SQLite has, must equal the
+model Pydantic validates from its dump, with values of the same types. It runs
+with `json`, and again with `orjson` when the interpreter has it.
 They require `sqlite3`, Python 3 (`python3` or `python`), Node, Java 21 or newer,
 and the Jackson jars listed by `java_test_classpath` in
 `tests/stream_runtime_e2e_tests.rs`. Put those jars in

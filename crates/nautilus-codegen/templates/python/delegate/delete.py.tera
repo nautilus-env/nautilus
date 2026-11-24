@@ -51,10 +51,8 @@
 
             result = {% if is_async %}await self._client._rpc({% else %}self._client._sync_rpc({% endif %}"query.delete", _payload)
             if return_data:
-                data_rows = result.get("data", [])
-                if data_rows:
-                    _decoded = _{{ table_name }}_from_row(data_rows[0])
-                else:
+                _decoded = _{{ snake_name }}_first(result)
+                if _decoded is None:
                     _decoded = record
             else:
                 _decoded = None
