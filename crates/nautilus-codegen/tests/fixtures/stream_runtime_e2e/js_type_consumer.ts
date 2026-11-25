@@ -26,6 +26,11 @@ User.onUpdate({ phase: 'before', priority: 1 })((context) => {
   const operation: 'update' = context.operation;
 });
 
+await db.user.findMany({ where: { name: { equals: 'ALICE', mode: 'insensitive' } } });
+await db.user.findMany({ where: { name: { contains: 'al', startsWith: 'A', mode: 'default' } } });
+// @ts-expect-error A mode is "default" or "insensitive".
+await db.user.findMany({ where: { name: { contains: 'al', mode: 'upper' } } });
+
 const selected = await db.user.findMany({ select: { id: true } });
 const selectedId: number = selected[0].id;
 // @ts-expect-error Fields outside the selection are absent.

@@ -1,7 +1,7 @@
 use super::{assert_user, common, data, fixture, user_value};
-use nautilus_client::{EngineMode, FromRow, User};
+use nautilus_client::{EngineMode, FromRow, User, UserCountArgs};
 use nautilus_connector::Row;
-use nautilus_core::{FindManyArgs, FindUniqueArgs, IncludeRelation, OrderBy};
+use nautilus_core::{Expr, FindManyArgs, FindUniqueArgs, IncludeRelation, OrderBy};
 use nautilus_engine::{
     handlers::{self, EmbeddedResponse},
     EngineState,
@@ -204,6 +204,90 @@ async fn mapped_scalar_reads_match_all_five_surfaces() {
             .await
             .unwrap()
             .is_none());
+    }
+}
+
+/// The `*_ignore_case` columns, and `Expr::lower` on both sides, find the same
+/// rows rendered by the client itself and sent to the engine as
+/// `mode: "insensitive"`, as the wire filter finds over RPC.
+#[tokio::test]
+async fn case_insensitive_filters_match_direct_and_engine_reads() {
+    let (state, client, _dir) = fixture().await;
+    for (email, name) in [
+        ("Ann@Example.COM", "ANN"),
+        ("ann@example.com", "ann"),
+        ("bob_1%@x.io", "Bob"),
+    ] {
+        let mut create = params("User");
+        create["data"] = data();
+        create["data"]["email"] = json!(email);
+        create["data"]["name"] = json!(name);
+        common::call_rpc_json(&state, "query.create", create).await;
+    }
+    let lowered = |value: &str| Expr::lower(Expr::param(value));
+    let cases = [
+        (
+            User::email().eq_ignore_case("ANN@EXAMPLE.COM"),
+            json!({"email": {"eq": "ANN@EXAMPLE.COM", "mode": "insensitive"}}),
+            vec![1, 2],
+        ),
+        (
+            User::email().contains_ignore_case("B_1%"),
+            json!({"email": {"contains": "B_1%", "mode": "insensitive"}}),
+            vec![3],
+        ),
+        (
+            User::email().starts_with_ignore_case("ANN@"),
+            json!({"email": {"startsWith": "ANN@", "mode": "insensitive"}}),
+            vec![1, 2],
+        ),
+        (
+            User::name().ends_with_ignore_case("OB"),
+            json!({"name": {"endsWith": "OB", "mode": "insensitive"}}),
+            vec![3],
+        ),
+        (
+            Expr::lower(User::name().into()).in_list(vec![lowered("ANN"), lowered("BOB")]),
+            json!({"name": {"in": ["ANN", "BOB"], "mode": "insensitive"}}),
+            vec![1, 2, 3],
+        ),
+        (
+            User::email().eq("ann@example.com"),
+            json!({"email": "ann@example.com"}),
+            vec![2],
+        ),
+    ];
+    for (filter, wire, expected) in cases {
+        let mut read = params("User");
+        read["args"] = json!({"where": wire, "orderBy": [{"id": "asc"}]});
+        let rpc = common::call_rpc_json(&state, "query.findMany", read).await;
+        let rpc_ids: Vec<i64> = rpc["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["app_users__user_id"].as_i64().unwrap())
+            .collect();
+        assert_eq!(rpc_ids, expected, "{wire}");
+        for mode in [EngineMode::Auto, EngineMode::Always, EngineMode::Never] {
+            let users = User::nautilus(&client.clone().with_engine_mode(mode))
+                .find_many(FindManyArgs {
+                    where_: Some(filter.clone()),
+                    order_by: vec![User::id().asc()],
+                    ..Default::default()
+                })
+                .await
+                .unwrap();
+            let ids: Vec<i64> = users.iter().map(|user| i64::from(user.id)).collect();
+            assert_eq!(ids, expected, "{wire} {mode:?}");
+        }
+        let count = User::nautilus(&client)
+            .count(UserCountArgs {
+                where_: Some(filter),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!(count, expected.len() as i64, "{wire} count");
     }
 }
 

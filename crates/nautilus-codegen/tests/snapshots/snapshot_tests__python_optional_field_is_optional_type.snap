@@ -327,7 +327,11 @@ class NullFilter(TypedDict, total=False):
 
 
 class StringFilter(TypedDict, total=False):
-    """String field filter operations."""
+    """String field filter operations.
+
+    ``mode="insensitive"`` makes every operator of the filter ignore case: the
+    database lowers both sides, and SQLite lowers only ASCII letters.
+    """
     equals: NotRequired[str]
     not_: NotRequired[str]
     contains: NotRequired[str]
@@ -337,6 +341,7 @@ class StringFilter(TypedDict, total=False):
     not_in: NotRequired[List[str]]
     is_null: NotRequired[bool]
     is_not_null: NotRequired[bool]
+    mode: NotRequired[Literal["default", "insensitive"]]
 
 
 class IntFilter(TypedDict, total=False):

@@ -348,7 +348,9 @@ pub(super) fn find_many_cache_request(
                 shape
                     .predicates
                     .iter()
-                    .map(|(column, op, variant)| ((*column).clone(), op.clone(), *variant))
+                    .map(|(column, op, variant, folded)| {
+                        ((*column).clone(), op.clone(), *variant, *folded)
+                    })
                     .collect(),
                 shape.values.iter().map(|value| (*value).clone()).collect(),
             )

@@ -895,6 +895,55 @@ async fn main() -> anyhow::Result<()> {
 }
 ```
 
+### Case-insensitive filters
+
+A string filter compares text the way the database does by default:
+PostgreSQL tells upper from lower case, MySQL's default collations do not, and
+on SQLite `=` does while the `LIKE` behind `contains`, `startsWith` and
+`endsWith` ignores the case of ASCII letters. `mode: "insensitive"` makes every
+operator of the filter ignore case on every database, by lowering both sides
+with `LOWER`:
+
+```python
+users = await client.user.find_many(
+    where={"email": {"equals": "Alice@Example.com", "mode": "insensitive"}}
+)
+```
+
+```typescript
+const users = await client.user.findMany({
+    where: { name: { contains: 'smith', mode: 'insensitive' } },
+});
+```
+
+```java
+List<User> users = client.user().findMany(q -> q
+    .where(w -> w.nameContainsIgnoreCase("smith"))
+).join();
+```
+
+```rust
+let users = User::nautilus(&client)
+    .find_many(FindManyArgs {
+        where_: Some(User::name().contains_ignore_case("smith")),
+        ..Default::default()
+    })
+    .await?;
+```
+
+The mode applies to `String`, `Char`, `VarChar` and `Citext` fields, and to
+each of their operators: `equals`, `not`, `in`, `notIn`, `lt`, `lte`, `gt`,
+`gte`, `contains`, `startsWith` and `endsWith`; it works in relation filters,
+include filters, counts, mutations and `having` too. Java has an `…IgnoreCase`
+method beside each string operator (`emailEqualsIgnoreCase`,
+`nameInIgnoreCase`, …). Rust has `eq_ignore_case`, `contains_ignore_case`,
+`starts_with_ignore_case` and `ends_with_ignore_case` on a string column, and
+`Expr::lower` on both sides of any other comparison.
+
+SQLite's `LOWER` folds ASCII letters only, so `É` and `é` still differ there. A
+plain index on the column does not serve a folded comparison; an index on the
+expression `lower(column)` does.
+
 ### Streaming Reads
 
 Use `findMany` / `find_many` when you want the final collection in memory and

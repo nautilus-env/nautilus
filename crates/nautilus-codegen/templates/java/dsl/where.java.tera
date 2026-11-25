@@ -61,6 +61,13 @@
         }
 
 {%- endfor %}
+{%- for op in field.ignore_case_ops %}
+        public Where {{ field.name }}{{ op.suffix_pascal }}IgnoreCase({{ op.java_type }} value) {
+            Filters.operatorIgnoringCase(this.node, "{{ field.db_name }}", "{{ op.suffix }}", value);
+            return this;
+        }
+
+{%- endfor %}
 {%- endfor %}
 {% include "dsl/serializable_tail.java.tera" %}
     }

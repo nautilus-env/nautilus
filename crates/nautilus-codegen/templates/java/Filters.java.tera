@@ -1,6 +1,7 @@
 package {{ package_name }}.dsl;
 
 import {{ package_name }}.internal.JsonSupport;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 
@@ -13,14 +14,52 @@ public final class Filters {
     }
 
     public static void operator(ObjectNode node, String field, String operator, Object value) {
+        fieldOperator(node, field, operator, value, false);
+    }
+
+    /**
+     * Like {@link #operator}, comparing text without regard to case
+     * ({@code "mode": "insensitive"}).
+     */
+    public static void operatorIgnoringCase(ObjectNode node, String field, String operator, Object value) {
+        fieldOperator(node, field, operator, value, true);
+    }
+
+    /**
+     * The mode applies to every operator of a field's object, so an operator
+     * of the other mode goes into an {@code AND} of its own.
+     */
+    private static void fieldOperator(
+        ObjectNode node, String field, String operator, Object value, boolean ignoreCase
+    ) {
+        JsonNode existing = node.get(field);
+        if (existing instanceof ObjectNode existingNode && isInsensitive(existingNode) != ignoreCase) {
+            ObjectNode child = JsonSupport.object();
+            ObjectNode childField = JsonSupport.object();
+            child.set(field, childField);
+            setOperator(childField, operator, value, ignoreCase);
+            append(node, "AND", child);
+            return;
+        }
         ObjectNode fieldNode;
-        if (node.has(field) && node.get(field).isObject()) {
-            fieldNode = (ObjectNode) node.get(field);
+        if (existing instanceof ObjectNode objectNode) {
+            fieldNode = objectNode;
         } else {
             fieldNode = JsonSupport.object();
             node.set(field, fieldNode);
         }
+        setOperator(fieldNode, operator, value, ignoreCase);
+    }
+
+    private static void setOperator(ObjectNode fieldNode, String operator, Object value, boolean ignoreCase) {
         fieldNode.set(operator, JsonSupport.toJsonNode(value));
+        if (ignoreCase) {
+            fieldNode.put("mode", "insensitive");
+        }
+    }
+
+    private static boolean isInsensitive(ObjectNode fieldNode) {
+        return "insensitive".equals(fieldNode.path("mode").asText());
     }
 
     public static void and(ObjectNode node, ObjectNode child) {

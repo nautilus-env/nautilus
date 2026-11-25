@@ -902,3 +902,210 @@ model User {
         Value::Uuid(uuid::Uuid::parse_str(ticket).unwrap())
     );
 }
+
+const CASE_SCHEMA: &str = r#"
+datasource db {
+  provider   = "postgresql"
+  url        = "postgres://localhost/test"
+  extensions = [citext, ltree]
+}
+
+enum Role {
+  ADMIN
+  USER
+}
+
+model User {
+  id       Int      @id
+  email    String
+  nick     String?  @map("nick_name")
+  code     VarChar(8)
+  initials Char(2)
+  handle   Citext
+  path     Ltree
+  role     Role
+  ref      Uuid
+  joinedAt DateTime
+  flags    Json
+  active   Boolean
+  posts    Post[]
+}
+
+model Post {
+  id       Int    @id
+  title    String @map("title_text")
+  authorId Int
+  author   User   @relation(fields: [authorId], references: [id])
+}
+"#;
+
+fn case_filter(filter: serde_json::Value) -> Result<Expr, ProtocolError> {
+    let (relations, field_types, models) = user_query_context(CASE_SCHEMA);
+    parse_where_filter(
+        &filter,
+        &relations,
+        &field_types,
+        SchemaContext::with_models(&models),
+    )
+}
+
+fn text(value: &str) -> Expr {
+    Expr::Param(Value::String(value.to_string()))
+}
+
+#[test]
+fn insensitive_mode_folds_both_sides_of_every_text_operator() {
+    let email = || Expr::lower(Expr::column("email"));
+    let folded = |value: &str| Expr::lower(text(value));
+    let cases = [
+        (json!({ "eq": "A@x.io" }), email().eq(folded("A@x.io"))),
+        (json!({ "ne": "A" }), email().ne(folded("A"))),
+        (json!({ "not": "A" }), email().ne(folded("A"))),
+        (json!({ "gt": "M" }), email().gt(folded("M"))),
+        (json!({ "gte": "M" }), email().ge(folded("M"))),
+        (json!({ "lt": "M" }), email().lt(folded("M"))),
+        (json!({ "lte": "M" }), email().le(folded("M"))),
+        (
+            json!({ "contains": "5%_Off" }),
+            email().like_escape(folded(r"%5\%\_Off%")),
+        ),
+        (
+            json!({ "startsWith": "Al" }),
+            email().like_escape(folded("Al%")),
+        ),
+        (
+            json!({ "endsWith": ".IO" }),
+            email().like_escape(folded("%.IO")),
+        ),
+        (json!({ "like": "A_%" }), email().like(folded("A_%"))),
+        (
+            json!({ "in": ["A", "b"] }),
+            email().in_list(vec![folded("A"), folded("b")]),
+        ),
+        (
+            json!({ "notIn": ["A"] }),
+            email().not_in_list(vec![folded("A")]),
+        ),
+    ];
+    for (mut operators, expected) in cases {
+        let description = operators.to_string();
+        operators["mode"] = json!("insensitive");
+        assert_eq!(
+            case_filter(json!({ "email": operators })).expect(&description),
+            expected,
+            "{description}"
+        );
+    }
+}
+
+#[test]
+fn insensitive_mode_applies_to_every_operator_of_the_field() {
+    assert_eq!(
+        case_filter(json!({
+            "nick": { "startsWith": "a", "isNull": false, "mode": "insensitive" }
+        }))
+        .unwrap(),
+        Expr::lower(Expr::column("nick"))
+            .like_escape(Expr::lower(text("a%")))
+            .and(Expr::column("nick").is_not_null())
+    );
+    assert_eq!(
+        case_filter(json!({ "nick": { "eq": null, "mode": "insensitive" } })).unwrap(),
+        Expr::column("nick").is_null()
+    );
+}
+
+#[test]
+fn default_mode_is_the_plain_comparison() {
+    for operators in [
+        json!({ "contains": "Ab" }),
+        json!({ "in": ["A", "b"] }),
+        json!({ "eq": "A" }),
+    ] {
+        let mut with_mode = operators.clone();
+        with_mode["mode"] = json!("default");
+        assert_eq!(
+            case_filter(json!({ "email": with_mode })).unwrap(),
+            case_filter(json!({ "email": operators })).unwrap()
+        );
+    }
+}
+
+#[test]
+fn insensitive_mode_takes_the_text_fields_only() {
+    for field in ["email", "nick", "code", "initials", "handle"] {
+        case_filter(json!({ field: { "eq": "ab", "mode": "insensitive" } }))
+            .unwrap_or_else(|err| panic!("{field}: {err}"));
+    }
+    for (field, value) in [
+        ("id", json!(1)),
+        ("path", json!("top.a")),
+        ("role", json!("ADMIN")),
+        ("ref", json!("3ccccccc-cccc-4ccc-8ccc-cccccccccccc")),
+        ("joinedAt", json!("2026-10-08T12:00:00")),
+        ("flags", json!({ "a": 1 })),
+        ("active", json!(true)),
+    ] {
+        let err =
+            case_filter(json!({ field: { "eq": value, "mode": "insensitive" } })).expect_err(field);
+        assert!(
+            err.to_string().contains("only supported on String fields"),
+            "{field}: {err}"
+        );
+        case_filter(json!({ field: { "eq": value, "mode": "default" } }))
+            .unwrap_or_else(|err| panic!("{field}: {err}"));
+    }
+}
+
+#[test]
+fn mode_takes_one_of_its_two_names_and_an_operator() {
+    for mode in [json!("INSENSITIVE"), json!(true), json!(null), json!("")] {
+        let err = case_filter(json!({ "email": { "eq": "a", "mode": mode } }))
+            .expect_err("an unknown mode");
+        assert!(err.to_string().contains("mode must be"), "{err}");
+    }
+    assert!(case_filter(json!({ "email": { "mode": "insensitive" } })).is_err());
+}
+
+#[test]
+fn insensitive_mode_reaches_relation_filters_and_having() {
+    use nautilus_dialect::Dialect;
+
+    let filter = case_filter(json!({
+        "posts": { "some": { "title": { "contains": "Rust", "mode": "insensitive" } } }
+    }))
+    .unwrap();
+    let select = nautilus_core::Select::from_table("User")
+        .filter(filter)
+        .build()
+        .unwrap();
+    let sql = nautilus_dialect::SqliteDialect
+        .render_select(&select)
+        .unwrap();
+    assert!(
+        sql.text
+            .contains(r#"(LOWER("Post"."title_text") LIKE LOWER(?) ESCAPE '\')"#),
+        "{}",
+        sql.text
+    );
+
+    let ir = parse_ir(CASE_SCHEMA);
+    let user = &ir.models["User"];
+    let logical_to_db = crate::metadata::build_logical_to_db_map(user);
+    let having =
+        |having: serde_json::Value| super::ordering::parse_having(&having, user, &logical_to_db);
+    having(json!({ "_max": { "email": { "startsWith": "a", "mode": "insensitive" } } }))
+        .expect("the _max of a String field is text");
+    having(json!({ "email": { "_min": { "gt": "a", "mode": "insensitive" } } }))
+        .expect("the _min of a String field is text");
+    having(json!({ "email": { "eq": "a", "mode": "insensitive" } }))
+        .expect("a grouped String field");
+    for rejected in [
+        json!({ "_count": { "email": { "gt": 1, "mode": "insensitive" } } }),
+        json!({ "_max": { "id": { "gt": 1, "mode": "insensitive" } } }),
+        json!({ "id": { "_sum": { "gt": 1, "mode": "insensitive" } } }),
+    ] {
+        let err = having(rejected.clone()).expect_err(&rejected.to_string());
+        assert!(err.to_string().contains("_min and _max"), "{err}");
+    }
+}

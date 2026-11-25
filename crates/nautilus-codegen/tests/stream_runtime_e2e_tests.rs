@@ -2034,17 +2034,19 @@ model Entry {
     }
 }
 
-/// The shapes of [`generated_python_reads_every_row_shape`] through the
-/// JavaScript client, plus a raw column named `__proto__`, which has to stay a
-/// key of the row.
-#[test]
-fn generated_js_reads_every_row_shape() {
+/// Run the JavaScript `runner` against a client generated from `models` on an
+/// empty SQLite database, returning the `key=value` lines it prints. `None`
+/// without Node.
+fn run_generated_js(
+    models: &str,
+    runner: (&str, &str),
+    context: &str,
+) -> Option<BTreeMap<String, String>> {
     if !commands_available(&["node"]) {
-        return;
+        return None;
     }
-    let schema_source = format!(
-        "datasource db {{ provider = \"sqlite\" url = env(\"DATABASE_URL\") }}\n{ROWS_MODELS}"
-    );
+    let schema_source =
+        format!("datasource db {{ provider = \"sqlite\" url = env(\"DATABASE_URL\") }}\n{models}");
     let (dir, schema_path) = rows_fixture(&schema_source);
     let root = dir.path();
     fs::write(root.join("package.json"), JS_PACKAGE_JSON).unwrap();
@@ -2053,38 +2055,37 @@ fn generated_js_reads_every_row_shape() {
         &root.join("jsclient"),
         &schema_path.to_string_lossy().replace('\\', "/"),
     );
-    let runner = root.join("run_js_rows.mjs");
-    fs::write(
-        &runner,
-        include_str!("fixtures/stream_runtime_e2e/run_js_rows.mjs"),
-    )
-    .unwrap();
+    let (runner_name, runner_source) = runner;
+    let runner = root.join(runner_name);
+    fs::write(&runner, runner_source).unwrap();
     let binary = ensure_nautilus_binary();
     let output = run_checked(
         Command::new("node")
             .arg(&runner)
             .current_dir(root)
             .env("PATH", prefixed_path(binary.parent().unwrap())),
-        "JavaScript row shapes",
+        context,
     );
-    assert_eq!(
-        parse_key_values(&output).get("rows").map(String::as_str),
-        Some("ok")
-    );
+    Some(parse_key_values(&output))
 }
 
-/// The shapes of [`generated_python_reads_every_row_shape`] through the Java
-/// client.
-#[test]
-fn generated_java_reads_every_row_shape() {
+/// Compile the Java `runner` class (`com.acme.db.e2e.<class>`) with a client
+/// generated from `models` and run it against an empty SQLite database,
+/// returning the `key=value` lines it prints. `None` without a JDK or the
+/// Jackson jars.
+fn run_generated_java(
+    models: &str,
+    runner: (&str, &str),
+    context: &str,
+) -> Option<BTreeMap<String, String>> {
     if !commands_available(&["javac", "java"]) {
-        return;
+        return None;
     }
     let Some(classpath) = java_test_classpath() else {
         skip_missing_prerequisite(&format!(
             "set NAUTILUS_JAVA_TEST_CLASSPATH or cache Jackson jars under target/test-jars/jackson-{JAVA_JACKSON_VERSION}"
         ));
-        return;
+        return None;
     };
     let schema_source = format!(
         r#"
@@ -2097,7 +2098,7 @@ generator client {{
   artifact_id = "db-client"
   interface   = "sync"
 }}
-{ROWS_MODELS}"#
+{models}"#
     );
     let (dir, schema_path) = rows_fixture(&schema_source);
     let root = dir.path();
@@ -2110,13 +2111,10 @@ generator client {{
     .expect("failed to generate Java client");
     write_java_code(output_dir.to_str().unwrap(), &files)
         .expect("failed to write generated Java client");
-    let runner_path = output_dir.join("src/main/java/com/acme/db/e2e/RowsE2e.java");
+    let (class_name, runner_source) = runner;
+    let runner_path = output_dir.join(format!("src/main/java/com/acme/db/e2e/{class_name}.java"));
     fs::create_dir_all(runner_path.parent().unwrap()).unwrap();
-    fs::write(
-        &runner_path,
-        include_str!("fixtures/stream_runtime_e2e/RowsE2e.java.tpl"),
-    )
-    .unwrap();
+    fs::write(&runner_path, runner_source).unwrap();
 
     let classes_dir = root.join("javaclient-classes");
     fs::create_dir_all(&classes_dir).unwrap();
@@ -2129,7 +2127,7 @@ generator client {{
     for source in collect_java_sources(&output_dir.join("src/main/java")) {
         javac.arg(source);
     }
-    run_checked(&mut javac, "javac row shapes e2e");
+    run_checked(&mut javac, &format!("javac {context}"));
 
     let runtime_classpath =
         env::join_paths(std::iter::once(classes_dir.clone()).chain(env::split_paths(&classpath)))
@@ -2139,13 +2137,103 @@ generator client {{
         Command::new("java")
             .arg("-cp")
             .arg(runtime_classpath)
-            .arg("com.acme.db.e2e.RowsE2e")
+            .arg(format!("com.acme.db.e2e.{class_name}"))
             .current_dir(root)
             .env("NAUTILUS_BIN", &binary),
+        context,
+    );
+    Some(parse_key_values(&stdout))
+}
+
+/// The shapes of [`generated_python_reads_every_row_shape`] through the
+/// JavaScript client, plus a raw column named `__proto__`, which has to stay a
+/// key of the row.
+#[test]
+fn generated_js_reads_every_row_shape() {
+    let Some(values) = run_generated_js(
+        ROWS_MODELS,
+        (
+            "run_js_rows.mjs",
+            include_str!("fixtures/stream_runtime_e2e/run_js_rows.mjs"),
+        ),
+        "JavaScript row shapes",
+    ) else {
+        return;
+    };
+    assert_eq!(values.get("rows").map(String::as_str), Some("ok"));
+}
+
+/// The shapes of [`generated_python_reads_every_row_shape`] through the Java
+/// client.
+#[test]
+fn generated_java_reads_every_row_shape() {
+    let Some(values) = run_generated_java(
+        ROWS_MODELS,
+        (
+            "RowsE2e",
+            include_str!("fixtures/stream_runtime_e2e/RowsE2e.java.tpl"),
+        ),
         "java row shapes e2e",
+    ) else {
+        return;
+    };
+    assert_eq!(values.get("rows").map(String::as_str), Some("ok"));
+}
+
+/// A Python filter with `mode: "insensitive"` ignores case on every string
+/// operator and in a relation filter, keeps the wildcards of `contains`
+/// literal, and leaves the default mode case-sensitive.
+#[test]
+fn generated_python_filters_ignore_case() {
+    let schema = format!(
+        r#"
+datasource db {{ provider = "sqlite" url = env("DATABASE_URL") }}
+generator client {{ provider = "nautilus-client-py" interface = "async" output = "./pyclient" }}
+{ROWS_MODELS}"#
     );
-    assert_eq!(
-        parse_key_values(&stdout).get("rows").map(String::as_str),
-        Some("ok")
-    );
+    let Some(values) = run_generated_python(
+        &schema,
+        "ignore_case.sqlite",
+        (
+            "run_python_ignore_case.py",
+            include_str!("fixtures/stream_runtime_e2e/run_python_ignore_case.py"),
+        ),
+        "Python case-insensitive filters",
+    ) else {
+        return;
+    };
+    assert_eq!(values.get("ignore_case").map(String::as_str), Some("ok"));
+}
+
+/// [`generated_python_filters_ignore_case`] through the JavaScript client.
+#[test]
+fn generated_js_filters_ignore_case() {
+    let Some(values) = run_generated_js(
+        ROWS_MODELS,
+        (
+            "run_js_ignore_case.mjs",
+            include_str!("fixtures/stream_runtime_e2e/run_js_ignore_case.mjs"),
+        ),
+        "JavaScript case-insensitive filters",
+    ) else {
+        return;
+    };
+    assert_eq!(values.get("ignore_case").map(String::as_str), Some("ok"));
+}
+
+/// The `…IgnoreCase` methods of the Java client, alone and beside an operator
+/// of the default mode on the same field, which goes into an `AND`.
+#[test]
+fn generated_java_filters_ignore_case() {
+    let Some(values) = run_generated_java(
+        ROWS_MODELS,
+        (
+            "IgnoreCaseE2e",
+            include_str!("fixtures/stream_runtime_e2e/IgnoreCaseE2e.java.tpl"),
+        ),
+        "java case-insensitive filters",
+    ) else {
+        return;
+    };
+    assert_eq!(values.get("ignore_case").map(String::as_str), Some("ok"));
 }

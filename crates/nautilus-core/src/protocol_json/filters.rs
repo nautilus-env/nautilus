@@ -134,7 +134,11 @@ fn collect_logical_operands(name: &str, expr: &Expr, out: &mut Vec<JsonValue>) -
 }
 
 fn field_predicate_to_json(left: &Expr, op: &BinaryOp, right: &Expr) -> Result<JsonValue> {
-    let field = match left {
+    let (column, insensitive) = match left.lowered_operand() {
+        Some(operand) => (operand, true),
+        None => (left, false),
+    };
+    let field = match column {
         Expr::Column(column) => column.name().to_string(),
         other => {
             return Err(Error::InvalidQuery(format!(
@@ -143,8 +147,16 @@ fn field_predicate_to_json(left: &Expr, op: &BinaryOp, right: &Expr) -> Result<J
             )));
         }
     };
+    let unfolded;
+    let right = if insensitive {
+        unfolded = unfolded_operand(right)?;
+        &unfolded
+    } else {
+        right
+    };
 
     let (operator, value) = match op {
+        BinaryOp::Eq if insensitive => (Some("eq"), expr_value_to_json(right)?),
         BinaryOp::Eq => (None, expr_value_to_json(right)?),
         BinaryOp::Ne => (Some("ne"), expr_value_to_json(right)?),
         BinaryOp::Lt => (Some("lt"), expr_value_to_json(right)?),
@@ -169,13 +181,44 @@ fn field_predicate_to_json(left: &Expr, op: &BinaryOp, right: &Expr) -> Result<J
             result.insert(field, value);
         }
         Some(op_name) => {
-            let mut operators = JsonMap::with_capacity(1);
+            let mut operators = JsonMap::with_capacity(2);
             operators.insert(op_name.to_string(), value);
+            if insensitive {
+                operators.insert(
+                    "mode".to_string(),
+                    JsonValue::String("insensitive".to_string()),
+                );
+            }
             result.insert(field, JsonValue::Object(operators));
         }
     }
 
     Ok(JsonValue::Object(result))
+}
+
+/// The operand of a case-insensitive comparison without its `LOWER`: the
+/// value, or each value of an `IN` list.
+///
+/// Both sides have to be folded: a folded column compared with the value as
+/// written is not a filter the wire format can express.
+fn unfolded_operand(expr: &Expr) -> Result<Expr> {
+    let unfold = |item: &Expr| {
+        item.lowered_operand().cloned().ok_or_else(|| {
+            Error::InvalidQuery(format!(
+                "query cannot be serialized to engine JSON: a case-insensitive comparison \
+                 needs LOWER on both operands, got {:?}",
+                item
+            ))
+        })
+    };
+    match expr {
+        Expr::List(items) => items
+            .iter()
+            .map(unfold)
+            .collect::<Result<Vec<_>>>()
+            .map(Expr::List),
+        other => unfold(other),
+    }
 }
 
 fn null_predicate_to_json(inner: &Expr, is_null: bool) -> Result<JsonValue> {
@@ -256,6 +299,66 @@ mod tests {
             filter_json(!views().is_null()),
             json!({ "NOT": { "views": { "isNull": true } } })
         );
+    }
+
+    #[test]
+    fn folded_comparisons_carry_the_insensitive_mode() {
+        let email = || Column::<String>::new("User", "email");
+        let folded = || Expr::lower(Expr::qualified_column("User", "email"));
+        let lowered = |value: &str| Expr::lower(Expr::param(value));
+
+        assert_eq!(
+            filter_json(email().eq_ignore_case("A@x.io")),
+            json!({ "email": { "eq": "A@x.io", "mode": "insensitive" } })
+        );
+        assert_eq!(
+            filter_json(email().contains_ignore_case("50%")),
+            json!({ "email": { "contains": "50%", "mode": "insensitive" } })
+        );
+        assert_eq!(
+            filter_json(email().starts_with_ignore_case("ad")),
+            json!({ "email": { "startsWith": "ad", "mode": "insensitive" } })
+        );
+        assert_eq!(
+            filter_json(email().ends_with_ignore_case(".io")),
+            json!({ "email": { "endsWith": ".io", "mode": "insensitive" } })
+        );
+        assert_eq!(
+            filter_json(folded().ne(lowered("a"))),
+            json!({ "email": { "ne": "a", "mode": "insensitive" } })
+        );
+        assert_eq!(
+            filter_json(folded().ge(lowered("m"))),
+            json!({ "email": { "gte": "m", "mode": "insensitive" } })
+        );
+        assert_eq!(
+            filter_json(folded().in_list(vec![lowered("a"), lowered("B")])),
+            json!({ "email": { "in": ["a", "B"], "mode": "insensitive" } })
+        );
+        assert_eq!(
+            filter_json(folded().not_in_list(vec![lowered("a")])),
+            json!({ "email": { "notIn": ["a"], "mode": "insensitive" } })
+        );
+        assert_eq!(
+            filter_json(email().contains("Rust")),
+            json!({ "email": { "contains": "Rust" } })
+        );
+    }
+
+    #[test]
+    fn a_comparison_folded_on_one_side_only_is_rejected() {
+        let folded = || Expr::lower(Expr::qualified_column("User", "email"));
+
+        for expr in [
+            folded().eq(Expr::param("a")),
+            folded().in_list(vec![Expr::lower(Expr::param("a")), Expr::param("b")]),
+            Expr::qualified_column("User", "email").eq(Expr::lower(Expr::param("a"))),
+        ] {
+            assert!(matches!(
+                where_expr_to_protocol_json(&expr).expect_err("one folded side is not a mode"),
+                Error::InvalidQuery(_)
+            ));
+        }
     }
 
     #[test]

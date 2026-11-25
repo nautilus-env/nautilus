@@ -92,6 +92,7 @@ const _FILTER_OPERATOR_KEYS = new Set([
   'like',
   'lt',
   'lte',
+  'mode',
   'not',
   'notIn',
   'startsWith',
@@ -140,6 +141,7 @@ function _serializeScalarInput(fieldName, value) {
 }
 
 function _serializeFilterInput(fieldName, operator, value) {
+  if (operator === 'mode') return value;
   const serializer = _usersFieldExtensionToWire[fieldName];
   if (value == null || !serializer) return _toWireValue(value);
   if ((operator === 'in' || operator === 'notIn') && Array.isArray(value)) {

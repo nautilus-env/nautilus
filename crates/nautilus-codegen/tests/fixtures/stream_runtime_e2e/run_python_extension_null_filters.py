@@ -35,6 +35,17 @@ async def main():
                         assert 'value must be a boolean' in str(error)
                     else:
                         raise AssertionError(f'invalid null operand accepted: {field}, {operator}')
+            for field in ('emailAddress', 'email_address'):
+                rows = await db.order.find_many(
+                    where={field: {'startswith': 'a@EX', 'mode': 'insensitive'}})
+                assert [row.id for row in rows] == [1], (field, rows)
+            try:
+                await db.order.find_many(
+                    where={'routePath': {'equals': 'TOP.C', 'mode': 'insensitive'}})
+            except QueryError as error:
+                assert 'only supported on String fields' in str(error)
+            else:
+                raise AssertionError('mode accepted on an Ltree field')
             async with db.transaction() as tx:
                 assert await tx.order.count(where={'routePath': {'is_not_null': True}}) == 1
         finally:

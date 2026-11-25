@@ -165,6 +165,39 @@ fn check_complex_where(h: &Harness) {
     );
 }
 
+/// A case-insensitive filter folds both operands with `LOWER`; a folded list
+/// stays an `IN` list on PostgreSQL too, since its items are not bare values.
+fn check_case_insensitive_where(h: &Harness) {
+    let q = h.q;
+    let names: Vec<Expr> = (0..10)
+        .map(|n| Expr::lower(Expr::param(Value::String(format!("N{n}")))))
+        .collect();
+    let filter = Expr::lower(Expr::qualified_column("users", "email"))
+        .like_escape(Expr::lower(Expr::param(Value::String(
+            r"%50\%%".to_string(),
+        ))))
+        .and(Expr::lower(Expr::qualified_column("users", "name")).in_list(names));
+    let select = Select::from_table("users").filter(filter).build().unwrap();
+    let sql = h.dialect.render_select(&select).unwrap();
+    let escape = if h.name == "mysql" { r"'\\'" } else { r"'\'" };
+    let list: Vec<String> = (2..12).map(|n| format!("LOWER({})", (h.p)(n))).collect();
+    assert_eq!(
+        sql.text,
+        format!(
+            "SELECT * FROM {users} WHERE ((LOWER({users}.{email}) LIKE LOWER({p1}) ESCAPE {escape}) \
+             AND (LOWER({users}.{name}) IN ({list})))",
+            users = q("users"),
+            email = q("email"),
+            name = q("name"),
+            p1 = (h.p)(1),
+            list = list.join(", "),
+        ),
+        "[{}]",
+        h.name
+    );
+    assert_eq!(sql.params.len(), 11, "[{}]", h.name);
+}
+
 fn check_owned_select_matches_borrowed(h: &Harness) {
     let select =
         Select::from_table("users")
@@ -1555,6 +1588,13 @@ fn where_clause() {
 fn complex_where() {
     for h in all_harnesses() {
         check_complex_where(&h);
+    }
+}
+
+#[test]
+fn case_insensitive_where() {
+    for h in all_harnesses() {
+        check_case_insensitive_where(&h);
     }
 }
 

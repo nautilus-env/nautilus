@@ -51,13 +51,15 @@ pub(crate) struct FindUniquePlanKey {
     pub(crate) filter_columns: Vec<ColumnRef>,
 }
 
-/// One `(column, operator, value variant)` predicate of a cacheable filter.
+/// One `(column, operator, value variant, case-insensitive)` predicate of a
+/// cacheable filter.
 ///
 /// The value variant is part of the shape because the PostgreSQL renderer
 /// appends a cast suffix for some variants (`$1::uuid`, `$1::vector`, ...):
 /// the same column receiving a different variant must not replay a plan
-/// rendered for another cast.
-pub(crate) type FilterPredicateShape = (ColumnRef, BinaryOp, Discriminant<Value>);
+/// rendered for another cast. The last flag is set when both operands are
+/// folded with `LOWER`.
+pub(crate) type FilterPredicateShape = (ColumnRef, BinaryOp, Discriminant<Value>, bool);
 
 /// Cache key for `findMany`/`findFirst` plans.
 ///
@@ -363,10 +365,10 @@ fn walk_eq_chain<'a>(
 }
 
 /// Borrowed shape extracted from a cacheable parametric filter: a flat AND
-/// chain of `Column <op> Param` predicates where `op` is slot-safe and the
-/// value is replayable.
+/// chain of `Column <op> Param` predicates (or `LOWER(Column) <op>
+/// LOWER(Param)`) where `op` is slot-safe and the value is replayable.
 pub(crate) struct ParamFilterShape<'a> {
-    pub(crate) predicates: Vec<(&'a ColumnRef, BinaryOp, Discriminant<Value>)>,
+    pub(crate) predicates: Vec<(&'a ColumnRef, BinaryOp, Discriminant<Value>, bool)>,
     pub(crate) values: Vec<&'a Value>,
 }
 
@@ -383,7 +385,7 @@ pub(crate) fn extract_param_filter(expr: &Expr) -> Option<ParamFilterShape<'_>> 
 
 fn walk_param_chain<'a>(
     expr: &'a Expr,
-    predicates: &mut Vec<(&'a ColumnRef, BinaryOp, Discriminant<Value>)>,
+    predicates: &mut Vec<(&'a ColumnRef, BinaryOp, Discriminant<Value>, bool)>,
     values: &mut Vec<&'a Value>,
 ) -> bool {
     match expr {
@@ -396,9 +398,13 @@ fn walk_param_chain<'a>(
                 && walk_param_chain(right, predicates, values)
         }
         Expr::Binary { left, op, right } if slot_safe_op(op) => {
-            match (left.as_ref(), right.as_ref()) {
+            let (left, right, folded) = match (left.lowered_operand(), right.lowered_operand()) {
+                (Some(left), Some(right)) => (left, right, true),
+                _ => (left.as_ref(), right.as_ref(), false),
+            };
+            match (left, right) {
                 (Expr::Column(col), Expr::Param(val)) if replayable_param(val) => {
-                    predicates.push((col, op.clone(), std::mem::discriminant(val)));
+                    predicates.push((col, op.clone(), std::mem::discriminant(val), folded));
                     values.push(val);
                     true
                 }
@@ -488,6 +494,30 @@ mod tests {
             shape.predicates[0].2,
             std::mem::discriminant(&Value::String(String::new()))
         );
+    }
+
+    #[test]
+    fn param_filter_keeps_case_insensitive_predicates_apart() {
+        let text = |value: &str| Expr::Param(Value::String(value.to_string()));
+        let folded = Expr::lower(col("name"))
+            .like_escape(Expr::lower(text("%a%")))
+            .and(col("name").like_escape(text("%a%")));
+        let shape = extract_param_filter(&folded).expect("should extract shape");
+        assert_eq!(shape.predicates.len(), 2);
+        assert_eq!(
+            shape.predicates[0].0,
+            &ColumnRef::qualified("users", "name")
+        );
+        assert!(shape.predicates[0].3);
+        assert!(!shape.predicates[1].3);
+        assert_eq!(shape.values, vec![&Value::String("%a%".to_string()); 2]);
+
+        for half_folded in [
+            Expr::lower(col("name")).eq(text("a")),
+            col("name").eq(Expr::lower(text("a"))),
+        ] {
+            assert!(extract_param_filter(&half_folded).is_none());
+        }
     }
 
     #[test]

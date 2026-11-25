@@ -31,6 +31,7 @@ export interface NullFilter {
 }
 
 export interface StringFilter {
+  equals?:     string;
   contains?:   string;
   startsWith?: string;
   endsWith?:   string;
@@ -38,6 +39,11 @@ export interface StringFilter {
   notIn?:      string[];
   not?:        string;
   isNull?:     boolean;
+  /**
+   * `'insensitive'` makes every operator of the filter ignore case: the
+   * database lowers both sides, and SQLite lowers only ASCII letters.
+   */
+  mode?:       'default' | 'insensitive';
 }
 
 export interface NumberFilter {

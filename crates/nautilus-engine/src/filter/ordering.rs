@@ -10,7 +10,7 @@ use nautilus_protocol::ProtocolError;
 use nautilus_schema::ir::{FieldIr, ModelIr, ResolvedFieldType, ScalarType};
 
 use super::types::FieldTypeMap;
-use super::where_filter::{combine_conditions, parse_field_operators};
+use super::where_filter::{combine_conditions, folds_case, parse_field_operators};
 
 pub(super) fn parse_order_by(
     order_value: &JsonValue,
@@ -229,6 +229,30 @@ fn having_aggregate_fn(key: &str) -> Option<&'static str> {
     }
 }
 
+/// A case-insensitive `having` aggregate needs one whose result is text: the
+/// `_min` or `_max` of a String field.
+fn ensure_aggregate_mode(
+    agg_fn: &str,
+    aggregate: &str,
+    field: &str,
+    field_types: &FieldTypeMap,
+    operators: &serde_json::Map<String, JsonValue>,
+) -> Result<(), ProtocolError> {
+    let insensitive = operators
+        .get("mode")
+        .is_some_and(|mode| mode.as_str() == Some("insensitive"));
+    let text_result = matches!(agg_fn, "MIN" | "MAX")
+        && field_types
+            .get(field)
+            .is_some_and(|field| folds_case(&field.field_type));
+    if insensitive && !text_result {
+        return Err(ProtocolError::InvalidFilter(format!(
+            "mode \"insensitive\" is only supported on the _min and _max of String fields, not on {aggregate}.{field}"
+        )));
+    }
+    Ok(())
+}
+
 fn having_column(table: &str, logical_to_db: &HashMap<String, String>, field: &str) -> Expr {
     if field == "_all" {
         return Expr::Star;
@@ -288,6 +312,7 @@ pub(crate) fn parse_having(
                     having_column(table, logical_to_db, field),
                 );
                 let operators = having_operators(filter_val, &format!("{}.{}", key, field))?;
+                ensure_aggregate_mode(agg_fn, key, field, &field_types, operators)?;
                 conditions.push(parse_field_operators(agg_expr, operators, None)?);
             }
             continue;
@@ -312,6 +337,7 @@ pub(crate) fn parse_having(
                     let agg_expr = aggregate_call(agg_fn, model, key, column.clone());
                     let operators =
                         having_operators(filter_val, &format!("{}.{}", key, inner_key))?;
+                    ensure_aggregate_mode(agg_fn, inner_key, key, &field_types, operators)?;
                     nested.push(parse_field_operators(agg_expr, operators, None)?);
                 }
                 None => {

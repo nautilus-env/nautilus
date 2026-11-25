@@ -39,6 +39,8 @@ struct DslScalarFieldCtx {
     /// Raw compatibility type when `java_type` is a generated extension wrapper.
     raw_java_type: String,
     filter_ops: Vec<DslFilterOpCtx>,
+    /// The operators that also have an `…IgnoreCase` method, for a text field.
+    ignore_case_ops: Vec<DslFilterOpCtx>,
 }
 
 #[derive(Debug, Serialize)]
@@ -120,6 +122,34 @@ fn unique_order_by_method(base: &str, used: &mut BTreeSet<String>) -> String {
     name
 }
 
+/// The comparisons of a text field that also come as `…IgnoreCase`:
+/// equality (named `Equals`, with the type of `not`), then the string
+/// operators the field already has.
+fn ignore_case_operators(filter_ops: &[DslFilterOpCtx]) -> Vec<DslFilterOpCtx> {
+    let text_ops = ["not", "in", "notIn", "contains", "startsWith", "endsWith"];
+    let equals = filter_ops
+        .iter()
+        .find(|op| op.suffix == "not")
+        .map(|not| DslFilterOpCtx {
+            suffix: "eq".to_string(),
+            suffix_pascal: "Equals".to_string(),
+            java_type: not.java_type.clone(),
+        });
+    equals
+        .into_iter()
+        .chain(
+            filter_ops
+                .iter()
+                .filter(|op| text_ops.contains(&op.suffix.as_str()))
+                .map(|op| DslFilterOpCtx {
+                    suffix: op.suffix.clone(),
+                    suffix_pascal: op.suffix_pascal.clone(),
+                    java_type: op.java_type.clone(),
+                }),
+        )
+        .collect()
+}
+
 pub(super) fn generate_dsl_file(
     config: &JavaConfig,
     model: &ModelIr,
@@ -179,6 +209,11 @@ pub(super) fn generate_dsl_file(
                 java_type,
             })
             .collect();
+        let ignore_case_ops = if scalar.folds_case() {
+            ignore_case_operators(&filter_ops)
+        } else {
+            Vec::new()
+        };
 
         if !field.is_array {
             scalar_fields.push(DslScalarFieldCtx {
@@ -189,6 +224,7 @@ pub(super) fn generate_dsl_file(
                 java_type: base_type,
                 raw_java_type: raw_java_type.clone(),
                 filter_ops,
+                ignore_case_ops,
             });
         }
 

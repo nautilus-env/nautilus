@@ -56,6 +56,21 @@ Each family has its own module under `src/methods/` and its own test file; `meth
 }
 ```
 
+## Case-insensitive filters
+
+A field's operator object takes a `mode`: `"default"` (the same as no `mode`)
+compares as the database does, `"insensitive"` lowers both sides of every
+operator in the object with `LOWER`:
+
+```json
+{ "email": { "startsWith": "ALICE", "notIn": ["alice@old.example"], "mode": "insensitive" } }
+```
+
+It is accepted on `String`, `Char`, `VarChar` and `Citext` fields and refused
+(`InvalidFilter`) on any other; null checks (`isNull`, `eq: null`) ignore it.
+In `having`, it applies to a grouped field or to the `_min` / `_max` of a text
+field.
+
 ## Rows
 
 Every method that answers with rows (`query.find*`, the row-returning mutations, `query.groupBy`,

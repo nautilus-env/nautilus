@@ -12,6 +12,10 @@ pub const VECTOR_INNER_PRODUCT_FUNCTION: &str = "__nautilus_vector_inner_product
 /// Internal expression function marker rendered as pgvector `<=>`.
 pub const VECTOR_COSINE_DISTANCE_FUNCTION: &str = "__nautilus_vector_cosine_distance";
 
+/// The function [`Expr::lower`] calls, which every supported database spells
+/// `LOWER`.
+pub const LOWER_FUNCTION: &str = "LOWER";
+
 /// Internal aggregate marker for `MIN` over a UUID column.
 ///
 /// PostgreSQL orders `uuid` values but has no `min` or `max` for them, so its
@@ -428,6 +432,31 @@ impl Expr {
         Expr::FunctionCall {
             name: name.into(),
             args,
+        }
+    }
+
+    /// Folds a text operand to lower case: `LOWER(expr)`.
+    ///
+    /// A comparison whose two operands are both folded is case-insensitive,
+    /// and the filter wire format writes it as the operator with
+    /// `"mode": "insensitive"`. An `IN` list folds each of its items.
+    pub fn lower(expr: Expr) -> Self {
+        Expr::FunctionCall {
+            name: LOWER_FUNCTION.to_string(),
+            args: vec![expr],
+        }
+    }
+
+    /// The operand of a [`lower`](Self::lower) call, or `None` for any other
+    /// expression.
+    #[must_use]
+    pub fn lowered_operand(&self) -> Option<&Expr> {
+        match self {
+            Expr::FunctionCall { name, args } if name == LOWER_FUNCTION => match args.as_slice() {
+                [operand] => Some(operand),
+                _ => None,
+            },
+            _ => None,
         }
     }
 

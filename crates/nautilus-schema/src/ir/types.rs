@@ -165,6 +165,20 @@ impl ScalarType {
         )
     }
 
+    /// Returns `true` for the text scalars a case-insensitive filter
+    /// (`mode: "insensitive"`) applies to, which every supported database
+    /// can pass to `LOWER`. `Ltree` is text too, but PostgreSQL has neither
+    /// `LOWER` nor `LIKE` for it.
+    pub fn folds_case(self) -> bool {
+        matches!(
+            self,
+            ScalarType::String
+                | ScalarType::Char { .. }
+                | ScalarType::VarChar { .. }
+                | ScalarType::Citext
+        )
+    }
+
     /// Returns `true` when this scalar is a pgvector `Vector(dim)`.
     pub fn is_vector(self) -> bool {
         matches!(self, ScalarType::Vector { .. })

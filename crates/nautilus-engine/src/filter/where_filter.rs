@@ -244,12 +244,46 @@ fn escape_like_term(term: &str) -> String {
     out
 }
 
+/// Whether the operators of a field compare text without regard to case, from
+/// its `mode`: `"default"` (or no `mode`) leaves the comparison to the
+/// database, `"insensitive"` folds both sides with `LOWER`.
+///
+/// An unknown field type (no schema to check against) accepts either mode.
+fn case_insensitive_mode(
+    operators: &serde_json::Map<String, JsonValue>,
+    field_type: Option<&ResolvedFieldType>,
+) -> Result<bool, ProtocolError> {
+    let insensitive = match operators.get("mode") {
+        None => return Ok(false),
+        Some(JsonValue::String(mode)) if mode == "default" => false,
+        Some(JsonValue::String(mode)) if mode == "insensitive" => true,
+        Some(other) => {
+            return Err(ProtocolError::InvalidFilter(format!(
+                "mode must be \"default\" or \"insensitive\", got {other}"
+            )));
+        }
+    };
+    if insensitive && field_type.is_some_and(|field_type| !folds_case(field_type)) {
+        return Err(ProtocolError::InvalidFilter(
+            "mode \"insensitive\" is only supported on String fields".to_string(),
+        ));
+    }
+    Ok(insensitive)
+}
+
+/// The field types a case-insensitive filter applies to; see
+/// [`ScalarType::folds_case`].
+pub(super) fn folds_case(field_type: &ResolvedFieldType) -> bool {
+    matches!(field_type, ResolvedFieldType::Scalar(scalar) if scalar.folds_case())
+}
+
 pub(super) fn parse_field_operators(
     field_expr: Expr,
     operators: &serde_json::Map<String, JsonValue>,
     field_type: Option<&ResolvedFieldType>,
 ) -> Result<Expr, ProtocolError> {
     let mut conditions = Vec::new();
+    let insensitive = case_insensitive_mode(operators, field_type)?;
 
     let convert = |v: &JsonValue| -> Result<Value, ProtocolError> {
         match field_type {
@@ -257,8 +291,17 @@ pub(super) fn parse_field_operators(
             None => json_to_value(v),
         }
     };
+    let fold = |expr: Expr| {
+        if insensitive { Expr::lower(expr) } else { expr }
+    };
+    let compared = fold(field_expr.clone());
+    let operand = |v: &JsonValue| convert(v).map(|value| fold(Expr::Param(value)));
+    let pattern = |pattern: String| fold(Expr::Param(Value::String(pattern)));
 
     for (op, value) in operators {
+        if op == "mode" {
+            continue;
+        }
         if matches!(field_type, Some(ResolvedFieldType::Scalar(ScalarType::Xml)))
             && !matches!(op.as_str(), "isNull" | "isNotNull")
             && !(value.is_null() && matches!(op.as_str(), "eq" | "ne" | "not"))
@@ -290,65 +333,41 @@ pub(super) fn parse_field_operators(
             // `eq` / `ne` / `not` has to become an IS [NOT] NULL test instead.
             "eq" if value.is_null() => field_expr.clone().is_null(),
             "ne" | "not" if value.is_null() => field_expr.clone().is_not_null(),
-            "eq" => {
-                let val = Expr::Param(convert(value)?);
-                field_expr.clone().eq(val)
-            }
-            "ne" | "not" => {
-                let val = Expr::Param(convert(value)?);
-                field_expr.clone().ne(val)
-            }
-            "gt" => {
-                let val = Expr::Param(convert(value)?);
-                field_expr.clone().gt(val)
-            }
-            "gte" => {
-                let val = Expr::Param(convert(value)?);
-                field_expr.clone().ge(val)
-            }
-            "lt" => {
-                let val = Expr::Param(convert(value)?);
-                field_expr.clone().lt(val)
-            }
-            "lte" => {
-                let val = Expr::Param(convert(value)?);
-                field_expr.clone().le(val)
-            }
+            "eq" => compared.clone().eq(operand(value)?),
+            "ne" | "not" => compared.clone().ne(operand(value)?),
+            "gt" => compared.clone().gt(operand(value)?),
+            "gte" => compared.clone().ge(operand(value)?),
+            "lt" => compared.clone().lt(operand(value)?),
+            "lte" => compared.clone().le(operand(value)?),
             "contains" => {
                 let s = value.as_str().ok_or_else(|| {
                     ProtocolError::InvalidFilter("contains value must be a string".to_string())
                 })?;
-                let pattern = format!("%{}%", escape_like_term(s));
-                field_expr
+                compared
                     .clone()
-                    .like_escape(Expr::Param(Value::String(pattern)))
+                    .like_escape(pattern(format!("%{}%", escape_like_term(s))))
             }
             "startsWith" => {
                 let s = value.as_str().ok_or_else(|| {
                     ProtocolError::InvalidFilter("startsWith value must be a string".to_string())
                 })?;
-                let pattern = format!("{}%", escape_like_term(s));
-                field_expr
+                compared
                     .clone()
-                    .like_escape(Expr::Param(Value::String(pattern)))
+                    .like_escape(pattern(format!("{}%", escape_like_term(s))))
             }
             "endsWith" => {
                 let s = value.as_str().ok_or_else(|| {
                     ProtocolError::InvalidFilter("endsWith value must be a string".to_string())
                 })?;
-                let pattern = format!("%{}", escape_like_term(s));
-                field_expr
+                compared
                     .clone()
-                    .like_escape(Expr::Param(Value::String(pattern)))
+                    .like_escape(pattern(format!("%{}", escape_like_term(s))))
             }
             "like" => {
-                let pattern = value
-                    .as_str()
-                    .ok_or_else(|| {
-                        ProtocolError::InvalidFilter("like value must be a string".to_string())
-                    })?
-                    .to_string();
-                field_expr.clone().like(Expr::Param(Value::String(pattern)))
+                let s = value.as_str().ok_or_else(|| {
+                    ProtocolError::InvalidFilter("like value must be a string".to_string())
+                })?;
+                compared.clone().like(pattern(s.to_string()))
             }
             "isNull" => {
                 let is_null = value.as_bool().ok_or_else(|| {
@@ -377,9 +396,8 @@ pub(super) fn parse_field_operators(
                 if arr.is_empty() {
                     constant_predicate(false)
                 } else {
-                    let exprs: Result<Vec<Expr>, _> =
-                        arr.iter().map(|v| convert(v).map(Expr::Param)).collect();
-                    field_expr.clone().in_list(exprs?)
+                    let exprs: Result<Vec<Expr>, _> = arr.iter().map(operand).collect();
+                    compared.clone().in_list(exprs?)
                 }
             }
             "notIn" => {
@@ -389,9 +407,8 @@ pub(super) fn parse_field_operators(
                 if arr.is_empty() {
                     constant_predicate(true)
                 } else {
-                    let exprs: Result<Vec<Expr>, _> =
-                        arr.iter().map(|v| convert(v).map(Expr::Param)).collect();
-                    field_expr.clone().not_in_list(exprs?)
+                    let exprs: Result<Vec<Expr>, _> = arr.iter().map(operand).collect();
+                    compared.clone().not_in_list(exprs?)
                 }
             }
             _ => {

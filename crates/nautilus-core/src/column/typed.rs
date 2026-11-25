@@ -272,6 +272,58 @@ impl Column<String> {
         pattern.push('%');
         Expr::Column(self.column_ref()).like(Expr::param(Value::String(pattern)))
     }
+
+    /// Creates an equality comparison that ignores case:
+    /// `LOWER(column) = LOWER(value)`.
+    ///
+    /// The database folds both sides, so the result follows its own rules:
+    /// SQLite folds only ASCII letters.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use nautilus_core::Column;
+    ///
+    /// let email: Column<String> = Column::new("users", "email");
+    /// let expr = email.eq_ignore_case("Alice@Example.com");
+    /// ```
+    #[must_use]
+    pub fn eq_ignore_case(self, value: impl Into<String>) -> Expr {
+        Expr::lower(Expr::Column(self.column_ref()))
+            .eq(Expr::lower(Expr::param(Value::String(value.into()))))
+    }
+
+    /// Like [`ends_with`](Self::ends_with), ignoring case. See
+    /// [`eq_ignore_case`](Self::eq_ignore_case).
+    #[must_use]
+    pub fn ends_with_ignore_case(self, suffix: impl Into<String>) -> Expr {
+        fold_like(self.ends_with(suffix))
+    }
+
+    /// Like [`starts_with`](Self::starts_with), ignoring case. See
+    /// [`eq_ignore_case`](Self::eq_ignore_case).
+    #[must_use]
+    pub fn starts_with_ignore_case(self, prefix: impl Into<String>) -> Expr {
+        fold_like(self.starts_with(prefix))
+    }
+
+    /// Like [`contains`](Self::contains), ignoring case. See
+    /// [`eq_ignore_case`](Self::eq_ignore_case).
+    #[must_use]
+    pub fn contains_ignore_case(self, substring: impl Into<String>) -> Expr {
+        fold_like(self.contains(substring))
+    }
+}
+
+fn fold_like(expr: Expr) -> Expr {
+    match expr {
+        Expr::Binary { left, op, right } => Expr::Binary {
+            left: Box::new(Expr::lower(*left)),
+            op,
+            right: Box::new(Expr::lower(*right)),
+        },
+        other => other,
+    }
 }
 
 impl<T> Column<Vec<T>>

@@ -82,6 +82,12 @@ impl FieldView<'_> {
         )
     }
 
+    /// `true` for a single text column, whose filters can ignore case.
+    pub(crate) fn folds_case(&self) -> bool {
+        !self.field.is_array
+            && matches!(&self.field.field_type, ResolvedFieldType::Scalar(scalar) if scalar.folds_case())
+    }
+
     /// `true` when the `_min` and `_max` inputs list the field: the fields the
     /// engine accepts in `min` and `max`.
     pub(crate) fn has_min_and_max(&self) -> bool {

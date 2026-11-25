@@ -119,6 +119,9 @@ async def subclass_context() -> None:
         consumer.push_str(&format!(
             "    row = {await_call}client.order.create(data={{\"status\": OrderStatus.PENDING, \"customerId\": 1, \"date\": _dt.date(2026, 1, 2), \"clock\": _dt.time(3, 4), \"startsAt\": _dt.datetime.now(_dt.timezone.utc), \"uptime\": _dt.timedelta(hours=1), \"windows\": [Interval(days=1), _dt.timedelta(minutes=5)], \"host\": _ip.ip_interface(\"10.0.0.1\"), \"seats\": 3, \"ratio\": 0.5}})\n    assert row is not None\n    when: _dt.date | None = row.date\n    span: Interval | None = row.uptime\n    {await_call}client.order.find_many(where={{\"date\": {{\"gte\": _dt.date(2026, 1, 1)}}, \"clock\": {{\"lt\": _dt.time(9)}}, \"uptime\": {{\"gt\": _dt.timedelta(hours=1)}}, \"host\": {{\"in_\": [\"10.0.0.1\"]}}, \"network\": None, \"seats\": {{\"lte\": 4}}, \"ratio\": 0.5}})\n    {await_call}client.order.update(data={{\"seats\": {{\"increment\": 1}}, \"uptime\": Interval(months=1)}})\n    {await_call}client.order.aggregate(sum={{\"seats\": True, \"ratio\": True}}, min={{\"date\": True, \"uptime\": True}}, max={{\"host\": True}})\n"
         ));
+        consumer.push_str(&format!(
+            "    {await_call}client.order.find_many(where={{\"note\": {{\"contains\": \"a\", \"mode\": \"insensitive\"}}}})\n    {await_call}client.order.find_many(where={{\"note\": {{\"in_\": [\"a\"], \"mode\": \"default\"}}}})\n"
+        ));
         for field in [
             "email",
             "path",
@@ -277,6 +280,7 @@ async def subclass_context() -> None:
             "find_many(where={\"xmlNote\": {\"equals\": \"<a/>\"}})",
             "find_many(where={\"xmlNote\": {\"contains\": \"a\"}})",
             "find_many(where={\"xmlNote\": {\"is_null\": \"true\"}})",
+            "find_many(where={\"note\": {\"contains\": \"a\", \"mode\": \"upper\"}})",
             "find_many(order_by={\"xmlNote\": \"asc\"})",
             "find_many(distinct=[\"xmlNote\"])",
             "stream_many(distinct=[\"xmlNote\"])",

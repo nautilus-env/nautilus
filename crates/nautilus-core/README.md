@@ -25,7 +25,8 @@ The foundational query AST and type system for the Nautilus ORM. It defines the 
 | `Value` | Column values: null, numeric scalars, strings, bytes, UUIDs, datetimes, JSON, arrays, enums, composites, and PostgreSQL extension values |
 | `PlainValueRef` | Serializes a borrowed `Value` as plain wire JSON without building an intermediate JSON tree |
 | `Expr` | Expression AST: comparisons, boolean logic, `IN`, `IS NULL`, `EXISTS`, `json_build_object`, raw `Literal` |
-| `Column<T>` | Typed column reference; carries table name, column name, and a `PhantomData<T>` for builder methods like `.eq()`, `.gt()`, `.contains()` |
+| `Column<T>` | Typed column reference; carries table name, column name, and a `PhantomData<T>` for builder methods like `.eq()`, `.gt()`, `.contains()`, and `.eq_ignore_case()` / `.contains_ignore_case()` on text |
+| `Expr::lower` | `LOWER(expr)`; a comparison folded on both sides is case-insensitive and goes to the engine as `mode: "insensitive"` |
 | `ColumnMarker` | Lightweight marker used by the codegen layer for reflection without a type parameter |
 | `FromValue` | Trait implemented for every Rust type that can be decoded from a `Value` |
 | `SelectColumns` | Trait for tuple-based multi-column decoding (1–8 elements); drives `SELECT` projection in connectors |

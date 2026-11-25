@@ -431,6 +431,21 @@ slower than validating.)
   The update-available notice now suggests `nautilus update`.
 - The Python wrapper passes its interpreter to the binary in
   `NAUTILUS_PYTHON_EXECUTABLE`.
+- **Case-insensitive filters.** A string filter takes `mode: "insensitive"`,
+  which makes each of its operators (`equals`, `not`, `in`, `notIn`, `lt`,
+  `lte`, `gt`, `gte`, `contains`, `startsWith`, `endsWith`, `like`) ignore case
+  on every database by lowering both sides with `LOWER`; `"default"` compares
+  as before. It is accepted on `String`, `Char`, `VarChar` and `Citext` fields
+  and refused on any other, and works in relation filters, include filters,
+  counts, mutations and `having` (on a grouped field or the `_min` / `_max` of
+  a text field). The Python and TypeScript `StringFilter` have `mode`
+  (TypeScript also gains `equals`); Java has an `…IgnoreCase` method beside
+  each string operator (`emailEqualsIgnoreCase`, `nameContainsIgnoreCase`,
+  …); Rust has `eq_ignore_case`, `contains_ignore_case`,
+  `starts_with_ignore_case` and `ends_with_ignore_case` on `Column<String>`,
+  and `Expr::lower` for the other comparisons. SQLite's `LOWER` folds ASCII
+  letters only. The `findMany` plan cache keeps these filters apart from the
+  case-sensitive ones.
 
 ### Security
 

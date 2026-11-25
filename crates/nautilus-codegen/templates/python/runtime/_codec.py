@@ -45,6 +45,7 @@ FILTER_OPERATOR_KEYS: frozenset[str] = frozenset({
     "like",
     "lt",
     "lte",
+    "mode",
     "not",
     "notIn",
     "not_",
@@ -617,7 +618,7 @@ class ModelInputCodec:
 
     def filter_input(self, field_name: str, operator: str, value: Any) -> Any:
         """Serialize the operand of ``operator`` applied to ``field_name``."""
-        if operator in ("isNull", "isNotNull"):
+        if operator in ("isNull", "isNotNull", "mode"):
             return serialize_wire_value(value)
         serializer = self.extension_input_serializers.get(field_name)
         if value is None or serializer is None:
