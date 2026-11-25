@@ -97,6 +97,7 @@ fn generate_js_model_with_registry(
         "has_equality_filter",
         &scalar_type_used(&[ScalarType::Inet, ScalarType::Cidr], true),
     );
+    context.insert("has_list_filters", &fields.has_list_filters);
     context.insert("has_enums", &!view.enum_imports.is_empty());
     context.insert("enum_imports", &view.enum_imports);
     context.insert(

@@ -71,5 +71,9 @@ __all__ = [
 {%- for filter in enum_filters %}
     "{{ filter.name }}",
 {%- endfor %}
+{%- for types in list_types %}
+    "{{ types.filter_name }}",
+    "{{ types.update_name }}",
+{%- endfor %}
 {%- endif %}
 ]

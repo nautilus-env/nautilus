@@ -244,7 +244,7 @@ async fn invalid_list_inputs_leave_rows_unchanged(state: &EngineState, table: &s
         for invalid in [
             json!({"increment": 1}),
             json!({"set": 1.5}),
-            json!({"set": [4.5]}),
+            json!({"set": [4.5], "push": 1}),
             json!({}),
             json!(2.5),
             json!("wrong"),
@@ -307,7 +307,7 @@ async fn invalid_list_inputs_leave_rows_unchanged(state: &EngineState, table: &s
             let error = response.error.expect("list predicate should fail");
             assert_eq!(error.code, 2001, "{error:?}");
             assert!(
-                error.message.contains("does not support where filters"),
+                error.message.contains("has, hasEvery, hasSome, isEmpty"),
                 "{error:?}"
             );
         }

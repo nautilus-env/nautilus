@@ -96,6 +96,64 @@ where
     }
 }
 
+/// One list field's value in an update: a whole list, or elements the
+/// database appends to the list the row holds.
+///
+/// `Push` leaves the append to the database, so two concurrent pushes both
+/// land; a list never written becomes the elements pushed. A `Vec<T>`
+/// converts into `Set`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ListUpdate<T> {
+    /// Write this list.
+    Set(Vec<T>),
+    /// Append these elements, in order, to the list the row holds.
+    Push(Vec<T>),
+}
+
+impl<T> From<Vec<T>> for ListUpdate<T> {
+    fn from(list: Vec<T>) -> Self {
+        Self::Set(list)
+    }
+}
+
+impl<T> ListUpdate<T>
+where
+    T: Clone + Into<nautilus_core::Value>,
+{
+    /// The JSON the engine reads: the list for `Set`, `{"push": [...]}` for
+    /// `Push`. `list_value` is the field's own conversion of a whole list.
+    pub fn to_engine_json(&self, list_value: fn(Vec<T>) -> nautilus_core::Value) -> JsonValue {
+        match self {
+            Self::Set(list) => list_value(list.clone()).to_json_plain(),
+            Self::Push(elements) => {
+                let elements = elements
+                    .iter()
+                    .map(|element| element.clone().into().to_json_plain())
+                    .collect();
+                let mut object = serde_json::Map::with_capacity(1);
+                object.insert("push".to_string(), JsonValue::Array(elements));
+                JsonValue::Object(object)
+            }
+        }
+    }
+
+    /// The same operation as a `SET` right-hand side, for the direct-connector
+    /// path that builds its own statement instead of calling the engine.
+    pub fn to_assignment(
+        &self,
+        column: &str,
+        list_value: fn(Vec<T>) -> nautilus_core::Value,
+    ) -> nautilus_core::Assignment {
+        match self {
+            Self::Set(list) => nautilus_core::Assignment::Value(list_value(list.clone())),
+            Self::Push(elements) => nautilus_core::Assignment::Expr(nautilus_core::Expr::list_append(
+                nautilus_core::Expr::column(column),
+                elements.iter().cloned().map(Into::into).collect(),
+            )),
+        }
+    }
+}
+
 /// Controls when the generated Rust client routes queries through the embedded engine.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EngineMode {

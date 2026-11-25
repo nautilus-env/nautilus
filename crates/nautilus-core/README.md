@@ -27,6 +27,8 @@ The foundational query AST and type system for the Nautilus ORM. It defines the 
 | `Expr` | Expression AST: comparisons, boolean logic, `IN`, `IS NULL`, `EXISTS`, `json_build_object`, raw `Literal` |
 | `Column<T>` | Typed column reference; carries table name, column name, and a `PhantomData<T>` for builder methods like `.eq()`, `.gt()`, `.contains()`, and `.eq_ignore_case()` / `.contains_ignore_case()` on text |
 | `Expr::lower` | `LOWER(expr)`; a comparison folded on both sides is case-insensitive and goes to the engine as `mode: "insensitive"` |
+| `Column<Vec<T>>` | The list filters `.has()`, `.has_every()`, `.has_some()`, `.is_empty()` and `.is_not_empty()`, which go to the engine as `has`/`hasEvery`/`hasSome`/`isEmpty` and treat a list never written as empty; `.with_array_element_type()` names a PostgreSQL element type such as `int2` |
+| `Expr::list_has_every` / `list_has_some` / `list_length` / `list_append` | The expressions behind the list filters and `push`: `@>` / `&&` / `cardinality` / `||` on PostgreSQL, JSON functions on SQLite and MySQL |
 | `ColumnMarker` | Lightweight marker used by the codegen layer for reflection without a type parameter |
 | `FromValue` | Trait implemented for every Rust type that can be decoded from a `Value` |
 | `SelectColumns` | Trait for tuple-based multi-column decoding (1–8 elements); drives `SELECT` projection in connectors |

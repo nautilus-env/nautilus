@@ -221,3 +221,28 @@ class {{ filter.name }}(TypedDict, total=False):
     not_in: NotRequired[List[{{ filter.enum_name }}]]
     is_null: NotRequired[bool]
 {%- endfor %}
+{%- for types in list_types %}
+
+
+class {{ types.filter_name }}(TypedDict, total=False):
+    """Filters of a list field, all of which have to hold.
+
+    A list never written reads back empty and counts as empty: ``is_empty``
+    holds for it and ``has`` does not, so ``NOT`` of ``has`` does.
+    """
+    has: NotRequired[{{ types.element_type }}]
+    has_every: NotRequired[List[{{ types.element_type }}]]
+    has_some: NotRequired[List[{{ types.element_type }}]]
+    is_empty: NotRequired[bool]
+
+
+class {{ types.update_name }}(TypedDict, total=False):
+    """Update operators of a list field.
+
+    ``set`` writes the list given. ``push`` appends an element, or a list of
+    elements, to the list the row holds; the database appends, so concurrent
+    pushes all land. Name one operator at a time.
+    """
+    set: NotRequired[List[{{ types.element_type }}]]
+    push: NotRequired[Union[{{ types.element_type }}, List[{{ types.element_type }}]]]
+{%- endfor %}

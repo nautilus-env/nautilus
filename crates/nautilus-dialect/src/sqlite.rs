@@ -227,6 +227,19 @@ fn render_expr_owned(ctx: &mut RenderContext, expr: &mut Expr) {
             }
         }
         Expr::FunctionCall { name, args } => {
+            match (name.as_str(), args.as_mut_slice()) {
+                (nautilus_core::expr::LIST_LENGTH_FUNCTION, [list]) => {
+                    ctx.sql.push_str("COALESCE(json_array_length(");
+                    render_expr_owned(ctx, list);
+                    ctx.sql.push_str("), 0)");
+                    return;
+                }
+                (nautilus_core::expr::LIST_APPEND_FUNCTION, [list, items]) => {
+                    render_list_append_owned(ctx, list, items);
+                    return;
+                }
+                _ => {}
+            }
             let sqlite_name = match name.as_str() {
                 "json_agg" => "json_group_array",
                 "json_build_object" => "json_object",
@@ -251,9 +264,78 @@ fn render_expr_owned(ctx: &mut RenderContext, expr: &mut Expr) {
     });
 }
 
+/// A JSON list with the elements of `items` appended: `json_insert` with one
+/// `'$[#]'` (the end of the array) per element. SQLite has no function that
+/// joins two arrays.
+///
+/// Each element is bound as a one-element array, so the connector writes it
+/// as it writes the elements of a whole list, and `-> '$[0]'` takes it out as
+/// JSON: bound alone, `true` would become `1` and an object a string.
+fn render_list_append_owned(ctx: &mut RenderContext, list: &mut Expr, items: &mut Expr) {
+    ctx.sql.push_str("json_insert(COALESCE(");
+    render_expr_owned(ctx, list);
+    ctx.sql.push_str(", '[]')");
+    match items {
+        Expr::Param(Value::Array(items)) => {
+            for item in std::mem::take(items) {
+                ctx.sql.push_str(", '$[#]', (");
+                ctx.push_param(Value::Array(vec![item]));
+                ctx.sql.push_str(" -> '$[0]')");
+            }
+        }
+        other => {
+            ctx.sql.push_str(", '$[#]', ");
+            render_expr_owned(ctx, other);
+        }
+    }
+    ctx.sql.push(')');
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn list_filters_and_append_render_over_the_json_array() {
+        let tags = || Expr::qualified_column("posts", "tags");
+        let select = Select::from_table("posts")
+            .filter(
+                Expr::list_has_some(tags(), vec![Value::String("rust".to_string())])
+                    .and(Expr::list_length(tags()).gt(Expr::param(0))),
+            )
+            .build()
+            .unwrap();
+        assert_eq!(
+            SqliteDialect.render_select(&select).unwrap().text,
+            "SELECT * FROM \"posts\" WHERE ((EXISTS (SELECT 1 FROM json_each(\"posts\".\"tags\") AS _col \
+             WHERE EXISTS (SELECT 1 FROM json_each(?) AS _rhs WHERE _col.value IS _rhs.value)) \
+             AND (\"posts\".\"tags\" IS NOT NULL)) AND (COALESCE(json_array_length(\"posts\".\"tags\"), 0) > ?))"
+        );
+
+        let update = Update::table("posts")
+            .set(
+                nautilus_core::ColumnMarker::new("posts", "tags"),
+                Expr::list_append(
+                    Expr::column("tags"),
+                    vec![Value::String("a".to_string()), Value::Bool(true)],
+                ),
+            )
+            .build()
+            .unwrap();
+        let sql = SqliteDialect.render_update(&update).unwrap();
+        assert_eq!(
+            sql.text,
+            "UPDATE \"posts\" SET \"tags\" = json_insert(COALESCE(\"tags\", '[]'), \
+             '$[#]', (? -> '$[0]'), '$[#]', (? -> '$[0]'))"
+        );
+        assert_eq!(
+            sql.params,
+            vec![
+                Value::Array(vec![Value::String("a".to_string())]),
+                Value::Array(vec![Value::Bool(true)]),
+            ]
+        );
+    }
 
     #[test]
     fn upsert_renders_on_conflict_do_update() {

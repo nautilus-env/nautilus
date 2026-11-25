@@ -18,6 +18,7 @@ model Customer {{
   id BigInt @id @default(autoincrement())
   email String @unique @map("customer_email")
   note String
+  visits Int @default(0)
   updatedAt DateTime @updatedAt @map("updated_at")
   @@map("{table}")
 }}
@@ -170,6 +171,33 @@ async fn empty_update_returns_the_existing_row(state: &EngineState, table: &str)
     assert_eq!(rows["data"].as_array().unwrap().len(), 1);
 }
 
+/// `increment` in the update half reads the stored row. PostgreSQL refused
+/// the column it names as ambiguous between the table and `EXCLUDED`.
+async fn an_operator_in_the_update_reads_the_stored_row(state: &EngineState, table: &str) {
+    let filter = json!({ "email": "ops@example.com" });
+    let create = json!({ "email": "ops@example.com", "note": "first", "visits": 1 });
+    let increment = |by: i64| json!({ "visits": { "increment": by } });
+    let first = upsert(
+        state,
+        "Customer",
+        filter.clone(),
+        create.clone(),
+        increment(1),
+        true,
+    )
+    .await;
+    assert_eq!(first["data"][0][format!("{table}__visits")], json!(1));
+    let second = upsert(state, "Customer", filter, create, increment(2), true).await;
+    assert_eq!(second["data"][0][format!("{table}__visits")], json!(3));
+}
+
+#[tokio::test]
+async fn sqlite_an_operator_in_the_update_reads_the_stored_row() {
+    let (state, _dir) =
+        sqlite_state("operator-upsert", &schema_source("sqlite", "customers")).await;
+    an_operator_in_the_update_reads_the_stored_row(&state, "customers").await;
+}
+
 #[tokio::test]
 async fn sqlite_empty_update_returns_the_existing_row() {
     let (state, _dir) = sqlite_state("empty-upsert", &schema_source("sqlite", "customers")).await;
@@ -190,6 +218,7 @@ async fn postgres_empty_update_returns_the_existing_row() {
     let state = EngineState::new(schema, url, None).await.unwrap();
     state.execute_ddl_sql(ddl).await.unwrap();
     empty_update_returns_the_existing_row(&state, &table).await;
+    an_operator_in_the_update_reads_the_stored_row(&state, &table).await;
     state
         .execute_ddl_sql(vec![
             format!("DROP TABLE \"{table}_bookings\""),

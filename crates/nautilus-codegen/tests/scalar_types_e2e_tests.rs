@@ -1,5 +1,7 @@
 //! The generated Rust client with the date, time, interval, network and narrow
-//! numeric scalars, run against PostgreSQL in direct and embedded modes.
+//! numeric scalars, run against PostgreSQL in direct and embedded modes; also
+//! the list filters and `push` on a `SmallInt[]` and a `VarChar[]`, whose
+//! elements bind as another type than the column's.
 
 use nautilus_codegen::{GenerateOptions, InstallMode, generate_command};
 use std::{fs, path::Path, process::Command};
@@ -43,6 +45,8 @@ model Host {{
   ratios  Float4[]
   seats   SmallInt
   ratio   Float4
+  ranks   SmallInt[]
+  codes   VarChar(4)[]
   @@map("{table}")
 }}
 "#

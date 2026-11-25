@@ -581,6 +581,37 @@ fn generated_js_enum_filters_compile() {
     );
 }
 
+const JS_LIST_SCHEMA: &str = r#"
+datasource db { provider = "postgresql" url = env("DATABASE_URL") }
+enum Role {
+  ADMIN
+  MEMBER
+}
+model Player {
+  id      Int        @id
+  tags    String[]
+  roles   Role[]
+  scores  Int[]
+  windows Interval[]
+  files   Bytes[]
+}
+"#;
+
+/// `ListFilter<T>` and `ListUpdate<T>` take the list's element type, and a
+/// list whose elements the filters cannot compare takes neither.
+#[test]
+fn generated_js_list_filters_compile() {
+    let Some(dependencies) = typescript_dependencies() else {
+        return;
+    };
+    check_typescript_consumer(
+        &dependencies,
+        &validate(JS_LIST_SCHEMA),
+        include_str!("fixtures/stream_runtime_e2e/js_list_filter_consumer.ts"),
+        "generated TypeScript list filters",
+    );
+}
+
 const JS_SCALAR_SCHEMA: &str = r#"
 datasource db { provider = "postgresql" url = env("DATABASE_URL") }
 model Host {
@@ -2236,4 +2267,87 @@ fn generated_java_filters_ignore_case() {
         return;
     };
     assert_eq!(values.get("ignore_case").map(String::as_str), Some("ok"));
+}
+
+const LIST_MODELS: &str = r#"
+enum Role {
+  ADMIN
+  MEMBER
+}
+
+model Team {
+  id      Int      @id
+  name    String
+  players Player[]
+  @@map("teams")
+}
+
+model Player {
+  id     Int      @id
+  teamId Int?     @map("team_id")
+  team   Team?    @relation(fields: [teamId], references: [id])
+  tags   String[] @store(json)
+  roles  Role[]   @store(json)
+  scores Int[]    @store(json)
+  @@map("players")
+}
+"#;
+
+/// The list filters of the Python client — `has`, `has_every`, `has_some`,
+/// `is_empty`, negated, in a relation filter and a count — and `push` and
+/// `set` through `update`, `update_many` and `upsert`. A list never written
+/// counts as empty and becomes the elements pushed.
+#[test]
+fn generated_python_list_filters_and_push() {
+    let schema = format!(
+        r#"
+datasource db {{ provider = "sqlite" url = env("DATABASE_URL") }}
+generator client {{ provider = "nautilus-client-py" interface = "async" output = "./pyclient" }}
+{LIST_MODELS}"#
+    );
+    let Some(values) = run_generated_python(
+        &schema,
+        "list_filters.sqlite",
+        (
+            "run_python_list_filters.py",
+            include_str!("fixtures/stream_runtime_e2e/run_python_list_filters.py"),
+        ),
+        "Python list filters",
+    ) else {
+        return;
+    };
+    assert_eq!(values.get("list_filters").map(String::as_str), Some("ok"));
+}
+
+/// [`generated_python_list_filters_and_push`] through the JavaScript client.
+#[test]
+fn generated_js_list_filters_and_push() {
+    let Some(values) = run_generated_js(
+        LIST_MODELS,
+        (
+            "run_js_list_filters.mjs",
+            include_str!("fixtures/stream_runtime_e2e/run_js_list_filters.mjs"),
+        ),
+        "JavaScript list filters",
+    ) else {
+        return;
+    };
+    assert_eq!(values.get("list_filters").map(String::as_str), Some("ok"));
+}
+
+/// [`generated_python_list_filters_and_push`] through the `…Has`, `…HasEvery`,
+/// `…HasSome`, `…IsEmpty` and `…Push` methods of the Java client.
+#[test]
+fn generated_java_list_filters_and_push() {
+    let Some(values) = run_generated_java(
+        LIST_MODELS,
+        (
+            "ListFiltersE2e",
+            include_str!("fixtures/stream_runtime_e2e/ListFiltersE2e.java.tpl"),
+        ),
+        "java list filters e2e",
+    ) else {
+        return;
+    };
+    assert_eq!(values.get("list_filters").map(String::as_str), Some("ok"));
 }

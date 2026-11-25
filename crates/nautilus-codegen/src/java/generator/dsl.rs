@@ -43,6 +43,17 @@ struct DslScalarFieldCtx {
     ignore_case_ops: Vec<DslFilterOpCtx>,
 }
 
+/// A list field whose elements the list filters compare.
+#[derive(Debug, Serialize)]
+struct DslListFieldCtx {
+    /// Logical field name, which the filter methods start with.
+    name: String,
+    /// DB column name, the wire key.
+    db_name: String,
+    /// Java type of one element.
+    element_type: String,
+}
+
 #[derive(Debug, Serialize)]
 struct DslWritableFieldCtx {
     /// Logical field name – Java setter method name.
@@ -58,6 +69,8 @@ struct DslWritableFieldCtx {
     /// `true` when the column's type lets an update derive the new value from
     /// the current one. Mirrors the engine's own rule.
     accepts_arithmetic: bool,
+    /// Java type of one element of a list that takes `push`, empty otherwise.
+    push_element_type: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -94,6 +107,7 @@ struct DslTemplateContext {
     imports: Vec<String>,
     name: String,
     scalar_fields: Vec<DslScalarFieldCtx>,
+    list_fields: Vec<DslListFieldCtx>,
     create_fields: Vec<DslWritableFieldCtx>,
     update_fields: Vec<DslWritableFieldCtx>,
     relation_fields: Vec<DslRelationFieldCtx>,
@@ -181,6 +195,7 @@ pub(super) fn generate_dsl_file(
     let view = ModelView::new(model, ir, &config.extensions);
 
     let mut scalar_fields: Vec<DslScalarFieldCtx> = Vec::new();
+    let mut list_fields: Vec<DslListFieldCtx> = Vec::new();
     let mut create_fields: Vec<DslWritableFieldCtx> = Vec::new();
     let mut update_fields: Vec<DslWritableFieldCtx> = Vec::new();
     let mut numeric_field_names: Vec<String> = Vec::new();
@@ -213,6 +228,17 @@ pub(super) fn generate_dsl_file(
             ignore_case_operators(&filter_ops)
         } else {
             Vec::new()
+        };
+
+        let push_element_type = if scalar.takes_list_filters() {
+            list_fields.push(DslListFieldCtx {
+                name: field.logical_name.clone(),
+                db_name: field.db_name.clone(),
+                element_type: base_type.clone(),
+            });
+            base_type.clone()
+        } else {
+            String::new()
         };
 
         if !field.is_array {
@@ -253,6 +279,7 @@ pub(super) fn generate_dsl_file(
                 raw_java_type: raw_java_type.clone(),
                 method_suffix: field.logical_name.to_upper_camel_case(),
                 accepts_arithmetic: false,
+                push_element_type: String::new(),
             });
         }
 
@@ -265,6 +292,7 @@ pub(super) fn generate_dsl_file(
                 raw_java_type: raw_java_type.clone(),
                 method_suffix: field.logical_name.to_upper_camel_case(),
                 accepts_arithmetic: scalar.accepts_arithmetic(),
+                push_element_type,
             });
         }
     }
@@ -308,6 +336,7 @@ pub(super) fn generate_dsl_file(
         imports: imports.into_iter().collect(),
         name: dsl_name,
         scalar_fields,
+        list_fields,
         create_fields,
         update_fields,
         relation_fields,

@@ -32,6 +32,9 @@ const LIST_FIELDS: &[&str] = &[
     "days",
     "windows",
 ];
+/// The lists whose elements the list filters cannot compare: no `where`
+/// entry and no `ListUpdate`.
+const UNFILTERED_LISTS: &[&str] = &["files", "addresses"];
 
 fn python() -> Option<String> {
     let candidates = env::var("NAUTILUS_PYTHON")
@@ -113,7 +116,15 @@ async def subclass_context() -> None:
             consumer.push_str(&format!(
                 "    {await_call}client.order.update(data={{\"{field}\": []}})\n"
             ));
+            if !UNFILTERED_LISTS.contains(field) {
+                consumer.push_str(&format!(
+                    "    {await_call}client.order.update(data={{\"{field}\": {{\"set\": []}}}})\n    {await_call}client.order.find_many(where={{\"{field}\": {{\"is_empty\": True}}}})\n"
+                ));
+            }
         }
+        consumer.push_str(&format!(
+            "    {await_call}client.order.find_many(where={{\"notes\": {{\"has\": \"a\", \"has_every\": [\"a\"], \"has_some\": []}}, \"history\": {{\"has\": OrderStatus.PENDING}}, \"quantities\": {{\"has_some\": [1, 2]}}, \"windows\": {{\"has\": _dt.timedelta(minutes=5)}}}})\n    {await_call}client.order.find_many(where={{\"NOT\": {{\"days\": {{\"has\": _dt.date(2026, 1, 2)}}}}}})\n    {await_call}client.order.update(data={{\"notes\": {{\"push\": \"a\"}}, \"history\": {{\"push\": [OrderStatus.SHIPPED]}}, \"windows\": {{\"push\": Interval(days=1)}}}})\n"
+        ));
         consumer.push_str(&format!("    {await_call}client.order.aggregate(avg={{\"weight\": True}}, sum={{\"quantity\": True}}, count={{\"weights\": True}})\n"));
         consumer.push_str(&format!("    {await_call}client.order.create(data={{\"status\": OrderStatus.PENDING, \"customerId\": 1, \"xmlNote\": \"<a/>\"}})\n    {await_call}client.order.update(data={{\"xmlNote\": None}})\n    {await_call}client.order.find_many(where={{\"xmlNote\": {{\"is_null\": True}}}})\n    {await_call}client.order.find_many(where={{\"xmlNote\": {{\"is_not_null\": False}}}})\n    {await_call}client.order.aggregate(count={{\"xml_note\": True}})\n    {await_call}client.order.group_by([\"note\"], count={{\"xml_note\": True}}, order={{\"note\": \"asc\"}})\n"));
         consumer.push_str(&format!(
@@ -265,7 +276,6 @@ async def subclass_context() -> None:
             for call in [
                 format!("find_many(where={{\"{field}\": 1}})"),
                 format!("find_many(where={{\"{field}\": {{\"equals\": 1}}}})"),
-                format!("update(data={{\"{field}\": {{\"set\": []}}}})"),
                 format!("update(data={{\"{field}\": {{\"increment\": 1}}}})"),
                 format!("update(data={{\"{field}\": 1.5}})"),
                 format!("aggregate(avg={{\"{field}\": True}})"),
@@ -275,7 +285,21 @@ async def subclass_context() -> None:
                 expected_errors += 1;
             }
         }
+        for field in UNFILTERED_LISTS {
+            for call in [
+                format!("update(data={{\"{field}\": {{\"set\": []}}}})"),
+                format!("find_many(where={{\"{field}\": {{\"is_empty\": True}}}})"),
+            ] {
+                invalid.push_str(&format!("    {await_call}client.order.{call}\n"));
+                expected_errors += 1;
+            }
+        }
         for call in [
+            "find_many(where={\"notes\": {\"has\": 1}})",
+            "find_many(where={\"notes\": {\"has_every\": \"a\"}})",
+            "find_many(where={\"notes\": {\"is_empty\": 1}})",
+            "update(data={\"notes\": {\"push\": 1}})",
+            "update(data={\"history\": {\"push\": \"PENDING\"}})",
             "find_many(where={\"xmlNote\": \"<a/>\"})",
             "find_many(where={\"xmlNote\": {\"equals\": \"<a/>\"}})",
             "find_many(where={\"xmlNote\": {\"contains\": \"a\"}})",

@@ -46,6 +46,8 @@ where
         if let Some(outer) = data.{{ field.name }} {
 {%- if field.accepts_arithmetic %}
             let assignment = outer.to_assignment("{{ field.db_name }}");
+{%- elif field.takes_list_filters %}
+            let assignment = outer.to_assignment("{{ field.db_name }}", nautilus_core::Value::{{ field.value_ctor }});
 {%- elif field.is_optional %}
             let assignment = nautilus_core::Assignment::Value(match outer {
                 Some(v) => nautilus_core::Value::from(v),

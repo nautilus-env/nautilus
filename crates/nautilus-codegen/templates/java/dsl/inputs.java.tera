@@ -78,6 +78,28 @@
 
 {%- endfor %}
 {%- endif %}
+{%- if field.push_element_type %}
+        /**
+         * Let the database append {@code value} to the {{ field.name }} the row
+         * holds, so concurrent pushes all land. A list never written becomes
+         * the element.
+         */
+        public UpdateInput {{ field.name }}Push({{ field.push_element_type }} value) {
+            ObjectNode operation = JsonSupport.object();
+            operation.set("push", JsonSupport.toJsonNode(value));
+            this.node.set("{{ field.db_name }}", operation);
+            return this;
+        }
+
+        /** Let the database append {@code values}, in order, to the {{ field.name }} the row holds. */
+        public UpdateInput {{ field.name }}Push(List<{{ field.push_element_type }}> values) {
+            ObjectNode operation = JsonSupport.object();
+            operation.set("push", JsonSupport.toJsonNode(values));
+            this.node.set("{{ field.db_name }}", operation);
+            return this;
+        }
+
+{%- endif %}
 {%- endfor %}
 {%- for nested in nested_writes %}
         /** Nested writes on the {{ nested.wire_name }} relation. */

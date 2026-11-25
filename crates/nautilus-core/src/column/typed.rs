@@ -29,6 +29,7 @@ use crate::value::Value;
 pub struct Column<T> {
     table: &'static str,
     name: &'static str,
+    array_element_type: Option<&'static str>,
     _phantom: PhantomData<T>,
 }
 
@@ -97,8 +98,30 @@ impl<T> Column<T> {
         Column {
             table,
             name,
+            array_element_type: None,
             _phantom: PhantomData,
         }
+    }
+
+    /// Names the PostgreSQL element type of a native array column whose
+    /// elements bind as another type: `int2` for a `Vec<i16>` (bound as
+    /// `integer`), `varchar` or `bpchar` for a `Vec<String>` (bound as
+    /// `text`). PostgreSQL compares arrays with `@>` and `&&` only when both
+    /// sides have the same element type, so the list filters cast their
+    /// elements to it.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use nautilus_core::Column;
+    ///
+    /// const RANKS: Column<Vec<i16>> = Column::new("players", "ranks").with_array_element_type("int2");
+    /// let expr = RANKS.has(2);
+    /// ```
+    #[must_use]
+    pub const fn with_array_element_type(mut self, type_name: &'static str) -> Self {
+        self.array_element_type = Some(type_name);
+        self
     }
 
     /// Returns the table name.
@@ -330,53 +353,107 @@ impl<T> Column<Vec<T>>
 where
     T: Into<Value> + Clone,
 {
-    /// Creates an array contains expression (`@>` in PostgreSQL).
+    /// Rows whose list holds `element`: the `has` filter.
     ///
-    /// Returns rows where the column array contains the given element.
+    /// A list never written is NULL in the database and reads back empty, and
+    /// the list filters treat it as empty, so `!tags.has(x)` matches it.
     ///
     /// # Examples
     ///
     /// ```
-    /// use nautilus_core::{Column, Expr, Value};
+    /// use nautilus_core::Column;
     ///
     /// let tags: Column<Vec<String>> = Column::new("posts", "tags");
-    /// let expr = tags.contains_elem("rust".to_string());
+    /// let expr = tags.has("rust".to_string());
     /// ```
     #[must_use]
-    pub fn contains_elem(self, elem: T) -> Expr {
-        let array = vec![elem.into()];
-        Expr::Binary {
-            left: Box::new(Expr::Column(self.column_ref())),
-            op: crate::expr::BinaryOp::ArrayContains,
-            right: Box::new(Expr::param(Value::Array(array))),
-        }
+    pub fn has(self, element: T) -> Expr {
+        Expr::list_has_every(
+            Expr::Column(self.column_ref()),
+            self.elements(vec![element]),
+        )
     }
 
-    /// Creates an array contains expression for multiple elements (`@>` in PostgreSQL).
-    ///
-    /// Returns rows where the column array contains all the given elements.
+    /// Rows whose list holds every one of `elements`: the `hasEvery` filter
+    /// (`@>` on PostgreSQL). With no elements it matches every row.
     ///
     /// # Examples
     ///
     /// ```
-    /// use nautilus_core::{Column, Expr, Value};
+    /// use nautilus_core::Column;
     ///
     /// let tags: Column<Vec<String>> = Column::new("posts", "tags");
-    /// let expr = tags.contains_all(vec!["rust".to_string(), "programming".to_string()]);
+    /// let expr = tags.has_every(vec!["rust".to_string(), "programming".to_string()]);
     /// ```
     #[must_use]
-    pub fn contains_all(self, elements: Vec<T>) -> Expr {
-        let array = elements.into_iter().map(|e| e.into()).collect();
-        Expr::Binary {
-            left: Box::new(Expr::Column(self.column_ref())),
-            op: crate::expr::BinaryOp::ArrayContains,
-            right: Box::new(Expr::param(Value::Array(array))),
-        }
+    pub fn has_every(self, elements: Vec<T>) -> Expr {
+        Expr::list_has_every(Expr::Column(self.column_ref()), self.elements(elements))
+    }
+
+    /// Rows whose list holds at least one of `elements`: the `hasSome` filter
+    /// (`&&` on PostgreSQL). With no elements it matches no row.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use nautilus_core::Column;
+    ///
+    /// let tags: Column<Vec<String>> = Column::new("posts", "tags");
+    /// let expr = tags.has_some(vec!["rust".to_string(), "go".to_string()]);
+    /// ```
+    #[must_use]
+    pub fn has_some(self, elements: Vec<T>) -> Expr {
+        Expr::list_has_some(Expr::Column(self.column_ref()), self.elements(elements))
+    }
+
+    /// The bound values of `elements`, each named with the column's array
+    /// element type when it has one; see
+    /// [`with_array_element_type`](Column::with_array_element_type).
+    fn elements(&self, elements: Vec<T>) -> Vec<Value> {
+        elements
+            .into_iter()
+            .map(|element| match (self.array_element_type, element.into()) {
+                (Some(type_name), Value::I32(number)) => Value::Extension {
+                    value: number.to_string(),
+                    type_name: type_name.to_string(),
+                },
+                (Some(type_name), Value::String(text)) => Value::Extension {
+                    value: text,
+                    type_name: type_name.to_string(),
+                },
+                (_, value) => value,
+            })
+            .collect()
+    }
+
+    /// Rows whose list has no elements, a list never written included: the
+    /// `isEmpty: true` filter.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use nautilus_core::Column;
+    ///
+    /// let tags: Column<Vec<String>> = Column::new("posts", "tags");
+    /// let expr = tags.is_empty();
+    /// ```
+    #[must_use]
+    pub fn is_empty(&self) -> Expr {
+        Expr::list_length(Expr::Column(self.column_ref())).eq(Expr::param(0))
+    }
+
+    /// Rows whose list has at least one element: the `isEmpty: false` filter.
+    #[must_use]
+    pub fn is_not_empty(&self) -> Expr {
+        Expr::list_length(Expr::Column(self.column_ref())).gt(Expr::param(0))
     }
 
     /// Creates an array contained by expression (`<@` in PostgreSQL).
     ///
     /// Returns rows where the column array is contained by the given array.
+    /// Unlike the list filters above, it has no wire form, so a client that
+    /// sends its queries through the engine cannot use it, and a NULL list
+    /// matches neither it nor its negation.
     ///
     /// # Examples
     ///
@@ -392,28 +469,6 @@ where
         Expr::Binary {
             left: Box::new(Expr::Column(self.column_ref())),
             op: crate::expr::BinaryOp::ArrayContainedBy,
-            right: Box::new(Expr::param(Value::Array(array))),
-        }
-    }
-
-    /// Creates an array overlaps expression (`&&` in PostgreSQL).
-    ///
-    /// Returns rows where the column array has any elements in common with the given array.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use nautilus_core::{Column, Expr, Value};
-    ///
-    /// let tags: Column<Vec<String>> = Column::new("posts", "tags");
-    /// let expr = tags.overlaps(vec!["rust".to_string(), "go".to_string()]);
-    /// ```
-    #[must_use]
-    pub fn overlaps(self, other: Vec<T>) -> Expr {
-        let array = other.into_iter().map(|e| e.into()).collect();
-        Expr::Binary {
-            left: Box::new(Expr::Column(self.column_ref())),
-            op: crate::expr::BinaryOp::ArrayOverlaps,
             right: Box::new(Expr::param(Value::Array(array))),
         }
     }

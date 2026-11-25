@@ -103,6 +103,8 @@ pub(crate) fn build_field_type_map(model: &ModelIr) -> FieldTypeMap {
             let metadata = FilterFieldType {
                 field_type: field.field_type.clone(),
                 is_array: field.is_array,
+                stored_as_json: field.is_array
+                    && field.storage_strategy == Some(StorageStrategy::Json),
             };
             let mut entries = vec![(field.logical_name.clone(), metadata.clone())];
             if field.db_name != field.logical_name {

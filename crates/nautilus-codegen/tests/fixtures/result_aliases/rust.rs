@@ -116,8 +116,8 @@ async fn aliases_work_in_direct_and_embedded_modes() {
                 .update(OrderUpdateArgs {
                     where_: Some(Order::id().eq(1)),
                     data: OrderUpdateInput {
-                        contact_names: Some(vec![]),
-                        contact_namex: Some(vec![]),
+                        contact_names: Some(vec![].into()),
+                        contact_namex: Some(vec![].into()),
                         contact_notes: Some(None),
                         ..Default::default()
                     },

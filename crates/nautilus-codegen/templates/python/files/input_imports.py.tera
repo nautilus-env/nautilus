@@ -5,6 +5,9 @@ from ._{{ snake_name }}_inputs import (
 {%- for filter in enum_filters %}
     {{ filter.name }},
 {%- endfor %}
+{%- for types in list_types %}
+    {{ types.filter_name }}, {{ types.update_name }},
+{%- endfor %}
 {%- if has_vector_fields %}
     VectorMetric, {{ model_name }}VectorFieldKeys, {{ model_name }}NearestInput,
 {%- endif %}

@@ -3,6 +3,9 @@ impl {{ model_name }} {
     /// Column accessor for {{ field.name }}.
     pub fn {{ field.name }}() -> nautilus_core::Column<{{ field.column_type }}> {
         nautilus_core::Column::new("{{ table_name }}", "{{ field.db_name }}")
+{%- if field.array_element_type %}
+            .with_array_element_type("{{ field.array_element_type }}")
+{%- endif %}
     }
 
 {%- endfor %}

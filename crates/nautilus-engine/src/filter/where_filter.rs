@@ -10,8 +10,10 @@ use nautilus_protocol::ProtocolError;
 use nautilus_schema::ir::{ResolvedFieldType, ScalarType};
 
 use super::context::{SchemaContext, relation_filter_context};
-use super::types::{FieldTypeMap, RelationInfo, RelationMap};
-use crate::conversion::{json_to_value, json_to_value_field};
+use super::types::{FieldTypeMap, FilterFieldType, RelationInfo, RelationMap};
+use crate::conversion::{
+    compares_list_elements, json_to_value, json_to_value_field, list_element_values,
+};
 
 pub(crate) fn parse_where_filter(
     where_value: &JsonValue,
@@ -190,11 +192,8 @@ pub(super) fn parse_field_condition(
 ) -> Result<Expr, ProtocolError> {
     let field_expr = Expr::column(field);
     let metadata = field_types.get(field);
-    if metadata.is_some_and(|field| field.is_array) {
-        return Err(ProtocolError::InvalidFilter(format!(
-            "List field '{}' does not support where filters",
-            field
-        )));
+    if let Some(list) = metadata.filter(|field| field.is_array) {
+        return parse_list_condition(field, field_expr, value, list);
     }
     let field_type = metadata.map(|field| &field.field_type);
 
@@ -216,6 +215,86 @@ pub(super) fn parse_field_condition(
         let value_expr = Expr::Param(converted);
         Ok(field_expr.eq(value_expr))
     }
+}
+
+const LIST_OPERATORS: &str = "has, hasEvery, hasSome, isEmpty";
+
+/// The filter of a list field: an object of the list operators `has`,
+/// `hasEvery`, `hasSome` and `isEmpty`, all of which have to hold.
+///
+/// A list never written is NULL in the database and every client reads it
+/// back as an empty list, so the operators treat it as one: it is empty, it
+/// has no element, and the negation of `has` holds for it.
+fn parse_list_condition(
+    field: &str,
+    field_expr: Expr,
+    value: &JsonValue,
+    list: &FilterFieldType,
+) -> Result<Expr, ProtocolError> {
+    let operators = value.as_object().ok_or_else(|| {
+        ProtocolError::InvalidFilter(format!(
+            "List field '{field}' takes an object of the list operators {LIST_OPERATORS}"
+        ))
+    })?;
+    let elements = |operator: &str, operand: &[JsonValue]| {
+        if !compares_list_elements(&list.field_type) {
+            return Err(ProtocolError::InvalidFilter(format!(
+                "'{operator}' cannot compare the elements of list field '{field}'; it takes only isEmpty"
+            )));
+        }
+        list_element_values(
+            operand,
+            &list.field_type,
+            list.stored_as_json,
+            operator,
+            field,
+        )
+    };
+
+    let mut conditions = Vec::with_capacity(operators.len());
+    for (operator, operand) in operators {
+        let condition = match operator.as_str() {
+            "has" => Expr::list_has_every(
+                field_expr.clone(),
+                elements(operator, std::slice::from_ref(operand))?,
+            ),
+            "hasEvery" | "hasSome" => {
+                let items = operand.as_array().ok_or_else(|| {
+                    ProtocolError::InvalidFilter(format!("{operator} value must be an array"))
+                })?;
+                let items = elements(operator, items)?;
+                if operator == "hasEvery" {
+                    Expr::list_has_every(field_expr.clone(), items)
+                } else {
+                    Expr::list_has_some(field_expr.clone(), items)
+                }
+            }
+            "isEmpty" => {
+                let is_empty = operand.as_bool().ok_or_else(|| {
+                    ProtocolError::InvalidFilter("isEmpty value must be a boolean".to_string())
+                })?;
+                let length = Expr::list_length(field_expr.clone());
+                if is_empty {
+                    length.eq(Expr::param(0))
+                } else {
+                    length.gt(Expr::param(0))
+                }
+            }
+            other => {
+                return Err(ProtocolError::InvalidFilter(format!(
+                    "Unknown operator '{other}' for list field '{field}'; lists take {LIST_OPERATORS}"
+                )));
+            }
+        };
+        conditions.push(condition);
+    }
+
+    if conditions.is_empty() {
+        return Err(ProtocolError::InvalidFilter(
+            "No valid operators found".to_string(),
+        ));
+    }
+    combine_conditions(conditions, BinaryOp::And)
 }
 
 /// A predicate with a constant truth value, used where a filter degenerates to

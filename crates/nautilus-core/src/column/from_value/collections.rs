@@ -1,4 +1,7 @@
 //! Native arrays, vectors and their JSON storage equivalents.
+//!
+//! A list column never written is NULL in the database, and reads back as an
+//! empty `Vec`, as every generated client reads it.
 
 use std::collections::BTreeMap;
 
@@ -10,9 +13,7 @@ impl<T: ExtensionScalar> FromValue for Vec<T> {
         match value {
             Value::Array(items) => items.iter().map(T::from_value).collect(),
             Value::Json(json_value) => decode_json_array(json_value, T::from_value),
-            Value::Null => Err(crate::Error::TypeError(
-                "NULL value for an extension scalar array".to_string(),
-            )),
+            Value::Null => Ok(Vec::new()),
             other => Err(crate::Error::TypeError(format!(
                 "expected Array or Json for an extension scalar array, got {:?}",
                 other
@@ -27,9 +28,7 @@ impl FromValue for Vec<f32> {
             Value::Vector(values) => Ok(values.clone()),
             Value::Array(items) => items.iter().map(f32::from_value).collect(),
             Value::Json(json_value) => decode_json_array(json_value, f32::from_value),
-            Value::Null => Err(crate::Error::TypeError(
-                "NULL value for Vec<f32>".to_string(),
-            )),
+            Value::Null => Ok(Vec::new()),
             _ => Err(crate::Error::TypeError(format!(
                 "expected Vector, Array, or Json for Vec<f32>, got {:?}",
                 value
@@ -58,9 +57,7 @@ macro_rules! impl_vec_from_value {
                 match value {
                     Value::Array(items) => items.iter().map(<$T>::from_value).collect(),
                     Value::Json(json_value) => decode_json_array(json_value, <$T>::from_value),
-                    Value::Null => Err(crate::Error::TypeError(
-                        concat!("NULL value for Vec<", stringify!($T), ">").to_string(),
-                    )),
+                    Value::Null => Ok(Vec::new()),
                     _ => Err(crate::Error::TypeError(format!(
                         concat!(
                             "expected Array or Json for Vec<",
@@ -81,9 +78,7 @@ macro_rules! impl_vec_from_value {
                         .map(|row| row.iter().map(<$T>::from_value).collect())
                         .collect(),
                     Value::Json(json_value) => decode_json_2d_array(json_value, <$T>::from_value),
-                    Value::Null => Err(crate::Error::TypeError(
-                        concat!("NULL value for Vec<Vec<", stringify!($T), ">>").to_string(),
-                    )),
+                    Value::Null => Ok(Vec::new()),
                     _ => Err(crate::Error::TypeError(format!(
                         concat!(
                             "expected Array2D or Json for Vec<Vec<",
@@ -250,7 +245,7 @@ mod tests {
 
         assert_eq!(Vec::<Tag>::from_value(&native).unwrap(), expected);
         assert_eq!(Vec::<Tag>::from_value(&json).unwrap(), expected);
-        assert!(Vec::<Tag>::from_value(&Value::Null).is_err());
+        assert_eq!(Vec::<Tag>::from_value(&Value::Null).unwrap(), Vec::new());
     }
 
     #[test]
@@ -273,6 +268,31 @@ mod tests {
             Value::String("a".to_string())
         );
         assert_eq!(Value::from(None::<Tag>), Value::Null);
+    }
+
+    #[test]
+    fn a_list_never_written_decodes_as_an_empty_vec() {
+        assert_eq!(
+            Vec::<String>::from_value(&Value::Null).unwrap(),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            Vec::<i16>::from_value(&Value::Null).unwrap(),
+            Vec::<i16>::new()
+        );
+        assert_eq!(
+            Vec::<f32>::from_value(&Value::Null).unwrap(),
+            Vec::<f32>::new()
+        );
+        assert_eq!(
+            Vec::<Vec<i32>>::from_value(&Value::Null).unwrap(),
+            Vec::<Vec<i32>>::new()
+        );
+        assert_eq!(
+            Option::<Vec<String>>::from_value(&Value::Null).unwrap(),
+            None,
+            "an optional list keeps its NULL"
+        );
     }
 
     #[test]

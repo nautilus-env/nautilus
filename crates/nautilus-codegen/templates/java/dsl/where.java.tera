@@ -69,6 +69,36 @@
 
 {%- endfor %}
 {%- endfor %}
+{%- for field in list_fields %}
+        /**
+         * Rows whose {{ field.name }} holds {@code value}. A list never written
+         * counts as empty, so {@code not(w -> w.{{ field.name }}Has(value))}
+         * matches it.
+         */
+        public Where {{ field.name }}Has({{ field.element_type }} value) {
+            Filters.operator(this.node, "{{ field.db_name }}", "has", value);
+            return this;
+        }
+
+        /** Rows whose {{ field.name }} holds every one of {@code values}. */
+        public Where {{ field.name }}HasEvery(List<{{ field.element_type }}> values) {
+            Filters.operator(this.node, "{{ field.db_name }}", "hasEvery", values);
+            return this;
+        }
+
+        /** Rows whose {{ field.name }} holds at least one of {@code values}. */
+        public Where {{ field.name }}HasSome(List<{{ field.element_type }}> values) {
+            Filters.operator(this.node, "{{ field.db_name }}", "hasSome", values);
+            return this;
+        }
+
+        /** Rows whose {{ field.name }} is empty, or not, a list never written included. */
+        public Where {{ field.name }}IsEmpty(boolean value) {
+            Filters.operator(this.node, "{{ field.db_name }}", "isEmpty", value);
+            return this;
+        }
+
+{%- endfor %}
 {% include "dsl/serializable_tail.java.tera" %}
     }
 

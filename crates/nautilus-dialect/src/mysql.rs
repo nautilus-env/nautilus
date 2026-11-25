@@ -197,6 +197,29 @@ fn mysql_function_name(name: &str) -> &str {
     }
 }
 
+/// `list` shares an element with `items`: one `JSON_CONTAINS` per element,
+/// each bound as a one-element array, joined by `OR`. `JSON_OVERLAPS` would
+/// take the array at once, but MySQL before 8.0.17 and MariaDB before 10.9
+/// lack it.
+fn render_overlaps_owned(ctx: &mut RenderContext, list: &mut Expr, items: Vec<Value>) {
+    if items.is_empty() {
+        ctx.sql.push_str("(1 = 0)");
+        return;
+    }
+    ctx.sql.push('(');
+    for (index, item) in items.into_iter().enumerate() {
+        if index > 0 {
+            ctx.sql.push_str(" OR ");
+        }
+        ctx.sql.push_str("JSON_CONTAINS(");
+        render_expr_owned(ctx, list);
+        ctx.sql.push_str(", ");
+        ctx.push_param(Value::Array(vec![item]));
+        ctx.sql.push(')');
+    }
+    ctx.sql.push(')');
+}
+
 fn render_case_filtered_aggregate_owned(
     ctx: &mut RenderContext,
     fn_name: &str,
@@ -356,9 +379,13 @@ fn render_expr_owned(ctx: &mut RenderContext, expr: &mut Expr) {
                         ctx.sql.push(')');
                     }
                     BinaryOp::ArrayOverlaps => {
-                        ctx.fail(
-                            "MysqlDialect does not render ArrayOverlaps generically because JSON_OVERLAPS is unavailable on some supported MySQL-family backends",
-                        );
+                        if let Expr::Param(Value::Array(items)) = right.as_mut() {
+                            render_overlaps_owned(ctx, left.as_mut(), std::mem::take(items));
+                        } else {
+                            ctx.fail(
+                                "MysqlDialect renders ArrayOverlaps only against a bound array, because JSON_OVERLAPS is unavailable on some supported MySQL-family backends",
+                            );
+                        }
                     }
                     _ => unreachable!(),
                 }
@@ -378,6 +405,24 @@ fn render_expr_owned(ctx: &mut RenderContext, expr: &mut Expr) {
             }
         }
         Expr::FunctionCall { name, args } => {
+            match (name.as_str(), args.as_mut_slice()) {
+                (nautilus_core::expr::LIST_LENGTH_FUNCTION, [list]) => {
+                    ctx.sql.push_str("COALESCE(JSON_LENGTH(");
+                    render_expr_owned(ctx, list);
+                    ctx.sql.push_str("), 0)");
+                    return;
+                }
+                (nautilus_core::expr::LIST_APPEND_FUNCTION, [list, items]) => {
+                    // Merging two arrays concatenates them.
+                    ctx.sql.push_str("JSON_MERGE_PRESERVE(COALESCE(");
+                    render_expr_owned(ctx, list);
+                    ctx.sql.push_str(", JSON_ARRAY()), ");
+                    render_expr_owned(ctx, items);
+                    ctx.sql.push(')');
+                    return;
+                }
+                _ => {}
+            }
             let mysql_name = mysql_function_name(name);
             ctx.sql.push_str(mysql_name);
             ctx.sql.push('(');
@@ -587,19 +632,89 @@ mod tests {
     }
 
     #[test]
-    fn test_array_overlaps_is_rejected() {
-        let dialect = MysqlDialect;
+    fn array_overlaps_tests_each_element_with_json_contains() {
+        let overlaps = |items: Vec<Value>| {
+            let expr = Expr::Binary {
+                left: Box::new(Expr::qualified_column("posts", "tags")),
+                op: BinaryOp::ArrayOverlaps,
+                right: Box::new(Expr::param(Value::Array(items))),
+            };
+            let select = Select::from_table("posts").filter(expr).build().unwrap();
+            MysqlDialect.render_select(&select).unwrap()
+        };
+
+        let sql = overlaps(vec![
+            Value::String("rust".to_string()),
+            Value::String("go".to_string()),
+        ]);
+        assert_eq!(
+            sql.text,
+            "SELECT * FROM `posts` WHERE (JSON_CONTAINS(`posts`.`tags`, ?) OR JSON_CONTAINS(`posts`.`tags`, ?))"
+        );
+        assert_eq!(
+            sql.params,
+            vec![
+                Value::Array(vec![Value::String("rust".to_string())]),
+                Value::Array(vec![Value::String("go".to_string())]),
+            ]
+        );
+
+        let sql = overlaps(Vec::new());
+        assert_eq!(sql.text, "SELECT * FROM `posts` WHERE (1 = 0)");
+        assert!(sql.params.is_empty());
+    }
+
+    #[test]
+    fn array_overlaps_against_anything_but_a_bound_array_is_rejected() {
         let expr = Expr::Binary {
             left: Box::new(Expr::qualified_column("posts", "tags")),
             op: BinaryOp::ArrayOverlaps,
-            right: Box::new(Expr::param(Value::Array(vec![Value::String(
-                "rust".to_string(),
-            )]))),
+            right: Box::new(Expr::qualified_column("posts", "other_tags")),
         };
         let select = Select::from_table("posts").filter(expr).build().unwrap();
 
-        let err = dialect.render_select(&select).unwrap_err();
-        assert!(err.to_string().contains("ArrayOverlaps generically"));
+        let err = MysqlDialect.render_select(&select).unwrap_err();
+        assert!(err.to_string().contains("only against a bound array"));
+    }
+
+    #[test]
+    fn list_filters_and_append_render_over_the_json_array() {
+        let tags = || Expr::qualified_column("posts", "tags");
+        let select = Select::from_table("posts")
+            .filter(
+                Expr::list_has_every(tags(), vec![Value::String("rust".to_string())])
+                    .and(Expr::list_length(tags()).eq(Expr::param(0))),
+            )
+            .build()
+            .unwrap();
+        assert_eq!(
+            MysqlDialect.render_select(&select).unwrap().text,
+            "SELECT * FROM `posts` WHERE ((JSON_CONTAINS(`posts`.`tags`, ?) AND (`posts`.`tags` IS NOT NULL)) \
+             AND (COALESCE(JSON_LENGTH(`posts`.`tags`), 0) = ?))"
+        );
+
+        let update = Update::table("posts")
+            .set(
+                nautilus_core::ColumnMarker::new("posts", "tags"),
+                Expr::list_append(
+                    Expr::column("tags"),
+                    vec![Value::String("a".to_string()), Value::Bool(true)],
+                ),
+            )
+            .build()
+            .unwrap();
+        let sql = MysqlDialect.render_update(&update).unwrap();
+        assert_eq!(
+            sql.text,
+            "UPDATE `posts` SET `tags` = JSON_MERGE_PRESERVE(COALESCE(`tags`, JSON_ARRAY()), ?)"
+        );
+        assert_eq!(
+            sql.params,
+            vec![Value::Array(vec![
+                Value::String("a".to_string()),
+                Value::Bool(true)
+            ])]
+        );
     }
 
     #[test]

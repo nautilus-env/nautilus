@@ -103,6 +103,63 @@ fn atomic_operator<'a>(
     Ok(found)
 }
 
+/// Read a list field's input as one of its update operators, if that is what
+/// it is: `set` writes the list given, `push` appends elements to the list
+/// the row holds.
+///
+/// A list's value is an array, so any object written to one is an operator
+/// object, and one that is not exactly one of the two is rejected.
+fn list_operator<'a>(
+    json: &'a JsonValue,
+    field: &FieldIr,
+) -> Result<Option<(&'a str, &'a JsonValue)>, ProtocolError> {
+    let Some(object) = json.as_object().filter(|_| field.is_array) else {
+        return Ok(None);
+    };
+    let mut entries = object.iter();
+    match (entries.next(), entries.next()) {
+        (Some((operator, operand)), None) if operator == "set" || operator == "push" => {
+            Ok(Some((operator.as_str(), operand)))
+        }
+        _ => Err(list_input_error(field)),
+    }
+}
+
+fn list_input_error(field: &FieldIr) -> ProtocolError {
+    ProtocolError::InvalidParams(format!(
+        "List field '{}' takes an array value, {{\"set\": [...]}} or, in an update, {{\"push\": ...}}",
+        field.logical_name
+    ))
+}
+
+/// `push`: the row's list with the operand appended, an element or an array
+/// of elements. The database appends to whatever the row holds when the
+/// statement runs, so two concurrent pushes both land; a list never written
+/// becomes the elements pushed.
+fn list_push_assignment(field: &FieldIr, operand: &JsonValue) -> Result<Assignment, ProtocolError> {
+    if !crate::conversion::compares_list_elements(&field.field_type) {
+        return Err(ProtocolError::InvalidParams(format!(
+            "'push' does not support list field '{}'; write the whole list instead",
+            field.logical_name
+        )));
+    }
+    let elements = match operand {
+        JsonValue::Array(elements) => elements.as_slice(),
+        single => std::slice::from_ref(single),
+    };
+    let items = crate::conversion::list_element_values(
+        elements,
+        &field.field_type,
+        field.storage_strategy == Some(StorageStrategy::Json),
+        "push",
+        &field.logical_name,
+    )?;
+    Ok(Assignment::Expr(Expr::list_append(
+        Expr::column(&field.db_name),
+        items,
+    )))
+}
+
 /// Whether an arithmetic operator can be applied to the field's type.
 fn accepts_arithmetic(field: &FieldIr) -> bool {
     !field.is_array
@@ -120,6 +177,15 @@ fn field_assignment(
     data_obj: &JsonMap<String, JsonValue>,
     field: &FieldIr,
 ) -> Result<Option<Assignment>, ProtocolError> {
+    if let Some(json) = row_field_json(data_obj, field)
+        && let Some((operator, operand)) = list_operator(json, field)?
+    {
+        return match operator {
+            "push" => list_push_assignment(field, operand).map(Some),
+            _ => convert_field_input(state, operand, field)
+                .map(|value| Some(Assignment::Value(value))),
+        };
+    }
     let operator = match row_field_json(data_obj, field) {
         Some(json) => atomic_operator(json, field)?,
         None => None,
@@ -229,8 +295,12 @@ pub(super) fn field_input_value(
         return Ok(None);
     };
 
-    let json_val = match atomic_operator(json_val, field)? {
-        Some((operator, operand)) if atomic_operator_sql(operator).is_none() => operand,
+    let operator = match list_operator(json_val, field)? {
+        Some(list_operator) => Some(list_operator),
+        None => atomic_operator(json_val, field)?,
+    };
+    let json_val = match operator {
+        Some(("set", operand)) => operand,
         Some((operator, _)) => {
             return Err(ProtocolError::InvalidParams(match mode {
                 FieldInputMode::Create => format!(
@@ -266,10 +336,7 @@ fn convert_field_input(
     field: &FieldIr,
 ) -> Result<Value, ProtocolError> {
     if field.is_array && !json_val.is_array() && !json_val.is_null() {
-        return Err(ProtocolError::InvalidParams(format!(
-            "List field '{}' takes an array value; scalar values and update operators are not supported",
-            field.logical_name
-        )));
+        return Err(list_input_error(field));
     }
     crate::conversion::ensure_scalar_input(
         json_val,
@@ -300,11 +367,14 @@ fn convert_field_input(
     // A native array binds as an array of its element type, so each element is
     // converted as a value of the field. Converted as a whole, the list kept
     // decimals, timestamps and enum labels as text and turned a UUID-shaped
-    // string into a `Uuid`, so it was bound as `text[]` or as JSON text.
+    // string into a `Uuid`, so it was bound as `text[]` or as JSON text. An
+    // enum list stored as JSON is converted the same way, which checks each
+    // label against the variants and stores the same text.
     if let (JsonValue::Array(items), ResolvedFieldType::Scalar(_) | ResolvedFieldType::Enum { .. }) =
         (json_val, &field.field_type)
         && field.is_array
-        && field.storage_strategy != Some(StorageStrategy::Json)
+        && (field.storage_strategy != Some(StorageStrategy::Json)
+            || matches!(field.field_type, ResolvedFieldType::Enum { .. }))
     {
         return items
             .iter()

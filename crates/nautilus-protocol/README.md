@@ -71,6 +71,27 @@ It is accepted on `String`, `Char`, `VarChar` and `Citext` fields and refused
 In `having`, it applies to a grouped field or to the `_min` / `_max` of a text
 field.
 
+## List filters and `push`
+
+A list field takes an object of the list operators, all of which have to hold:
+`has` (an element), `hasEvery` and `hasSome` (arrays of elements) and
+`isEmpty` (a boolean). Any other operator, or a bare value, is refused
+(`InvalidFilter`):
+
+```json
+{ "tags": { "hasSome": ["rust", "go"], "isEmpty": false } }
+```
+
+A list never written is NULL in the database and the operators treat it as
+empty: `isEmpty: true` holds for it, `has` does not, and the `NOT` of `has`
+does. `hasEvery: []` holds for every row and `hasSome: []` for none. Lists of
+`Json`, `Jsonb`, `Xml`, `Bytes`, `Hstore`, vectors, spatial and composite
+types take only `isEmpty`.
+
+In `data`, a list field takes an array, `{"set": [...]}`, or, in an update,
+`{"push": element}` / `{"push": [...]}`, which appends in the database to the
+list the row holds. An element is never null, an array or an object.
+
 ## Rows
 
 Every method that answers with rows (`query.find*`, the row-returning mutations, `query.groupBy`,

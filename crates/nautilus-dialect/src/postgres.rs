@@ -384,6 +384,25 @@ fn render_expr_owned(ctx: &mut RenderContext, expr: &mut Expr) {
             }
         }
         Expr::FunctionCall { name, args } => {
+            match (name.as_str(), args.as_mut_slice()) {
+                (nautilus_core::expr::LIST_LENGTH_FUNCTION, [list]) => {
+                    // `cardinality`, not `array_length(list, 1)`, which is
+                    // NULL for an empty array.
+                    ctx.sql.push_str("COALESCE(cardinality(");
+                    render_expr_owned(ctx, list);
+                    ctx.sql.push_str("), 0)");
+                    return;
+                }
+                (nautilus_core::expr::LIST_APPEND_FUNCTION, [list, items]) => {
+                    ctx.sql.push('(');
+                    render_expr_owned(ctx, list);
+                    ctx.sql.push_str(" || ");
+                    render_expr_owned(ctx, items);
+                    ctx.sql.push(')');
+                    return;
+                }
+                _ => {}
+            }
             if args.len() == 2 {
                 let op = match name.as_str() {
                     nautilus_core::expr::VECTOR_L2_DISTANCE_FUNCTION => Some("<->"),
@@ -1206,6 +1225,56 @@ mod tests {
         assert_eq!(
             dialect.render_select(&select).unwrap().text,
             "SELECT * FROM \"orders\" WHERE (\"orders\".\"unit_prices\" @> '{}')"
+        );
+    }
+
+    #[test]
+    fn list_filters_and_append_render_with_array_operators() {
+        let dialect = PostgresDialect;
+        let ranks = || Expr::qualified_column("players", "ranks");
+        // A `SmallInt` list's elements arrive as `int2` extension values, so the
+        // bound `text[]` is cast to the column's array type.
+        let int2 = |value: &str| Value::Extension {
+            value: value.to_string(),
+            type_name: "int2".to_string(),
+        };
+
+        let select = Select::from_table("players")
+            .filter(
+                Expr::list_has_every(ranks(), vec![int2("1"), int2("2")])
+                    .and(!Expr::list_has_some(ranks(), vec![int2("9")]))
+                    .and(Expr::list_length(ranks()).eq(Expr::param(0))),
+            )
+            .build()
+            .unwrap();
+        let sql = dialect.render_select(&select).unwrap();
+        assert_eq!(
+            sql.text,
+            "SELECT * FROM \"players\" WHERE ((((\"players\".\"ranks\" @> $1::\"int2\"[]) \
+             AND (\"players\".\"ranks\" IS NOT NULL)) AND NOT (((\"players\".\"ranks\" && $2::\"int2\"[]) \
+             AND (\"players\".\"ranks\" IS NOT NULL)))) AND (COALESCE(cardinality(\"players\".\"ranks\"), 0) = $3))"
+        );
+        assert_eq!(sql.params.len(), 3);
+
+        let update = Update::table("players")
+            .set(
+                nautilus_core::ColumnMarker::new("players", "tags"),
+                Expr::list_append(Expr::column("tags"), vec![Value::String("a".to_string())]),
+            )
+            .set(
+                nautilus_core::ColumnMarker::new("players", "badges"),
+                Expr::list_append(Expr::column("badges"), Vec::new()),
+            )
+            .build()
+            .unwrap();
+        let sql = dialect.render_update(&update).unwrap();
+        assert_eq!(
+            sql.text,
+            "UPDATE \"players\" SET \"tags\" = (\"tags\" || $1), \"badges\" = \"badges\""
+        );
+        assert_eq!(
+            sql.params,
+            vec![Value::Array(vec![Value::String("a".to_string())])]
         );
     }
 

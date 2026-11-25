@@ -21,7 +21,7 @@ async def main() -> None:
         row = await db.order.create(data)
         assert row.weights == [1.0, 2.5]
         assert row.metadata == {"increment": 1}
-        for invalid in ({"increment": 1}, {"set": 1.5}, {"set": [4.5]}, {}, 1.5):
+        for invalid in ({"increment": 1}, {"set": 1.5}, {"set": [4.5], "push": 1}, {}, 1.5):
             try:
                 await db.order.update(where={"id": 1}, data={"weights": invalid})
             except InternalError as error:

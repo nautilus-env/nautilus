@@ -98,6 +98,8 @@ pub(super) struct JsFieldSets {
     pub(super) order_by: Vec<JsOrderByFieldContext>,
     pub(super) numeric: Vec<JsAggregateFieldContext>,
     pub(super) min_max: Vec<JsAggregateFieldContext>,
+    /// Some list field takes `ListFilter` and `ListUpdate`.
+    pub(super) has_list_filters: bool,
 }
 
 pub(super) fn build_scalar_fields(
@@ -113,7 +115,12 @@ pub(super) fn build_scalar_fields(
 
         let base_type = output_base_ts_type(field, &ir.enums, extensions);
         let ts_type = exact_output_ts_type(field, base_type.clone());
-        let input_ts_type = exact_input_ts_type(field, input_base_ts_type(field, extensions));
+        let input_element_type = input_base_ts_type(field, extensions);
+        let list_element_type = scalar
+            .takes_list_filters()
+            .then(|| input_element_type.clone());
+        sets.has_list_filters |= list_element_type.is_some();
+        let input_ts_type = exact_input_ts_type(field, input_element_type);
         let raw_base_type = get_base_ts_type(field, &ir.enums);
         let auto_generated = scalar.is_database_generated();
         let default_val = get_ts_default_value(field);
@@ -150,6 +157,17 @@ pub(super) fn build_scalar_fields(
                 &raw_base_type,
                 &ts_type,
             ));
+        } else if let Some(element) = &list_element_type {
+            sets.where_input.push(JsWhereInputFieldContext {
+                name: field.logical_name.clone(),
+                base_type: raw_base_type.clone(),
+                ts_type: ts_type.clone(),
+                where_ts_type: format!("ListFilter<{element}>"),
+                is_nullable: false,
+                is_vector: false,
+                enum_filter: String::new(),
+                operators: Vec::new(),
+            });
         }
 
         if !auto_generated {
@@ -167,6 +185,9 @@ pub(super) fn build_scalar_fields(
                 ResolvedFieldType::Scalar(ScalarType::Int | ScalarType::BigInt)
             );
         if !is_auto_pk {
+            let list_operators = list_element_type
+                .as_ref()
+                .map(|element| format!("ListUpdate<{element}>"));
             let operator_ts_type = scalar
                 .numeric_scalar()
                 .map(|scalar_type| {
@@ -175,6 +196,7 @@ pub(super) fn build_scalar_fields(
                         "{{ set?: {operand}; increment?: {operand}; decrement?: {operand};                          multiply?: {operand}; divide?: {operand} }}"
                     )
                 })
+                .or(list_operators)
                 .unwrap_or_default();
             sets.update_input.push(JsUpdateInputFieldContext {
                 name: field.logical_name.clone(),
@@ -234,7 +256,14 @@ fn extension_wire_adapter(
         WireAdapter::From => "from",
         WireAdapter::ToInput => "toWireInput",
     };
-    if field.is_array {
+    if field.is_array && matches!(adapter, WireAdapter::ToInput) {
+        // A list's input is also an update operator's operand or the element
+        // of `has`.
+        format!(
+            "(value) => _serializeListInput(value, item => {}.{}(item))",
+            ty.type_name, method
+        )
+    } else if field.is_array {
         format!(
             "(value) => Array.isArray(value) ? value.map(item => {}.{}(item)) : value",
             ty.type_name, method

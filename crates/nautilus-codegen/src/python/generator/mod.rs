@@ -106,6 +106,7 @@ fn model_context(
     context.insert("has_enums", &!view.enum_imports.is_empty());
     context.insert("enum_imports", &view.enum_imports);
     context.insert("enum_filters", &build_enum_filters(&view.enum_imports));
+    context.insert("list_types", &fields.list_types);
     context.insert(
         "has_composite_types",
         &!view.composite_type_imports.is_empty(),

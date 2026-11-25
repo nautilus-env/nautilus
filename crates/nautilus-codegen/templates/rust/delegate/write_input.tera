@@ -72,6 +72,10 @@ pub struct {{ model_name }}UpdateInput {
     /// {{ field.name }} column: a value to write, or arithmetic the database
     /// applies to the row's current one.
     pub {{ field.name }}: Option<crate::NumericUpdate<{{ field.rust_type }}, {{ field.base_rust_type }}>>,
+{%- elif field.takes_list_filters %}
+    /// {{ field.name }} column: a list to write, or elements the database
+    /// appends to the row's current one.
+    pub {{ field.name }}: Option<crate::ListUpdate<{{ field.element_rust_type }}>>,
 {%- else %}
     /// {{ field.name }} column.
     pub {{ field.name }}: Option<{{ field.rust_type }}>,
@@ -104,6 +108,8 @@ impl {{ model_name }}UpdateInput {
                 "{{ field.db_name }}".to_string(),
 {%- if field.accepts_arithmetic %}
                 value.to_engine_json(),
+{%- elif field.takes_list_filters %}
+                value.to_engine_json(nautilus_core::Value::{{ field.value_ctor }}),
 {%- elif field.is_optional %}
                 match value {
                     Some(inner) => nautilus_core::Value::from(inner.clone()).to_json_plain(),

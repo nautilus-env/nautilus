@@ -1,5 +1,7 @@
 //! List columns have a value type of their own, never their element's filters
-//! or arithmetic operators. Scalar columns must retain those operations.
+//! or arithmetic operators: they take the list filters and `push` instead,
+//! when the list filters can compare their elements. Scalar columns must
+//! retain their operations.
 
 use nautilus_codegen::{js::generate_all_js_models, python::generate_all_python_models};
 use nautilus_schema::validate_schema_source;
@@ -18,6 +20,9 @@ const LIST_FIELDS: &[&str] = &[
     "sequences",
     "addresses",
 ];
+/// The lists whose elements the list filters cannot compare: `Bytes` and a
+/// composite type.
+const UNFILTERED_LISTS: &[&str] = &["files", "addresses"];
 
 fn declaration<'a>(code: &'a str, header: &str) -> Vec<&'a str> {
     let mut lines = code.lines().skip_while(|line| !line.starts_with(header));
@@ -32,8 +37,22 @@ fn python_lists_are_writable_and_countable_but_have_no_scalar_operations() {
     let ir = validate_schema_source(SCHEMA).unwrap().ir;
     let files = generate_all_python_models(&ir, true, 3).unwrap();
     let code = &files.iter().find(|(name, _)| name == "order.py").unwrap().1;
+    let where_input = declaration(code, "class OrderWhereInput(");
+    for field in LIST_FIELDS {
+        let line = where_input
+            .iter()
+            .find(|line| line.starts_with(&format!("    {field}:")));
+        if UNFILTERED_LISTS.contains(field) {
+            assert!(line.is_none(), "OrderWhereInput offers {field}");
+        } else {
+            let line = line.unwrap_or_else(|| panic!("OrderWhereInput lacks {field}"));
+            assert!(
+                line.contains("ListFilter]") && !line.contains("Union"),
+                "{line}"
+            );
+        }
+    }
     for header in [
-        "class OrderWhereInput(",
         "class OrderAvgAggregateInput(",
         "class OrderSumAggregateInput(",
         "class OrderMinAggregateInput(",
@@ -69,6 +88,11 @@ fn python_lists_are_writable_and_countable_but_have_no_scalar_operations() {
             line.contains("List[") && !line.contains("FieldUpdate"),
             "{line}"
         );
+        assert_eq!(
+            line.contains("ListUpdate]"),
+            !UNFILTERED_LISTS.contains(field),
+            "{line}"
+        );
         assert!(
             create
                 .iter()
@@ -92,8 +116,19 @@ fn javascript_lists_are_writable_and_countable_but_have_no_scalar_operations() {
         .find(|(name, _)| name.starts_with("order."))
         .unwrap()
         .1;
+    let where_input = declaration(code, "export interface OrderWhereInput {");
+    for field in LIST_FIELDS {
+        let line = where_input
+            .iter()
+            .find(|line| line.starts_with(&format!("  {field}?")));
+        if UNFILTERED_LISTS.contains(field) {
+            assert!(line.is_none(), "OrderWhereInput offers {field}");
+        } else {
+            let line = line.unwrap_or_else(|| panic!("OrderWhereInput lacks {field}"));
+            assert!(line.contains(": ListFilter<"), "{line}");
+        }
+    }
     for header in [
-        "export interface OrderWhereInput {",
         "export interface OrderAvgAggregateInput {",
         "export interface OrderSumAggregateInput {",
         "export interface OrderMinAggregateInput {",
@@ -118,8 +153,10 @@ fn javascript_lists_are_writable_and_countable_but_have_no_scalar_operations() {
             .iter()
             .find(|line| line.starts_with(&format!("  {field}?")))
             .unwrap();
-        assert!(
-            !line.contains("increment") && !line.contains("set?"),
+        assert!(!line.contains("increment"), "{line}");
+        assert_eq!(
+            line.contains("| ListUpdate<"),
+            !UNFILTERED_LISTS.contains(field),
             "{line}"
         );
         assert!(

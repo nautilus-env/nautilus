@@ -86,7 +86,11 @@ const _FILTER_OPERATOR_KEYS = new Set([
   'equals',
   'gt',
   'gte',
+  'has',
+  'hasEvery',
+  'hasSome',
   'in',
+  'isEmpty',
   'isNull',
   'isNotNull',
   'like',
@@ -141,13 +145,35 @@ function _serializeScalarInput(fieldName, value) {
 }
 
 function _serializeFilterInput(fieldName, operator, value) {
-  if (operator === 'mode') return value;
+  if (operator === 'mode' || operator === 'isEmpty') return value;
   const serializer = _usersFieldExtensionToWire[fieldName];
   if (value == null || !serializer) return _toWireValue(value);
   if ((operator === 'in' || operator === 'notIn') && Array.isArray(value)) {
     return value.map(item => (item == null ? _toWireValue(item) : _toWireValue(serializer(item))));
   }
   return _toWireValue(serializer(value));
+}
+
+/**
+ * The input of a list field with `element` applied to each of its elements:
+ * a list, each operand of an update operator (`set` takes a list, `push` an
+ * element or a list), or an element on its own, as `has` takes it. Any other
+ * object is an element: an extension value may be written as one.
+ */
+function _serializeListInput(value, element) {
+  if (Array.isArray(value)) return value.map(item => element(item));
+  if (_isListUpdateOperatorObject(value)) {
+    return Object.fromEntries(
+      Object.entries(value).map(([operator, operand]) => [operator, _serializeListInput(operand, element)]),
+    );
+  }
+  return element(value);
+}
+
+function _isListUpdateOperatorObject(value) {
+  if (value == null || typeof value !== 'object' || Array.isArray(value)) return false;
+  const keys = Object.keys(value);
+  return keys.length > 0 && keys.every(key => key === 'set' || key === 'push');
 }
 
 function _serializeNearestInput(nearest) {

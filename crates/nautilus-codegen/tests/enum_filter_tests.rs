@@ -78,10 +78,22 @@ fn the_python_where_input_takes_enum_filters() {
         assert!(where_input.contains(&expected), "{expected}:\n{task}");
     }
     assert!(
-        where_input
-            .iter()
-            .all(|line| !line.starts_with("    history:")),
-        "the operators compare one value, so an array field does not take them:\n{task}"
+        where_input.contains(&"    history: NotRequired[EnumStatusListFilter]"),
+        "a list of the enum takes the list filters, not the enum's operators:\n{task}"
+    );
+    let list_filter = declaration(&task, "class EnumStatusListFilter(TypedDict, total=False):");
+    for expected in [
+        "    has: NotRequired[Status]",
+        "    has_every: NotRequired[List[Status]]",
+        "    has_some: NotRequired[List[Status]]",
+        "    is_empty: NotRequired[bool]",
+    ] {
+        assert!(list_filter.contains(&expected), "{expected}:\n{task}");
+    }
+    let update = declaration(&task, "class TaskUpdateInput(");
+    assert!(
+        update.contains(&"    history: NotRequired[Union[List[Status], EnumStatusListUpdate]]"),
+        "{task}"
     );
 
     let filter = declaration(&task, "class EnumStatusFilter(TypedDict, total=False):");
@@ -170,7 +182,15 @@ fn the_typescript_where_input_takes_enum_filters() {
     ] {
         assert!(where_input.contains(&expected), "{expected}:\n{task}");
     }
-    assert!(where_input.iter().all(|line| !line.contains("history")));
+    assert!(
+        where_input.contains(&"  history?: ListFilter<Status>;"),
+        "a list of the enum takes the list filters:\n{task}"
+    );
+    let update = declaration(task, "export interface TaskUpdateInput {");
+    assert!(
+        update.contains(&"  history?: Status[] | ListUpdate<Status>;"),
+        "{task}"
+    );
     let filter = declaration(task, "export interface EnumFilter<T> {");
     for expected in [
         "  in?:     T[];",

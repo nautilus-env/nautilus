@@ -16,6 +16,21 @@ pub const VECTOR_COSINE_DISTANCE_FUNCTION: &str = "__nautilus_vector_cosine_dist
 /// `LOWER`.
 pub const LOWER_FUNCTION: &str = "LOWER";
 
+/// Internal function marker for the number of elements of a list column, with
+/// a NULL list (one never written, which reads back empty) counted as empty.
+///
+/// PostgreSQL renders `COALESCE(cardinality(list), 0)`; SQLite and MySQL,
+/// which store lists as JSON, measure the JSON array.
+pub const LIST_LENGTH_FUNCTION: &str = "__nautilus_list_length";
+/// Internal function marker for a list column with elements appended, as the
+/// `SET` of an update writes it. The second argument is the bound array of the
+/// elements.
+///
+/// PostgreSQL renders `(list || $1)`; MySQL merges the JSON arrays and SQLite
+/// inserts each element at the end of the JSON array. A NULL list becomes the
+/// appended elements.
+pub const LIST_APPEND_FUNCTION: &str = "__nautilus_list_append";
+
 /// Internal aggregate marker for `MIN` over a UUID column.
 ///
 /// PostgreSQL orders `uuid` values but has no `min` or `max` for them, so its
@@ -458,6 +473,91 @@ impl Expr {
             },
             _ => None,
         }
+    }
+
+    /// Rows whose list holds every element of `items` (`@>` on PostgreSQL).
+    ///
+    /// A list never written is NULL in the database and reads back empty, and
+    /// the predicate treats it as empty: false for it, so its negation is
+    /// true. With no `items` it holds for every row.
+    pub fn list_has_every(list: Expr, items: Vec<Value>) -> Self {
+        if items.is_empty() {
+            return Expr::list_length(list).ge(Expr::param(0));
+        }
+        Expr::list_element_predicate(list, BinaryOp::ArrayContains, items)
+    }
+
+    /// Rows whose list holds at least one element of `items` (`&&` on
+    /// PostgreSQL). A NULL list counts as empty, as for
+    /// [`list_has_every`](Self::list_has_every). With no `items` it holds for
+    /// no row.
+    pub fn list_has_some(list: Expr, items: Vec<Value>) -> Self {
+        if items.is_empty() {
+            return Expr::list_length(list).lt(Expr::param(0));
+        }
+        Expr::list_element_predicate(list, BinaryOp::ArrayOverlaps, items)
+    }
+
+    /// `list <op> items AND list IS NOT NULL`: the test alone is NULL for a
+    /// NULL list on PostgreSQL and MySQL, and so is its negation, which would
+    /// leave the row out of a `NOT`. The second test keeps the index on
+    /// `list` usable, where a `COALESCE` around the list would not.
+    fn list_element_predicate(list: Expr, op: BinaryOp, items: Vec<Value>) -> Self {
+        Expr::Binary {
+            left: Box::new(list.clone()),
+            op,
+            right: Box::new(Expr::Param(Value::Array(items))),
+        }
+        .and(list.is_not_null())
+    }
+
+    /// The list, operator and elements of a predicate built by
+    /// [`list_has_every`](Self::list_has_every) or
+    /// [`list_has_some`](Self::list_has_some) with elements, or `None` for
+    /// any other expression.
+    #[must_use]
+    pub fn list_element_parts(&self) -> Option<(&Expr, &BinaryOp, &[Value])> {
+        let Expr::Binary {
+            left,
+            op: BinaryOp::And,
+            right,
+        } = self
+        else {
+            return None;
+        };
+        let (
+            Expr::Binary {
+                left: list,
+                op: op @ (BinaryOp::ArrayContains | BinaryOp::ArrayOverlaps),
+                right: items,
+            },
+            Expr::IsNotNull(checked),
+        ) = (left.as_ref(), right.as_ref())
+        else {
+            return None;
+        };
+        match items.as_ref() {
+            Expr::Param(Value::Array(items)) if checked == list => Some((list, op, items)),
+            _ => None,
+        }
+    }
+
+    /// The number of elements of a list, 0 for a NULL list. See
+    /// [`LIST_LENGTH_FUNCTION`].
+    pub fn list_length(list: Expr) -> Self {
+        Expr::function_call(LIST_LENGTH_FUNCTION, vec![list])
+    }
+
+    /// `list` with `items` appended, the right-hand side of an update's `SET`.
+    /// With no `items`, `list` itself. See [`LIST_APPEND_FUNCTION`].
+    pub fn list_append(list: Expr, items: Vec<Value>) -> Self {
+        if items.is_empty() {
+            return list;
+        }
+        Expr::function_call(
+            LIST_APPEND_FUNCTION,
+            vec![list, Expr::Param(Value::Array(items))],
+        )
     }
 
     /// Creates an internal vector-distance expression for pgvector ordering.

@@ -179,6 +179,25 @@ impl ScalarType {
         )
     }
 
+    /// Returns `true` for the scalars whose lists take the element filters
+    /// `has`, `hasEvery` and `hasSome`: the ones every supported database
+    /// compares for equality inside a list. PostgreSQL has no equality for
+    /// `json` and `xml`, and `Bytes`, `Hstore`, vectors and the spatial types
+    /// are left out with them.
+    pub fn compares_list_elements(self) -> bool {
+        !matches!(
+            self,
+            ScalarType::Json
+                | ScalarType::Jsonb
+                | ScalarType::Xml
+                | ScalarType::Bytes
+                | ScalarType::Hstore
+                | ScalarType::Vector { .. }
+                | ScalarType::Geometry
+                | ScalarType::Geography
+        )
+    }
+
     /// Returns `true` when this scalar is a pgvector `Vector(dim)`.
     pub fn is_vector(self) -> bool {
         matches!(self, ScalarType::Vector { .. })

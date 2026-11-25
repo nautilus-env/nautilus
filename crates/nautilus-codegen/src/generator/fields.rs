@@ -40,6 +40,15 @@ pub(super) struct FieldContext {
     /// or `float4_list` for a `Float4[]`, whose `Vec<f32>` would otherwise
     /// become a pgvector value.
     pub(super) value_ctor: &'static str,
+    /// `true` for a list whose update takes `ListUpdate`: its elements are
+    /// ones the list filters compare.
+    pub(super) takes_list_filters: bool,
+    /// The Rust type of one element of a list, the field's own type otherwise.
+    pub(super) element_rust_type: String,
+    /// The PostgreSQL element type a native array column's accessor names,
+    /// where it differs from the type its elements bind as; empty otherwise.
+    /// See `Column::with_array_element_type`.
+    pub(super) array_element_type: &'static str,
     pub(super) doc_comment: String,
 }
 
@@ -154,12 +163,18 @@ pub(super) fn scalar_field_context(
     extensions: &ExtensionRegistry,
 ) -> FieldContext {
     let field = scalar.field;
-    let column_type = match &field.field_type {
+    let element_type = match &field.field_type {
         ResolvedFieldType::Scalar(scalar) => scalar_to_rust_type(scalar, extensions),
         ResolvedFieldType::Enum { enum_name, .. } => enum_name.clone(),
         ResolvedFieldType::CompositeType { type_name, .. } => type_name.clone(),
         _ => String::new(),
     };
+    let column_type = if field.is_array {
+        format!("Vec<{element_type}>")
+    } else {
+        element_type.clone()
+    };
+    let native_array = field.is_array && field.storage_strategy != Some(StorageStrategy::Json);
 
     FieldContext {
         name: scalar.snake_name(),
@@ -185,6 +200,14 @@ pub(super) fn scalar_field_context(
             "float4_list"
         } else {
             "from"
+        },
+        takes_list_filters: scalar.takes_list_filters(),
+        element_rust_type: element_type,
+        array_element_type: match &field.field_type {
+            ResolvedFieldType::Scalar(ScalarType::SmallInt) if native_array => "int2",
+            ResolvedFieldType::Scalar(ScalarType::VarChar { .. }) if native_array => "varchar",
+            ResolvedFieldType::Scalar(ScalarType::Char { .. }) if native_array => "bpchar",
+            _ => "",
         },
         doc_comment: scalar.doc_comment.clone(),
     }

@@ -376,3 +376,138 @@ async fn error_codes_messages_and_details_match_all_engine_adapters() {
         assert_ne!(rpc.code, ProtocolError::Internal(String::new()).code());
     }
 }
+
+/// The list filters of a `Column<Vec<T>>` find the same rows rendered by the
+/// client itself and sent to the engine as `hasEvery` / `hasSome` /
+/// `isEmpty`, as the wire filter finds over RPC; a list never written counts
+/// as empty in both. `ListUpdate::Push` appends in every mode.
+#[tokio::test]
+async fn list_filters_and_push_match_direct_and_engine_paths() {
+    use nautilus_client::{ListUpdate, Tagged, TaggedCountArgs, TaggedUpdateArgs, TaggedUpdateInput};
+
+    let (state, client, _dir) = fixture().await;
+    for row in [
+        json!({"id": 1, "tags": ["rust", "go"], "ranks": [1, 2]}),
+        json!({"id": 2, "tags": ["python"], "ranks": [3]}),
+        json!({"id": 3, "tags": [], "ranks": []}),
+        json!({"id": 4}),
+    ] {
+        let mut create = params("Tagged");
+        create["data"] = row;
+        common::call_rpc_json(&state, "query.create", create).await;
+    }
+    let words = |items: &[&str]| items.iter().map(|item| item.to_string()).collect::<Vec<_>>();
+    let cases = [
+        (
+            Tagged::tags().has("rust".to_string()),
+            json!({"tags": {"has": "rust"}}),
+            vec![1],
+        ),
+        (
+            !Tagged::tags().has("rust".to_string()),
+            json!({"NOT": {"tags": {"has": "rust"}}}),
+            vec![2, 3, 4],
+        ),
+        (
+            Tagged::tags().has_every(words(&["go", "rust"])),
+            json!({"tags": {"hasEvery": ["go", "rust"]}}),
+            vec![1],
+        ),
+        (
+            Tagged::tags().has_some(words(&["go", "python"])),
+            json!({"tags": {"hasSome": ["go", "python"]}}),
+            vec![1, 2],
+        ),
+        (
+            Tagged::tags().has_every(Vec::new()),
+            json!({"tags": {"hasEvery": []}}),
+            vec![1, 2, 3, 4],
+        ),
+        (
+            Tagged::tags().has_some(Vec::new()),
+            json!({"tags": {"hasSome": []}}),
+            vec![],
+        ),
+        (
+            Tagged::tags().is_empty(),
+            json!({"tags": {"isEmpty": true}}),
+            vec![3, 4],
+        ),
+        (
+            Tagged::tags().is_not_empty().and(Tagged::ranks().has(2)),
+            json!({"AND": [{"tags": {"isEmpty": false}}, {"rank_list": {"has": 2}}]}),
+            vec![1],
+        ),
+    ];
+    for (filter, wire, expected) in cases {
+        let mut read = params("Tagged");
+        read["args"] = json!({"where": wire, "orderBy": [{"id": "asc"}]});
+        let rpc = common::call_rpc_json(&state, "query.findMany", read).await;
+        let rpc_ids: Vec<i64> = rpc["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["tagged_rows__tagged_id"].as_i64().unwrap())
+            .collect();
+        assert_eq!(rpc_ids, expected, "{wire}");
+        for mode in [EngineMode::Auto, EngineMode::Always, EngineMode::Never] {
+            let rows = Tagged::nautilus(&client.clone().with_engine_mode(mode))
+                .find_many(FindManyArgs {
+                    where_: Some(filter.clone()),
+                    order_by: vec![Tagged::id().asc()],
+                    ..Default::default()
+                })
+                .await
+                .unwrap();
+            let ids: Vec<i64> = rows.iter().map(|row| i64::from(row.id)).collect();
+            assert_eq!(ids, expected, "{wire} {mode:?}");
+        }
+        let count = Tagged::nautilus(&client)
+            .count(TaggedCountArgs {
+                where_: Some(filter),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!(count, expected.len() as i64, "{wire} count");
+    }
+
+    let mut lists = Vec::new();
+    for (mode, id) in [
+        (EngineMode::Auto, 1),
+        (EngineMode::Always, 1),
+        (EngineMode::Never, 1),
+        (EngineMode::Always, 4),
+        (EngineMode::Never, 4),
+    ] {
+        let updated = Tagged::nautilus(&client.clone().with_engine_mode(mode))
+            .update(TaggedUpdateArgs {
+                where_: Some(Tagged::id().eq(id)),
+                data: TaggedUpdateInput {
+                    tags: Some(ListUpdate::Push(words(&[&format!("{mode:?}")]))),
+                    ranks: Some(vec![9].into()),
+                    ..Default::default()
+                },
+            })
+            .await
+            .unwrap();
+        lists.push((updated.len(), id, updated.first().map(|row| row.ranks.clone())));
+    }
+    for (updated, id, ranks) in &lists {
+        if *updated > 0 {
+            assert_eq!(ranks, &Some(vec![9]), "row {id}");
+        }
+    }
+    let read = |id: i32| {
+        let client = client.clone();
+        async move {
+            Tagged::nautilus(&client)
+                .find_unique(FindUniqueArgs::new(Tagged::id().eq(id)))
+                .await
+                .unwrap()
+                .unwrap()
+        }
+    };
+    assert_eq!(read(1).await.tags, words(&["rust", "go", "Auto", "Always", "Never"]));
+    assert_eq!(read(4).await.tags, words(&["Always", "Never"]));
+}

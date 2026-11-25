@@ -19,6 +19,10 @@ pub(crate) type FieldTypeMap = HashMap<String, FilterFieldType>;
 pub(crate) struct FilterFieldType {
     pub(crate) field_type: ResolvedFieldType,
     pub(crate) is_array: bool,
+    /// A list kept as a JSON array (`@store(json)`, on SQLite and MySQL)
+    /// rather than a native PostgreSQL array: its filter operands are
+    /// converted as a write converts the whole list.
+    pub(crate) stored_as_json: bool,
 }
 
 /// Metadata needed to compile EXISTS / NOT EXISTS subqueries for a single relation field.

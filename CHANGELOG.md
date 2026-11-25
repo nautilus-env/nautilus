@@ -402,6 +402,26 @@ slower than validating.)
   `_internal/protocol.py` keys its rows, as raw queries, `select`, `group_by` and
   `aggregate` return them. `transaction_batch` results are keyed as before.
 
+### ⚠️ Breaking — list filters in the Rust client
+
+The Rust side of the list filters and `push` (see Added):
+
+- `Column<Vec<T>>::contains_elem`, `contains_all` and `overlaps` are now `has`,
+  `has_every` and `has_some`, the names of the wire operators, and treat a list
+  never written as empty, so `!tags.has(x)` matches it; `is_empty` and
+  `is_not_empty` are new. `contained_by` stays, and has no wire form.
+- The static column accessor of a list field (`Post::tags()`) is a
+  `Column<Vec<T>>`. It was a `Column<T>` of the element type, which offered the
+  element's operators against the whole list.
+- A list field of `<Model>UpdateInput` is an `Option<ListUpdate<T>>`:
+  `Some(list.into())` writes the list, `Some(ListUpdate::Push(elements))`
+  appends to the stored one.
+- `Column::with_array_element_type` names the PostgreSQL element type of a
+  native array that binds its elements as another type (`int2`, `varchar`,
+  `bpchar`); the generated accessors of `SmallInt[]`, `VarChar[]` and `Char[]`
+  lists use it, since PostgreSQL has no `@>` between `smallint[]` and
+  `integer[]`.
+
 ### Added
 
 - **`nautilus update`.** The CLI only said that a newer version existed and
@@ -446,6 +466,31 @@ slower than validating.)
   and `Expr::lower` for the other comparisons. SQLite's `LOWER` folds ASCII
   letters only. The `findMany` plan cache keeps these filters apart from the
   case-sensitive ones.
+- **List filters and `push`.** A list field was refused in a `where` ("does not
+  support where filters") and could only be written whole. It now takes `has`
+  (an element), `hasEvery` and `hasSome` (lists of elements) and `isEmpty`,
+  also in relation filters, include filters, counts and mutations, and an
+  update takes `{"set": [...]}` or `{"push": element}` / `{"push": [...]}`.
+  `push` appends in the database, to the list the row holds when the statement
+  runs (`list || $1` on PostgreSQL, `JSON_MERGE_PRESERVE` on MySQL, one
+  `json_insert` at `$[#]` per element on SQLite), so concurrent pushes all
+  land. A list never written is NULL in the database and every client reads it
+  as empty, and the operators treat it so: `isEmpty` holds for it, `has` does
+  not and its `NOT` does, and a push makes it the elements pushed. On
+  PostgreSQL the filters are `@>` and `&&` on the native array, which a GIN
+  index serves; on SQLite and MySQL a list is the JSON array the client wrote,
+  so its elements compare as JSON values, in the spelling they were written in.
+  Lists of enums and of every scalar except `Json`, `Jsonb`, `Xml`, `Bytes`,
+  `Hstore`, vectors and the spatial types take the element filters and `push`;
+  the others take only `isEmpty`. Python has a `<Type>ListFilter` (`has`,
+  `has_every`, `has_some`, `is_empty`) and a `<Type>ListUpdate` (`set`, `push`)
+  for each element type a model's lists use; TypeScript `ListFilter<T>` and
+  `ListUpdate<T>`; Java `tagsHas`, `tagsHasEvery`, `tagsHasSome`, `tagsIsEmpty`
+  and `tagsPush` (an element or a list); Rust the `Column<Vec<T>>` methods and
+  `ListUpdate` above. MySQL renders `hasSome` as one `JSON_CONTAINS` per
+  element, which also works where `JSON_OVERLAPS` is missing (MySQL before
+  8.0.17, MariaDB before 10.9), and `MysqlDialect` now renders
+  `BinaryOp::ArrayOverlaps` against a bound array instead of refusing it.
 
 ### Security
 
@@ -521,6 +566,18 @@ slower than validating.)
 
 ### Fixed
 
+- **An update operator in an upsert, on PostgreSQL.** An upsert whose `update`
+  used `increment`, `decrement`, `multiply` or `divide` failed with `column
+  reference "views" is ambiguous`: inside `ON CONFLICT DO UPDATE` a bare column
+  names both the stored row and `EXCLUDED`. The column is now qualified with its
+  table. This was already the case in 1.4.2.
+- **The Rust client and a list never written.** A list field left out of a
+  create is NULL, and the Rust client failed to read the row with `NULL value
+  for Vec<String>`. It now reads an empty `Vec`, as the other clients read an
+  empty list. This was already the case in 1.4.2.
+- **Enum lists stored as JSON.** On SQLite and MySQL a write of an enum list
+  stored any string; each label is now checked against the enum's variants, as
+  on PostgreSQL and for a single enum field.
 - **An include beside a filter on the same column, on PostgreSQL.** The child
   query of an include and a `findMany` that filters the foreign key with `in`
   can render the same SQL. A connection prepares a statement once per SQL text,

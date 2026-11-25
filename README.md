@@ -944,6 +944,68 @@ SQLite's `LOWER` folds ASCII letters only, so `É` and `é` still differ there. 
 plain index on the column does not serve a folded comparison; an index on the
 expression `lower(column)` does.
 
+### List filters and `push`
+
+A list field (`tags String[]`) is filtered by what it holds: `has` takes one
+element, `hasEvery` and `hasSome` a list of them, `isEmpty` a boolean. An
+update writes the whole list, or appends to it with `push`, an element or a
+list of elements; the database appends to the list the row holds when the
+statement runs, so two concurrent pushes both land.
+
+```python
+posts = await client.post.find_many(
+    where={"tags": {"has_some": ["rust", "go"]}, "NOT": {"tags": {"has": "draft"}}}
+)
+await client.post.update(where={"id": 1}, data={"tags": {"push": "release"}})
+```
+
+```typescript
+const posts = await client.post.findMany({
+    where: { tags: { hasEvery: ['rust', 'async'] } },
+});
+await client.post.update({ where: { id: 1 }, data: { tags: { push: ['a', 'b'] } } });
+```
+
+```java
+List<Post> posts = client.post().findMany(q -> q
+    .where(w -> w.tagsHas("rust").tagsIsEmpty(false))
+).join();
+client.post().update(u -> u.where(w -> w.id(1)).data(d -> d.tagsPush("release"))).join();
+```
+
+```rust
+let posts = Post::nautilus(&client)
+    .find_many(FindManyArgs {
+        where_: Some(Post::tags().has_some(vec!["rust".into(), "go".into()])),
+        ..Default::default()
+    })
+    .await?;
+Post::nautilus(&client)
+    .update(PostUpdateArgs {
+        where_: Some(Post::id().eq(1)),
+        data: PostUpdateInput {
+            tags: Some(ListUpdate::Push(vec!["release".into()])),
+            ..Default::default()
+        },
+    })
+    .await?;
+```
+
+A list never written is NULL in the database, and every client reads it as an
+empty list. The filters treat it the same way: `isEmpty` holds for it, `has`
+does not and so `NOT` of `has` does, and `push` makes it the elements pushed.
+`hasEvery` with no elements holds for every row, `hasSome` with none for no row.
+The filters work in relation filters, include filters, counts and mutations
+too.
+
+The element filters and `push` take lists of enums and of every scalar except
+`Json`, `Jsonb`, `Xml`, `Bytes`, `Hstore`, vectors and the spatial types, whose
+lists take only `isEmpty` and are written whole. On PostgreSQL the filters are
+`@>` and `&&` on the native array, which a GIN index on the column serves. On
+SQLite and MySQL a list is the JSON array the client wrote, and its elements
+compare as JSON values: a timestamp or a decimal matches only when it is spelled
+as it was written, and strings compare case-sensitively.
+
 ### Streaming Reads
 
 Use `findMany` / `find_many` when you want the final collection in memory and

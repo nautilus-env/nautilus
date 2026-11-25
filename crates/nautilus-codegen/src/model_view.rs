@@ -88,6 +88,18 @@ impl FieldView<'_> {
             && matches!(&self.field.field_type, ResolvedFieldType::Scalar(scalar) if scalar.folds_case())
     }
 
+    /// `true` for a list whose elements the list filters (`has`, `hasEvery`,
+    /// `hasSome`) compare and `push` appends: a list of enums, or of a scalar
+    /// of [`ScalarType::compares_list_elements`].
+    pub(crate) fn takes_list_filters(&self) -> bool {
+        self.field.is_array
+            && match &self.field.field_type {
+                ResolvedFieldType::Enum { .. } => true,
+                ResolvedFieldType::Scalar(scalar) => scalar.compares_list_elements(),
+                _ => false,
+            }
+    }
+
     /// `true` when the `_min` and `_max` inputs list the field: the fields the
     /// engine accepts in `min` and `max`.
     pub(crate) fn has_min_and_max(&self) -> bool {

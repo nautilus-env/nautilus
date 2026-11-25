@@ -36,10 +36,17 @@ FILTER_OPERATOR_KEYS: frozenset[str] = frozenset({
     "equals",
     "gt",
     "gte",
+    "has",
+    "hasEvery",
+    "hasSome",
+    "has_every",
+    "has_some",
     "in",
     "in_",
+    "isEmpty",
     "isNull",
     "isNotNull",
+    "is_empty",
     "is_not_null",
     "is_null",
     "like",
@@ -70,6 +77,9 @@ FILTER_OPERATOR_PROTOCOL_NAMES: Dict[str, str] = {
     "isNotNull": "isNotNull",
     "is_not_null": "isNotNull",
     "is_null": "isNull",
+    "has_every": "hasEvery",
+    "has_some": "hasSome",
+    "is_empty": "isEmpty",
 }
 
 MISSING = object()
@@ -373,6 +383,28 @@ def serialize_wire_value(value: Any) -> Any:
     return value
 
 
+LIST_UPDATE_OPERATORS: FrozenSet[str] = frozenset({"set", "push"})
+
+
+def list_input_serializer(element: Callable[[Any], Any]) -> Callable[[Any], Any]:
+    """The input serializer of a list field, from the one of its elements.
+
+    It serializes each element of a list, each operand of an update operator
+    (``set`` takes a list, ``push`` an element or a list), and an element on
+    its own, as ``has`` takes it. Any other dict is an element: an extension
+    value may be written as one.
+    """
+
+    def serialize(value: Any) -> Any:
+        if isinstance(value, list):
+            return [element(item) for item in value]
+        if isinstance(value, dict) and value and value.keys() <= LIST_UPDATE_OPERATORS:
+            return {operator: serialize(operand) for operator, operand in value.items()}
+        return element(value)
+
+    return serialize
+
+
 def looks_like_filter_operator_dict(value: Dict[str, Any]) -> bool:
     """Tell a filter such as ``{"gt": 1}`` from a plain object value."""
     return bool(value) and all(key in FILTER_OPERATOR_KEYS for key in value)
@@ -618,7 +650,7 @@ class ModelInputCodec:
 
     def filter_input(self, field_name: str, operator: str, value: Any) -> Any:
         """Serialize the operand of ``operator`` applied to ``field_name``."""
-        if operator in ("isNull", "isNotNull", "mode"):
+        if operator in ("isNull", "isNotNull", "isEmpty", "mode"):
             return serialize_wire_value(value)
         serializer = self.extension_input_serializers.get(field_name)
         if value is None or serializer is None:

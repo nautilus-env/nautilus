@@ -6,6 +6,9 @@ impl {{ columns_name }} {
 {%- for field in scalar_fields %}
     pub fn {{ field.name }}(&self) -> nautilus_core::Column<{{ field.rust_type }}> {
         nautilus_core::Column::new("{{ table_name }}", "{{ field.db_name }}")
+{%- if field.array_element_type %}
+            .with_array_element_type("{{ field.array_element_type }}")
+{%- endif %}
     }
 
 {%- endfor %}

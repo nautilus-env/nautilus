@@ -34,6 +34,7 @@ from .._internal.codec import (
     column_positions as _column_positions,
     first_model_of as _first_model_of,
     get_wire_value as _get_wire_value,
+    list_input_serializer as _list_input_serializer,
     logical_aggregate_args as _logical_aggregate_args,
     models_of as _models_of,
     process_select_fields as _process_select_fields,

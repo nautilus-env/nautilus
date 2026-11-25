@@ -16,6 +16,7 @@ use serde_json::Value as JsonValue;
 use super::input::{insert_columns, update_assignments};
 use super::read_back::read_back_upserted_row;
 use crate::conversion::{count_result, mutation_result};
+use crate::filter::qualify_filter_columns;
 use crate::handlers::crud::common::{
     MutationResultData, execute_mutation_result, matching_unique_constraint, protocol_filter_body,
 };
@@ -125,7 +126,24 @@ async fn execute_upsert(
             Vec::new()
         }
     } else {
+        // An operator that reads the row's current value (`increment`,
+        // `push`) names its column. Inside `ON CONFLICT DO UPDATE` PostgreSQL
+        // finds that name in the table and in `EXCLUDED`, and refuses it as
+        // ambiguous unless it is qualified.
         update_assignments(state, model, update_obj)?
+            .into_iter()
+            .map(|(column, assignment)| {
+                let assignment = match assignment {
+                    Assignment::Expr(expr) => Assignment::Expr(qualify_filter_columns(
+                        expr,
+                        &model.db_name,
+                        metadata.logical_to_db(),
+                    )),
+                    value => value,
+                };
+                (column, assignment)
+            })
+            .collect()
     };
 
     let mut builder = Insert::into_table(crate::metadata::model_table(model))

@@ -134,9 +134,22 @@ PostgreSQL natively supports `@>` (contains), `<@` (contained by), and `&&`
 `BinaryOp::ArrayContainedBy`, and `BinaryOp::ArrayOverlaps`.
 
 MySQL emulates contains / contained-by via `JSON_CONTAINS(target, candidate)`.
-The generic `MysqlDialect` intentionally rejects overlap rendering because the
-workspace-wide `"mysql"` provider also covers MySQL-family backends where
-`JSON_OVERLAPS` is not guaranteed. SQLite uses `json_each` + correlated
-`EXISTS` predicates so JSON `null` elements are preserved instead of being
-lost to `IN` / `NOT IN` null semantics. Arrays are bound as JSON strings by
-the connector layer, so no special client-side handling is needed.
+Overlaps against a bound array becomes one `JSON_CONTAINS` per element, each
+bound as a one-element array, joined by `OR`: the workspace-wide `"mysql"`
+provider also covers MySQL-family backends where `JSON_OVERLAPS` is missing
+(MySQL before 8.0.17, MariaDB before 10.9). Against anything else it is still
+refused. SQLite uses `json_each` + correlated `EXISTS` predicates so JSON
+`null` elements are preserved instead of being lost to `IN` / `NOT IN` null
+semantics. Arrays are bound as JSON strings by the connector layer, so no
+special client-side handling is needed.
+
+The list filters add two function markers. `LIST_LENGTH_FUNCTION` is
+`COALESCE(cardinality(list), 0)` on PostgreSQL (`array_length(list, 1)` is
+NULL for an empty array), `COALESCE(JSON_LENGTH(list), 0)` on MySQL and
+`COALESCE(json_array_length(list), 0)` on SQLite. `LIST_APPEND_FUNCTION`, the
+`SET` of a `push`, is `(list || $1)` on PostgreSQL,
+`JSON_MERGE_PRESERVE(COALESCE(list, JSON_ARRAY()), ?)` on MySQL, and
+`json_insert(COALESCE(list, '[]'), '$[#]', (? -> '$[0]'), …)` on SQLite, which
+has no function that joins two arrays: each element is bound as a one-element
+array, so the connector writes it as it writes a whole list, and `->` takes it
+out as JSON (bound alone, `true` would be stored as `1`).

@@ -14,6 +14,7 @@ mod normalize;
 mod serialize;
 
 pub use composite::json_to_value_composite;
+pub(crate) use input::{compares_list_elements, list_element_values};
 pub use input::{ensure_scalar_input, holds_structured_json, json_to_value, json_to_value_field};
 pub use normalize::{ValueHint, normalize_row_with_hints, normalize_rows_with_hints};
 pub use serialize::{ResultRows, data_result};

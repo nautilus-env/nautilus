@@ -127,7 +127,7 @@ fn parse_ir(source: &str) -> nautilus_schema::ir::SchemaIr {
 }
 
 #[test]
-fn list_predicates_are_rejected_inside_boolean_and_relation_filters() {
+fn scalar_predicates_on_lists_are_rejected_inside_boolean_and_relation_filters() {
     let ir = parse_ir(
         r#"
 datasource db { provider = "sqlite" url = "sqlite::memory:" }
@@ -162,7 +162,9 @@ model Order {
             .unwrap_err();
             assert!(matches!(error, ProtocolError::InvalidFilter(_)));
             assert!(
-                error.to_string().contains("does not support where filters"),
+                error
+                    .to_string()
+                    .contains("has, hasEvery, hasSome, isEmpty"),
                 "{error}"
             );
         }
@@ -1108,4 +1110,251 @@ fn insensitive_mode_reaches_relation_filters_and_having() {
         let err = having(rejected.clone()).expect_err(&rejected.to_string());
         assert!(err.to_string().contains("_min and _max"), "{err}");
     }
+}
+
+const PG_LIST_SCHEMA: &str = r#"
+datasource db { provider = "postgresql" url = "postgresql://unused/unused" }
+enum Role { ADMIN MEMBER }
+type Address { city String }
+model Player {
+  id        Int          @id
+  tags      String[]
+  ranks     SmallInt[]   @map("rank_list")
+  codes     VarChar(4)[]
+  initials  Char(2)[]
+  roles     Role[]
+  scores    Float[]
+  payloads  Json[]
+  homes     Address[]
+  owner     User?        @relation(fields: [ownerId], references: [id])
+  ownerId   Int?
+}
+model User {
+  id      Int      @id
+  players Player[]
+}
+"#;
+
+const SQLITE_LIST_SCHEMA: &str = r#"
+datasource db { provider = "sqlite" url = "sqlite::memory:" }
+model Player {
+  id     Int        @id
+  tags   String[]   @store(json)
+  ranks  SmallInt[] @store(json)
+  seen   DateTime[] @store(json)
+  scores Float[]    @store(json)
+}
+"#;
+
+fn list_filter(
+    schema: &str,
+    model: &str,
+    filter: serde_json::Value,
+) -> Result<Expr, ProtocolError> {
+    let ir = parse_ir(schema);
+    let model = &ir.models[model];
+    let relations = crate::metadata::build_relation_map(model, &ir.models).unwrap();
+    let fields = crate::metadata::build_field_type_map(model);
+    parse_where_filter(
+        &filter,
+        &relations,
+        &fields,
+        SchemaContext::with_models(&ir.models),
+    )
+}
+
+#[test]
+fn list_operators_build_the_list_predicates() {
+    let tags = || Expr::column("tags");
+    let word = |value: &str| Value::String(value.to_string());
+    let filter = |filter| list_filter(PG_LIST_SCHEMA, "Player", filter).unwrap();
+
+    assert_eq!(
+        filter(json!({ "tags": { "has": "rust" } })),
+        Expr::list_has_every(tags(), vec![word("rust")])
+    );
+    assert_eq!(
+        filter(json!({ "tags": { "hasEvery": ["rust", "go"] } })),
+        Expr::list_has_every(tags(), vec![word("rust"), word("go")])
+    );
+    assert_eq!(
+        filter(json!({ "tags": { "hasSome": ["rust", "go"] } })),
+        Expr::list_has_some(tags(), vec![word("rust"), word("go")])
+    );
+    assert_eq!(
+        filter(json!({ "tags": { "isEmpty": true } })),
+        Expr::list_length(tags()).eq(Expr::param(0))
+    );
+    assert_eq!(
+        filter(json!({ "tags": { "isEmpty": false } })),
+        Expr::list_length(tags()).gt(Expr::param(0))
+    );
+    assert_eq!(
+        filter(json!({ "tags": { "hasEvery": [] } })),
+        Expr::list_length(tags()).ge(Expr::param(0)),
+        "an empty hasEvery holds for every row, a NULL list included"
+    );
+    assert_eq!(
+        filter(json!({ "tags": { "hasSome": [] } })),
+        Expr::list_length(tags()).lt(Expr::param(0)),
+        "an empty hasSome holds for no row"
+    );
+    assert_eq!(
+        filter(json!({ "tags": { "has": "rust", "isEmpty": false } })),
+        Expr::list_has_every(tags(), vec![word("rust")])
+            .and(Expr::list_length(tags()).gt(Expr::param(0)))
+    );
+}
+
+#[test]
+fn native_list_elements_take_the_type_of_the_column() {
+    let filter = |filter| list_filter(PG_LIST_SCHEMA, "Player", filter).unwrap();
+    let named = |value: &str, type_name: &str| Value::Extension {
+        value: value.to_string(),
+        type_name: type_name.to_string(),
+    };
+
+    assert_eq!(
+        filter(json!({ "rank_list": { "hasSome": [1, 2] } })),
+        Expr::list_has_some(
+            Expr::column("rank_list"),
+            vec![named("1", "int2"), named("2", "int2")]
+        )
+    );
+    assert_eq!(
+        filter(json!({ "codes": { "has": "ab" } })),
+        Expr::list_has_every(Expr::column("codes"), vec![named("ab", "varchar")])
+    );
+    assert_eq!(
+        filter(json!({ "initials": { "has": "ab" } })),
+        Expr::list_has_every(Expr::column("initials"), vec![named("ab", "bpchar")])
+    );
+    assert_eq!(
+        filter(json!({ "roles": { "has": "ADMIN" } })),
+        Expr::list_has_every(
+            Expr::column("roles"),
+            vec![Value::Enum {
+                value: "ADMIN".to_string(),
+                type_name: "role".to_string(),
+            }]
+        )
+    );
+    assert_eq!(
+        filter(json!({ "scores": { "hasEvery": [1, 2.5] } })),
+        Expr::list_has_every(
+            Expr::column("scores"),
+            vec![Value::F64(1.0), Value::F64(2.5)]
+        )
+    );
+}
+
+#[test]
+fn json_list_elements_are_converted_as_a_write_converts_the_list() {
+    let filter = |filter| list_filter(SQLITE_LIST_SCHEMA, "Player", filter).unwrap();
+
+    assert_eq!(
+        filter(json!({ "ranks": { "has": 3 } })),
+        Expr::list_has_every(Expr::column("ranks"), vec![Value::I32(3)])
+    );
+    assert_eq!(
+        filter(json!({ "seen": { "has": "2026-01-02T03:04:05Z" } })),
+        Expr::list_has_every(
+            Expr::column("seen"),
+            vec![Value::String("2026-01-02T03:04:05Z".to_string())]
+        ),
+        "a JSON list keeps the spelling a write stored"
+    );
+    assert_eq!(
+        filter(json!({ "scores": { "hasSome": [1, 2.5] } })),
+        Expr::list_has_some(Expr::column("scores"), vec![Value::I32(1), Value::F64(2.5)])
+    );
+}
+
+#[test]
+fn list_operators_reach_relation_filters() {
+    let expr = list_filter(
+        PG_LIST_SCHEMA,
+        "User",
+        json!({ "players": { "some": { "tags": { "has": "rust" } } } }),
+    )
+    .unwrap();
+    assert!(expr_contains_column(
+        &expr,
+        &nautilus_core::ColumnRef::qualified("Player", "tags")
+    ));
+}
+
+#[test]
+fn list_filters_reject_what_they_cannot_compare() {
+    let rejected = |filter: serde_json::Value, expected: &str| {
+        let err =
+            list_filter(PG_LIST_SCHEMA, "Player", filter.clone()).expect_err(&filter.to_string());
+        assert!(err.to_string().contains(expected), "{filter}: {err}");
+    };
+
+    rejected(
+        json!({ "tags": ["rust"] }),
+        "takes an object of the list operators",
+    );
+    rejected(
+        json!({ "tags": "rust" }),
+        "takes an object of the list operators",
+    );
+    rejected(
+        json!({ "tags": null }),
+        "takes an object of the list operators",
+    );
+    rejected(
+        json!({ "tags": { "equals": ["rust"] } }),
+        "Unknown operator 'equals'",
+    );
+    rejected(
+        json!({ "tags": { "contains": "r" } }),
+        "Unknown operator 'contains'",
+    );
+    rejected(json!({ "tags": {} }), "No valid operators found");
+    rejected(
+        json!({ "tags": { "hasEvery": "rust" } }),
+        "hasEvery value must be an array",
+    );
+    rejected(
+        json!({ "tags": { "isEmpty": "yes" } }),
+        "isEmpty value must be a boolean",
+    );
+    rejected(
+        json!({ "tags": { "has": null } }),
+        "takes elements of the list, got null",
+    );
+    rejected(
+        json!({ "tags": { "has": ["rust"] } }),
+        "takes elements of the list",
+    );
+    rejected(json!({ "tags": { "hasSome": ["a", null] } }), "got null");
+    rejected(json!({ "rank_list": { "has": 70000 } }), "SmallInt");
+    rejected(
+        json!({ "roles": { "has": "OWNER" } }),
+        "not a variant of enum Role",
+    );
+    rejected(json!({ "payloads": { "has": 1 } }), "it takes only isEmpty");
+    rejected(
+        json!({ "homes": { "hasSome": [] } }),
+        "it takes only isEmpty",
+    );
+
+    assert!(
+        list_filter(
+            PG_LIST_SCHEMA,
+            "Player",
+            json!({ "payloads": { "isEmpty": true } })
+        )
+        .is_ok()
+    );
+    assert!(
+        list_filter(
+            PG_LIST_SCHEMA,
+            "Player",
+            json!({ "homes": { "isEmpty": false } })
+        )
+        .is_ok()
+    );
 }

@@ -368,6 +368,82 @@ fn decimal_field_value(number: &serde_json::Number) -> Result<Value, ProtocolErr
         .map_err(|_| ProtocolError::InvalidParams(format!("{} is not a valid Decimal", number)))
 }
 
+/// Whether the elements of a list of `field_type` can be compared by the list
+/// filters (`has`, `hasEvery`, `hasSome`) and appended by `push`: enums, and
+/// the scalars of [`ScalarType::compares_list_elements`].
+pub(crate) fn compares_list_elements(field_type: &ResolvedFieldType) -> bool {
+    match field_type {
+        ResolvedFieldType::Scalar(scalar) => scalar.compares_list_elements(),
+        ResolvedFieldType::Enum { .. } => true,
+        ResolvedFieldType::Relation(_) | ResolvedFieldType::CompositeType { .. } => false,
+    }
+}
+
+/// Convert the elements a list operator names (`has`, `hasEvery`, `hasSome`,
+/// `push`) as a write of the whole list converts them, so they compare equal
+/// to what the database holds.
+///
+/// A list stored as JSON is converted whole, as a write converts it: its
+/// elements keep the JSON spelling the client sent. A native PostgreSQL array,
+/// and an enum list on any storage, takes each element as a value of the
+/// field, so an enum label is checked against the variants. A `SmallInt`, `Char` or
+/// `VarChar` element becomes text named with the column's element type, so
+/// the array binds cast to `int2[]`, `bpchar[]` or `varchar[]`: bound as
+/// `integer[]` or `text[]`, PostgreSQL has no `@>` or `&&` for the column.
+///
+/// `operator` and `field_name` only name the input in an error.
+pub(crate) fn list_element_values(
+    elements: &[serde_json::Value],
+    field_type: &ResolvedFieldType,
+    stored_as_json: bool,
+    operator: &str,
+    field_name: &str,
+) -> Result<Vec<Value>, ProtocolError> {
+    if let Some(element) = elements
+        .iter()
+        .find(|element| element.is_null() || element.is_array() || element.is_object())
+    {
+        return Err(ProtocolError::InvalidParams(format!(
+            "'{operator}' on list field '{field_name}' takes elements of the list, got {element}"
+        )));
+    }
+    if stored_as_json && !matches!(field_type, ResolvedFieldType::Enum { .. }) {
+        return match json_to_value_field(&serde_json::Value::Array(elements.to_vec()), field_type)?
+        {
+            Value::Array(values) => Ok(values),
+            other => Ok(vec![other]),
+        };
+    }
+    elements
+        .iter()
+        .map(|element| {
+            json_to_value_field(element, field_type)
+                .map(|value| native_array_element(value, field_type))
+        })
+        .collect()
+}
+
+/// An element of a native PostgreSQL array, named with the column's element
+/// type where the bound value's own type differs from it. See
+/// [`list_element_values`].
+fn native_array_element(value: Value, field_type: &ResolvedFieldType) -> Value {
+    let type_name = match field_type {
+        ResolvedFieldType::Scalar(ScalarType::SmallInt) => "int2",
+        ResolvedFieldType::Scalar(ScalarType::Char { .. }) => "bpchar",
+        ResolvedFieldType::Scalar(ScalarType::VarChar { .. }) => "varchar",
+        _ => return value,
+    };
+    let text = match value {
+        Value::I32(number) => number.to_string(),
+        Value::String(text) => text,
+        other => return other,
+    };
+    Value::Extension {
+        value: text,
+        type_name: type_name.to_string(),
+    }
+}
+
 /// Whether a field's declared type makes a JSON object or array a legitimate
 /// value rather than a wrapper the engine should interpret.
 pub fn holds_structured_json(field_type: &ResolvedFieldType, is_array: bool) -> bool {

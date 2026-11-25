@@ -29,3 +29,11 @@ model Post {
 
   @@map("blog_posts")
 }
+
+model Tagged {
+  id    Int        @id @map("tagged_id")
+  tags  String[]   @store(json)
+  ranks SmallInt[] @store(json) @map("rank_list")
+
+  @@map("tagged_rows")
+}

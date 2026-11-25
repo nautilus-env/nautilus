@@ -95,6 +95,7 @@ impl QueryArgs {
                     FilterFieldType {
                         field_type: field_type.clone(),
                         is_array: false,
+                        stored_as_json: false,
                     },
                 )
             })

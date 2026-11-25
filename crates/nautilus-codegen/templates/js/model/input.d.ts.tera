@@ -117,6 +117,31 @@ export interface EnumFilter<T> {
 }
 {%- endif %}
 
+{%- if has_list_filters %}
+
+/**
+ * Filters of a list field, all of which have to hold. A list never written
+ * reads back empty and counts as empty: `isEmpty` holds for it and `has` does
+ * not, so `NOT` of `has` does.
+ */
+export interface ListFilter<T> {
+  has?:      T;
+  hasEvery?: T[];
+  hasSome?:  T[];
+  isEmpty?:  boolean;
+}
+
+/**
+ * Update operators of a list field. `set` writes the list given; `push`
+ * appends an element, or a list of elements, to the list the row holds. The
+ * database appends, so concurrent pushes all land. Name one operator at a time.
+ */
+export interface ListUpdate<T> {
+  set?:  T[];
+  push?: T | T[];
+}
+{%- endif %}
+
 export type VectorMetric = 'l2' | 'innerProduct' | 'cosine';
 export type {{ model_name }}VectorFieldKeys = {% if has_vector_fields %}{% for name in vector_field_names %}'{{ name }}'{% if not loop.last %} | {% endif %}{% endfor %}{% else %}never{% endif %};
 export interface {{ model_name }}NearestInput {
