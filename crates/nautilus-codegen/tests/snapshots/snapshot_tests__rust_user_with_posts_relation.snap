@@ -88,6 +88,7 @@ fn decode_model_row_with_hints(
     let mut id: Option<i32> = None;
     let mut name: Option<String> = None;
     let mut posts = vec![];
+    let mut _count = None;
 
     for (column_idx, (column_name, value)) in row.into_columns_iter().enumerate() {
         if column_idx >= decode_slots.len() {
@@ -96,6 +97,9 @@ fn decode_model_row_with_hints(
                     posts =
                         decode_relation_json_owned::<Vec<Post>>(value)
                             .unwrap_or_default();
+                }
+                "_count" => {
+                    _count = decode_relation_json_owned::<UserRelationCount>(value);
                 }
                 _ => {}
             }
@@ -137,6 +141,7 @@ fn decode_model_row_with_hints(
             "missing required column 'name' (name) while decoding full User".to_string()
         ))?,
         posts,
+        _count,
     })
 }
 
@@ -187,6 +192,17 @@ pub struct User {
     #[serde(default, alias = "posts_json")]
     /// Relation field (lazy-loaded)
     pub posts: Vec<Post>,
+    /// The relations the read counted (`_count`), `None` when it counted none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub _count: Option<UserRelationCount>,
+}
+
+/// How many children each to-many relation of a User has: the
+/// relations a read counted hold their count, the others `None`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct UserRelationCount {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub posts: Option<i64>,
 }
 
 
@@ -235,11 +251,15 @@ impl crate::FromRow for User {
                     .unwrap_or_default(),
             })
             .unwrap_or_default();
+        let _count = row
+            .get("_count")
+            .and_then(decode_relation_json_ref::<UserRelationCount>);
 
         Ok(User {
             id,
             name,
             posts,
+            _count,
         })
     }
 }
@@ -1212,6 +1232,11 @@ where
                 crate::runtime::EngineOnly::Include,
             ));
         }
+        if crate::runtime::read_needs_engine(&args) {
+            return Err(crate::runtime::engine_required(
+                crate::runtime::EngineOnly::RelationCount,
+            ));
+        }
 
         let mut builder = UserFindMany::new(client);
         if let Some(filter) = args.where_ {
@@ -1378,6 +1403,7 @@ where
             take: Some(1),
             select: args.select,
             include: args.include,
+            count: args.count,
             ..Default::default()
         };
         let builder = Self::build_find_many_builder(
@@ -1429,6 +1455,11 @@ where
                 "include is not supported by typed select projections".to_string(),
             ));
         }
+        if !args.count.is_none() {
+            return Err(nautilus_core::Error::InvalidQuery(
+                "relation counts are not supported by typed select projections".to_string(),
+            ));
+        }
         if !args.select.is_empty() {
             return Err(nautilus_core::Error::InvalidQuery(
                 "FindManyArgs.select is ignored by typed select projections; pass projected columns to find_many_select instead"
@@ -1463,6 +1494,11 @@ where
         if !args.include.is_empty() {
             return Err(nautilus_core::Error::InvalidQuery(
                 "include is not supported by typed select projections".to_string(),
+            ));
+        }
+        if !args.count.is_none() {
+            return Err(nautilus_core::Error::InvalidQuery(
+                "relation counts are not supported by typed select projections".to_string(),
             ));
         }
         if !args.select.is_empty() {
@@ -1505,6 +1541,11 @@ where
         if !args.include.is_empty() {
             return Err(nautilus_core::Error::InvalidQuery(
                 "include is not supported by typed select projections".to_string(),
+            ));
+        }
+        if !args.count.is_none() {
+            return Err(nautilus_core::Error::InvalidQuery(
+                "relation counts are not supported by typed select projections".to_string(),
             ));
         }
         let find_args = nautilus_core::FindManyArgs {

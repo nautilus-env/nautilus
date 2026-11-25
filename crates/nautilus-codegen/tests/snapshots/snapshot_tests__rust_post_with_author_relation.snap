@@ -1209,6 +1209,11 @@ where
                 crate::runtime::EngineOnly::Include,
             ));
         }
+        if crate::runtime::read_needs_engine(&args) {
+            return Err(crate::runtime::engine_required(
+                crate::runtime::EngineOnly::RelationCount,
+            ));
+        }
 
         let mut builder = PostFindMany::new(client);
         if let Some(filter) = args.where_ {
@@ -1375,6 +1380,7 @@ where
             take: Some(1),
             select: args.select,
             include: args.include,
+            count: args.count,
             ..Default::default()
         };
         let builder = Self::build_find_many_builder(
@@ -1426,6 +1432,11 @@ where
                 "include is not supported by typed select projections".to_string(),
             ));
         }
+        if !args.count.is_none() {
+            return Err(nautilus_core::Error::InvalidQuery(
+                "relation counts are not supported by typed select projections".to_string(),
+            ));
+        }
         if !args.select.is_empty() {
             return Err(nautilus_core::Error::InvalidQuery(
                 "FindManyArgs.select is ignored by typed select projections; pass projected columns to find_many_select instead"
@@ -1460,6 +1471,11 @@ where
         if !args.include.is_empty() {
             return Err(nautilus_core::Error::InvalidQuery(
                 "include is not supported by typed select projections".to_string(),
+            ));
+        }
+        if !args.count.is_none() {
+            return Err(nautilus_core::Error::InvalidQuery(
+                "relation counts are not supported by typed select projections".to_string(),
             ));
         }
         if !args.select.is_empty() {
@@ -1502,6 +1518,11 @@ where
         if !args.include.is_empty() {
             return Err(nautilus_core::Error::InvalidQuery(
                 "include is not supported by typed select projections".to_string(),
+            ));
+        }
+        if !args.count.is_none() {
+            return Err(nautilus_core::Error::InvalidQuery(
+                "relation counts are not supported by typed select projections".to_string(),
             ));
         }
         let find_args = nautilus_core::FindManyArgs {

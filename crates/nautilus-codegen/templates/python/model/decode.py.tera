@@ -13,7 +13,13 @@ def _{{ snake_name }}_reader(columns: List[Any]) -> Callable[[List[Any]], "{{ mo
     the rows carry counts as set, NULL ones included, and so does each
     relation they include.
     """
-    cells, fields_set = _scalar_cells(_column_positions(columns), _{{ table_name }}_wire_columns)
+    positions = _column_positions(columns)
+    cells, fields_set = _scalar_cells(positions, _{{ table_name }}_wire_columns)
+{%- if counted_relations %}
+    count_position = positions.get("_count")
+    if count_position is not None:
+        fields_set.add("relation_count")
+{%- endif %}
 {%- for f in scalar_fields %}
 {%- if f.wire_coercer %}
     decode_{{ loop.index0 }} = _{{ table_name }}_scalar_coercers["{{ f.name }}"]
@@ -50,6 +56,9 @@ def _{{ snake_name }}_reader(columns: List[Any]) -> Callable[[List[Any]], "{{ mo
 {%- for f in relation_fields %}
             "{{ f.name }}": {% if f.is_array %}[]{% else %}None{% endif %},
 {%- endfor %}
+{%- if counted_relations %}
+            "relation_count": None if count_position is None else _{{ snake_name }}_relation_count(row[count_position]),
+{%- endif %}
         }
 {%- if include_fields %}
         for name, position, many, child in relations:
@@ -64,6 +73,29 @@ def _{{ snake_name }}_reader(columns: List[Any]) -> Callable[[List[Any]], "{{ mo
     return read
 
 
+{% if counted_relations -%}
+def _{{ snake_name }}_relation_count(counts: Any) -> Optional["{{ model_name }}RelationCount"]:
+    """The ``_count`` cell of a {{ model_name }} row, its relations under their Python names."""
+    if not isinstance(counts, dict):
+        return None
+    values: Dict[str, Any] = {
+{%- for relation in counted_relations %}
+        "{{ relation.snake_name }}": counts.get("{{ relation.wire_name }}"),
+{%- endfor %}
+    }
+    fields_set = {
+        name
+        for name, wire in (
+{%- for relation in counted_relations %}
+            ("{{ relation.snake_name }}", "{{ relation.wire_name }}"),
+{%- endfor %}
+        )
+        if wire in counts
+    }
+    return _built_model({{ model_name }}RelationCount, values, fields_set)
+
+
+{% endif -%}
 def _{{ snake_name }}_models(result: Any) -> List["{{ model_name }}"]:
     """The {{ model_name }} rows of a result."""
     return _models_of(result, _{{ snake_name }}_reader)
@@ -86,6 +118,10 @@ def _{{ snake_name }}_projection_from_wire(row: Dict[str, Any]) -> "{{ model_nam
             else None
         )
 {%- endfor %}
+{%- if counted_relations %}
+    if "_count" in row:
+        payload["relation_count"] = _{{ snake_name }}_relation_count(row["_count"])
+{%- endif %}
     return cast("{{ model_name }}Projection", payload)
 
 

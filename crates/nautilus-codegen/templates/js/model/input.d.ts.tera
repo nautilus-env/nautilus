@@ -165,7 +165,32 @@ export interface {{ model_name }}Model {
 {%- endif %}
   {{ f.name }}?: {{ f.ts_type }};
 {%- endfor %}
+{%- if counted_relations %}
+  /** The relations the read counted, when it asked for `_count`. */
+  _count?: {{ model_name }}RelationCount;
+{%- endif %}
 }
+{%- if counted_relations %}
+
+/** How many children each to-many relation counted by a read has. */
+export interface {{ model_name }}RelationCount {
+{%- for relation in counted_relations %}
+  {{ relation.wire_name }}?: number;
+{%- endfor %}
+}
+
+/** The relations of {{ model_name }} to count: `true`, or `{ where }` to count only the children it keeps. */
+export interface {{ model_name }}RelationCountSelect {
+{%- for relation in counted_relations %}
+  {{ relation.wire_name }}?: boolean | { where?: {{ relation.target_model }}WhereInput };
+{%- endfor %}
+}
+
+/** The relations a `_count` of {{ model_name }} counts. */
+export interface {{ model_name }}RelationCountArgs {
+  select: {{ model_name }}RelationCountSelect;
+}
+{%- endif %}
 
 export interface {{ model_name }}WhereInput {
 {%- for field in where_input_fields %}
@@ -224,22 +249,28 @@ export interface {{ model_name }}OrderByInput {
   {{ field.name }}?: SortOrder;
 {%- endif %}
 {%- endfor %}
+{%- for relation in counted_relations %}
+  {{ relation.wire_name }}?: { _count: SortOrder };
+{%- endfor %}
 }
 
 export interface {{ model_name }}SelectInput {
 {%- for field in scalar_fields %}
   {{ field.name }}?: boolean;
 {%- endfor %}
+{%- if counted_relations %}
+  _count?: boolean | {{ model_name }}RelationCountArgs;
+{%- endif %}
 }
 
 export type {{ model_name }}PrimaryKeyKeys = {% if primary_key_fields | length > 0 %}{% for f in primary_key_fields %}'{{ f }}'{% if not loop.last %} | {% endif %}{% endfor %}{% else %}never{% endif %};
 export type {{ model_name }}TruthySelectKeys<S extends {{ model_name }}SelectInput> = {
   [K in keyof S]-?: S[K] extends true ? K : never;
-}[keyof S] & keyof {{ model_name }}Model;
+}[keyof S] & keyof {{ model_name }}Model{% if counted_relations %} & Exclude<keyof {{ model_name }}Model, '_count'>{% endif %};
 export type {{ model_name }}Selected<S extends {{ model_name }}SelectInput> = Pick<
   {{ model_name }}Model,
   {{ model_name }}PrimaryKeyKeys | {{ model_name }}TruthySelectKeys<S>
->;
+>{% if counted_relations %} & (S extends { _count: true | {{ model_name }}RelationCountArgs } ? { _count: {{ model_name }}RelationCount } : {}){% endif %};
 
 {%- if has_includes %}
 
@@ -247,6 +278,9 @@ export interface {{ model_name }}IncludeInput {
 {%- for field in include_fields %}
   {{ field.name }}?: boolean | FindMany{{ field.target_model }}ArgsFrom{{ model_name }};
 {%- endfor %}
+{%- if counted_relations %}
+  _count?: boolean | {{ model_name }}RelationCountArgs;
+{%- endif %}
 }
 
 {%- for field in include_fields %}

@@ -1,7 +1,10 @@
 use super::{assert_user, common, data, fixture, user_value};
-use nautilus_client::{EngineMode, FromRow, User, UserCountArgs};
+use nautilus_client::{EngineMode, FromRow, User, UserCountArgs, UserRelationCount};
 use nautilus_connector::Row;
-use nautilus_core::{Expr, FindManyArgs, FindUniqueArgs, IncludeRelation, OrderBy};
+use nautilus_core::{
+    Expr, FindManyArgs, FindUniqueArgs, IncludeRelation, OrderBy, OrderDir, RelationCount,
+    RelationCounts,
+};
 use nautilus_engine::{
     handlers::{self, EmbeddedResponse},
     EngineState,
@@ -345,6 +348,126 @@ async fn includes_keep_mapping_filter_and_order_across_engine_surfaces() {
         .unwrap_err()
         .to_string()
         .contains("include queries require the embedded engine"));
+}
+
+#[tokio::test]
+async fn relation_counts_match_across_engine_surfaces() {
+    let (state, client, _dir) = fixture().await;
+    User::nautilus(&client)
+        .create(super::input())
+        .await
+        .unwrap();
+    for title in ["C", "A", "B"] {
+        nautilus_client::Post::nautilus(&client)
+            .create(nautilus_client::PostCreateInput {
+                title: Some(title.into()),
+                author_id: Some(1),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+    }
+    let below_c = RelationCount::new("posts")
+        .with_filter(Expr::qualified_column("blog_posts", "post_title").lt(Expr::param("C")));
+    let args = FindManyArgs {
+        order_by: vec![OrderBy::by_relation_count("posts", OrderDir::Desc)],
+        count: RelationCounts::None.with(below_c.clone()),
+        ..Default::default()
+    };
+    let mut read = params("User");
+    read["args"] = json!({
+        "include": {"_count": {"select": {"posts": {"where": {"title": {"lt": "C"}}}}}},
+        "orderBy": [{"posts": {"_count": "desc"}}]
+    });
+    let rpc = common::call_rpc_json(&state, "query.findMany", read.clone()).await;
+    assert_eq!(
+        rpc,
+        embedded_json(common::call_embedded(&state, "query.findMany", read).await)
+    );
+    let typed = handlers::handle_find_many_typed(&state, "User", &args, None)
+        .await
+        .unwrap();
+    assert_eq!(rpc, rows_json(&typed));
+    assert_eq!(rpc["data"][0]["_count"], json!({"posts": 2}));
+
+    let all = FindManyArgs {
+        count: RelationCounts::All,
+        ..Default::default()
+    };
+    for mode in [EngineMode::Auto, EngineMode::Always] {
+        let users = User::nautilus(&client.clone().with_engine_mode(mode))
+            .find_many(args.clone())
+            .await
+            .unwrap();
+        assert_eq!(
+            users[0]._count,
+            Some(UserRelationCount { posts: Some(2) }),
+            "{mode:?}"
+        );
+        let users = User::nautilus(&client.clone().with_engine_mode(mode))
+            .find_many(all.clone())
+            .await
+            .unwrap();
+        assert_eq!(users[0]._count.and_then(|count| count.posts), Some(3));
+        let ordered = User::nautilus(&client.clone().with_engine_mode(mode))
+            .find_many(FindManyArgs {
+                order_by: vec![OrderBy::by_relation_count("posts", OrderDir::Desc)],
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!(ordered.len(), 1);
+        assert_eq!(ordered[0]._count, None);
+        let found = User::nautilus(&client.clone().with_engine_mode(mode))
+            .find_unique(FindUniqueArgs::new(User::id().eq(1)).with_count(RelationCount::new("posts")))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(found._count.and_then(|count| count.posts), Some(3));
+        let included = User::nautilus(&client.clone().with_engine_mode(mode))
+            .find_many(FindManyArgs {
+                include: std::collections::HashMap::from([("posts".into(), IncludeRelation::plain())]),
+                count: RelationCounts::All,
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!(included[0].posts.len(), 3);
+        assert_eq!(included[0]._count.and_then(|count| count.posts), Some(3));
+    }
+    let never = User::nautilus(&client.clone().with_engine_mode(EngineMode::Never));
+    for args in [
+        all,
+        FindManyArgs {
+            order_by: vec![OrderBy::by_relation_count("posts", OrderDir::Asc)],
+            ..Default::default()
+        },
+    ] {
+        assert!(never
+            .find_many(args)
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("relation counts require the embedded engine"));
+    }
+    assert!(never
+        .find_unique(FindUniqueArgs::new(User::id().eq(1)).with_count(RelationCount::new("posts")))
+        .await
+        .unwrap_err()
+        .to_string()
+        .contains("relation counts require the embedded engine"));
+    assert!(User::nautilus(&client)
+        .find_many_select(
+            FindManyArgs {
+                count: RelationCounts::All,
+                ..Default::default()
+            },
+            |columns| (columns.id(),),
+        )
+        .await
+        .unwrap_err()
+        .to_string()
+        .contains("relation counts are not supported by typed select projections"));
 }
 
 #[tokio::test]

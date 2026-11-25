@@ -27,6 +27,12 @@ impl crate::FromRow for {{ model_name }} {
 {%- endif %}
 {%- endfor %}
 
+{%- if counted_relations | length > 0 %}
+        let _count = row
+            .get("_count")
+            .and_then(decode_relation_json_ref::<{{ model_name }}RelationCount>);
+{%- endif %}
+
         Ok({{ model_name }} {
 {%- for field in scalar_fields %}
             {{ field.name }},
@@ -34,6 +40,9 @@ impl crate::FromRow for {{ model_name }} {
 {%- for field in relation_fields %}
             {{ field.name }},
 {%- endfor %}
+{%- if counted_relations | length > 0 %}
+            _count,
+{%- endif %}
         })
     }
 }

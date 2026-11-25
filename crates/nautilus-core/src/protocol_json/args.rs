@@ -3,14 +3,21 @@
 //!
 //! An argument that was never set is left out rather than written as null, and
 //! an `include` entry is the same object one level down, so a nested relation
-//! accepts the arguments the top level does.
+//! accepts the arguments the top level does. Relation counts go under the
+//! `_count` key of `select` when the arguments project fields, and of
+//! `include` otherwise.
 
 use std::collections::HashMap;
 
 use serde_json::{Map as JsonMap, Value as JsonValue};
 
 use super::filters::expr_to_filter_json;
-use crate::{FindManyArgs, IncludeRelation, OrderBy, OrderDir, Result, Value, VectorNearest};
+use crate::{
+    FindManyArgs, IncludeRelation, OrderBy, OrderDir, RelationCounts, Result, Value, VectorNearest,
+};
+
+/// The key of `include` and `select` that carries relation counts.
+const RELATION_COUNT_KEY: &str = "_count";
 
 /// Convert [`FindManyArgs`] into an object map matching the engine wire format.
 pub fn find_many_args_to_protocol_object(
@@ -37,18 +44,22 @@ pub fn find_many_args_to_protocol_object(
         result.insert("skip".to_string(), JsonValue::from(skip));
     }
 
-    if !args.include.is_empty() {
-        result.insert(
-            "include".to_string(),
-            JsonValue::Object(include_map_to_json_object(&args.include)?),
-        );
+    let counts = relation_counts_to_json(&args.count)?;
+    let counts_in_select = !args.select.is_empty();
+    if !args.include.is_empty() || (counts.is_some() && !counts_in_select) {
+        let mut include = include_map_to_json_object(&args.include)?;
+        if let Some(counts) = counts.clone().filter(|_| !counts_in_select) {
+            include.insert(RELATION_COUNT_KEY.to_string(), counts);
+        }
+        result.insert("include".to_string(), JsonValue::Object(include));
     }
 
     if !args.select.is_empty() {
-        result.insert(
-            "select".to_string(),
-            JsonValue::Object(select_map_to_json_object(&args.select)),
-        );
+        let mut select = select_map_to_json_object(&args.select);
+        if let Some(counts) = counts {
+            select.insert(RELATION_COUNT_KEY.to_string(), counts);
+        }
+        result.insert("select".to_string(), JsonValue::Object(select));
     }
 
     if let Some(cursor) = &args.cursor {
@@ -96,7 +107,7 @@ fn find_many_args_field_count(args: &FindManyArgs) -> usize {
     if args.skip.is_some() {
         count += 1;
     }
-    if !args.include.is_empty() {
+    if !args.include.is_empty() || !args.count.is_none() {
         count += 1;
     }
     if !args.select.is_empty() {
@@ -134,7 +145,7 @@ fn include_relation_field_count(include: &IncludeRelation) -> usize {
     if !include.distinct.is_empty() {
         count += 1;
     }
-    if !include.include.is_empty() {
+    if !include.include.is_empty() || !include.count.is_none() {
         count += 1;
     }
     count
@@ -223,25 +234,58 @@ fn include_relation_to_json_object(
         );
     }
 
-    if !include.include.is_empty() {
-        result.insert(
-            "include".to_string(),
-            JsonValue::Object(include_map_to_json_object(&include.include)?),
-        );
+    let counts = relation_counts_to_json(&include.count)?;
+    if !include.include.is_empty() || counts.is_some() {
+        let mut nested = include_map_to_json_object(&include.include)?;
+        if let Some(counts) = counts {
+            nested.insert(RELATION_COUNT_KEY.to_string(), counts);
+        }
+        result.insert("include".to_string(), JsonValue::Object(nested));
     }
 
     Ok(result)
 }
 
+/// The `_count` value of [`RelationCounts`], `None` when nothing is counted.
+fn relation_counts_to_json(counts: &RelationCounts) -> Result<Option<JsonValue>> {
+    let counted = match counts {
+        RelationCounts::None => return Ok(None),
+        RelationCounts::All => return Ok(Some(JsonValue::Bool(true))),
+        RelationCounts::Only(counted) => counted,
+    };
+    let mut select = JsonMap::with_capacity(counted.len());
+    for count in counted {
+        let spec = match &count.where_ {
+            Some(filter) => {
+                let mut spec = JsonMap::with_capacity(1);
+                spec.insert("where".to_string(), expr_to_filter_json(filter)?);
+                JsonValue::Object(spec)
+            }
+            None => JsonValue::Bool(true),
+        };
+        select.insert(count.relation.clone(), spec);
+    }
+    let mut result = JsonMap::with_capacity(1);
+    result.insert("select".to_string(), JsonValue::Object(select));
+    Ok(Some(JsonValue::Object(result)))
+}
+
 fn order_by_to_json(order: &OrderBy) -> Result<JsonValue> {
+    let direction = JsonValue::String(match order.direction {
+        OrderDir::Asc => "asc".to_string(),
+        OrderDir::Desc => "desc".to_string(),
+    });
     let mut result = JsonMap::new();
-    result.insert(
-        order.column.name().to_string(),
-        JsonValue::String(match order.direction {
-            OrderDir::Asc => "asc".to_string(),
-            OrderDir::Desc => "desc".to_string(),
-        }),
-    );
+    match order.counted_relation() {
+        Some(relation) => {
+            let mut count = JsonMap::with_capacity(1);
+            count.insert(RELATION_COUNT_KEY.to_string(), direction);
+            result.insert(relation.to_string(), JsonValue::Object(count));
+        }
+        None => {
+            result.insert(order.column.name().to_string(), direction);
+        }
+    }
     Ok(JsonValue::Object(result))
 }
 
@@ -275,7 +319,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::{Column, Expr, VectorMetric};
+    use crate::{Column, Expr, RelationCount, VectorMetric};
 
     #[test]
     fn find_many_args_serializes_supported_filters_and_includes() {
@@ -301,6 +345,7 @@ mod tests {
                 .with_include("posts", IncludeRelation::plain()),
             )]),
             select: HashMap::from([("id".to_string(), true), ("slug".to_string(), true)]),
+            count: RelationCounts::None,
             cursor: Some(HashMap::from([("id".to_string(), Value::I32(10))])),
             distinct: vec!["slug".to_string()],
             nearest: Some(VectorNearest {
@@ -352,5 +397,59 @@ mod tests {
             })
         );
         assert_eq!(JsonValue::Object(object), json);
+    }
+
+    #[test]
+    fn relation_counts_go_under_count_in_include_or_select() {
+        let counted = RelationCounts::None.with(RelationCount::new("posts")).with(
+            RelationCount::new("comments")
+                .with_filter(Column::<String>::new("comments", "body").starts_with("a")),
+        );
+        let included = FindManyArgs {
+            order_by: vec![
+                OrderBy::by_relation_count("posts", OrderDir::Desc),
+                Column::<i32>::new("users", "id").asc(),
+            ],
+            include: HashMap::from([(
+                "posts".to_string(),
+                IncludeRelation::plain().with_count(RelationCount::new("tags")),
+            )]),
+            count: counted.clone(),
+            ..FindManyArgs::default()
+        };
+        assert_eq!(
+            find_many_args_to_protocol_json(&included).unwrap(),
+            json!({
+                "orderBy": [{ "posts": { "_count": "desc" } }, { "id": "asc" }],
+                "include": {
+                    "posts": { "include": { "_count": { "select": { "tags": true } } } },
+                    "_count": {
+                        "select": {
+                            "posts": true,
+                            "comments": { "where": { "body": { "startsWith": "a" } } }
+                        }
+                    }
+                }
+            })
+        );
+
+        let selected = FindManyArgs {
+            select: HashMap::from([("id".to_string(), true)]),
+            count: RelationCounts::All,
+            ..FindManyArgs::default()
+        };
+        assert_eq!(
+            find_many_args_to_protocol_json(&selected).unwrap(),
+            json!({ "select": { "id": true, "_count": true } })
+        );
+
+        let only_counts = FindManyArgs {
+            count: RelationCounts::All,
+            ..FindManyArgs::default()
+        };
+        assert_eq!(
+            find_many_args_to_protocol_json(&only_counts).unwrap(),
+            json!({ "include": { "_count": true } })
+        );
     }
 }

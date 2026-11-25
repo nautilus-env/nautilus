@@ -4,6 +4,10 @@
 
 use super::*;
 
+/// The key of `include` and `select` that asks for relation counts, which
+/// come back under it in every row: a field cannot have this name.
+const RESERVED_FIELD_NAME: &str = "_count";
+
 impl SchemaValidator<'_> {
     pub(super) fn validate_models(&mut self) {
         let models: Vec<_> = self.schema.models().cloned().collect();
@@ -119,6 +123,15 @@ impl SchemaValidator<'_> {
                 ));
             } else {
                 field_names.insert(name.clone(), field.name.span);
+            }
+            if name == RESERVED_FIELD_NAME {
+                self.errors.push_back(SchemaError::Validation(
+                    format!(
+                        "Field name '{}' in model '{}' is reserved: a read returns relation counts under it",
+                        name, model.name.value
+                    ),
+                    field.name.span,
+                ));
             }
 
             self.validate_field_type(field, &model.name.value);

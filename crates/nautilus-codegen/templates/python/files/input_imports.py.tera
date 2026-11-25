@@ -42,4 +42,12 @@ from ._{{ snake_name }}_inputs import (
 {%- endfor %}
 {%- endfor %}
 {%- endif %}
+{%- if counted_relations %}
+    {{ model_name }}RelationCountSelect,
+    {{ model_name }}RelationCountArgs,
+    RelationCountOrder,
+{%- for target in count_arg_targets %}
+    Count{{ target }}ArgsFrom{{ model_name }},
+{%- endfor %}
+{%- endif %}
 )

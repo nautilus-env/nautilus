@@ -772,6 +772,12 @@ def _serialize_user_include(include: Any) -> Any:
     return result
 
 
+def _serialize_user_select(select: Any) -> Dict[str, Any]:
+    """Prepare a User projection: logical field names, and its ``_count``."""
+    result = _process_select_fields(select, _User_py_to_logical)
+    return result
+
+
 def _coerce_user_scalar(py_key: str, value: Any) -> Any:
     if py_key in _User_scalar_coercers:
         return _User_scalar_coercers[py_key](value)
@@ -787,7 +793,8 @@ def _user_reader(columns: List[Any]) -> Callable[[List[Any]], "User"]:
     the rows carry counts as set, NULL ones included, and so does each
     relation they include.
     """
-    cells, fields_set = _scalar_cells(_column_positions(columns), _User_wire_columns)
+    positions = _column_positions(columns)
+    cells, fields_set = _scalar_cells(positions, _User_wire_columns)
 
     def read(row: List[Any]) -> "User":
         cell_0, cell_1, = cells(row)
@@ -938,7 +945,7 @@ class UserDelegate:
         if skip is not None:
             args["skip"] = skip
         if select is not None:
-            args["select"] = _process_select_fields(select, _User_py_to_logical)
+            args["select"] = _serialize_user_select(select)
         if include is not None:
             args["include"] = _serialize_user_include(include)
         if cursor is not None:
@@ -1002,7 +1009,7 @@ class UserDelegate:
             else:
                 args["orderBy"] = [{field: direction} for field, direction in order_by.items()]
         if select is not None:
-            args["select"] = _process_select_fields(select, _User_py_to_logical)
+            args["select"] = _serialize_user_select(select)
         if include is not None:
             args["include"] = _serialize_user_include(include)
 
@@ -1658,7 +1665,7 @@ class UserDelegate:
         if skip is not None:
             args["skip"] = skip
         if select is not None:
-            args["select"] = _process_select_fields(select, _User_py_to_logical)
+            args["select"] = _serialize_user_select(select)
         if cursor is not None:
             args["cursor"] = cursor
         if distinct is not None:

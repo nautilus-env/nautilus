@@ -18,4 +18,21 @@ pub struct {{ model_name }} {
     /// Relation field (lazy-loaded)
     pub {{ field.name }}: {{ field.rust_type }},
 {%- endfor %}
+{%- if counted_relations | length > 0 %}
+    /// The relations the read counted (`_count`), `None` when it counted none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub _count: Option<{{ model_name }}RelationCount>,
+{%- endif %}
 }
+{%- if counted_relations | length > 0 %}
+
+/// How many children each to-many relation of a {{ model_name }} has: the
+/// relations a read counted hold their count, the others `None`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct {{ model_name }}RelationCount {
+{%- for relation in counted_relations %}
+    #[serde(default{% if relation.snake_name != relation.wire_name %}, rename = "{{ relation.wire_name }}"{% endif %}, skip_serializing_if = "Option::is_none")]
+    pub {{ relation.snake_name }}: Option<i64>,
+{%- endfor %}
+}
+{%- endif %}

@@ -12,6 +12,26 @@
         }
 
 {%- endfor %}
+{%- if counted_relations %}
+        /** Count every to-many relation of each row, under its {@code relationCount()}. */
+        public Select relationCount() {
+            this.node.put("_count", true);
+            return this;
+        }
+
+        /** Count the relations {@code spec} names, under each row's {@code relationCount()}. */
+        public Select relationCount(Consumer<RelationCount> spec) {
+            RelationCount counts = new RelationCount();
+            if (spec != null) {
+                spec.accept(counts);
+            }
+            ObjectNode count = JsonSupport.object();
+            count.set("select", counts.node());
+            this.node.set("_count", count);
+            return this;
+        }
+
+{%- endif %}
 {% include "dsl/serializable_tail.java.tera" %}
     }
 
@@ -34,8 +54,67 @@
         }
 
 {%- endfor %}
+{%- if counted_relations %}
+        /** Count every to-many relation of each row, under its {@code relationCount()}. */
+        public Include relationCount() {
+            this.node.put("_count", true);
+            return this;
+        }
+
+        /** Count the relations {@code spec} names, under each row's {@code relationCount()}. */
+        public Include relationCount(Consumer<RelationCount> spec) {
+            RelationCount counts = new RelationCount();
+            if (spec != null) {
+                spec.accept(counts);
+            }
+            ObjectNode count = JsonSupport.object();
+            count.set("select", counts.node());
+            this.node.set("_count", count);
+            return this;
+        }
+
+{%- endif %}
 {% include "dsl/serializable_tail.java.tera" %}
     }
+{%- if counted_relations %}
+
+    /** The relations a {@code relationCount(...)} counts. */
+    public static final class RelationCount implements WireSerializable {
+        private final ObjectNode node = JsonSupport.object();
+
+{%- for relation in counted_relations %}
+        public RelationCount {{ relation.wire_name }}() {
+            this.node.put("{{ relation.wire_name }}", true);
+            return this;
+        }
+
+        /** Count only the {{ relation.wire_name }} {@code where} keeps. */
+        public RelationCount {{ relation.wire_name }}(Consumer<{{ relation.target_model }}Dsl.Where> where) {
+            {{ relation.target_model }}Dsl.Where filter = new {{ relation.target_model }}Dsl.Where();
+            if (where != null) {
+                where.accept(filter);
+            }
+            ObjectNode spec = JsonSupport.object();
+            spec.set("where", filter.node());
+            this.node.set("{{ relation.wire_name }}", spec);
+            return this;
+        }
+
+{%- endfor %}
+{% include "dsl/serializable_tail.java.tera" %}
+    }
+
+    /** An ordering by a to-many relation: by how many children it has. */
+    public static final class RelationOrderBy implements WireSerializable {
+        private final ObjectNode node = JsonSupport.object();
+
+        public RelationOrderBy count(SortOrder order) {
+            this.node.put("_count", order.wireValue());
+            return this;
+        }
+{% include "dsl/serializable_tail.java.tera" %}
+    }
+{%- endif %}
 
     public static final class OrderBy implements WireSerializable {
         private final ObjectNode node = JsonSupport.object();
@@ -43,6 +122,18 @@
 {%- for field in order_by_fields %}
         public OrderBy {{ field.method_name }}(SortOrder order) {
             this.node.put("{{ field.wire_name }}", order.wireValue());
+            return this;
+        }
+
+{%- endfor %}
+{%- for relation in counted_relations %}
+        /** Order by the {{ relation.wire_name }}, e.g. {@code {{ relation.wire_name }}(r -> r.count(SortOrder.DESC))}. */
+        public OrderBy {{ relation.wire_name }}(Consumer<RelationOrderBy> spec) {
+            RelationOrderBy order = new RelationOrderBy();
+            if (spec != null) {
+                spec.accept(order);
+            }
+            this.node.set("{{ relation.wire_name }}", order.node());
             return this;
         }
 

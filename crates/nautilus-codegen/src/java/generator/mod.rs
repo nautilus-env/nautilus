@@ -2,6 +2,7 @@
 
 use crate::GeneratedFile;
 use crate::extension_types::{ExtensionRegistry, generate_java_extension_files};
+use crate::model_view::ModelView;
 use anyhow::{Context as _, Result, anyhow};
 use nautilus_schema::ir::{EnumIr, SchemaIr};
 use std::collections::BTreeMap;
@@ -13,7 +14,9 @@ use config::{DEFAULT_MAVEN_VERSION, JavaConfig};
 use delegate::generate_delegate_file;
 use dsl::generate_dsl_file;
 use projections::generate_projection_file;
-use records::{generate_composite_file, generate_enum_file, generate_model_file};
+use records::{
+    generate_composite_file, generate_enum_file, generate_model_file, generate_relation_count_file,
+};
 use runtime::java_event_files;
 use templates::render_pkg;
 
@@ -159,13 +162,14 @@ pub(crate) fn generate_java_client_with_registry(
             ),
             generate_delegate_file(&config, model)?,
         ));
+        let counted = ModelView::new(model, ir, &config.extensions).counted_relations();
         files.push((
             java_source_path(
                 &config.root_package,
                 "model",
                 &format!("{}.java", model.logical_name),
             ),
-            generate_model_file(&config, model).with_context(|| {
+            generate_model_file(&config, model, &counted).with_context(|| {
                 format!("Failed to generate Java model '{}'", model.logical_name)
             })?,
         ));
@@ -175,8 +179,18 @@ pub(crate) fn generate_java_client_with_registry(
                 "model",
                 &format!("{}Projection.java", model.logical_name),
             ),
-            generate_projection_file(&config, model)?,
+            generate_projection_file(&config, model, &counted)?,
         ));
+        if !counted.is_empty() {
+            files.push((
+                java_source_path(
+                    &config.root_package,
+                    "model",
+                    &format!("{}RelationCount.java", model.logical_name),
+                ),
+                generate_relation_count_file(&config, model, &counted)?,
+            ));
+        }
     }
 
     files.push((

@@ -124,6 +124,10 @@ macro_rules! render_select_body_core_mut {
 
         $ctx.sql.push_str(" FROM ");
         crate::ident::push_table_name(&mut $ctx.sql, &select.table, $quote);
+        if let Some(alias) = select.table_alias.as_deref() {
+            $ctx.sql.push_str(" AS ");
+            crate::ident::push_quoted_identifier(&mut $ctx.sql, alias, $quote);
+        }
 
         for join in select.joins.iter_mut() {
             match join.join_type {

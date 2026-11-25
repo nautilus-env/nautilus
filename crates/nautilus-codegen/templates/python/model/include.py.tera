@@ -16,6 +16,11 @@ def _serialize_{{ snake_name }}_include(include: Any) -> Any:
         return include
     result: Dict[str, Any] = {}
     for field, spec in include.items():
+{%- if counted_relations %}
+        if field == "_count":
+            result[field] = _serialize_{{ snake_name }}_relation_count(spec)
+            continue
+{%- endif %}
 {%- for field in include_fields %}
         if field == "{{ field.name }}":
             from .{{ field.target_snake }} import _serialize_{{ field.target_snake }}_include_args
@@ -24,6 +29,39 @@ def _serialize_{{ snake_name }}_include(include: Any) -> Any:
             continue
 {%- endfor %}
         result[field] = spec
+    return result
+
+
+{% if counted_relations -%}
+def _serialize_{{ snake_name }}_relation_count(spec: Any) -> Any:
+    """Prepare the ``_count`` of a {{ model_name }} include or select.
+
+    The ``where`` of each counted relation goes through the serializers of the
+    model it counts.
+    """
+    if not isinstance(spec, dict) or not isinstance(spec.get("select"), dict):
+        return spec
+    counted: Dict[str, Any] = {}
+    for field, relation in spec["select"].items():
+{%- for relation in counted_relations %}
+        if field == "{{ relation.snake_name }}":
+            from .{{ relation.target_snake }} import _serialize_{{ relation.target_snake }}_include_args
+
+            counted[field] = _serialize_{{ relation.target_snake }}_include_args(relation)
+            continue
+{%- endfor %}
+        counted[field] = relation
+    return {**spec, "select": counted}
+
+
+{% endif -%}
+def _serialize_{{ snake_name }}_select(select: Any) -> Dict[str, Any]:
+    """Prepare a {{ model_name }} projection: logical field names, and its ``_count``."""
+    result = _process_select_fields(select, _{{ table_name }}_py_to_logical)
+{%- if counted_relations %}
+    if "_count" in result:
+        result["_count"] = _serialize_{{ snake_name }}_relation_count(result["_count"])
+{%- endif %}
     return result
 
 

@@ -240,7 +240,8 @@ fn test_python_select_input_supports_projection_safe_models() {
         "expected select serialization to map Python field names back to logical names:\n{code}"
     );
     assert!(
-        code.contains("args[\"select\"] = _process_select_fields(select, _users_py_to_logical)"),
+        code.contains("args[\"select\"] = _serialize_user_select(select)")
+            && code.contains("result = _process_select_fields(select, _users_py_to_logical)"),
         "expected find_many() to forward select through the logical-name serializer:\n{code}"
     );
 }
@@ -317,7 +318,9 @@ fn test_js_select_input_supports_projection_safe_models() {
         "expected select to be exposed on generated query methods:\n{dts_code}"
     );
     assert!(
-        js_code.contains("if (args?.select   != null) rpcArgs['select']  = args.select;"),
+        js_code.contains(
+            "if (args?.select   != null) rpcArgs['select']  = _serializeUserSelect(args.select);"
+        ),
         "expected runtime delegate to forward select to the engine:\n{js_code}"
     );
 }

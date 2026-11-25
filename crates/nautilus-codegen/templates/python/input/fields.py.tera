@@ -80,6 +80,13 @@ class {{ model_name }}UpdateInput(TypedDict, total=False):
     {% endfor %}
 
 
+{% if counted_relations -%}
+class RelationCountOrder(TypedDict):
+    """Orders by how many children a to-many relation has."""
+    _count: Literal["asc", "desc"]
+
+
+{% endif -%}
 {% if has_dotted_order_by_fields %}
 {{ model_name }}OrderByInput = TypedDict(
     "{{ model_name }}OrderByInput",
@@ -87,6 +94,9 @@ class {{ model_name }}UpdateInput(TypedDict, total=False):
     {% for field in order_by_fields %}
         "{{ field.name }}": NotRequired[Literal["asc", "desc"]],
     {% endfor %}
+{%- for relation in counted_relations %}
+        "{{ relation.snake_name }}": NotRequired[RelationCountOrder],
+{%- endfor %}
     },
     total=False,
 )
@@ -96,6 +106,9 @@ class {{ model_name }}OrderByInput(TypedDict, total=False):
     {% for field in order_by_fields %}
     {{ field.name }}: NotRequired[Literal["asc", "desc"]]
     {% endfor %}
+{%- for relation in counted_relations %}
+    {{ relation.snake_name }}: NotRequired[RelationCountOrder]
+{%- endfor %}
 {% endif %}
 
 
@@ -104,4 +117,7 @@ class {{ model_name }}SelectInput(TypedDict, total=False):
     {% for field in scalar_fields %}
     {{ field.name }}: NotRequired[bool]
     {% endfor %}
+{%- if counted_relations %}
+    _count: NotRequired[Union[bool, "{{ model_name }}RelationCountArgs"]]
+{%- endif %}
 

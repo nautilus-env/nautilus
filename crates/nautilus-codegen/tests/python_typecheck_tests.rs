@@ -133,6 +133,9 @@ async def subclass_context() -> None:
         consumer.push_str(&format!(
             "    {await_call}client.order.find_many(where={{\"note\": {{\"contains\": \"a\", \"mode\": \"insensitive\"}}}})\n    {await_call}client.order.find_many(where={{\"note\": {{\"in_\": [\"a\"], \"mode\": \"default\"}}}})\n"
         ));
+        consumer.push_str(&format!(
+            "    counted = {await_call}client.order.find_many(include={{\"_count\": {{\"select\": {{\"children\": True, \"tags\": {{\"where\": {{\"id\": 1}}}}}}}}, \"customer\": {{\"include\": {{\"_count\": True}}}}}}, order_by=[{{\"children\": {{\"_count\": \"desc\"}}}}, {{\"id\": \"asc\"}}])\n    count = counted[0].relation_count\n    children: int | None = count.children if count is not None else None\n    {await_call}client.order.find_many(select={{\"note\": True, \"_count\": True}})\n    {await_call}client.customer.find_many(include={{\"orders\": {{\"include\": {{\"_count\": {{\"select\": {{\"tags\": True}}}}}}}}}})\n"
+        ));
         for field in [
             "email",
             "path",
@@ -313,6 +316,10 @@ async def subclass_context() -> None:
             "group_by([\"note\"], order={\"xmlNote\": \"asc\"})",
             "aggregate(min={\"xml_note\": True})",
             "aggregate(max={\"xml_note\": True})",
+            "find_many(include={\"_count\": {\"select\": {\"customer\": True}}})",
+            "find_many(order_by={\"children\": {\"_count\": \"up\"}})",
+            "find_many(include={\"_count\": {\"select\": {\"tags\": {\"where\": {\"nope\": 1}}}}})",
+            "find_many(select={\"_count\": 1})",
         ] {
             let prefix = if call.starts_with("stream_many") {
                 ""

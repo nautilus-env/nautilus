@@ -9,12 +9,50 @@ use nautilus_core::{BinaryOp, ColumnRef, Expr, OrderBy, OrderDir};
 use nautilus_protocol::ProtocolError;
 use nautilus_schema::ir::{FieldIr, ModelIr, ResolvedFieldType, ScalarType};
 
-use super::types::FieldTypeMap;
+use super::include::RELATION_COUNT_KEY;
+use super::types::{FieldTypeMap, RelationMap};
 use super::where_filter::{combine_conditions, folds_case, parse_field_operators};
+
+/// An `orderBy` entry whose value is an object: `{"_count": direction}` on a
+/// to-many relation.
+fn parse_relation_count_order(
+    field: &str,
+    spec: &serde_json::Map<String, JsonValue>,
+    relations: Option<&RelationMap>,
+) -> Result<OrderBy, ProtocolError> {
+    let direction = match (spec.len(), spec.get(RELATION_COUNT_KEY)) {
+        (1, Some(direction)) => direction,
+        _ => {
+            return Err(ProtocolError::InvalidFilter(format!(
+                "orderBy.{field} must be a direction, or {{\"_count\": direction}} on a to-many relation"
+            )));
+        }
+    };
+    if let Some(relations) = relations.filter(|relations| !relations.is_empty()) {
+        match relations.get(field) {
+            None => {
+                return Err(ProtocolError::InvalidFilter(format!(
+                    "orderBy._count names unknown relation '{field}'"
+                )));
+            }
+            Some(info) if !info.is_array => {
+                return Err(ProtocolError::InvalidFilter(format!(
+                    "orderBy._count counts to-many relations only, and '{field}' holds at most one row"
+                )));
+            }
+            Some(_) => {}
+        }
+    }
+    let dir = parse_order_dir(direction.as_str().ok_or_else(|| {
+        ProtocolError::InvalidFilter("orderBy direction must be a string".to_string())
+    })?)?;
+    Ok(OrderBy::by_relation_count(field, dir))
+}
 
 pub(super) fn parse_order_by(
     order_value: &JsonValue,
     field_types: Option<&FieldTypeMap>,
+    relations: Option<&RelationMap>,
 ) -> Result<Vec<OrderBy>, ProtocolError> {
     let order_array = order_value
         .as_array()
@@ -28,6 +66,10 @@ pub(super) fn parse_order_by(
         })?;
 
         for (field, direction) in obj {
+            if let JsonValue::Object(spec) = direction {
+                result.push(parse_relation_count_order(field, spec, relations)?);
+                continue;
+            }
             if let Some(types) = field_types {
                 super::validate::ensure_xml_comparable(field, types, "orderBy")?;
             }

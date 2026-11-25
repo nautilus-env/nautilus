@@ -2335,6 +2335,129 @@ fn generated_js_list_filters_and_push() {
     assert_eq!(values.get("list_filters").map(String::as_str), Some("ok"));
 }
 
+const RELATION_COUNT_MODELS: &str = r#"
+model Author {
+  id             Int      @id
+  name           String
+  invitedById    Int?     @map("invited_by_id")
+  invitedBy      Author?  @relation(name: "Invites", fields: [invitedById], references: [id])
+  invitedAuthors Author[] @relation(name: "Invites")
+  posts          Post[]
+  @@map("authors")
+}
+
+model Post {
+  id       Int       @id
+  title    String
+  authorId Int       @map("author_id")
+  author   Author    @relation(fields: [authorId], references: [id])
+  comments Comment[]
+  @@map("posts")
+}
+
+model Comment {
+  id     Int    @id
+  body   String
+  postId Int    @map("post_id")
+  post   Post   @relation(fields: [postId], references: [id])
+  @@map("comments")
+}
+"#;
+
+/// Relation counts through the Python client: `_count` in `include` and
+/// `select`, filtered, on included rows, on a self relation whose Python name
+/// differs from the schema's, an ordering by a count, and a streamed read.
+#[test]
+fn generated_python_relation_counts() {
+    let schema = format!(
+        r#"
+datasource db {{ provider = "sqlite" url = env("DATABASE_URL") }}
+generator client {{ provider = "nautilus-client-py" interface = "async" output = "./pyclient" }}
+{RELATION_COUNT_MODELS}"#
+    );
+    let Some(values) = run_generated_python(
+        &schema,
+        "relation_counts.sqlite",
+        (
+            "run_python_relation_counts.py",
+            include_str!("fixtures/stream_runtime_e2e/run_python_relation_counts.py"),
+        ),
+        "Python relation counts",
+    ) else {
+        return;
+    };
+    assert_eq!(
+        values.get("relation_counts").map(String::as_str),
+        Some("ok")
+    );
+}
+
+/// [`generated_python_relation_counts`] through the JavaScript client.
+#[test]
+fn generated_js_relation_counts() {
+    let Some(values) = run_generated_js(
+        RELATION_COUNT_MODELS,
+        (
+            "run_js_relation_counts.mjs",
+            include_str!("fixtures/stream_runtime_e2e/run_js_relation_counts.mjs"),
+        ),
+        "JavaScript relation counts",
+    ) else {
+        return;
+    };
+    assert_eq!(
+        values.get("relation_counts").map(String::as_str),
+        Some("ok")
+    );
+}
+
+/// [`generated_python_relation_counts`] through `relationCount(...)` and the
+/// relation orderings of the Java client.
+#[test]
+fn generated_java_relation_counts() {
+    let Some(values) = run_generated_java(
+        RELATION_COUNT_MODELS,
+        (
+            "RelationCountsE2e",
+            include_str!("fixtures/stream_runtime_e2e/RelationCountsE2e.java.tpl"),
+        ),
+        "java relation counts e2e",
+    ) else {
+        return;
+    };
+    assert_eq!(
+        values.get("relation_counts").map(String::as_str),
+        Some("ok")
+    );
+}
+
+const JS_RELATION_COUNT_SCHEMA: &str = r#"
+datasource db { provider = "sqlite" url = env("DATABASE_URL") }
+model Author {
+  id             Int      @id
+  name           String
+  invitedById    Int?     @map("invited_by_id")
+  invitedBy      Author?  @relation(name: "Invites", fields: [invitedById], references: [id])
+  invitedAuthors Author[] @relation(name: "Invites")
+}
+"#;
+
+/// The TypeScript types of `_count`: in `include` and `select`, which a
+/// projection then carries, and ordering by a count; a to-one relation and
+/// another model's fields are refused.
+#[test]
+fn generated_js_relation_counts_compile() {
+    let Some(dependencies) = typescript_dependencies() else {
+        return;
+    };
+    check_typescript_consumer(
+        &dependencies,
+        &validate(JS_RELATION_COUNT_SCHEMA),
+        include_str!("fixtures/stream_runtime_e2e/js_relation_count_consumer.ts"),
+        "generated TypeScript relation counts",
+    );
+}
+
 /// [`generated_python_list_filters_and_push`] through the `…Has`, `…HasEvery`,
 /// `…HasSome`, `…IsEmpty` and `…Push` methods of the Java client.
 #[test]

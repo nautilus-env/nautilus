@@ -92,6 +92,7 @@ fn model_context(
     context.insert("scalar_fields", &fields.scalar);
     context.insert("relation_fields", &build_relation_fields(&view, extensions));
     context.insert("relations", &build_relations(&view, ir, extensions));
+    context.insert("counted_relations", &view.counted_relations());
 
     let nested_writes = build_nested_writes(&view);
     context.insert("has_nested_writes", &!nested_writes.is_empty());

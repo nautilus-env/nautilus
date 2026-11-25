@@ -191,6 +191,19 @@ impl<'a> RelationView<'a> {
     }
 }
 
+/// A to-many relation of a model, which `_count` can count.
+#[derive(Debug, Clone, serde::Serialize)]
+pub(crate) struct CountedRelation {
+    /// The relation's name as the schema spells it, its key in `_count`.
+    pub wire_name: String,
+    /// The relation's name in snake_case.
+    pub snake_name: String,
+    /// The model of the relation's children.
+    pub target_model: String,
+    /// That model's name in snake_case.
+    pub target_snake: String,
+}
+
 /// An order-by path that reaches into a composite type column.
 pub(crate) struct DottedOrderBy {
     /// Logical name of the composite column.
@@ -325,6 +338,20 @@ impl<'a> ModelView<'a> {
         self.relations
             .iter()
             .filter_map(|relation| relation.resolved_target().map(|target| (relation, target)))
+    }
+
+    /// The to-many relations whose target model exists, in declaration
+    /// order: the relations `_count` can count.
+    pub(crate) fn counted_relations(&self) -> Vec<CountedRelation> {
+        self.resolved_relations()
+            .filter(|(relation, _)| relation.is_array())
+            .map(|(relation, target)| CountedRelation {
+                wire_name: relation.logical_name().to_string(),
+                snake_name: relation.snake_name(),
+                target_model: target.logical_name.clone(),
+                target_snake: target.logical_name.to_snake_case(),
+            })
+            .collect()
     }
 
     /// The extension type modules to import, sorted by module name.

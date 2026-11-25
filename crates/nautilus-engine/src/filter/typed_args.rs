@@ -7,7 +7,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use nautilus_core::{ColumnRef, FindManyArgs, IncludeRelation, OrderBy};
+use nautilus_core::{ColumnRef, FindManyArgs, IncludeRelation, OrderBy, RelationCounts};
 use nautilus_protocol::ProtocolError;
 use nautilus_schema::ir::{ResolvedFieldType, ScalarType};
 
@@ -38,6 +38,7 @@ fn include_relation_to_node(include: &IncludeRelation) -> IncludeNode {
         take: include.take,
         skip: include.skip,
         order_by: normalize_order_by(&include.order_by),
+        counts: include.count.clone(),
     }
 }
 
@@ -59,7 +60,7 @@ impl QueryArgs {
         let select = normalize_select(&args.select);
         let include = include_map_to_nodes(&args.include);
 
-        ensure_select_include_exclusive(&select, &include)?;
+        ensure_select_include_exclusive(&select, &include, &RelationCounts::None)?;
 
         let (take, backward) = if let Some(take) = args.take {
             if take < 0 {
@@ -114,6 +115,7 @@ impl QueryArgs {
             skip: args.skip.filter(|&skip| skip > 0),
             include,
             select,
+            counts: args.count.clone(),
             cursor,
             backward,
             distinct,

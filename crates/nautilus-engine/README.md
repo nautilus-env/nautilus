@@ -157,7 +157,7 @@ Paths below are relative to `src/`.
 | `args.rs`, `pool_options.rs` | Standalone arguments and pool/runtime options |
 | `handlers/mod.rs`, `handlers/request.rs`, `handlers/embedded.rs` | Wire dispatch, request/model resolution and Rust in-process adapters |
 | `handlers/service.rs`, `handlers/transactions.rs` | Handshake, metrics, schema validation and transaction request handlers |
-| `handlers/crud/read/` | Shared planning and ordering, buffered reads, streaming, count and explain |
+| `handlers/crud/read/` | Shared planning and ordering, relation counts, buffered reads, streaming, count and explain |
 | `handlers/crud/write/` | Per-operation writes, shared input rules and same-connection read-back |
 | `handlers/crud/nested/` | Operation parsing, relation binding and execution for owning, inverse and many-to-many relations |
 | `handlers/crud/include.rs`, `handlers/crud/aggregation.rs`, `handlers/crud/raw.rs` | Relation hydration, aggregate/group queries and raw execution |

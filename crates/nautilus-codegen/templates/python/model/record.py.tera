@@ -1,3 +1,16 @@
+{% if counted_relations -%}
+class {{ model_name }}RelationCount(BaseModel):
+    """How many children each to-many relation of a {{ model_name }} has.
+
+    The relations a read counted (``_count``) hold their count, the others
+    ``None``.
+    """
+{%- for relation in counted_relations %}
+    {{ relation.snake_name }}: Optional[int] = None
+{%- endfor %}
+
+
+{% endif -%}
 class {{ model_name }}(BaseModel):
     """{{ model_name }} model mapped to '{{ table_name }}' table."""
     __nautilus_model_name__: ClassVar[str] = "{{ model_name }}"
@@ -13,6 +26,10 @@ class {{ model_name }}(BaseModel):
 {%- endif %}
     {{ f.name }}: {{ f.python_type }} = {{ f.default }}
 {%- endfor %}
+{%- if counted_relations %}
+    # The relations the read counted (``_count``), ``None`` when it counted none.
+    relation_count: Optional[{{ model_name }}RelationCount] = None
+{%- endif %}
 
     if TYPE_CHECKING:
         # Type hint for IDE autocomplete - at runtime this is a classproperty descriptor

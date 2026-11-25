@@ -66,6 +66,7 @@ fn generate_js_model_with_registry(
     context.insert("update_input_fields", &fields.update_input);
     context.insert("order_by_fields", &fields.order_by);
     context.insert("include_fields", &build_include_fields(&view));
+    context.insert("counted_relations", &view.counted_relations());
     context.insert("has_includes", &!view.relations.is_empty());
     context.insert("numeric_fields", &fields.numeric);
     context.insert("min_max_fields", &fields.min_max);

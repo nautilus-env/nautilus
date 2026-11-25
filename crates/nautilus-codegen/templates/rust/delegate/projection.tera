@@ -17,6 +17,11 @@
                 "include is not supported by typed select projections".to_string(),
             ));
         }
+        if !args.count.is_none() {
+            return Err(nautilus_core::Error::InvalidQuery(
+                "relation counts are not supported by typed select projections".to_string(),
+            ));
+        }
         if !args.select.is_empty() {
             return Err(nautilus_core::Error::InvalidQuery(
                 "FindManyArgs.select is ignored by typed select projections; pass projected columns to find_many_select instead"
@@ -55,6 +60,11 @@
         if !args.include.is_empty() {
             return Err(nautilus_core::Error::InvalidQuery(
                 "include is not supported by typed select projections".to_string(),
+            ));
+        }
+        if !args.count.is_none() {
+            return Err(nautilus_core::Error::InvalidQuery(
+                "relation counts are not supported by typed select projections".to_string(),
             ));
         }
         if !args.select.is_empty() {
@@ -99,6 +109,11 @@
         if !args.include.is_empty() {
             return Err(nautilus_core::Error::InvalidQuery(
                 "include is not supported by typed select projections".to_string(),
+            ));
+        }
+        if !args.count.is_none() {
+            return Err(nautilus_core::Error::InvalidQuery(
+                "relation counts are not supported by typed select projections".to_string(),
             ));
         }
         let find_args = nautilus_core::FindManyArgs {

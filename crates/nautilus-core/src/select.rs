@@ -73,7 +73,36 @@ impl OrderBy {
     pub fn desc(column: ColumnRef) -> Self {
         OrderBy::new(column, OrderDir::Desc)
     }
+
+    /// Orders by how many children the to-many relation `relation` has: the
+    /// `orderBy: {relation: {_count: direction}}` of a request.
+    ///
+    /// The column names the relation and `_count`, joined like a path into a
+    /// composite field; the engine resolves it to a counting subquery, so only
+    /// a read the engine serves can use it.
+    pub fn by_relation_count(relation: &str, direction: OrderDir) -> Self {
+        OrderBy::new(
+            ColumnRef::new(format!("{relation}.{RELATION_COUNT_SEGMENT}")),
+            direction,
+        )
+    }
+
+    /// The relation this ordering counts the children of, when it was built
+    /// by [`OrderBy::by_relation_count`].
+    pub fn counted_relation(&self) -> Option<&str> {
+        if self.column.table().is_some() {
+            return None;
+        }
+        self.column
+            .name()
+            .strip_suffix(RELATION_COUNT_SEGMENT)
+            .and_then(|relation| relation.strip_suffix('.'))
+            .filter(|relation| !relation.is_empty() && !relation.contains('.'))
+    }
 }
+
+/// The last segment of the column of an ordering by a relation count.
+const RELATION_COUNT_SEGMENT: &str = "_count";
 
 /// Reserved capacities for the `Vec`s maintained by a [`SelectBuilder`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -197,6 +226,9 @@ impl PartitionWindow {
 pub struct Select {
     /// Table name.
     pub table: TableName,
+    /// The name the table goes by in this statement (`FROM table AS alias`),
+    /// when it needs one apart from the table of an enclosing statement.
+    pub table_alias: Option<String>,
     /// Select items (columns or computed expressions).
     pub items: Vec<SelectItem>,
     /// JOIN clauses.
@@ -237,6 +269,7 @@ impl Select {
     pub fn from_table(table: impl Into<TableName>) -> SelectBuilder {
         SelectBuilder {
             table: table.into(),
+            table_alias: None,
             items: Vec::new(),
             joins: Vec::new(),
             filter: None,
@@ -257,6 +290,7 @@ impl Select {
 #[derive(Debug, Clone)]
 pub struct SelectBuilder {
     table: TableName,
+    table_alias: Option<String>,
     items: Vec<SelectItem>,
     joins: Vec<JoinClause>,
     filter: Option<Expr>,
@@ -283,6 +317,15 @@ impl SelectBuilder {
         self.order_by_items
             .reserve(capacity.order_by_columns + capacity.order_by_exprs);
         self.order_by_exprs.reserve(capacity.order_by_exprs);
+        self
+    }
+
+    /// Names the table `alias` in this statement, so the columns it qualifies
+    /// with `alias` are told apart from those of an enclosing statement over
+    /// the same table: a correlated subquery over a self relation.
+    #[must_use]
+    pub fn table_alias(mut self, alias: impl Into<String>) -> Self {
+        self.table_alias = Some(alias.into());
         self
     }
 
@@ -432,6 +475,7 @@ impl SelectBuilder {
 
         Ok(Select {
             table: self.table,
+            table_alias: self.table_alias,
             items: self.items,
             joins: self.joins,
             filter: self.filter,
@@ -452,6 +496,26 @@ impl SelectBuilder {
 mod tests {
     use super::*;
     use crate::expr::Expr;
+
+    #[test]
+    fn an_ordering_by_a_relation_count_names_its_relation() {
+        let order = OrderBy::by_relation_count("posts", OrderDir::Desc);
+        assert_eq!(order.column, ColumnRef::new("posts._count"));
+        assert_eq!(order.counted_relation(), Some("posts"));
+        for column in [
+            ColumnRef::new("posts"),
+            ColumnRef::new("_count"),
+            ColumnRef::new("._count"),
+            ColumnRef::new("address.city._count"),
+            ColumnRef::qualified("users", "posts._count"),
+        ] {
+            assert_eq!(
+                OrderBy::asc(column.clone()).counted_relation(),
+                None,
+                "{column:?}"
+            );
+        }
+    }
 
     #[test]
     fn test_order_by() {

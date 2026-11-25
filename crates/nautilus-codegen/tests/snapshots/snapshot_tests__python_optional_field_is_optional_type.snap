@@ -804,6 +804,12 @@ def _serialize_post_include(include: Any) -> Any:
     return result
 
 
+def _serialize_post_select(select: Any) -> Dict[str, Any]:
+    """Prepare a Post projection: logical field names, and its ``_count``."""
+    result = _process_select_fields(select, _Post_py_to_logical)
+    return result
+
+
 def _coerce_post_scalar(py_key: str, value: Any) -> Any:
     if py_key in _Post_scalar_coercers:
         return _Post_scalar_coercers[py_key](value)
@@ -819,7 +825,8 @@ def _post_reader(columns: List[Any]) -> Callable[[List[Any]], "Post"]:
     the rows carry counts as set, NULL ones included, and so does each
     relation they include.
     """
-    cells, fields_set = _scalar_cells(_column_positions(columns), _Post_wire_columns)
+    positions = _column_positions(columns)
+    cells, fields_set = _scalar_cells(positions, _Post_wire_columns)
 
     def read(row: List[Any]) -> "Post":
         cell_0, cell_1, cell_2, = cells(row)
@@ -978,7 +985,7 @@ class PostDelegate:
         if skip is not None:
             args["skip"] = skip
         if select is not None:
-            args["select"] = _process_select_fields(select, _Post_py_to_logical)
+            args["select"] = _serialize_post_select(select)
         if include is not None:
             args["include"] = _serialize_post_include(include)
         if cursor is not None:
@@ -1042,7 +1049,7 @@ class PostDelegate:
             else:
                 args["orderBy"] = [{field: direction} for field, direction in order_by.items()]
         if select is not None:
-            args["select"] = _process_select_fields(select, _Post_py_to_logical)
+            args["select"] = _serialize_post_select(select)
         if include is not None:
             args["include"] = _serialize_post_include(include)
 
@@ -1698,7 +1705,7 @@ class PostDelegate:
         if skip is not None:
             args["skip"] = skip
         if select is not None:
-            args["select"] = _process_select_fields(select, _Post_py_to_logical)
+            args["select"] = _serialize_post_select(select)
         if cursor is not None:
             args["cursor"] = cursor
         if distinct is not None:

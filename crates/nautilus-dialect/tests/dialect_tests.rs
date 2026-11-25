@@ -2182,3 +2182,32 @@ fn plain_literal_keys_stay_quoted_strings_on_every_dialect() {
         assert!(sql.contains("('it''s', "), "[{}] {sql}", h.name);
     }
 }
+
+#[test]
+fn an_aliased_table_is_named_by_its_alias_inside_a_correlated_subquery() {
+    for h in all_harnesses() {
+        let q = h.q;
+        let count = Select::from_table("nodes")
+            .table_alias("counted")
+            .computed(Expr::function_call("COUNT", vec![Expr::Star]), "count")
+            .filter(
+                Expr::qualified_column("counted", "parent_id")
+                    .eq(Expr::qualified_column("nodes", "id")),
+            )
+            .build()
+            .unwrap();
+        let select = Select::from_table("nodes")
+            .computed(Expr::scalar_subquery(count), "children")
+            .build()
+            .unwrap();
+        let sql = h.dialect.render_select(&select).unwrap().text;
+        let expected = format!(
+            "FROM {nodes} AS {counted} WHERE ({counted}.{parent} = {nodes}.{id})",
+            nodes = q("nodes"),
+            counted = q("counted"),
+            parent = q("parent_id"),
+            id = q("id"),
+        );
+        assert!(sql.contains(&expected), "[{}] {sql}", h.name);
+    }
+}

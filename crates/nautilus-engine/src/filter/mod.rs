@@ -23,6 +23,7 @@ pub use types::{
 };
 
 pub(crate) use context::SchemaContext;
+pub(crate) use include::RELATION_COUNT_KEY;
 pub(crate) use json_args::ensure_known_arg_keys;
 pub(crate) use ordering::{
     GroupByOrderItem, aggregate_call, parse_group_by_order_by, parse_having,

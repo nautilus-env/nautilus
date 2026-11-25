@@ -111,6 +111,7 @@ struct DslTemplateContext {
     create_fields: Vec<DslWritableFieldCtx>,
     update_fields: Vec<DslWritableFieldCtx>,
     relation_fields: Vec<DslRelationFieldCtx>,
+    counted_relations: Vec<crate::model_view::CountedRelation>,
     nested_writes: Vec<DslNestedWriteCtx>,
     numeric_field_names: Vec<String>,
     order_by_fields: Vec<DslOrderByFieldCtx>,
@@ -297,6 +298,12 @@ pub(super) fn generate_dsl_file(
         }
     }
 
+    let counted_relations = view.counted_relations();
+    used_order_by_methods.extend(
+        counted_relations
+            .iter()
+            .map(|relation| relation.wire_name.clone()),
+    );
     for dotted in &view.dotted_order_by {
         order_by_fields.push(DslOrderByFieldCtx {
             method_name: unique_order_by_method(
@@ -340,6 +347,7 @@ pub(super) fn generate_dsl_file(
         create_fields,
         update_fields,
         relation_fields,
+        counted_relations,
         nested_writes,
         numeric_field_names,
         order_by_fields,

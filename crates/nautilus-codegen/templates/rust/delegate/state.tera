@@ -27,6 +27,11 @@ where
                 crate::runtime::EngineOnly::Include,
             ));
         }
+        if crate::runtime::read_needs_engine(&args) {
+            return Err(crate::runtime::engine_required(
+                crate::runtime::EngineOnly::RelationCount,
+            ));
+        }
 
         let mut builder = {{ find_many_name }}::new(client);
         if let Some(filter) = args.where_ {

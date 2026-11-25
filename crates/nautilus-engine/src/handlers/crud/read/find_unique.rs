@@ -117,7 +117,7 @@ pub(in crate::handlers) async fn execute_find_unique_typed(
     args: &nautilus_core::FindUniqueArgs,
     transaction_id: Option<&str>,
 ) -> Result<Vec<Row>, ProtocolError> {
-    if !args.include.is_empty() {
+    if !args.include.is_empty() || !args.count.is_none() {
         return execute_find_many_typed(
             state,
             model_name,
@@ -126,6 +126,7 @@ pub(in crate::handlers) async fn execute_find_unique_typed(
                 take: Some(1),
                 select: args.select.clone(),
                 include: args.include.clone(),
+                count: args.count.clone(),
                 ..Default::default()
             },
             transaction_id,

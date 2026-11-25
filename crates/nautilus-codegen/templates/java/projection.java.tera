@@ -31,6 +31,17 @@ public final class {{ name }} implements WireSerializable {
     }
 
 {%- endfor %}
+{%- if relation_count %}
+    public boolean hasRelationCount() {
+        return JsonSupport.firstPresent(this.row, "_count") != null;
+    }
+
+    /** The relations the read counted ({@code _count}), {@code null} when it counted none. */
+    public {{ relation_count }} relationCount() {
+        return {{ relation_count }}.fromJsonNode(JsonSupport.firstPresent(this.row, "_count"));
+    }
+
+{%- endif %}
     @Override
     public JsonNode toJsonNode() {
         return this.row.deepCopy();

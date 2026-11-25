@@ -33,12 +33,13 @@ The foundational query AST and type system for the Nautilus ORM. It defines the 
 | `FromValue` | Trait implemented for every Rust type that can be decoded from a `Value` |
 | `SelectColumns` | Trait for tuple-based multi-column decoding (1–8 elements); drives `SELECT` projection in connectors |
 | `RowAccess` | Trait for looking up a column by alias in an abstract row |
-| `Select` / `SelectBuilder` | SELECT AST + builder (columns, joins, filters, order, take/skip) |
+| `Select` / `SelectBuilder` | SELECT AST + builder (columns, joins, filters, order, take/skip); `table_alias` names the table apart from an enclosing statement's in a correlated subquery |
 | `Insert` / `InsertBuilder` | INSERT AST + builder (single and batch) |
 | `Update` / `UpdateBuilder` | UPDATE AST + builder |
 | `Delete` / `DeleteBuilder` | DELETE AST + builder |
 | `FindUniqueArgs` | Query argument for a single-row lookup by a required `Expr` filter |
 | `FindManyArgs` | Query argument for a multi-row query with optional filter, order, take, skip, and cursor |
+| `RelationCounts` / `RelationCount` | The `count` of `FindManyArgs`, `FindUniqueArgs` and `IncludeRelation`: the to-many relations whose children each row counts, under `_count`; `OrderBy::by_relation_count` orders by one |
 | `build_cursor_predicate` | Builds a keyset-pagination `Expr` from a composite PK cursor token |
 | `Error` / `Result` | Query-construction error enum and `std::result::Result<T, Error>` alias |
 

@@ -1,6 +1,15 @@
 __all__ = [
     "{{ model_name }}",
     "{{ model_name }}Projection",
+{%- if counted_relations %}
+    "{{ model_name }}RelationCount",
+    "{{ model_name }}RelationCountSelect",
+    "{{ model_name }}RelationCountArgs",
+    "RelationCountOrder",
+{%- for target in count_arg_targets %}
+    "Count{{ target }}ArgsFrom{{ model_name }}",
+{%- endfor %}
+{%- endif %}
     "{{ delegate_name }}",
     "JsonPrimitive",
     "JsonValue",

@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use super::*;
 use nautilus_core::{
-    BinaryOp, Expr, FindManyArgs, OrderBy, OrderDir, Value, VectorMetric,
+    BinaryOp, Expr, FindManyArgs, OrderBy, OrderDir, RelationCounts, Value, VectorMetric,
     find_many_args_to_protocol_json,
 };
 use nautilus_protocol::ProtocolError;
@@ -1357,4 +1357,139 @@ fn list_filters_reject_what_they_cannot_compare() {
         )
         .is_ok()
     );
+}
+
+const COUNTED_SCHEMA: &str = r#"
+model User {
+  id      Int      @id @default(autoincrement())
+  posts   Post[]
+  profile Profile?
+}
+
+model Profile {
+  id     Int  @id
+  userId Int  @unique
+  user   User @relation(fields: [userId], references: [id])
+}
+
+model Post {
+  id       Int    @id @default(autoincrement())
+  title    String @map("post_title")
+  authorId Int
+  author   User   @relation(fields: [authorId], references: [id])
+}
+"#;
+
+fn parse_counted(args: serde_json::Value) -> Result<QueryArgs, ProtocolError> {
+    let (relations, field_types, models) = user_query_context(COUNTED_SCHEMA);
+    QueryArgs::parse_with_context(
+        Some(args),
+        &relations,
+        &field_types,
+        SchemaContext::with_models(&models),
+    )
+}
+
+#[test]
+fn include_count_parses_every_relation_or_the_listed_ones() {
+    let args = parse_counted(json!({ "include": { "_count": true } })).unwrap();
+    assert!(matches!(args.counts, RelationCounts::All));
+    assert!(args.include.is_empty() && args.select.is_empty());
+
+    let args = parse_counted(json!({
+        "include": { "posts": { "include": {} }, "_count": { "select": {
+            "posts": { "where": { "title": "a" } }
+        } } }
+    }))
+    .unwrap();
+    let RelationCounts::Only(counted) = &args.counts else {
+        panic!("expected the listed relations, got {:?}", args.counts);
+    };
+    assert_eq!(counted.len(), 1);
+    assert_eq!(counted[0].relation, "posts");
+    assert!(expr_contains_column(
+        counted[0].where_.as_ref().unwrap(),
+        &nautilus_core::ColumnRef::qualified("Post", "post_title")
+    ));
+    assert!(args.include.contains_key("posts"));
+
+    let args = parse_counted(json!({ "include": { "_count": { "select": { "posts": false } } } }))
+        .unwrap();
+    assert!(args.counts.is_none());
+}
+
+#[test]
+fn a_select_of_count_alone_still_projects_only_the_key() {
+    let args = parse_counted(json!({ "select": { "_count": true } })).unwrap();
+    assert!(matches!(args.counts, RelationCounts::All));
+    assert_eq!(args.select, ["_count".to_string()].into_iter().collect());
+
+    let args = parse_counted(json!({ "select": { "id": true, "_count": false } })).unwrap();
+    assert!(args.counts.is_none());
+    assert_eq!(args.select, ["id".to_string()].into_iter().collect());
+}
+
+#[test]
+fn nested_include_counts_belong_to_the_child_rows() {
+    let args = parse_counted(json!({
+        "include": { "posts": { "include": { "_count": true } } }
+    }))
+    .unwrap();
+    assert!(args.counts.is_none());
+    assert!(matches!(args.include["posts"].counts, RelationCounts::All));
+    assert!(args.include["posts"].nested.is_empty());
+}
+
+#[test]
+fn order_by_a_relation_count_names_the_relation() {
+    let args = parse_counted(json!({
+        "orderBy": [{ "posts": { "_count": "desc" } }, { "id": "asc" }]
+    }))
+    .unwrap();
+    assert_eq!(args.order_by[0].counted_relation(), Some("posts"));
+    assert_eq!(args.order_by[0].direction, nautilus_core::OrderDir::Desc);
+    assert_eq!(args.order_by[1].counted_relation(), None);
+
+    for (order, expected) in [
+        (
+            json!({ "profile": { "_count": "asc" } }),
+            "counts to-many relations only",
+        ),
+        (
+            json!({ "nope": { "_count": "asc" } }),
+            "unknown relation 'nope'",
+        ),
+        (
+            json!({ "posts": { "_count": "asc", "_sum": "asc" } }),
+            "{\"_count\": direction}",
+        ),
+    ] {
+        let error = parse_counted(json!({ "orderBy": [order] })).unwrap_err();
+        assert!(error.to_string().contains(expected), "{error}");
+    }
+}
+
+#[test]
+fn counts_of_a_to_one_or_unknown_relation_are_refused() {
+    for (args, expected) in [
+        (
+            json!({ "include": { "_count": { "select": { "profile": true } } } }),
+            "include._count counts to-many relations only",
+        ),
+        (
+            json!({ "select": { "_count": { "select": { "nope": true } } } }),
+            "select._count names unknown relation 'nope'",
+        ),
+        (
+            json!({ "select": { "id": true }, "include": { "_count": true } }),
+            "cannot be used together",
+        ),
+    ] {
+        let error = parse_counted(args).unwrap_err();
+        assert!(
+            matches!(error, ProtocolError::InvalidParams(_)),
+            "{error:?}"
+        );
+        assert!(error.to_string().contains(expected), "{error}");
+    }
 }

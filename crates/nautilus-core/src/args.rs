@@ -37,6 +37,70 @@ pub struct VectorNearest {
     pub metric: VectorMetric,
 }
 
+/// The to-many relations a read counts for each row it returns: the `_count`
+/// of `include` and `select`.
+///
+/// Each row then carries a `_count` column, a JSON object with the number of
+/// children of every counted relation, keyed by the relation's name as the
+/// schema spells it.
+#[derive(Debug, Default, Clone)]
+pub enum RelationCounts {
+    /// No relation counts, and no `_count` column.
+    #[default]
+    None,
+    /// Every to-many relation of the model, unfiltered.
+    All,
+    /// The listed relations.
+    Only(Vec<RelationCount>),
+}
+
+impl RelationCounts {
+    /// Whether nothing is counted.
+    pub fn is_none(&self) -> bool {
+        matches!(self, Self::None)
+    }
+
+    /// These counts and `count`; every relation is counted already under
+    /// [`RelationCounts::All`], which stays as it is.
+    #[must_use]
+    pub fn with(self, count: RelationCount) -> Self {
+        match self {
+            Self::None => Self::Only(vec![count]),
+            Self::All => Self::All,
+            Self::Only(mut counts) => {
+                counts.push(count);
+                Self::Only(counts)
+            }
+        }
+    }
+}
+
+/// One counted relation of [`RelationCounts::Only`].
+#[derive(Debug, Clone)]
+pub struct RelationCount {
+    /// The relation field.
+    pub relation: String,
+    /// Count only the children this filter keeps; `None` counts all of them.
+    pub where_: Option<Expr>,
+}
+
+impl RelationCount {
+    /// Count every child of `relation`.
+    pub fn new(relation: impl Into<String>) -> Self {
+        Self {
+            relation: relation.into(),
+            where_: None,
+        }
+    }
+
+    /// Count only the children `filter` keeps.
+    #[must_use]
+    pub fn with_filter(mut self, filter: Expr) -> Self {
+        self.where_ = Some(filter);
+        self
+    }
+}
+
 /// Arguments for eagerly loading a single relation in a query.
 ///
 /// ```text
@@ -58,6 +122,8 @@ pub struct IncludeRelation {
     pub distinct: Vec<String>,
     /// Nested relations to include under this child relation.
     pub include: HashMap<String, IncludeRelation>,
+    /// Relations of the child records to count, under their `_count`.
+    pub count: RelationCounts,
 }
 
 impl IncludeRelation {
@@ -109,6 +175,13 @@ impl IncludeRelation {
         self.include.insert(relation.into(), include);
         self
     }
+
+    /// Count a relation of the included child records.
+    #[must_use]
+    pub fn with_count(mut self, count: RelationCount) -> Self {
+        self.count = self.count.with(count);
+        self
+    }
 }
 
 /// Arguments accepted by `find_unique` and `find_unique_or_throw` delegate methods.
@@ -135,6 +208,8 @@ pub struct FindUniqueArgs {
     ///
     /// Cannot be used together with `select`.
     pub include: HashMap<String, IncludeRelation>,
+    /// Relations to count for the matching record, under its `_count`.
+    pub count: RelationCounts,
 }
 
 impl FindUniqueArgs {
@@ -144,7 +219,15 @@ impl FindUniqueArgs {
             where_: filter,
             select: HashMap::new(),
             include: HashMap::new(),
+            count: RelationCounts::None,
         }
+    }
+
+    /// Count a relation of the matching record.
+    #[must_use]
+    pub fn with_count(mut self, count: RelationCount) -> Self {
+        self.count = self.count.with(count);
+        self
     }
 
     /// Add a relation include.
@@ -204,6 +287,8 @@ pub struct FindManyArgs {
     ///
     /// Cannot be used together with `include`.
     pub select: HashMap<String, bool>,
+    /// Relations to count for each row, under its `_count`.
+    pub count: RelationCounts,
     /// Cursor for stable (keyset) pagination.
     ///
     /// A map of **primary-key field name -> value** that identifies the record
@@ -264,6 +349,35 @@ mod tests {
 
         assert!(args.select.is_empty());
         assert!(args.include.is_empty());
+    }
+
+    #[test]
+    fn relation_counts_gather_the_relations_they_are_given() {
+        let counts = RelationCounts::None.with(RelationCount::new("posts")).with(
+            RelationCount::new("comments").with_filter(Expr::column("body").eq(Expr::param("a"))),
+        );
+        let RelationCounts::Only(counted) = &counts else {
+            panic!("expected the listed relations, got {counts:?}");
+        };
+        assert_eq!(
+            counted
+                .iter()
+                .map(|count| count.relation.as_str())
+                .collect::<Vec<_>>(),
+            ["posts", "comments"]
+        );
+        assert!(counted[0].where_.is_none() && counted[1].where_.is_some());
+        assert!(matches!(
+            RelationCounts::All.with(RelationCount::new("posts")),
+            RelationCounts::All
+        ));
+        assert!(RelationCounts::default().is_none());
+
+        let args = FindUniqueArgs::new(Expr::column("id").eq(Expr::param(1i64)))
+            .with_count(RelationCount::new("posts"));
+        assert!(!args.count.is_none());
+        let include = IncludeRelation::plain().with_count(RelationCount::new("tags"));
+        assert!(matches!(include.count, RelationCounts::Only(ref counted) if counted.len() == 1));
     }
 
     #[test]

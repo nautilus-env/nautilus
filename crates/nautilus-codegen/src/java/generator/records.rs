@@ -11,6 +11,7 @@ use tera::Context;
 use super::config::JavaConfig;
 use super::readers::{generate_composite_field_read, generate_model_field_read};
 use super::templates::render;
+use crate::model_view::CountedRelation;
 
 #[derive(Debug, Serialize)]
 struct EnumTemplateContext {
@@ -81,12 +82,14 @@ fn format_record_field_write(field_name: &str) -> String {
 /// `model.java.tera`. Callers supply the record name, the extra imports
 /// (beyond the Jackson/JsonSupport base set), the per-field renderer, and the
 /// optional static-delegate accessor that only models emit.
+#[allow(clippy::too_many_arguments)]
 fn build_record_context<I, F>(
     config: &JavaConfig,
     name: String,
     extra_imports: impl IntoIterator<Item = String>,
     fields: I,
     mut per_field: F,
+    trailing_fields: Vec<RecordField>,
     implements_type: String,
     static_delegate: Option<(String, String)>,
 ) -> Context
@@ -101,8 +104,11 @@ where
     let mut reads = Vec::new();
     let mut writes = Vec::new();
     let mut ctor_args = Vec::new();
-    for field in fields {
-        let rendered = per_field(field);
+    for rendered in fields
+        .into_iter()
+        .map(&mut per_field)
+        .chain(trailing_fields)
+    {
         imports.extend(rendered.imports);
         writes.push(format_record_field_write(&rendered.component.name));
         components.push(rendered.component);
@@ -158,13 +164,39 @@ pub(super) fn generate_composite_file(
                 ctor_arg: field.logical_name.clone(),
             }
         },
+        Vec::new(),
         "WireSerializable".to_string(),
         None,
     );
     render("java_composite.tera", &context)
 }
 
-pub(super) fn generate_model_file(config: &JavaConfig, model: &ModelIr) -> Result<String> {
+/// The `relationCount` component of a model with to-many relations, which
+/// holds the counts a read asked for (`_count`).
+fn relation_count_field(model: &ModelIr, counted: &[CountedRelation]) -> Option<RecordField> {
+    if counted.is_empty() {
+        return None;
+    }
+    let ty = format!("{}RelationCount", model.logical_name);
+    Some(RecordField {
+        read: format!(
+            "        {ty} relationCount = JsonSupport.asObject(JsonSupport.firstPresent(row, \"_count\"), {ty}::fromJsonNode);\n"
+        ),
+        component: RecordComponentContext {
+            ty,
+            name: "relationCount".to_string(),
+            doc_comment: "The relations the read counted ({@code _count}), {@code null} when it counted none.".to_string(),
+        },
+        imports: BTreeSet::new(),
+        ctor_arg: "relationCount".to_string(),
+    })
+}
+
+pub(super) fn generate_model_file(
+    config: &JavaConfig,
+    model: &ModelIr,
+    counted: &[CountedRelation],
+) -> Result<String> {
     let extra_imports = [
         format!("{}.client.Nautilus", config.root_package),
         format!(
@@ -196,6 +228,7 @@ pub(super) fn generate_model_file(config: &JavaConfig, model: &ModelIr) -> Resul
                 ctor_arg: field.logical_name.clone(),
             }
         },
+        relation_count_field(model, counted).into_iter().collect(),
         "NautilusModel".to_string(),
         Some((
             format!("{}Delegate", model.logical_name),
@@ -203,4 +236,28 @@ pub(super) fn generate_model_file(config: &JavaConfig, model: &ModelIr) -> Resul
         )),
     );
     render("java_model.tera", &context)
+}
+
+#[derive(Debug, Serialize)]
+struct RelationCountTemplateContext<'a> {
+    package_name: &'a str,
+    name: String,
+    model_name: &'a str,
+    relations: &'a [CountedRelation],
+}
+
+/// `{Model}RelationCount`, the counts of a model's to-many relations.
+pub(super) fn generate_relation_count_file(
+    config: &JavaConfig,
+    model: &ModelIr,
+    counted: &[CountedRelation],
+) -> Result<String> {
+    let context = Context::from_serialize(&RelationCountTemplateContext {
+        package_name: &config.root_package,
+        name: format!("{}RelationCount", model.logical_name),
+        model_name: &model.logical_name,
+        relations: counted,
+    })
+    .expect("Java relation count context should serialize");
+    render("java_relation_count.tera", &context)
 }

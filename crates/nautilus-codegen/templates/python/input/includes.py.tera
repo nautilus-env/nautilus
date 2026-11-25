@@ -9,7 +9,33 @@ class {{ model_name }}IncludeInput(TypedDict, total=False):
     {% for field in include_fields %}
     {{ field.name }}: NotRequired[Union[bool, "FindMany{{ field.target_model }}ArgsFrom{{ model_name }}"]]
     {% endfor %}
+    {% if counted_relations %}
+    _count: NotRequired[Union[bool, "{{ model_name }}RelationCountArgs"]]
+    {% endif %}
 
+{% if counted_relations %}
+class {{ model_name }}RelationCountSelect(TypedDict, total=False):
+    """The relations of {{ model_name }} to count.
+
+    Each takes ``True``, or ``{"where": ...}`` to count only the children the
+    filter keeps.
+    """
+    {% for relation in counted_relations %}
+    {{ relation.snake_name }}: NotRequired[Union[bool, "Count{{ relation.target_model }}ArgsFrom{{ model_name }}"]]
+    {% endfor %}
+
+
+class {{ model_name }}RelationCountArgs(TypedDict):
+    """The relations a ``_count`` of {{ model_name }} counts."""
+    select: "{{ model_name }}RelationCountSelect"
+
+{% for target in count_arg_targets %}
+class Count{{ target }}ArgsFrom{{ model_name }}(TypedDict, total=False):
+    """The {{ target }} children a count of {{ model_name }} counts."""
+    where: NotRequired["{{ target }}WhereInput"]
+
+{% endfor %}
+{% endif %}
 {% for field in include_arg_fields %}
 class FindMany{{ field.target_model }}ArgsFrom{{ model_name }}(TypedDict, total=False):
     """Arguments for including {{ field.target_model }} in {{ model_name }} queries."""
@@ -36,6 +62,9 @@ class {{ model_name }}IncludeRecursive{{ d }}(TypedDict, total=False):
     {% for field in include_fields %}
     {{ field.name }}: NotRequired[Union[bool, "FindMany{{ field.target_model }}ArgsFrom{{ model_name }}Recursive{{ d }}"]]
     {% endfor %}
+    {% if counted_relations %}
+    _count: NotRequired[Union[bool, "{{ model_name }}RelationCountArgs"]]
+    {% endif %}
 
 {% for field in include_arg_fields %}
 class FindMany{{ field.target_model }}ArgsFrom{{ model_name }}Recursive{{ d }}(TypedDict, total=False):

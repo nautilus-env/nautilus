@@ -1,6 +1,7 @@
 //! Java projections preserve the distinction between missing and null fields.
 
 use crate::java::type_mapper::field_to_java_type;
+use crate::model_view::CountedRelation;
 use anyhow::Result;
 use heck::ToUpperCamelCase;
 use nautilus_schema::ir::{FieldIr, ModelIr, ResolvedFieldType};
@@ -28,9 +29,15 @@ struct ProjectionTemplateContext {
     imports: Vec<String>,
     name: String,
     fields: Vec<ProjectionFieldContext>,
+    /// `{Model}RelationCount`, when the model has to-many relations.
+    relation_count: Option<String>,
 }
 
-pub(super) fn generate_projection_file(config: &JavaConfig, model: &ModelIr) -> Result<String> {
+pub(super) fn generate_projection_file(
+    config: &JavaConfig,
+    model: &ModelIr,
+    counted: &[CountedRelation],
+) -> Result<String> {
     let projection_name = format!("{}Projection", model.logical_name);
     let mut imports = BTreeSet::new();
     imports.insert(format!("{}.internal.JsonSupport", config.root_package));
@@ -63,6 +70,8 @@ pub(super) fn generate_projection_file(config: &JavaConfig, model: &ModelIr) -> 
         imports: imports.into_iter().collect(),
         name: projection_name,
         fields,
+        relation_count: (!counted.is_empty())
+            .then(|| format!("{}RelationCount", model.logical_name)),
     })
     .expect("Java projection context should serialize");
     render("java_projection.tera", &context)

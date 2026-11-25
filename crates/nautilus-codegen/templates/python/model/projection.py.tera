@@ -10,5 +10,8 @@ class {{ model_name }}Projection(TypedDict, total=False):
     {{ f.name }}: NotRequired[{{ f.python_type }}]
 {%- endif %}
 {%- endfor %}
+{%- if counted_relations %}
+    relation_count: NotRequired[{{ model_name }}RelationCount]
+{%- endif %}
 
 

@@ -43,7 +43,7 @@ function _UserReadArgs(args) {
   }
   if (args?.take     != null) rpcArgs['take']    = args.take;
   if (args?.skip     != null) rpcArgs['skip']    = args.skip;
-  if (args?.select   != null) rpcArgs['select']  = args.select;
+  if (args?.select   != null) rpcArgs['select']  = _serializeUserSelect(args.select);
   if (args?.include  != null) rpcArgs['include'] = _serializeUserInclude(args.include);
   if (args?.cursor   != null) rpcArgs['cursor']  = args.cursor;
   if (args?.distinct != null) rpcArgs['distinct'] = args.distinct;
@@ -313,6 +313,11 @@ function _serializeUserInclude(include) {
   return result;
 }
 
+/** Prepare a User projection, its `_count` among the rest. */
+function _serializeUserSelect(select) {
+  return select;
+}
+
 function _firstDataRow(result) {
   const data = result?.data;
   if (!Array.isArray(data)) return null;
@@ -365,7 +370,7 @@ export class UserDelegate {
     }
     if (args?.take     != null) rpcArgs['take']    = args.take;
     if (args?.skip     != null) rpcArgs['skip']    = args.skip;
-    if (args?.select   != null) rpcArgs['select']  = args.select;
+    if (args?.select   != null) rpcArgs['select']  = _serializeUserSelect(args.select);
     if (args?.include  != null) rpcArgs['include'] = _serializeUserInclude(args.include);
     if (args?.cursor   != null) rpcArgs['cursor']  = args.cursor;
     if (args?.distinct != null) rpcArgs['distinct'] = args.distinct;
@@ -394,7 +399,7 @@ export class UserDelegate {
       rpcArgs['orderBy'] = Array.isArray(ob) ? ob : [ob];
     }
     rpcArgs['take'] = 1;
-    if (args?.select   != null) rpcArgs['select']  = args.select;
+    if (args?.select   != null) rpcArgs['select']  = _serializeUserSelect(args.select);
     if (args?.include  != null) rpcArgs['include'] = _serializeUserInclude(args.include);
     const request = {
       protocolVersion: PROTOCOL_VERSION,

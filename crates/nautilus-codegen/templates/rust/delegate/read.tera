@@ -109,6 +109,7 @@
             take: Some(1),
             select: args.select,
             include: args.include,
+            count: args.count,
             ..Default::default()
         };
         let builder = Self::build_find_many_builder(

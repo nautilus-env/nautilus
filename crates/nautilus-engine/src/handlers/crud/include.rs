@@ -28,7 +28,7 @@ use super::read::execute_find_many_rows;
 use crate::conversion::hydrated::{
     ChildField, GroupKey, HydratedRows, IncludeChildren, column_position, column_value, group_key,
 };
-use crate::filter::{IncludeNode, QueryArgs, RelationInfo, RelationJoin};
+use crate::filter::{IncludeNode, QueryArgs, RELATION_COUNT_KEY, RelationInfo, RelationJoin};
 use crate::state::EngineState;
 
 /// Concurrency cap for the per-parent fallback path (include with
@@ -184,6 +184,16 @@ fn empty_rows(
     Ok(HydratedRows::new(Vec::new(), built))
 }
 
+/// The fields a child row of `include_node` is written with: the target's
+/// scalar fields, then `_count` when the include counts relations.
+fn child_fields(target: &ModelIr, include_node: &IncludeNode) -> Vec<ChildField> {
+    let mut fields = ChildField::for_model(target);
+    if !include_node.counts.is_none() {
+        fields.push(ChildField::new(RELATION_COUNT_KEY, RELATION_COUNT_KEY));
+    }
+    fields
+}
+
 /// The include `field_name` for no rows yet.
 fn empty_include(
     state: &EngineState,
@@ -195,7 +205,7 @@ fn empty_include(
     Ok(IncludeChildren::new(
         include_alias(field_name),
         rel_info.is_array,
-        ChildField::for_model(target),
+        child_fields(target, include_node),
         empty_rows(state, target, &include_node.nested)?,
     ))
 }
@@ -265,6 +275,7 @@ async fn load_relation_include_value(
         skip: include_node.skip,
         include: include_node.nested.clone(),
         select: HashSet::new(),
+        counts: include_node.counts.clone(),
         cursor: None,
         backward: false,
         distinct: vec![],
@@ -351,6 +362,7 @@ async fn batch_load_relation_include(
             skip: None,
             include: include_node.nested.clone(),
             select: HashSet::new(),
+            counts: include_node.counts.clone(),
             cursor: None,
             backward: false,
             distinct: vec![],
@@ -379,7 +391,7 @@ async fn batch_load_relation_include(
     Ok(Some(IncludeChildren::grouped(
         include_alias(field_name),
         rel_info.is_array,
-        ChildField::for_model(target_model),
+        child_fields(target_model, include_node),
         children,
         &child_join_column(rel_info).alias(),
         &row_keys,

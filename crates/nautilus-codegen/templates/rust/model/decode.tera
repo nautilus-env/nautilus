@@ -104,6 +104,9 @@ fn decode_model_row_with_hints(
     let mut {{ rel.field_name }} = None;
 {%- endif %}
 {%- endfor %}
+{%- if counted_relations | length > 0 %}
+    let mut _count = None;
+{%- endif %}
 
     for (column_idx, (column_name, value)) in row.into_columns_iter().enumerate() {
         if column_idx >= decode_slots.len() {
@@ -121,6 +124,11 @@ fn decode_model_row_with_hints(
 {%- endif %}
                 }
 {%- endfor %}
+{%- if counted_relations | length > 0 %}
+                "_count" => {
+                    _count = decode_relation_json_owned::<{{ model_name }}RelationCount>(value);
+                }
+{%- endif %}
                 _ => {}
             }
 {%- endif %}
@@ -181,6 +189,9 @@ fn decode_model_row_with_hints(
 {%- for field in relation_fields %}
         {{ field.name }},
 {%- endfor %}
+{%- if counted_relations | length > 0 %}
+        _count,
+{%- endif %}
     })
 }
 

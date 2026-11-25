@@ -92,6 +92,28 @@ In `data`, a list field takes an array, `{"set": [...]}`, or, in an update,
 `{"push": element}` / `{"push": [...]}`, which appends in the database to the
 list the row holds. An element is never null, an array or an object.
 
+## Relation counts
+
+`include` and `select` of a read take `_count`: `true` counts every to-many
+relation of the model, `{"select": {...}}` the relations it names, each `true`
+or `{"where": ...}` to count only the children the filter keeps. The `include`
+of an included relation takes it too. `orderBy` sorts by a count:
+
+```json
+{
+  "include": { "_count": { "select": { "posts": true, "comments": { "where": { "approved": true } } } } },
+  "orderBy": [{ "posts": { "_count": "desc" } }]
+}
+```
+
+Each row then has a `_count` column, after its fields, holding an object keyed
+by relation name as the schema spells it: `{"posts": 3, "comments": 1}`. In
+version 2 it is a plain column named `_count`, also among the `columns` of an
+include whose rows are counted. A `select` of `_count` alone projects the
+primary key and the counts. A to-one relation, an unknown one and any key but
+`select` / `where` are refused (`InvalidParams`, or `InvalidFilter` in
+`orderBy`); a field cannot be named `_count`.
+
 ## Rows
 
 Every method that answers with rows (`query.find*`, the row-returning mutations, `query.groupBy`,

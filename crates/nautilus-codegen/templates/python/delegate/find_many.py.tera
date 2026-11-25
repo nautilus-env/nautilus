@@ -89,7 +89,7 @@
         if skip is not None:
             args["skip"] = skip
         if select is not None:
-            args["select"] = _process_select_fields(select, _{{ table_name }}_py_to_logical)
+            args["select"] = _serialize_{{ snake_name }}_select(select)
         if include is not None:
             args["include"] = _serialize_{{ snake_name }}_include(include)
         if cursor is not None:

@@ -31,7 +31,10 @@ pub mod update;
 /// Database value representation.
 pub mod value;
 
-pub use args::{FindManyArgs, FindUniqueArgs, IncludeRelation, VectorMetric, VectorNearest};
+pub use args::{
+    FindManyArgs, FindUniqueArgs, IncludeRelation, RelationCount, RelationCounts, VectorMetric,
+    VectorNearest,
+};
 pub use column::{
     Column, ColumnMarker, ColumnRef, ExtensionScalar, FromValue, OrderField, RowAccess,
     SelectColumns,

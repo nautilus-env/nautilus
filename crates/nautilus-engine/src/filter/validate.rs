@@ -1,11 +1,11 @@
 //! Checks that involve more than one query argument, applied by the JSON and
 //! the typed entry point alike.
 
+use nautilus_core::RelationCounts;
 use nautilus_protocol::ProtocolError;
-
-use super::types::FieldTypeMap;
-use super::types::VectorNearestQuery;
 use nautilus_schema::ir::{ResolvedFieldType, ScalarType};
+
+use super::types::{FieldTypeMap, VectorNearestQuery};
 
 /// PostgreSQL XML has no equality or ordering, so neither a scalar XML
 /// column nor an XML array can be compared as a query key.
@@ -26,12 +26,14 @@ pub(crate) fn ensure_xml_comparable(
     Ok(())
 }
 
-/// Refuse a request that both projects columns and eager-loads relations.
+/// Refuse a request that both projects columns and eager-loads relations or
+/// counts them through `include`.
 pub(super) fn ensure_select_include_exclusive<T>(
     select: &std::collections::HashSet<String>,
     include: &std::collections::HashMap<String, T>,
+    include_counts: &RelationCounts,
 ) -> Result<(), ProtocolError> {
-    if select.is_empty() || include.is_empty() {
+    if select.is_empty() || (include.is_empty() && include_counts.is_none()) {
         return Ok(());
     }
     Err(ProtocolError::InvalidParams(

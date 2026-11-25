@@ -16,7 +16,7 @@ from ._{{ snake_name }}_inputs import (
 )
 from ._{{ snake_name }}_codec import (
     _{{ table_name }}_py_to_db, _{{ table_name }}_py_to_logical,
-    _process_where_filters, _process_select_fields,
+    _process_where_filters, _serialize_{{ snake_name }}_select,
     _serialize_nearest_input, _serialize_{{ snake_name }}_include,
     _{{ snake_name }}_models, _{{ snake_name }}_first, _{{ snake_name }}_projections,
 )

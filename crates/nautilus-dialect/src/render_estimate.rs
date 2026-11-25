@@ -41,7 +41,12 @@ impl RenderEstimate {
 
 /// Estimate the render-time capacity for a SELECT query.
 pub(crate) fn estimate_select_render(select: &Select) -> RenderEstimate {
-    let mut estimate = RenderEstimate::new(32 + estimate_table_name_len(&select.table), 0);
+    let alias_len = select
+        .table_alias
+        .as_deref()
+        .map_or(0, |alias| alias.len() + 6);
+    let mut estimate =
+        RenderEstimate::new(32 + estimate_table_name_len(&select.table) + alias_len, 0);
 
     if select.items.is_empty() && select.joins.iter().all(|join| join.items.is_empty()) {
         estimate.add_sql(1);

@@ -27,6 +27,10 @@ static JAVA_TEMPLATES: std::sync::LazyLock<Tera> = std::sync::LazyLock::new(|| {
             include_str!("../../../templates/java/projection.java.tera"),
         ),
         (
+            "java_relation_count.tera",
+            include_str!("../../../templates/java/relation_count.java.tera"),
+        ),
+        (
             "java_delegate.tera",
             include_str!("../../../templates/java/delegate.java.tera"),
         ),

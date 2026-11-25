@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 
 use serde_json::Value as JsonValue;
 
-use nautilus_core::{Value, VectorMetric};
+use nautilus_core::{RelationCounts, Value, VectorMetric};
 use nautilus_protocol::ProtocolError;
 use nautilus_schema::ir::{ResolvedFieldType, ScalarType};
 
@@ -126,6 +126,7 @@ impl QueryArgs {
                     skip: None,
                     include: HashMap::new(),
                     select: HashSet::new(),
+                    counts: RelationCounts::None,
                     cursor: None,
                     backward: false,
                     distinct: vec![],
@@ -150,7 +151,7 @@ impl QueryArgs {
         };
 
         let order_by = if let Some(order_value) = args.get("orderBy") {
-            parse_order_by(order_value, Some(field_types))?
+            parse_order_by(order_value, Some(field_types), Some(relations))?
         } else {
             vec![]
         };
@@ -192,19 +193,34 @@ impl QueryArgs {
             None
         };
 
-        let include = if let Some(include_value) = args.get("include") {
-            parse_include(include_value, relations, schema_context)?
-        } else {
-            HashMap::new()
+        let includes = match args.get("include") {
+            Some(include_value) => Some(parse_include(include_value, relations, schema_context)?),
+            None => None,
+        };
+        let selection = match args.get("select") {
+            Some(select_value) => Some(parse_select(
+                select_value,
+                field_types,
+                relations,
+                schema_context,
+            )?),
+            None => None,
         };
 
-        let select = if let Some(select_value) = args.get("select") {
-            parse_select(select_value, field_types)?
-        } else {
-            HashSet::new()
+        let (include, include_counts) = match includes {
+            Some(includes) => (includes.relations, includes.counts),
+            None => (HashMap::new(), RelationCounts::None),
         };
-
-        ensure_select_include_exclusive(&select, &include)?;
+        let (select, select_counts) = match selection {
+            Some(selection) => (selection.fields, selection.counts),
+            None => (HashSet::new(), RelationCounts::None),
+        };
+        ensure_select_include_exclusive(&select, &include, &include_counts)?;
+        let counts = if include_counts.is_none() {
+            select_counts
+        } else {
+            include_counts
+        };
 
         let distinct = if let Some(distinct_value) = args.get("distinct") {
             let arr = distinct_value.as_array().ok_or_else(|| {
@@ -252,6 +268,7 @@ impl QueryArgs {
             skip,
             include,
             select,
+            counts,
             cursor,
             backward,
             distinct,

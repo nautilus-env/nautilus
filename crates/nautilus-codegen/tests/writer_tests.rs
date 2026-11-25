@@ -396,8 +396,8 @@ fn test_write_rust_code_runtime_exposes_pool_options_for_embedded_and_direct_pat
         "runtime.rs should default connector-backed generated clients to EngineMode::Auto:\n{runtime_content}"
     );
     assert!(
-        runtime_content.contains("Operation::Read { has_include } => match self.engine_mode {")
-            && runtime_content.contains("EngineMode::Auto => has_include,"),
+        runtime_content.contains("Operation::Read { needs_engine } => match self.engine_mode {")
+            && runtime_content.contains("EngineMode::Auto => needs_engine,"),
         "runtime.rs should keep simple findMany/findFirst/findUnique queries on the direct path in EngineMode::Auto:\n{runtime_content}"
     );
     assert!(

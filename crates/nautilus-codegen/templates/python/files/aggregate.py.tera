@@ -20,7 +20,8 @@ from ._{{ snake_name }}_inputs import (
 )
 from ._{{ snake_name }}_codec import (
     _{{ table_name }}_py_to_db, _{{ table_name }}_py_to_logical,
-    _process_where_filters, _process_select_fields, _serialize_nearest_input,
+    _process_where_filters, _serialize_nearest_input,
+    _serialize_{{ snake_name }}_select,
     _{{ snake_name }}_aggregate_from_wire,
 )
 if TYPE_CHECKING:

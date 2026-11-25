@@ -189,9 +189,10 @@ impl EngineMode {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Operation {
     /// `find_many`, `find_first`, `find_unique`. Both paths read plain rows;
-    /// only the engine loads `include` relations, which is why `Auto` sends
-    /// those queries there and keeps the rest on the direct path.
-    Read { has_include: bool },
+    /// only the engine loads `include` relations and counts relations, which
+    /// is why `Auto` sends those queries there and keeps the rest on the direct
+    /// path.
+    Read { needs_engine: bool },
     /// `create`, `create_many`, `update`, `upsert` carrying scalar data.
     /// Both paths serve them, so `Auto` keeps them on the direct one.
     Write,
@@ -208,6 +209,8 @@ enum Operation {
 pub(crate) enum EngineOnly {
     /// The `include` argument of a read.
     Include,
+    /// The relation counts of a read, or its ordering by one.
+    RelationCount,
     Count,
     Aggregate,
     GroupBy,
@@ -221,6 +224,9 @@ impl EngineOnly {
         match self {
             Self::Include => {
                 "include queries require the embedded engine path in the generated Rust client"
+            }
+            Self::RelationCount => {
+                "relation counts require the embedded engine path in the generated Rust client"
             }
             Self::Count => {
                 "count queries require the embedded engine path in the generated Rust client"
@@ -242,6 +248,17 @@ impl EngineOnly {
             }
         }
     }
+}
+
+/// Whether a read asks for what only the engine serves: relations to
+/// include, relations to count, or an ordering by a relation count.
+pub(crate) fn read_needs_engine(args: &FindManyArgs) -> bool {
+    !args.include.is_empty()
+        || !args.count.is_none()
+        || args
+            .order_by
+            .iter()
+            .any(|order| order.counted_relation().is_some())
 }
 
 /// The error an engine-only operation returns when this client has no engine.
@@ -433,9 +450,9 @@ where
     /// everything that path serves.
     fn prefers_engine(&self, operation: Operation) -> bool {
         match operation {
-            Operation::Read { has_include } => match self.engine_mode {
+            Operation::Read { needs_engine } => match self.engine_mode {
                 EngineMode::Always => true,
-                EngineMode::Auto => has_include,
+                EngineMode::Auto => needs_engine,
                 EngineMode::Never => false,
             },
             // A dialect without `RETURNING` (MySQL) cannot answer a
@@ -752,7 +769,7 @@ where
 {
     let Some(state) = client
         .engine_route(Operation::Read {
-            has_include: !args.include.is_empty(),
+            needs_engine: read_needs_engine(args),
         })
         .await?
     else {
@@ -788,7 +805,7 @@ where
 {
     let Some(state) = client
         .engine_route(Operation::Read {
-            has_include: !args.include.is_empty(),
+            needs_engine: !args.include.is_empty() || !args.count.is_none(),
         })
         .await?
     else {

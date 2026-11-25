@@ -1006,6 +1006,64 @@ SQLite and MySQL a list is the JSON array the client wrote, and its elements
 compare as JSON values: a timestamp or a decimal matches only when it is spelled
 as it was written, and strings compare case-sensitively.
 
+### Relation counts
+
+`_count` in `include` or `select` returns how many children each row has in its
+to-many relations, without loading them: `True` counts every one of them, a
+`select` the relations it names, each optionally with a `where` that keeps only
+some children. An included relation takes `_count` in its own `include`, and
+`orderBy` sorts by a count.
+
+```python
+users = await client.user.find_many(
+    include={"_count": {"select": {"posts": True, "comments": {"where": {"approved": True}}}}},
+    order_by=[{"posts": {"_count": "desc"}}],
+)
+print(users[0].relation_count.posts, users[0].relation_count.comments)
+```
+
+```typescript
+const users = await client.user.findMany({
+    include: { posts: { include: { _count: true } }, _count: { select: { posts: true } } },
+    orderBy: { posts: { _count: 'desc' } },
+});
+console.log(users[0]._count?.posts, users[0].posts?.[0]._count?.comments);
+const counted = await client.user.findMany({ select: { email: true, _count: true } });
+```
+
+```java
+List<User> users = client.user().findMany(q -> q
+    .include(i -> i.relationCount(c -> c.posts().comments(w -> w.approved(true))))
+    .orderBy(o -> o.posts(r -> r.count(SortOrder.DESC)))
+).join();
+Long posts = users.get(0).relationCount().posts();
+```
+
+```rust
+let users = User::nautilus(&client)
+    .find_many(FindManyArgs {
+        count: RelationCounts::None
+            .with(RelationCount::new("posts"))
+            .with(RelationCount::new("comments").with_filter(Comment::approved().eq(true))),
+        order_by: vec![OrderBy::by_relation_count("posts", OrderDir::Desc)],
+        ..Default::default()
+    })
+    .await?;
+let posts: Option<i64> = users[0]._count.and_then(|count| count.posts);
+```
+
+Every row carries the counts under `_count`, keyed by relation name as the
+schema spells it (Python reads them as `relation_count`, Java as
+`relationCount()`); a relation the read did not count is missing there, `None`
+or `null`. One-to-many, implicit many-to-many and self relations are counted;
+a to-one relation is refused. The read stays one statement, each count a
+correlated `COUNT(*)` subquery computed for the rows it returns, so an index on
+the child's foreign key column keeps it cheap (PostgreSQL does not create one
+for a foreign key). Ordering by a count computes it for every row of the model.
+In Rust, a read that counts or orders by a count runs on the embedded engine;
+`EngineMode::Never` refuses it, and the `find_*_select` projections do not
+take counts.
+
 ### Streaming Reads
 
 Use `findMany` / `find_many` when you want the final collection in memory and

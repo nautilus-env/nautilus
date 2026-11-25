@@ -1,0 +1,36 @@
+package {{ package_name }}.model;
+
+import {{ package_name }}.internal.JsonSupport;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+
+/**
+ * How many children each to-many relation of a {{ model_name }} has: the
+ * relations a read counted hold their count, the others {@code null}.
+ */
+public record {{ name }}(
+{%- for relation in relations %}
+    Long {{ relation.wire_name }}{% if not loop.last %},{% endif %}
+{%- endfor %}
+) {
+    public static {{ name }} fromJsonNode(JsonNode node) {
+        if (node == null || !node.isObject()) {
+            return null;
+        }
+        return new {{ name }}(
+{%- for relation in relations %}
+            JsonSupport.asLong(node.get("{{ relation.wire_name }}")){% if not loop.last %},{% endif %}
+{%- endfor %}
+        );
+    }
+
+    public JsonNode toJsonNode() {
+        ObjectNode node = JsonSupport.object();
+{%- for relation in relations %}
+        if (this.{{ relation.wire_name }} != null) {
+            node.put("{{ relation.wire_name }}", this.{{ relation.wire_name }});
+        }
+{%- endfor %}
+        return node;
+    }
+}

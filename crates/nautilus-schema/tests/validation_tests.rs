@@ -59,6 +59,36 @@ enum Role {
 }
 
 #[test]
+fn a_field_cannot_be_named_count() {
+    for field in ["_count Int", "_count Post[]"] {
+        let source = format!(
+            r#"
+model User {{
+  id Int @id
+  {field}
+}}
+
+model Post {{
+  id       Int  @id
+  authorId Int
+  author   User @relation(fields: [authorId], references: [id])
+}}
+"#
+        );
+        let ast = parse(&source).unwrap();
+        match validate_schema(ast).unwrap_err() {
+            SchemaError::Validation(msg, _) => {
+                assert!(
+                    msg.contains("Field name '_count' in model 'User' is reserved"),
+                    "{msg}"
+                );
+            }
+            other => panic!("Expected validation error, got {other:?}"),
+        }
+    }
+}
+
+#[test]
 fn test_duplicate_field_names() {
     let source = r#"
 model User {

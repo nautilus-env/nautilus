@@ -144,6 +144,15 @@ fn model_context(
     }
     context.insert("include_fields", &include_fields);
     context.insert("include_arg_fields", &include_arg_fields);
+    let counted_relations = view.counted_relations();
+    let mut count_arg_targets: Vec<&str> = counted_relations
+        .iter()
+        .map(|relation| relation.target_model.as_str())
+        .collect();
+    count_arg_targets.sort_unstable();
+    count_arg_targets.dedup();
+    context.insert("counted_relations", &counted_relations);
+    context.insert("count_arg_targets", &count_arg_targets);
     context.insert("has_includes", &!view.relations.is_empty());
     context.insert("numeric_fields", &fields.numeric);
     context.insert("min_max_fields", &fields.min_max);

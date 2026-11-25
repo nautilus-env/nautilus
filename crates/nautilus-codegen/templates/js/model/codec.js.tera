@@ -63,7 +63,7 @@ function _{{ model_name }}ReadArgs(args) {
 {%- endif %}
   if (args?.take     != null) rpcArgs['take']    = args.take;
   if (args?.skip     != null) rpcArgs['skip']    = args.skip;
-  if (args?.select   != null) rpcArgs['select']  = args.select;
+  if (args?.select   != null) rpcArgs['select']  = _serialize{{ model_name }}Select(args.select);
   if (args?.include  != null) rpcArgs['include'] = _serialize{{ model_name }}Include(args.include);
   if (args?.cursor   != null) rpcArgs['cursor']  = args.cursor;
   if (args?.distinct != null) rpcArgs['distinct'] = args.distinct;
@@ -296,6 +296,12 @@ export function _coerce{{ model_name }}(row) {
     }
   }
 {%- endfor %}
+{%- if counted_relations %}
+  {
+    const counts = _getWireValue(row, '_count');
+    if (counts != null && counts !== _MISSING && typeof counts === 'object') out['_count'] = counts;
+  }
+{%- endif %}
   return out;
 }
 
@@ -381,6 +387,12 @@ function _serialize{{ model_name }}Include(include) {
   if (include == null || typeof include !== 'object' || Array.isArray(include)) return include;
   const result = {};
   for (const [field, spec] of Object.entries(include)) {
+{%- if counted_relations %}
+    if (field === '_count') {
+      result[field] = _serialize{{ model_name }}RelationCount(spec);
+      continue;
+    }
+{%- endif %}
 {%- for field in include_fields %}
     if (field === '{{ field.name }}') {
       result[field] = {% if field.target_model == model_name %}_serialize{{ field.target_model }}IncludeArgs{% else %}_serialize{{ field.target_model }}IncludeArgs_for_{{ field.name }}{% endif %}(spec);
@@ -390,6 +402,37 @@ function _serialize{{ model_name }}Include(include) {
     result[field] = spec;
   }
   return result;
+}
+
+{% if counted_relations -%}
+/**
+ * Prepare the `_count` of a {{ model_name }} include or select: the `where` of each
+ * counted relation goes through the serializers of the model it counts.
+ */
+function _serialize{{ model_name }}RelationCount(spec) {
+  if (spec == null || typeof spec !== 'object' || spec.select == null || typeof spec.select !== 'object') return spec;
+  const counted = {};
+  for (const [field, relation] of Object.entries(spec.select)) {
+{%- for relation in counted_relations %}
+    if (field === '{{ relation.wire_name }}') {
+      counted[field] = {% if relation.target_model == model_name %}_serialize{{ relation.target_model }}IncludeArgs{% else %}_serialize{{ relation.target_model }}IncludeArgs_for_{{ relation.wire_name }}{% endif %}(relation);
+      continue;
+    }
+{%- endfor %}
+    counted[field] = relation;
+  }
+  return { ...spec, select: counted };
+}
+
+{% endif -%}
+/** Prepare a {{ model_name }} projection, its `_count` among the rest. */
+function _serialize{{ model_name }}Select(select) {
+{%- if counted_relations %}
+  if (select == null || typeof select !== 'object' || select._count == null) return select;
+  return { ...select, _count: _serialize{{ model_name }}RelationCount(select._count) };
+{%- else %}
+  return select;
+{%- endif %}
 }
 
 function _firstDataRow(result) {

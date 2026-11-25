@@ -422,6 +422,21 @@ The Rust side of the list filters and `push` (see Added):
   lists use it, since PostgreSQL has no `@>` between `smallint[]` and
   `integer[]`.
 
+### ⚠️ Breaking — relation counts
+
+What the relation counts (see Added) change for existing code:
+
+- A field named `_count` is a schema error: rows carry the counts under that
+  key, and `include` and `select` take it.
+- A Java model with to-many relations has one more record component,
+  `relationCount`, last, so its canonical constructor takes one more argument.
+- A Rust model with to-many relations has a `_count: Option<{Model}RelationCount>`
+  field, which a struct literal has to set.
+- For crates that depend on Nautilus directly: `FindManyArgs`,
+  `FindUniqueArgs` and `IncludeRelation` have a `count: RelationCounts` field,
+  `Select` a `table_alias`, and the engine's `QueryArgs` and `IncludeNode` a
+  `counts`.
+
 ### Added
 
 - **`nautilus update`.** The CLI only said that a newer version existed and
@@ -491,6 +506,31 @@ The Rust side of the list filters and `push` (see Added):
   element, which also works where `JSON_OVERLAPS` is missing (MySQL before
   8.0.17, MariaDB before 10.9), and `MysqlDialect` now renders
   `BinaryOp::ArrayOverlaps` against a bound array instead of refusing it.
+- **Relation counts.** A read can return how many children each row has in a
+  to-many relation without loading them: `include: {"_count": true}` counts
+  every to-many relation, `{"_count": {"select": {"posts": true, "comments":
+  {"where": {...}}}}}` the ones named, the second only the comments the filter
+  keeps. Each row then has a `_count` column holding an object such as
+  `{"posts": 3, "comments": 1}`, keyed by relation name as the schema spells
+  it. `_count` also goes in `select`, beside the fields projected (alone, it
+  projects the primary key and the counts), and in the `include` of an
+  included relation, whose rows carry their own counts. `orderBy` takes
+  `{"posts": {"_count": "desc"}}`, at the top level and in an include. A read
+  stays one statement: each count is a correlated `SELECT COUNT(*)` gathered
+  into one JSON object (`json_build_object` on PostgreSQL, `JSON_OBJECT` on
+  MySQL, `json_object` on SQLite), computed only for the rows the read
+  returns, and an index on the child's foreign key serves it; ordering by a
+  count computes it for every row. One-to-many relations, implicit
+  many-to-many relations and self relations are counted; a to-one relation is
+  refused. Python models have `relation_count` (a `{Model}RelationCount`, the
+  counts under the Python names), TypeScript models and Rust structs `_count`,
+  Java records `relationCount()`, beside `relationCount(...)` in the `Include`
+  and `Select` builders and `posts(r -> r.count(SortOrder.DESC))` in
+  `OrderBy`. In Rust, `FindManyArgs`, `FindUniqueArgs` and `IncludeRelation`
+  take a `count` (`RelationCounts::All`, or the `RelationCount`s to count,
+  each with an optional filter) and `OrderBy::by_relation_count` orders by
+  one; such a read runs on the embedded engine, and a client in
+  `EngineMode::Never` refuses it.
 
 ### Security
 

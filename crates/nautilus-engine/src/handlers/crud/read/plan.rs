@@ -14,6 +14,7 @@ use nautilus_dialect::SqlOutput;
 use nautilus_protocol::ProtocolError;
 use nautilus_schema::ir::ModelIr;
 
+use super::counts::{relation_count_column, relation_count_order};
 use super::ordering::{ResolvedOrderTarget, resolve_order_target};
 use crate::conversion::ValueHint;
 use crate::filter::{IncludeNode, QueryArgs, qualify_filter_columns};
@@ -100,6 +101,7 @@ pub(super) fn build_find_many_plan(
         skip,
         include,
         select,
+        counts,
         cursor,
         backward,
         distinct,
@@ -116,7 +118,7 @@ pub(super) fn build_find_many_plan(
 
     let mut builder =
         Select::from_table(crate::metadata::model_table(model)).with_capacity(SelectCapacity {
-            items: metadata.scalar_fields().len(),
+            items: metadata.scalar_fields().len() + usize::from(!counts.is_none()),
             joins: usize::from(join.is_some()),
             order_by_columns: order_by.len() + distinct.len() + pk_fields.len(),
             order_by_exprs: usize::from(nearest.is_some()),
@@ -136,6 +138,10 @@ pub(super) fn build_find_many_plan(
         }
         builder = builder.item(SelectItem::from(field.marker().clone()));
         row_hints.push(field.hint());
+    }
+    if let Some((item, hint)) = relation_count_column(state, model, counts)? {
+        builder = builder.item(item);
+        row_hints.push(hint);
     }
 
     let combined_filter = if let Some(ref cursor_map) = cursor {
@@ -207,6 +213,10 @@ pub(super) fn build_find_many_plan(
         } else {
             order.direction
         };
+        if let Some(relation) = order.counted_relation() {
+            builder = builder.order_by_expr(relation_count_order(state, model, relation)?, dir);
+            continue;
+        }
         match resolve_order_target(state, model, logical_to_db, order.column.name())? {
             ResolvedOrderTarget::Column(db_col) => {
                 builder = builder.order_by(ColumnRef::new(db_col), dir);
@@ -313,8 +323,9 @@ fn resolved_projection(
 /// Build the plan-cache key (and the owned parameter values to bind on a hit)
 /// for a `findMany`/`findFirst` request, or `None` when the request is not
 /// cacheable: cursor, backward pagination, distinct, vector ordering, a joined
-/// relation table and includes change the SQL or the post-processing in ways
-/// the cached replay does not cover, an offset the dialect writes into the
+/// relation table, includes and relation counts change the SQL or the
+/// post-processing in ways the cached replay does not cover (a count's filter
+/// binds parameters ahead of the `where`), an offset the dialect writes into the
 /// text makes a statement of its own, and the filter must be a flat
 /// parametric AND chain.
 ///
@@ -333,6 +344,7 @@ pub(super) fn find_many_cache_request(
         || query_args.join.is_some()
         || !query_args.distinct.is_empty()
         || !query_args.include.is_empty()
+        || !query_args.counts.is_none()
         || query_args
             .skip
             .is_some_and(|skip| !state.dialect().binds_offset(skip))

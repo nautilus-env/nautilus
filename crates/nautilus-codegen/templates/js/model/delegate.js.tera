@@ -45,7 +45,7 @@ export class {{ delegate_name }} {
 {%- endif %}
     if (args?.take     != null) rpcArgs['take']    = args.take;
     if (args?.skip     != null) rpcArgs['skip']    = args.skip;
-    if (args?.select   != null) rpcArgs['select']  = args.select;
+    if (args?.select   != null) rpcArgs['select']  = _serialize{{ model_name }}Select(args.select);
     if (args?.include  != null) rpcArgs['include'] = _serialize{{ model_name }}Include(args.include);
     if (args?.cursor   != null) rpcArgs['cursor']  = args.cursor;
     if (args?.distinct != null) rpcArgs['distinct'] = args.distinct;
@@ -77,7 +77,7 @@ export class {{ delegate_name }} {
     if (args?.nearest  != null) rpcArgs['nearest'] = _serializeNearestInput(args.nearest);
 {%- endif %}
     rpcArgs['take'] = 1;
-    if (args?.select   != null) rpcArgs['select']  = args.select;
+    if (args?.select   != null) rpcArgs['select']  = _serialize{{ model_name }}Select(args.select);
     if (args?.include  != null) rpcArgs['include'] = _serialize{{ model_name }}Include(args.include);
     const request = {
       protocolVersion: PROTOCOL_VERSION,

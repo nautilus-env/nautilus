@@ -1,28 +1,48 @@
-//! The `include` and `select` arguments: which relations a read eager-loads
-//! and which columns it projects.
+//! The `include` and `select` arguments: which relations a read eager-loads,
+//! which columns it projects and which relations it counts.
 
 use std::collections::{HashMap, HashSet};
 
 use serde_json::Value as JsonValue;
 
-use nautilus_core::ColumnRef;
+use nautilus_core::{ColumnRef, Expr, RelationCount, RelationCounts};
 use nautilus_protocol::ProtocolError;
 
-use super::context::{SchemaContext, nested_include_context};
+use super::context::{NestedIncludeContext, SchemaContext, nested_include_context};
 use super::ordering::parse_order_by;
 use super::types::{FieldTypeMap, IncludeNode, RelationMap};
 use super::where_filter::{parse_where_filter, qualify_filter_columns};
 
+/// The key of `include` and `select` that asks for relation counts, and the
+/// column the counts come back in.
+pub(crate) const RELATION_COUNT_KEY: &str = "_count";
+
+/// The scalar fields a `select` projects and the relations it counts.
+pub(super) struct Selection {
+    pub(super) fields: HashSet<String>,
+    pub(super) counts: RelationCounts,
+}
+
 pub(super) fn parse_select(
     select_value: &JsonValue,
     field_types: &FieldTypeMap,
-) -> Result<HashSet<String>, ProtocolError> {
+    relations: &RelationMap,
+    schema_context: SchemaContext<'_>,
+) -> Result<Selection, ProtocolError> {
     let obj = select_value
         .as_object()
         .ok_or_else(|| ProtocolError::InvalidParams("select must be an object".to_string()))?;
 
-    let mut result = HashSet::new();
+    let mut fields = HashSet::new();
+    let mut counts = RelationCounts::None;
     for (field, flag) in obj {
+        if field == RELATION_COUNT_KEY {
+            counts = parse_relation_counts(flag, relations, schema_context, "select._count")?;
+            if !counts.is_none() {
+                fields.insert(field.clone());
+            }
+            continue;
+        }
         match flag {
             JsonValue::Bool(true) => {
                 if !field_types.is_empty() && !field_types.contains_key(field) {
@@ -31,7 +51,7 @@ pub(super) fn parse_select(
                         field
                     )));
                 }
-                result.insert(field.clone());
+                fields.insert(field.clone());
             }
             JsonValue::Bool(false) => {}
             _ => {
@@ -42,14 +62,14 @@ pub(super) fn parse_select(
             }
         }
     }
-    Ok(result)
+    Ok(Selection { fields, counts })
 }
 
 /// The keys an `include` spec object accepts.
 ///
-/// Anything else — a nested `select`, a `_count` projection — describes a
-/// feature the include path does not implement, and silently dropping it hands
-/// the caller a result that does not match what they asked for.
+/// Anything else — a nested `select`, say — describes a feature the include
+/// path does not implement, and silently dropping it hands the caller a result
+/// that does not match what they asked for.
 const INCLUDE_SPEC_KEYS: [&str; 5] = ["where", "include", "take", "skip", "orderBy"];
 
 fn ensure_known_relation(
@@ -72,41 +92,162 @@ fn insert_path(map: &mut HashMap<String, IncludeNode>, segments: &[&str]) {
     }
     let entry = map
         .entry(segments[0].to_string())
-        .or_insert_with(|| IncludeNode {
-            filter: None,
-            nested: HashMap::new(),
-            take: None,
-            skip: None,
-            order_by: vec![],
-        });
+        .or_insert_with(IncludeNode::plain);
     insert_path(&mut entry.nested, &segments[1..]);
+}
+
+/// The `where` of an include or a relation count, qualified with the child
+/// table when the child model is known.
+fn parse_child_filter(
+    where_val: &JsonValue,
+    child_ctx: Option<&NestedIncludeContext<'_>>,
+    schema_context: SchemaContext<'_>,
+) -> Result<Expr, ProtocolError> {
+    match child_ctx {
+        Some(child_ctx) => {
+            let parsed = parse_where_filter(
+                where_val,
+                child_ctx.relations.as_ref(),
+                child_ctx.field_types.as_ref(),
+                schema_context,
+            )?;
+            Ok(qualify_filter_columns(
+                parsed,
+                child_ctx.target_table.as_ref(),
+                child_ctx.logical_to_db.as_ref(),
+            ))
+        }
+        None => parse_where_filter(
+            where_val,
+            &RelationMap::new(),
+            &FieldTypeMap::new(),
+            SchemaContext::none(),
+        ),
+    }
+}
+
+/// Parse the value of a `_count` key of `include` or `select` (`path` names
+/// which, for messages): `true` counts every to-many relation, `false`
+/// nothing, and `{"select": {...}}` the relations it names, each `true` or
+/// `{"where": ...}` to count only the children the filter keeps.
+fn parse_relation_counts(
+    value: &JsonValue,
+    relations: &RelationMap,
+    schema_context: SchemaContext<'_>,
+    path: &str,
+) -> Result<RelationCounts, ProtocolError> {
+    let spec = match value {
+        JsonValue::Bool(true) => return Ok(RelationCounts::All),
+        JsonValue::Bool(false) => return Ok(RelationCounts::None),
+        JsonValue::Object(spec) => spec,
+        _ => {
+            return Err(ProtocolError::InvalidParams(format!(
+                "{path} must be true, false or an object with 'select'"
+            )));
+        }
+    };
+    if let Some(unknown) = spec.keys().find(|key| key.as_str() != "select") {
+        return Err(ProtocolError::InvalidParams(format!(
+            "{path} does not support '{unknown}'; supported keys are: select"
+        )));
+    }
+    let selected = spec
+        .get("select")
+        .and_then(JsonValue::as_object)
+        .ok_or_else(|| {
+            ProtocolError::InvalidParams(format!(
+                "{path}.select must be an object naming the relations to count"
+            ))
+        })?;
+
+    let mut counts = Vec::with_capacity(selected.len());
+    for (relation, relation_spec) in selected {
+        let where_val = match relation_spec {
+            JsonValue::Bool(false) => continue,
+            JsonValue::Bool(true) => None,
+            JsonValue::Object(relation_spec) => {
+                if let Some(unknown) = relation_spec.keys().find(|key| key.as_str() != "where") {
+                    return Err(ProtocolError::InvalidParams(format!(
+                        "{path}.select.{relation} does not support '{unknown}'; supported keys are: where"
+                    )));
+                }
+                relation_spec.get("where")
+            }
+            _ => {
+                return Err(ProtocolError::InvalidParams(format!(
+                    "{path}.select.{relation} must be true, false or an object with 'where'"
+                )));
+            }
+        };
+        ensure_counted_relation(relation, relations, schema_context, path)?;
+        let filter = match where_val {
+            Some(where_val) => {
+                let child_ctx = nested_include_context(relation, relations, schema_context)?;
+                Some(parse_child_filter(
+                    where_val,
+                    child_ctx.as_ref(),
+                    schema_context,
+                )?)
+            }
+            None => None,
+        };
+        counts.push(RelationCount {
+            relation: relation.clone(),
+            where_: filter,
+        });
+    }
+    Ok(if counts.is_empty() {
+        RelationCounts::None
+    } else {
+        RelationCounts::Only(counts)
+    })
+}
+
+/// Refuse a count of a relation the model does not have, or of one that holds
+/// at most one row.
+fn ensure_counted_relation(
+    relation: &str,
+    relations: &RelationMap,
+    schema_context: SchemaContext<'_>,
+    path: &str,
+) -> Result<(), ProtocolError> {
+    if schema_context.models().is_none() {
+        return Ok(());
+    }
+    match relations.get(relation) {
+        None => Err(ProtocolError::InvalidParams(format!(
+            "{path} names unknown relation '{relation}'"
+        ))),
+        Some(info) if !info.is_array => Err(ProtocolError::InvalidParams(format!(
+            "{path} counts to-many relations only, and '{relation}' holds at most one row"
+        ))),
+        Some(_) => Ok(()),
+    }
+}
+
+/// The relations an `include` loads and the relations it counts.
+pub(super) struct Includes {
+    pub(super) relations: HashMap<String, IncludeNode>,
+    pub(super) counts: RelationCounts,
 }
 
 pub(super) fn parse_include(
     include_value: &JsonValue,
     relations: &RelationMap,
     schema_context: SchemaContext<'_>,
-) -> Result<HashMap<String, IncludeNode>, ProtocolError> {
+) -> Result<Includes, ProtocolError> {
     if let Some(arr) = include_value.as_array() {
         if arr.iter().any(|v| v.as_str() == Some("*")) {
-            return Ok(relations
-                .keys()
-                // Each relation once, under its snake_case key: the map also holds
-                // the schema's spelling of every name that is not snake_case.
-                .filter(|k| crate::metadata::to_snake_case(k) == **k)
-                .map(|k| {
-                    (
-                        k.clone(),
-                        IncludeNode {
-                            filter: None,
-                            nested: HashMap::new(),
-                            take: None,
-                            skip: None,
-                            order_by: vec![],
-                        },
-                    )
-                })
-                .collect());
+            return Ok(Includes {
+                relations: relations
+                    .keys()
+                    // Each relation once, under its snake_case key: the map also holds
+                    // the schema's spelling of every name that is not snake_case.
+                    .filter(|k| crate::metadata::to_snake_case(k) == **k)
+                    .map(|k| (k.clone(), IncludeNode::plain()))
+                    .collect(),
+                counts: RelationCounts::None,
+            });
         }
 
         let mut map = HashMap::new();
@@ -117,7 +258,10 @@ pub(super) fn parse_include(
                 insert_path(&mut map, &segments);
             }
         }
-        return Ok(map);
+        return Ok(Includes {
+            relations: map,
+            counts: RelationCounts::None,
+        });
     }
 
     let obj = include_value.as_object().ok_or_else(|| {
@@ -125,18 +269,17 @@ pub(super) fn parse_include(
     })?;
 
     let mut result = HashMap::new();
+    let mut counts = RelationCounts::None;
     for (field, spec) in obj {
+        if field == RELATION_COUNT_KEY {
+            counts = parse_relation_counts(spec, relations, schema_context, "include._count")?;
+            continue;
+        }
         if !matches!(spec, JsonValue::Bool(false)) {
             ensure_known_relation(field, relations, schema_context)?;
         }
         let node = match spec {
-            JsonValue::Bool(true) => IncludeNode {
-                filter: None,
-                nested: HashMap::new(),
-                take: None,
-                skip: None,
-                order_by: vec![],
-            },
+            JsonValue::Bool(true) => IncludeNode::plain(),
             JsonValue::Bool(false) => continue,
             JsonValue::Object(child_obj) => {
                 if let Some(unknown) = child_obj
@@ -151,38 +294,25 @@ pub(super) fn parse_include(
                     )));
                 }
                 let child_ctx = nested_include_context(field, relations, schema_context)?;
-                let filter = if let Some(where_val) = child_obj.get("where") {
-                    if let Some(child_ctx) = child_ctx.as_ref() {
-                        let parsed = parse_where_filter(
-                            where_val,
-                            child_ctx.relations.as_ref(),
-                            child_ctx.field_types.as_ref(),
-                            schema_context,
-                        )?;
-                        Some(qualify_filter_columns(
-                            parsed,
-                            child_ctx.target_table.as_ref(),
-                            child_ctx.logical_to_db.as_ref(),
-                        ))
-                    } else {
-                        Some(parse_where_filter(
-                            where_val,
-                            &RelationMap::new(),
-                            &FieldTypeMap::new(),
-                            SchemaContext::none(),
-                        )?)
-                    }
-                } else {
-                    None
+                let filter = match child_obj.get("where") {
+                    Some(where_val) => Some(parse_child_filter(
+                        where_val,
+                        child_ctx.as_ref(),
+                        schema_context,
+                    )?),
+                    None => None,
                 };
-                let nested = if let Some(inc_val) = child_obj.get("include") {
-                    if let Some(child_ctx) = child_ctx.as_ref() {
-                        parse_include(inc_val, child_ctx.relations.as_ref(), schema_context)?
-                    } else {
-                        parse_include(inc_val, &RelationMap::new(), SchemaContext::none())?
-                    }
-                } else {
-                    HashMap::new()
+                let nested = match child_obj.get("include") {
+                    Some(inc_val) => match child_ctx.as_ref() {
+                        Some(child_ctx) => {
+                            parse_include(inc_val, child_ctx.relations.as_ref(), schema_context)?
+                        }
+                        None => parse_include(inc_val, &RelationMap::new(), SchemaContext::none())?,
+                    },
+                    None => Includes {
+                        relations: HashMap::new(),
+                        counts: RelationCounts::None,
+                    },
                 };
                 let take = child_obj
                     .get("take")
@@ -194,7 +324,8 @@ pub(super) fn parse_include(
                     .map(|v| v as u32);
                 let order_by = if let Some(ob_val) = child_obj.get("orderBy") {
                     let child_field_types = child_ctx.as_ref().map(|ctx| ctx.field_types.as_ref());
-                    let mut parsed = parse_order_by(ob_val, child_field_types)?;
+                    let child_relations = child_ctx.as_ref().map(|ctx| ctx.relations.as_ref());
+                    let mut parsed = parse_order_by(ob_val, child_field_types, child_relations)?;
                     if let Some(child_ctx) = child_ctx.as_ref() {
                         for order in &mut parsed {
                             if let Some(db_name) =
@@ -210,10 +341,11 @@ pub(super) fn parse_include(
                 };
                 IncludeNode {
                     filter,
-                    nested,
+                    nested: nested.relations,
                     take,
                     skip,
                     order_by,
+                    counts: nested.counts,
                 }
             }
             _ => {
@@ -225,5 +357,8 @@ pub(super) fn parse_include(
         };
         result.insert(field.clone(), node);
     }
-    Ok(result)
+    Ok(Includes {
+        relations: result,
+        counts,
+    })
 }

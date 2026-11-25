@@ -6,7 +6,9 @@
 
 use std::collections::{HashMap, HashSet};
 
-use nautilus_core::{Expr, JoinClause, OrderBy, PartitionWindow, TableName, Value, VectorMetric};
+use nautilus_core::{
+    Expr, JoinClause, OrderBy, PartitionWindow, RelationCounts, TableName, Value, VectorMetric,
+};
 use nautilus_schema::ir::ResolvedFieldType;
 
 use crate::conversion::ValueHint;
@@ -78,6 +80,22 @@ pub struct IncludeNode {
     pub skip: Option<u32>,
     /// ORDER BY clauses to apply to the child relation subquery.
     pub order_by: Vec<OrderBy>,
+    /// Relation counts each child row carries under `_count`.
+    pub counts: RelationCounts,
+}
+
+impl IncludeNode {
+    /// An include that loads every child with no filter, paging or nesting.
+    pub fn plain() -> Self {
+        Self {
+            filter: None,
+            nested: HashMap::new(),
+            take: None,
+            skip: None,
+            order_by: vec![],
+            counts: RelationCounts::None,
+        }
+    }
 }
 
 /// pgvector nearest-neighbor search specification parsed from query args.
@@ -104,8 +122,13 @@ pub struct QueryArgs {
     pub skip: Option<u32>,
     /// Relation fields to eager-load. Key = logical field name.
     pub include: HashMap<String, IncludeNode>,
-    /// Projection: set of logical field names to SELECT. Empty = select all columns.
+    /// Projection: set of logical field names to SELECT. Empty = select all
+    /// columns. Holds `_count` too when `select` asks for relation counts, so a
+    /// `select` of `_count` alone still projects only the primary key.
     pub select: HashSet<String>,
+    /// Relation counts each row carries under `_count`, asked for in either
+    /// `include` or `select`.
+    pub counts: RelationCounts,
     /// Cursor for stable pagination: PK field name -> value, parsed from the `"cursor"` key.
     pub cursor: Option<HashMap<String, Value>>,
     /// True when the caller passed a negative `take`, requesting backward pagination.
