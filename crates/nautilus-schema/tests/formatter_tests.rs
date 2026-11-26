@@ -307,3 +307,13 @@ model Post {
         formatted
     );
 }
+
+#[test]
+fn the_formatter_keeps_omit() {
+    let formatted =
+        round_trip("model User {\n  id Int @id\n  password String @omit @map(\"pw\")\n}\n");
+    assert!(
+        formatted.contains("password String @omit @map(\"pw\")"),
+        "{formatted}"
+    );
+}

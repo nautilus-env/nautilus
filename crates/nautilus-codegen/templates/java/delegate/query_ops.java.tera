@@ -27,6 +27,9 @@
         request.set("create", args == null ? JsonSupport.object() : args.createNode());
         request.set("update", args == null ? JsonSupport.object() : args.updateNode());
         request.put("returnData", true);
+        if (args != null && args.omitNode() != null) {
+            request.set("omit", args.omitNode());
+        }
         JsonNode result = rpc("query.upsert", request);
         JsonNode row = JsonSupport.firstDataRow(result);
         if (row == null || row.isNull()) {

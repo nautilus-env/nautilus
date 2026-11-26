@@ -1,7 +1,9 @@
 use super::{assert_user, fixture, input, user_value};
 use nautilus_client::{
-    EngineMode, EventControl, EventPhase, User, UserCountArgs, UserCreateEventContext,
-    UserUpdateArgs, UserUpdateEventContext, UserUpdateInput, UserUpsertArgs,
+    Account, AccountCreateInput, AccountDeleteArgs, AccountUpdateArgs, AccountUpdateInput,
+    AccountUpsertArgs, EngineMode, EventControl, EventPhase, User, UserCountArgs,
+    UserCreateEventContext, UserUpdateArgs, UserUpdateEventContext, UserUpdateInput,
+    UserUpsertArgs,
 };
 use nautilus_core::{FindManyArgs, FindUniqueArgs};
 use serde_json::json;
@@ -207,5 +209,100 @@ async fn transaction_rollback_is_visible_in_direct_and_engine_reads() {
                 .is_empty(),
             "{mode:?}"
         );
+    }
+}
+
+/// `@omit` fields are `None` in every model result, whichever path answers
+/// it, and a typed projection reads them.
+#[tokio::test]
+async fn omit_fields_are_none_in_model_results_in_every_mode() {
+    for mode in [EngineMode::Auto, EngineMode::Always, EngineMode::Never] {
+        let (_state, client, _dir) = fixture().await;
+        let client = client.with_engine_mode(mode);
+        let accounts = Account::nautilus(&client);
+        let hidden = |account: &Account| {
+            (
+                account.secret.clone(),
+                account.note.clone(),
+                account.tags.clone(),
+            )
+        };
+        let created = accounts
+            .create(AccountCreateInput {
+                id: Some(1),
+                login: Some("ada".into()),
+                secret: Some("h1".into()),
+                note: Some(Some("n1".into())),
+                tags: Some(vec!["a".into()]),
+            })
+            .await
+            .unwrap();
+        assert_eq!((created.id, created.login.as_str()), (1, "ada"), "{mode:?}");
+        assert_eq!(hidden(&created), (None, None, None), "create {mode:?}");
+        let found = accounts.find_many(FindManyArgs::default()).await.unwrap();
+        assert_eq!(
+            found.iter().map(hidden).collect::<Vec<_>>(),
+            [(None, None, None)],
+            "find_many {mode:?}"
+        );
+        let unique = accounts
+            .find_unique(FindUniqueArgs::new(Account::id().eq(1)))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(hidden(&unique), (None, None, None), "find_unique {mode:?}");
+        let updated = accounts
+            .update(AccountUpdateArgs {
+                where_: Some(Account::id().eq(1)),
+                data: AccountUpdateInput {
+                    secret: Some("h2".into()),
+                    ..Default::default()
+                },
+            })
+            .await
+            .unwrap();
+        assert_eq!(hidden(&updated[0]), (None, None, None), "update {mode:?}");
+        let upserted = accounts
+            .upsert(AccountUpsertArgs {
+                where_: Some(Account::id().eq(2)),
+                create: AccountCreateInput {
+                    id: Some(2),
+                    login: Some("bob".into()),
+                    secret: Some("h3".into()),
+                    ..Default::default()
+                },
+                return_data: true,
+                ..Default::default()
+            })
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(hidden(&upserted), (None, None, None), "upsert {mode:?}");
+        let projected = accounts
+            .find_many_select(
+                FindManyArgs {
+                    order_by: vec![Account::id().asc()],
+                    ..Default::default()
+                },
+                |columns| (columns.id(), columns.secret(), columns.note()),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            projected,
+            vec![
+                (1, "h2".to_string(), Some("n1".to_string())),
+                (2, "h3".to_string(), None)
+            ],
+            "projection {mode:?}"
+        );
+        let deleted = accounts
+            .delete(AccountDeleteArgs {
+                where_: Some(Account::id().eq(2)),
+            })
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(hidden(&deleted), (None, None, None), "delete {mode:?}");
     }
 }

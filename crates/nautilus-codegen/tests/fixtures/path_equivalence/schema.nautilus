@@ -37,3 +37,13 @@ model Tagged {
 
   @@map("tagged_rows")
 }
+
+model Account {
+  id     Int      @id @map("account_id")
+  login  String
+  secret String   @omit @map("secret_hash")
+  note   String?  @omit
+  tags   String[] @omit @store(json)
+
+  @@map("accounts")
+}

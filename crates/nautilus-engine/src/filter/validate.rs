@@ -41,6 +41,20 @@ pub(super) fn ensure_select_include_exclusive<T>(
     ))
 }
 
+/// Refuse a request that names its fields with `select` and also with `omit`:
+/// a `select` already lists every field the result carries.
+pub(super) fn ensure_select_omit_exclusive(
+    select: &std::collections::HashSet<String>,
+    omit: &super::types::OmitMap,
+) -> Result<(), ProtocolError> {
+    if select.is_empty() || omit.is_empty() {
+        return Ok(());
+    }
+    Err(ProtocolError::InvalidParams(
+        "'select' and 'omit' cannot be used together: 'select' already names every field the result carries".to_string(),
+    ))
+}
+
 /// Refuse the argument combinations a nearest-neighbour search cannot answer.
 ///
 /// The ordering is the distance to the query embedding, so it has no stable

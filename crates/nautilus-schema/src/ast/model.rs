@@ -146,6 +146,14 @@ impl FieldDecl {
             .any(|attr| matches!(attr, FieldAttribute::Ignore { .. }))
     }
 
+    /// The span of this field's `@omit`, if it carries one.
+    pub fn omit_span(&self) -> Option<Span> {
+        self.attributes.iter().find_map(|attr| match attr {
+            FieldAttribute::Omit { span } => Some(*span),
+            _ => None,
+        })
+    }
+
     /// Checks if this field has a @relation attribute.
     pub fn has_relation_attribute(&self) -> bool {
         self.attributes

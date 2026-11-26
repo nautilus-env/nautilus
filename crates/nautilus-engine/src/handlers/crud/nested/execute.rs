@@ -28,6 +28,7 @@ pub(super) async fn create_related(
         data,
         transaction_id: Some(tx.to_string()),
         return_data: true,
+        omit: None,
     };
     Box::pin(execute_create(state, params))
         .await?
@@ -48,6 +49,7 @@ pub(super) async fn update_related(
         data,
         transaction_id: Some(tx.to_string()),
         return_data: false,
+        omit: None,
     };
     Ok(Box::pin(execute_update(state, params)).await?.into_count())
 }
@@ -64,6 +66,7 @@ pub(super) async fn delete_related(
         filter,
         transaction_id: Some(tx.to_string()),
         return_data: false,
+        omit: None,
     };
     Ok(Box::pin(execute_delete(state, params)).await?.into_count())
 }

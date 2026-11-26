@@ -541,6 +541,7 @@ fn format_field_attr(attr: &FieldAttribute) -> String {
         FieldAttribute::Id => "@id".to_string(),
         FieldAttribute::Unique => "@unique".to_string(),
         FieldAttribute::Ignore { .. } => "@ignore".to_string(),
+        FieldAttribute::Omit { .. } => "@omit".to_string(),
 
         FieldAttribute::Default(expr, _) => format!("@default({})", format_expr(expr)),
 

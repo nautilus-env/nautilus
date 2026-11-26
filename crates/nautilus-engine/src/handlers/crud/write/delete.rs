@@ -13,7 +13,7 @@ use nautilus_protocol::{
 
 use crate::conversion::{count_result, mutation_result};
 use crate::handlers::crud::common::{
-    MutationResultData, ensure_single_record_filter, execute_mutation_result,
+    MutationResultData, ensure_single_record_filter, execute_mutation_result, left_out_columns,
     parse_optional_model_filter,
 };
 use crate::handlers::crud::read::find_rows_by_expr;
@@ -80,6 +80,18 @@ pub(in crate::handlers::crud) async fn execute_delete(
         .await
 }
 
+/// [`execute_delete`] for a caller that answers with the returned rows, which
+/// leave out the columns the result omits.
+async fn delete_result(
+    state: &EngineState,
+    params: DeleteParams,
+) -> Result<MutationResultData, ProtocolError> {
+    let hidden = left_out_columns(state, &params.model, params.omit.as_ref())?;
+    Ok(execute_delete(state, params)
+        .await?
+        .without_columns(&hidden))
+}
+
 /// Handle `query.delete`.
 pub(in crate::handlers) async fn handle_delete(
     state: &EngineState,
@@ -89,7 +101,7 @@ pub(in crate::handlers) async fn handle_delete(
     ensure_single_record_filter("delete", &params.filter)?;
 
     let format = RowFormat::for_version(params.protocol_version);
-    match execute_delete(state, params).await? {
+    match delete_result(state, params).await? {
         MutationResultData::Rows(rows) => mutation_result(&rows, format),
         MutationResultData::Count(count) => count_result(count),
     }
@@ -124,6 +136,7 @@ async fn execute_delete_many(
             filter: params.filter,
             transaction_id: params.transaction_id,
             return_data: false,
+            omit: None,
         },
     )
     .await?

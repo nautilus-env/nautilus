@@ -18,6 +18,9 @@ pub(super) struct FieldContext {
     pub(super) logical_name: String,
     pub(super) db_name: String,
     pub(super) rust_type: String,
+    /// The field's type on the model struct: `rust_type`, or `Option` of it
+    /// for an `@omit` field, which a model result never carries.
+    pub(super) model_rust_type: String,
     pub(super) base_rust_type: String,
     pub(super) column_type: String,
     pub(super) read_hint_expr: String,
@@ -30,6 +33,8 @@ pub(super) struct FieldContext {
     pub(super) is_optional: bool,
     /// `true` when the field has `@updatedAt` — auto-defaults to `now()` if not provided.
     pub(super) is_updated_at: bool,
+    /// `true` when the field is `@omit`: left out of every model result.
+    pub(super) is_omitted: bool,
     /// `true` when the field is a `@computed` generated column (read-only from client side).
     pub(super) is_computed: bool,
     /// `true` when the column's type lets an update derive the new value from
@@ -175,12 +180,19 @@ pub(super) fn scalar_field_context(
         element_type.clone()
     };
     let native_array = field.is_array && field.storage_strategy != Some(StorageStrategy::Json);
+    let rust_type = field_to_rust_type(field, extensions);
+    let is_optional = !field.is_required && !field.is_array;
 
     FieldContext {
         name: scalar.snake_name(),
         logical_name: field.logical_name.clone(),
         db_name: field.db_name.clone(),
-        rust_type: field_to_rust_type(field, extensions),
+        model_rust_type: if field.is_omitted && !is_optional {
+            format!("Option<{rust_type}>")
+        } else {
+            rust_type.clone()
+        },
+        rust_type,
         base_rust_type: field_to_rust_base_type(field, extensions),
         column_type,
         read_hint_expr: field_read_hint_expr(field),
@@ -188,8 +200,9 @@ pub(super) fn scalar_field_context(
         is_array: field.is_array,
         index: scalar.index,
         is_pk: scalar.is_pk,
-        is_optional: !field.is_required && !field.is_array,
+        is_optional,
         is_updated_at: field.is_updated_at,
+        is_omitted: field.is_omitted,
         is_computed: field.computed.is_some(),
         accepts_arithmetic: scalar.accepts_arithmetic(),
         value_ctor: if field.is_array

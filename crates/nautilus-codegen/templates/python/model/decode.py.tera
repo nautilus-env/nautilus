@@ -24,6 +24,9 @@ def _{{ snake_name }}_reader(columns: List[Any]) -> Callable[[List[Any]], "{{ mo
 {%- if f.wire_coercer %}
     decode_{{ loop.index0 }} = _{{ table_name }}_scalar_coercers["{{ f.name }}"]
 {%- endif %}
+{%- if f.is_array %}
+    carried_{{ loop.index0 }} = "{{ f.name }}" in fields_set
+{%- endif %}
 {%- endfor %}
 {%- if include_fields %}
     relations: List[Tuple[str, int, bool, Callable[[List[Any]], Any]]] = []
@@ -46,9 +49,9 @@ def _{{ snake_name }}_reader(columns: List[Any]) -> Callable[[List[Any]], "{{ mo
         values: Dict[str, Any] = {
 {%- for f in scalar_fields %}
 {%- if f.wire_coercer %}
-            "{{ f.name }}": {% if f.is_array %}[]{% else %}None{% endif %} if cell_{{ loop.index0 }} is None else decode_{{ loop.index0 }}(cell_{{ loop.index0 }}),
+            "{{ f.name }}": {% if f.is_array %}None if not carried_{{ loop.index0 }} else [] if cell_{{ loop.index0 }} is None{% else %}None if cell_{{ loop.index0 }} is None{% endif %} else decode_{{ loop.index0 }}(cell_{{ loop.index0 }}),
 {%- elif f.is_array %}
-            "{{ f.name }}": [] if cell_{{ loop.index0 }} is None else cell_{{ loop.index0 }},
+            "{{ f.name }}": None if not carried_{{ loop.index0 }} else [] if cell_{{ loop.index0 }} is None else cell_{{ loop.index0 }},
 {%- else %}
             "{{ f.name }}": cell_{{ loop.index0 }},
 {%- endif %}

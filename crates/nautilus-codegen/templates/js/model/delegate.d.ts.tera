@@ -65,6 +65,7 @@ export interface {{ model_name }}FindManyArgs {
   skip?:     number;
   select?:   {{ model_name }}SelectInput;
   include?:  {% if has_includes %}{{ model_name }}IncludeInput{% else %}Record<string, unknown>{% endif %};
+  omit?:     {{ model_name }}OmitInput;
   cursor?:   Record<string, unknown>;
   distinct?: {{ model_name }}ComparableFieldKeys[];
   chunkSize?: number;
@@ -78,12 +79,14 @@ export interface {{ model_name }}FindFirstArgs {
 {%- endif %}
   select?:  {{ model_name }}SelectInput;
   include?: {% if has_includes %}{{ model_name }}IncludeInput{% else %}Record<string, unknown>{% endif %};
+  omit?:    {{ model_name }}OmitInput;
 }
 
 export interface {{ model_name }}FindUniqueArgs {
   where:    {{ model_name }}WhereInput;
   select?:  {{ model_name }}SelectInput;
   include?: {% if has_includes %}{{ model_name }}IncludeInput{% else %}Record<string, unknown>{% endif %};
+  omit?:    {{ model_name }}OmitInput;
 }
 
 export declare class {{ delegate_name }} {
@@ -96,7 +99,7 @@ export declare class {{ delegate_name }} {
    * Prefer this for small or medium result sets, eager-loaded reads, and any
    * downstream path that already wants the whole collection before continuing.
    */
-  findMany(args?: Omit<{{ model_name }}FindManyArgs, 'select'> & { select?: undefined }): Promise<{{ model_name }}Model[]>;
+  findMany<const O extends {{ model_name }}OmitInput = {}>(args?: Omit<{{ model_name }}FindManyArgs, 'select' | 'omit'> & { select?: undefined; omit?: O }): Promise<Array<{{ model_name }}Omitted<O>>>;
   findMany<const S extends {{ model_name }}SelectInput>(args: Omit<{{ model_name }}FindManyArgs, 'select'> & { select: S }): Promise<Array<{{ model_name }}Selected<S>>>;
 
   /**
@@ -107,55 +110,60 @@ export declare class {{ delegate_name }} {
    * The underlying request keeps a pooled connection busy until iteration
    * finishes or the iterable is closed.
    */
-  streamMany(args?: Omit<{{ model_name }}FindManyArgs, 'select'> & { select?: undefined }): AsyncIterable<{{ model_name }}Model>;
+  streamMany<const O extends {{ model_name }}OmitInput = {}>(args?: Omit<{{ model_name }}FindManyArgs, 'select' | 'omit'> & { select?: undefined; omit?: O }): AsyncIterable<{{ model_name }}Omitted<O>>;
   streamMany<const S extends {{ model_name }}SelectInput>(args: Omit<{{ model_name }}FindManyArgs, 'select'> & { select: S }): AsyncIterable<{{ model_name }}Selected<S>>;
 
-  findFirst(args?: Omit<{{ model_name }}FindFirstArgs, 'select'> & { select?: undefined }): Promise<{{ model_name }}Model | null>;
+  findFirst<const O extends {{ model_name }}OmitInput = {}>(args?: Omit<{{ model_name }}FindFirstArgs, 'select' | 'omit'> & { select?: undefined; omit?: O }): Promise<{{ model_name }}Omitted<O> | null>;
   findFirst<const S extends {{ model_name }}SelectInput>(args: Omit<{{ model_name }}FindFirstArgs, 'select'> & { select: S }): Promise<{{ model_name }}Selected<S> | null>;
 
-  findUnique(args: Omit<{{ model_name }}FindUniqueArgs, 'select'> & { select?: undefined }): Promise<{{ model_name }}Model | null>;
+  findUnique<const O extends {{ model_name }}OmitInput = {}>(args: Omit<{{ model_name }}FindUniqueArgs, 'select' | 'omit'> & { select?: undefined; omit?: O }): Promise<{{ model_name }}Omitted<O> | null>;
   findUnique<const S extends {{ model_name }}SelectInput>(args: Omit<{{ model_name }}FindUniqueArgs, 'select'> & { select: S }): Promise<{{ model_name }}Selected<S> | null>;
 
-  findUniqueOrThrow(args: Omit<{{ model_name }}FindUniqueArgs, 'select'> & { select?: undefined }): Promise<{{ model_name }}Model>;
+  findUniqueOrThrow<const O extends {{ model_name }}OmitInput = {}>(args: Omit<{{ model_name }}FindUniqueArgs, 'select' | 'omit'> & { select?: undefined; omit?: O }): Promise<{{ model_name }}Omitted<O>>;
   findUniqueOrThrow<const S extends {{ model_name }}SelectInput>(args: Omit<{{ model_name }}FindUniqueArgs, 'select'> & { select: S }): Promise<{{ model_name }}Selected<S>>;
 
-  findFirstOrThrow(args?: Omit<{{ model_name }}FindFirstArgs, 'select'> & { select?: undefined }): Promise<{{ model_name }}Model>;
+  findFirstOrThrow<const O extends {{ model_name }}OmitInput = {}>(args?: Omit<{{ model_name }}FindFirstArgs, 'select' | 'omit'> & { select?: undefined; omit?: O }): Promise<{{ model_name }}Omitted<O>>;
   findFirstOrThrow<const S extends {{ model_name }}SelectInput>(args: Omit<{{ model_name }}FindFirstArgs, 'select'> & { select: S }): Promise<{{ model_name }}Selected<S>>;
 
 {%- if not is_view %}
-  create(args: {
+  create<const O extends {{ model_name }}OmitInput = {}>(args: {
     data:        {{ model_name }}CreateInput;
     returnData?: boolean;
-  }): Promise<{{ model_name }}Model | null>;
+    omit?:       O;
+  }): Promise<{{ model_name }}Omitted<O> | null>;
 {% endif %}
 
 {%- if not is_view %}
-  createMany(args: {
+  createMany<const O extends {{ model_name }}OmitInput = {}>(args: {
     data:        {{ model_name }}CreateInput[];
     returnData?: boolean;
-  }): Promise<{{ model_name }}Model[]>;
+    omit?:       O;
+  }): Promise<Array<{{ model_name }}Omitted<O>>>;
 {% endif %}
 
 {%- if not is_view %}
-  update(args: {
+  update<const O extends {{ model_name }}OmitInput = {}>(args: {
     where?:      {{ model_name }}WhereInput;
     data:        {{ model_name }}UpdateInput;
     returnData?: boolean;
-  }): Promise<{{ model_name }}Model[] | number>;
+    omit?:       O;
+  }): Promise<Array<{{ model_name }}Omitted<O>> | number>;
 {% endif %}
 
 {%- if not is_view %}
-  delete(args: {
+  delete<const O extends {{ model_name }}OmitInput = {}>(args: {
     where:       {{ model_name }}WhereInput;
     returnData?: boolean;
-  }): Promise<{{ model_name }}Model | null>;
+    omit?:       O;
+  }): Promise<{{ model_name }}Omitted<O> | null>;
 {% endif %}
 
 {%- if not is_view %}
-  deleteMany(args?: {
+  deleteMany<const O extends {{ model_name }}OmitInput = {}>(args?: {
     where?:      {{ model_name }}WhereInput;
     returnData?: boolean;
-  }): Promise<{{ model_name }}Model[] | number>;
+    omit?:       O;
+  }): Promise<Array<{{ model_name }}Omitted<O>> | number>;
 {% endif %}
 
 {%- if not is_view %}
@@ -218,12 +226,13 @@ export declare class {{ delegate_name }} {
    * those columns become the conflict target, and `data.create` must supply a
    * value for each of them.
    */
-  upsert(args: {
+  upsert<const O extends {{ model_name }}OmitInput = {}>(args: {
     where:       {{ model_name }}WhereInput;
     data:        {{ model_name }}UpsertInput;
     include?:    {% if has_includes %}{{ model_name }}IncludeInput{% else %}Record<string, unknown>{% endif %};
     returnData?: boolean;
-  }): Promise<{{ model_name }}Model | null>;
+    omit?:       O;
+  }): Promise<{{ model_name }}Omitted<O> | null>;
 {% endif %}
 
   groupBy(args: {

@@ -101,7 +101,10 @@ pub(super) async fn stream_find_many_chunked(
     while let Some(item) = row_stream.next().await {
         let raw_row = item.map_err(|e| connector_to_protocol(e, "Query"))?;
         let raw_row = raw_row.restore_result_names(&result_aliases);
-        let row = normalize_row_with_hints(raw_row, &plan.row_hints)?;
+        let mut row = normalize_row_with_hints(raw_row, &plan.row_hints)?;
+        if !plan.hidden.is_empty() {
+            row.retain_columns(|name| !plan.hidden.iter().any(|column| column == name));
+        }
         accum.push(row);
         if accum.len() >= chunk_size {
             if !pending.is_empty() {

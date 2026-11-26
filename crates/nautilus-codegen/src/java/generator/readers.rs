@@ -73,29 +73,39 @@ fn generate_regular_field_read(
     };
 
     if is_array {
+        // A model row that does not carry a list leaves it `null`; a NULL list reads empty.
+        let as_list = if table_name.is_some() {
+            "JsonSupport.asListIfPresent"
+        } else {
+            "JsonSupport.asList"
+        };
         match field_type {
             ResolvedFieldType::Scalar(scalar) => {
                 if let Some(ext) = config.extensions.type_for_scalar(scalar) {
                     return format!(
-                        "        List<{ty}> {name} = JsonSupport.asList({source}, {ty}::fromJsonNode);\n",
+                        "        List<{ty}> {name} = {as_list}({source}, {ty}::fromJsonNode);\n",
                         ty = ext.type_name,
                         name = logical_name,
+                        as_list = as_list,
                     );
                 }
                 let reader = array_reader_for_scalar(scalar);
                 format!(
-                    "        List<{ty}> {name} = JsonSupport.asList({source}, {reader});\n",
+                    "        List<{ty}> {name} = {as_list}({source}, {reader});\n",
                     ty = base_java_type_name(field_type, &config.extensions),
                     name = logical_name,
+                    as_list = as_list,
                 )
             }
             ResolvedFieldType::Enum { enum_name, .. } => format!(
-                "        List<{enum_name}> {name} = JsonSupport.asList({source}, value -> JsonSupport.asEnum(value, {enum_name}.class));\n",
+                "        List<{enum_name}> {name} = {as_list}({source}, value -> JsonSupport.asEnum(value, {enum_name}.class));\n",
                 name = logical_name,
+                as_list = as_list,
             ),
             ResolvedFieldType::CompositeType { type_name, .. } => format!(
-                "        List<{type_name}> {name} = JsonSupport.asList({source}, {type_name}::fromJsonNode);\n",
+                "        List<{type_name}> {name} = {as_list}({source}, {type_name}::fromJsonNode);\n",
                 name = logical_name,
+                as_list = as_list,
             ),
             ResolvedFieldType::Relation(_) => unreachable!(),
         }

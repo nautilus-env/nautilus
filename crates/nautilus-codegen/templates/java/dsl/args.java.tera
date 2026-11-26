@@ -64,6 +64,12 @@
             return this;
         }
 
+        /** Leave fields out of the result, or bring back {@code @omit} ones. */
+        public FindManyArgs omit(Consumer<Omit> spec) {
+            this.node.set("omit", buildOmit(spec));
+            return this;
+        }
+
         public FindManyArgs cursor(String field, Object value) {
             ObjectNode cursor = this.node.has("cursor") && this.node.get("cursor").isObject() ? (ObjectNode) this.node.get("cursor") : JsonSupport.object();
             cursor.set(field, JsonSupport.toJsonNode(value));
@@ -132,6 +138,7 @@
     public static final class UpdateArgs implements WireSerializable {
         private ObjectNode where = JsonSupport.object();
         private ObjectNode data = JsonSupport.object();
+        private ObjectNode omit;
 
         public UpdateArgs where(Consumer<Where> spec) {
             Where builder = new Where();
@@ -156,6 +163,17 @@
             return this;
         }
 
+        /** Leave fields out of the returned rows, or bring back {@code @omit} ones. */
+        public UpdateArgs omit(Consumer<Omit> spec) {
+            this.omit = buildOmit(spec);
+            return this;
+        }
+
+        /** The {@code omit} of the returned rows, {@code null} when none was given. */
+        public ObjectNode omitNode() {
+            return this.omit == null ? null : this.omit.deepCopy();
+        }
+
         public ObjectNode whereNode() {
             return this.where.deepCopy();
         }
@@ -175,6 +193,7 @@
 
     public static final class DeleteArgs implements WireSerializable {
         private ObjectNode where = JsonSupport.object();
+        private ObjectNode omit;
 
         public DeleteArgs where(Consumer<Where> spec) {
             Where builder = new Where();
@@ -189,6 +208,17 @@
             return this.where.deepCopy();
         }
 
+        /** Leave fields out of the deleted row {@code delete} returns, or bring back {@code @omit} ones. */
+        public DeleteArgs omit(Consumer<Omit> spec) {
+            this.omit = buildOmit(spec);
+            return this;
+        }
+
+        /** The {@code omit} of the returned row, {@code null} when none was given. */
+        public ObjectNode omitNode() {
+            return this.omit == null ? null : this.omit.deepCopy();
+        }
+
         @Override
         public JsonNode toJsonNode() {
             return whereNode();
@@ -200,6 +230,7 @@
         private ObjectNode create = JsonSupport.object();
         private ObjectNode update = JsonSupport.object();
         private ObjectNode include = JsonSupport.object();
+        private ObjectNode omit;
 
         public UpsertArgs where(Consumer<Where> spec) {
             Where builder = new Where();
@@ -251,6 +282,17 @@
 
         public ObjectNode includeNode() {
             return this.include.deepCopy();
+        }
+
+        /** Leave fields out of the returned row, or bring back {@code @omit} ones. */
+        public UpsertArgs omit(Consumer<Omit> spec) {
+            this.omit = buildOmit(spec);
+            return this;
+        }
+
+        /** The {@code omit} of the returned row, {@code null} when none was given. */
+        public ObjectNode omitNode() {
+            return this.omit == null ? null : this.omit.deepCopy();
         }
 
         @Override

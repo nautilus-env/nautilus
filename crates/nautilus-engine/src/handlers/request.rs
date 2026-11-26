@@ -92,6 +92,7 @@ mod tests {
             default_value: None,
             is_unique: false,
             is_updated_at: false,
+            is_omitted: false,
             computed: None,
             check: None,
             span: Span::new(0, 0),

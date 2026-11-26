@@ -351,6 +351,57 @@ impl SchemaValidator<'_> {
         }
     }
 
+    /// `@omit` leaves a column out of results, which only a scalar column that
+    /// identifies no row can afford: a relation is never loaded unless asked
+    /// for, the primary key is in every result, and an `@ignore`d column is not
+    /// in the client at all.
+    pub(super) fn validate_omitted_fields(&mut self) {
+        let models: Vec<_> = self.schema.models().cloned().collect();
+        for model in &models {
+            let composite_key: HashSet<&str> = model
+                .attributes
+                .iter()
+                .filter_map(|attr| match attr {
+                    ModelAttribute::Id(fields) => Some(fields),
+                    _ => None,
+                })
+                .flatten()
+                .map(|field| field.value.as_str())
+                .collect();
+            for field in &model.fields {
+                let Some(span) = field.omit_span() else {
+                    continue;
+                };
+                let is_relation = field.has_relation_attribute()
+                    || matches!(&field.field_type, FieldType::UserType(name) if self.models.contains_key(name));
+                let reason = if is_relation {
+                    "a relation is loaded only when include asks for it"
+                } else if field
+                    .attributes
+                    .iter()
+                    .any(|attr| matches!(attr, FieldAttribute::Id))
+                    || composite_key.contains(field.name.value.as_str())
+                {
+                    "the primary key is part of every result"
+                } else if field.is_ignored() {
+                    "@ignore already leaves it out of the client"
+                } else {
+                    continue;
+                };
+                self.errors.push_back(SchemaError::Validation(
+                    format!(
+                        "Field '{}' in {} '{}' cannot be @omit: {}",
+                        field.name.value,
+                        model.keyword(),
+                        model.name.value,
+                        reason
+                    ),
+                    span,
+                ));
+            }
+        }
+    }
+
     /// An ignored column is not created by migrations, so nothing that becomes
     /// part of the table's shape may reference it.
     fn reject_ignored_key_fields(&mut self, model: &ModelDecl) {

@@ -26,6 +26,7 @@ fn test_create_params_serialization() {
         }),
         transaction_id: None,
         return_data: true,
+        omit: None,
     };
 
     let json = serde_json::to_value(&params).unwrap();
@@ -41,6 +42,7 @@ fn test_create_many_params_serialization() {
         data: vec![json!({"name": "Alice"}), json!({"name": "Bob"})],
         transaction_id: None,
         return_data: true,
+        omit: None,
     };
 
     let json = serde_json::to_value(&params).unwrap();
@@ -62,6 +64,7 @@ fn test_update_params_serialization() {
         data: json!({"name": "Updated"}),
         transaction_id: None,
         return_data: true,
+        omit: None,
     };
 
     let json = serde_json::to_value(&params).unwrap();
@@ -82,6 +85,7 @@ fn test_delete_params_serialization() {
         filter: json!({"id": 99}),
         transaction_id: None,
         return_data: true,
+        omit: None,
     };
 
     let json = serde_json::to_value(&params).unwrap();
@@ -103,6 +107,7 @@ fn test_upsert_params_serialization() {
         update: json!({"name": "Alice"}),
         transaction_id: None,
         return_data: true,
+        omit: None,
     };
 
     let json = serde_json::to_value(&params).unwrap();
@@ -184,4 +189,34 @@ fn test_mutation_result_without_rows_omits_data() {
 
     assert_eq!(json["count"], 3);
     assert!(json.get("data").is_none());
+}
+
+#[test]
+fn row_returning_mutations_carry_an_omit_and_the_count_only_ones_refuse_it() {
+    let create: CreateParams = serde_json::from_value(json!({
+        "protocolVersion": 2, "model": "User", "data": {}, "omit": {"password": false}
+    }))
+    .unwrap();
+    assert_eq!(create.omit, Some(json!({"password": false})));
+    assert_eq!(
+        serde_json::to_value(&create).unwrap()["omit"],
+        json!({"password": false})
+    );
+    let plain: DeleteParams =
+        serde_json::from_value(json!({"protocolVersion": 2, "model": "User", "filter": {}}))
+            .unwrap();
+    assert_eq!(plain.omit, None);
+    assert!(serde_json::to_value(&plain).unwrap().get("omit").is_none());
+
+    for params in [
+        json!({"protocolVersion": 2, "model": "User", "filter": {}, "data": {}, "omit": {}}),
+        json!({"protocolVersion": 2, "model": "User", "filter": {}, "omit": {}}),
+    ] {
+        let refused = if params.get("data").is_some() {
+            serde_json::from_value::<UpdateManyParams>(params).is_err()
+        } else {
+            serde_json::from_value::<DeleteManyParams>(params).is_err()
+        };
+        assert!(refused);
+    }
 }

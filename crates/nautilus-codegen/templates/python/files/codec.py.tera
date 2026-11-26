@@ -15,7 +15,7 @@ __all__ = [
     "_{{ table_name }}_object_value_db_fields", "_{{ table_name }}_extension_input_serializers",
     "_serialize_scalar_input", "_serialize_filter_input",
     "_serialize_{{ snake_name }}_include_args", "_serialize_{{ snake_name }}_include",
-    "_serialize_{{ snake_name }}_select",
+    "_serialize_{{ snake_name }}_select", "_serialize_{{ snake_name }}_omit",
     "_coerce_{{ snake_name }}_scalar",
 ]
 

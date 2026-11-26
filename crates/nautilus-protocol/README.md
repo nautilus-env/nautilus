@@ -33,6 +33,7 @@ Each family has its own module under `src/methods/` and its own test file; `meth
 - `transactionId`: optional on supported read/write methods
 - `returnData`: optional on the row-returning mutations, defaults to `true`; `query.updateMany` and `query.deleteMany` accept it and ignore it, since they always answer with a count
 - `chunkSize`: optional on `query.findMany`; lets the engine emit partial responses
+- `omit`: optional on the row-returning mutations, the same object a read's `args` take (see [Omitted fields](#omitted-fields)); the count-only `query.updateMany` and `query.deleteMany` refuse it
 
 ## Minimal request example
 
@@ -113,6 +114,23 @@ include whose rows are counted. A `select` of `_count` alone projects the
 primary key and the counts. A to-one relation, an unknown one and any key but
 `select` / `where` are refused (`InvalidParams`, or `InvalidFilter` in
 `orderBy`); a field cannot be named `_count`.
+
+## Omitted fields
+
+A field the schema marks `@omit` is left out of every row a method returns,
+included rows at any depth too. The `args` of a read, the spec of an
+`include` and the params of a row-returning mutation take `omit`, an object of
+field names: `true` leaves a field out, `false` brings back an `@omit` one.
+
+```json
+{ "where": { "id": 1 }, "omit": { "passwordHash": false, "bio": true },
+  "include": { "posts": { "omit": { "body": true } } } }
+```
+
+A field left out is missing from the row (in version 2, from its `columns`).
+`omit` together with `select`, an `omit` of a primary-key field, of a relation
+or of an unknown field, and a value other than `true` / `false` are refused
+with `InvalidParams`; a mutation checks its `omit` before it writes.
 
 ## Rows
 

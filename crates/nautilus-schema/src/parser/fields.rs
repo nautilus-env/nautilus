@@ -33,6 +33,7 @@ impl<'a> Parser<'a> {
                 FieldAttribute::Computed { span, .. } => base_span.merge(*span),
                 FieldAttribute::Check { span, .. } => base_span.merge(*span),
                 FieldAttribute::Ignore { span } => base_span.merge(*span),
+                FieldAttribute::Omit { span } => base_span.merge(*span),
             }
         } else {
             base_span
@@ -161,6 +162,9 @@ impl<'a> Parser<'a> {
                 span: at_span.merge(name.span),
             }),
             "updatedAt" => Ok(FieldAttribute::UpdatedAt {
+                span: at_span.merge(name.span),
+            }),
+            "omit" => Ok(FieldAttribute::Omit {
                 span: at_span.merge(name.span),
             }),
             "default" => {

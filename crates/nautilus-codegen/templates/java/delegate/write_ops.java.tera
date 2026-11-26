@@ -1,10 +1,13 @@
 {%- if not is_view %}
-    private {{ model_name }} createInternal({{ dsl_name }}.CreateInput data) {
+    private {{ model_name }} createInternal({{ dsl_name }}.CreateInput data, ObjectNode omit) {
         Map<String, Object> eventArgs = new HashMap<>();
         eventArgs.put("data", data);
         ObjectNode request = request();
         request.set("data", data == null ? JsonSupport.object() : data.node());
         request.put("returnData", true);
+        if (omit != null) {
+            request.set("omit", omit);
+        }
         return writeOne(
             "create",
             "query.create",
@@ -17,7 +20,7 @@
 {% endif %}
 
 {%- if not is_view %}
-    private List<{{ model_name }}> createManyInternal(List<{{ dsl_name }}.CreateInput> data) {
+    private List<{{ model_name }}> createManyInternal(List<{{ dsl_name }}.CreateInput> data, ObjectNode omit) {
         Map<String, Object> eventArgs = new HashMap<>();
         eventArgs.put("data", data);
         ObjectNode request = request();
@@ -27,6 +30,9 @@
         }
         request.set("data", items);
         request.put("returnData", true);
+        if (omit != null) {
+            request.set("omit", omit);
+        }
         return writeMany("createMany", "query.createMany", eventArgs, request, {{ model_name }}::fromJsonNode);
     }
 {% endif %}
@@ -40,6 +46,9 @@
         request.set("filter", args == null ? JsonSupport.object() : args.whereNode());
         request.set("data", args == null ? JsonSupport.object() : args.dataNode());
         request.put("returnData", true);
+        if (args != null && args.omitNode() != null) {
+            request.set("omit", args.omitNode());
+        }
         return writeMany("update", "query.update", eventArgs, request, {{ model_name }}::fromJsonNode);
     }
 {% endif %}
@@ -51,6 +60,9 @@
         ObjectNode request = request();
         request.set("filter", args == null ? JsonSupport.object() : args.whereNode());
         request.put("returnData", true);
+        if (args != null && args.omitNode() != null) {
+            request.set("omit", args.omitNode());
+        }
         return writeOne(
             "delete",
             "query.delete",

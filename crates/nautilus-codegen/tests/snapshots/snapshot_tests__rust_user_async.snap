@@ -5,14 +5,16 @@ expression: snapshot_value
 //! User model and associated builders.
 use crate::Row;
 use futures::stream::StreamExt;
-fn all_scalar_value_hints() -> &'static [Option<crate::ValueHint>] {
+/// The hints of the columns a write's returned rows carry: every scalar
+/// field but the `@omit` ones.
+fn result_scalar_value_hints() -> &'static [Option<crate::ValueHint>] {
     &[
         None,
         None,
     ]
 }
 
-fn all_scalar_decode_slots() -> &'static [usize] {
+fn result_scalar_decode_slots() -> &'static [usize] {
     &[
         0,
         1,
@@ -1390,8 +1392,8 @@ where
                         |row| {
                             decode_model_row_with_hints(
                                 row,
-                                all_scalar_decode_slots(),
-                                all_scalar_value_hints(),
+                                result_scalar_decode_slots(),
+                                result_scalar_value_hints(),
                             )
                         },
                     )
@@ -1446,8 +1448,8 @@ where
                         |row| {
                             decode_model_row_with_hints(
                                 row,
-                                all_scalar_decode_slots(),
-                                all_scalar_value_hints(),
+                                result_scalar_decode_slots(),
+                                result_scalar_value_hints(),
                             )
                         },
                     )
@@ -1516,8 +1518,8 @@ where
                             |row| {
                                 decode_model_row_with_hints(
                                     row,
-                                    all_scalar_decode_slots(),
-                                    all_scalar_value_hints(),
+                                    result_scalar_decode_slots(),
+                                    result_scalar_value_hints(),
                                 )
                             },
                         )
@@ -1875,8 +1877,8 @@ where
                     |row| {
                         decode_model_row_with_hints(
                             row,
-                            all_scalar_decode_slots(),
-                            all_scalar_value_hints(),
+                            result_scalar_decode_slots(),
+                            result_scalar_value_hints(),
                         )
                     },
                 )
@@ -2545,7 +2547,7 @@ where
             .into();
         let row = row.restore_result_names(&sql.aliases);
 
-        decode_model_row_with_hints(row, all_scalar_decode_slots(), all_scalar_value_hints())
+        decode_model_row_with_hints(row, result_scalar_decode_slots(), result_scalar_value_hints())
     }
 }
 
@@ -2660,8 +2662,8 @@ where
             let row = row.restore_result_names(&sql.aliases);
             let decoded = decode_model_row_with_hints(
                 row,
-                all_scalar_decode_slots(),
-                all_scalar_value_hints(),
+                result_scalar_decode_slots(),
+                result_scalar_value_hints(),
             )?;
             results.push(decoded);
         }
@@ -2783,8 +2785,8 @@ where
             let row = row.restore_result_names(&sql.aliases);
             results.push(decode_model_row_with_hints(
                 row,
-                all_scalar_decode_slots(),
-                all_scalar_value_hints(),
+                result_scalar_decode_slots(),
+                result_scalar_value_hints(),
             )?);
         }
 
@@ -2870,8 +2872,8 @@ where
             let row = row.restore_result_names(&sql.aliases);
             results.push(decode_model_row_with_hints(
                 row,
-                all_scalar_decode_slots(),
-                all_scalar_value_hints(),
+                result_scalar_decode_slots(),
+                result_scalar_value_hints(),
             )?);
         }
 

@@ -1,5 +1,5 @@
 {%- if not is_view %}
-    {% if is_async %}async {% endif %}def create(self, data: {{ model_name }}CreateInput, *, return_data: bool = True) -> Optional[{{ model_name }}]:
+    {% if is_async %}async {% endif %}def create(self, data: {{ model_name }}CreateInput, *, return_data: bool = True, omit: Optional[{{ model_name }}OmitInput] = None) -> Optional[{{ model_name }}]:
         """Create a new {{ model_name }} record.
 
         Args:
@@ -7,6 +7,8 @@
             return_data: When ``True`` (default) the created record is returned.
                 Set to ``False`` for fire-and-forget inserts to avoid the
                 round-trip overhead of ``RETURNING``.
+            omit: Fields to leave out of the returned record, or ``@omit``
+                fields to bring back (``{"password": False}``).
 
         Returns:
             The newly created ``{{ model_name }}`` instance, or ``None`` when
@@ -19,6 +21,8 @@
             "data": _process_create_data(data, _{{ table_name }}_py_to_db),
             "returnData": return_data,
         }
+        if omit is not None:
+            _payload["omit"] = _serialize_{{ snake_name }}_omit(omit)
         _state: Dict[str, Any] = {}
         try:
             _before_ctx = _{{ snake_name }}_event_context(

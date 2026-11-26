@@ -477,6 +477,14 @@ class UserOrderByInput(TypedDict, total=False):
 
 
 
+class UserOmitInput(TypedDict, total=False):
+    """Fields to leave out of User results (``True``), or to bring
+    back when the schema marks them ``@omit`` (``False``)."""
+    
+    name: NotRequired[bool]
+    
+
+
 class UserSelectInput(TypedDict, total=False):
     """Scalar field projection for User queries."""
     
@@ -772,6 +780,11 @@ def _serialize_user_include(include: Any) -> Any:
     return result
 
 
+def _serialize_user_omit(omit: Any) -> Dict[str, bool]:
+    """Prepare a User ``omit``: logical field names."""
+    return _process_select_fields(omit, _User_py_to_logical)
+
+
 def _serialize_user_select(select: Any) -> Dict[str, Any]:
     """Prepare a User projection: logical field names, and its ``_count``."""
     result = _process_select_fields(select, _User_py_to_logical)
@@ -873,6 +886,7 @@ class UserDelegate:
         skip: Optional[int] = None,
         select: None = None,
         include: Optional[Dict[str, Any]] = None,
+        omit: Optional[UserOmitInput] = None,
         cursor: Optional[Dict[str, Any]] = None,
         distinct: Optional[List[UserComparableFieldKeys]] = None,
         chunk_size: Optional[int] = None,
@@ -888,6 +902,7 @@ class UserDelegate:
         skip: Optional[int] = None,
         select: UserSelectInput,
         include: Optional[Dict[str, Any]] = None,
+        omit: Optional[UserOmitInput] = None,
         cursor: Optional[Dict[str, Any]] = None,
         distinct: Optional[List[UserComparableFieldKeys]] = None,
         chunk_size: Optional[int] = None,
@@ -902,6 +917,7 @@ class UserDelegate:
         skip: Optional[int] = None,
         select: Optional[UserSelectInput] = None,
         include: Optional[Dict[str, Any]] = None,
+        omit: Optional[UserOmitInput] = None,
         cursor: Optional[Dict[str, Any]] = None,
         distinct: Optional[List[UserComparableFieldKeys]] = None,
         chunk_size: Optional[int] = None,
@@ -918,6 +934,8 @@ class UserDelegate:
             select: Scalar field projection, e.g. ``{"id": True, "display_name": True}``.
                     Primary-key fields are always returned by the engine.
             include: Relations to eager-load, e.g. ``{"posts": True}``.
+            omit: Fields to leave out, e.g. ``{"bio": True}``, or ``@omit``
+                  fields to bring back, e.g. ``{"password": False}``.
             cursor: Stable keyset cursor — a dict of primary-key field name
                     to value.  All PK fields of the model must be present.
                     The cursor record is included in the result (inclusive).
@@ -949,6 +967,8 @@ class UserDelegate:
             args["select"] = _serialize_user_select(select)
         if include is not None:
             args["include"] = _serialize_user_include(include)
+        if omit is not None:
+            args["omit"] = _serialize_user_omit(omit)
         if cursor is not None:
             args["cursor"] = cursor
         if distinct is not None:
@@ -977,6 +997,7 @@ class UserDelegate:
         skip: Optional[int] = None,
         select: None = None,
         include: Optional[Dict[str, Any]] = None,
+        omit: Optional[UserOmitInput] = None,
         cursor: Optional[Dict[str, Any]] = None,
         distinct: Optional[List[UserComparableFieldKeys]] = None,
         chunk_size: int = 128,
@@ -992,6 +1013,7 @@ class UserDelegate:
         skip: Optional[int] = None,
         select: UserSelectInput,
         include: Optional[Dict[str, Any]] = None,
+        omit: Optional[UserOmitInput] = None,
         cursor: Optional[Dict[str, Any]] = None,
         distinct: Optional[List[UserComparableFieldKeys]] = None,
         chunk_size: int = 128,
@@ -1006,6 +1028,7 @@ class UserDelegate:
         skip: Optional[int] = None,
         select: Optional[UserSelectInput] = None,
         include: Optional[Dict[str, Any]] = None,
+        omit: Optional[UserOmitInput] = None,
         cursor: Optional[Dict[str, Any]] = None,
         distinct: Optional[List[UserComparableFieldKeys]] = None,
         chunk_size: int = 128,
@@ -1047,6 +1070,8 @@ class UserDelegate:
             args["select"] = _serialize_user_select(select)
         if include is not None:
             args["include"] = _serialize_user_include(include)
+        if omit is not None:
+            args["omit"] = _serialize_user_omit(omit)
         if cursor is not None:
             args["cursor"] = cursor
         if distinct is not None:
@@ -1073,6 +1098,7 @@ class UserDelegate:
         order_by: Optional[Union[UserOrderByInput, List[UserOrderByInput]]] = None,
         select: None = None,
         include: Optional[Dict[str, Any]] = None,
+        omit: Optional[UserOmitInput] = None,
     ) -> Optional[User]: ...
 
     @overload
@@ -1083,6 +1109,7 @@ class UserDelegate:
         order_by: Optional[Union[UserOrderByInput, List[UserOrderByInput]]] = None,
         select: UserSelectInput,
         include: Optional[Dict[str, Any]] = None,
+        omit: Optional[UserOmitInput] = None,
     ) -> Optional[UserProjection]: ...
 
     async def find_first(
@@ -1092,6 +1119,7 @@ class UserDelegate:
         order_by: Optional[Union[UserOrderByInput, List[UserOrderByInput]]] = None,
         select: Optional[UserSelectInput] = None,
         include: Optional[Dict[str, Any]] = None,
+        omit: Optional[UserOmitInput] = None,
     ) -> Union[User, UserProjection, None]:
         """Find the first User record matching the given filters.
 
@@ -1110,6 +1138,8 @@ class UserDelegate:
             args["select"] = _serialize_user_select(select)
         if include is not None:
             args["include"] = _serialize_user_include(include)
+        if omit is not None:
+            args["omit"] = _serialize_user_omit(omit)
 
         payload: Dict[str, Any] = {
             "protocolVersion": PROTOCOL_VERSION,
@@ -1129,6 +1159,7 @@ class UserDelegate:
         where: UserWhereInput,
         select: None = None,
         include: Optional[Dict[str, Any]] = None,
+        omit: Optional[UserOmitInput] = None,
     ) -> Optional[User]: ...
 
     @overload
@@ -1138,6 +1169,7 @@ class UserDelegate:
         where: UserWhereInput,
         select: UserSelectInput,
         include: Optional[Dict[str, Any]] = None,
+        omit: Optional[UserOmitInput] = None,
     ) -> Optional[UserProjection]: ...
 
     async def find_unique(
@@ -1146,14 +1178,15 @@ class UserDelegate:
         where: UserWhereInput,
         select: Optional[UserSelectInput] = None,
         include: Optional[Dict[str, Any]] = None,
+        omit: Optional[UserOmitInput] = None,
     ) -> Union[User, UserProjection, None]:
         """Find a single User record by a unique filter.
 
         Returns:
             The matching ``User`` instance, or ``None``.
         """
-        if select is not None or include is not None:
-            return await self.find_first(where=where, select=select, include=include)
+        if select is not None or include is not None or omit is not None:
+            return await self.find_first(where=where, select=select, include=include, omit=omit)
 
         payload: Dict[str, Any] = {
             "protocolVersion": PROTOCOL_VERSION,
@@ -1170,6 +1203,7 @@ class UserDelegate:
         where: UserWhereInput,
         select: None = None,
         include: Optional[Dict[str, Any]] = None,
+        omit: Optional[UserOmitInput] = None,
     ) -> User: ...
 
     @overload
@@ -1179,6 +1213,7 @@ class UserDelegate:
         where: UserWhereInput,
         select: UserSelectInput,
         include: Optional[Dict[str, Any]] = None,
+        omit: Optional[UserOmitInput] = None,
     ) -> UserProjection: ...
 
     async def find_unique_or_throw(
@@ -1187,6 +1222,7 @@ class UserDelegate:
         where: UserWhereInput,
         select: Optional[UserSelectInput] = None,
         include: Optional[Dict[str, Any]] = None,
+        omit: Optional[UserOmitInput] = None,
     ) -> Union[User, UserProjection]:
         """Find a single User record by a unique filter, or raise if not found.
 
@@ -1197,7 +1233,7 @@ class UserDelegate:
             NotFoundError: If no record matches the given filter.
         """
         from ..errors import NotFoundError
-        record = await self.find_unique(where=where, select=select, include=include)
+        record = await self.find_unique(where=where, select=select, include=include, omit=omit)
         if record is None:
             raise NotFoundError(
                 f"findUniqueOrThrow: no User record found matching the given filter"
@@ -1212,6 +1248,7 @@ class UserDelegate:
         order_by: Optional[Union[UserOrderByInput, List[UserOrderByInput]]] = None,
         select: None = None,
         include: Optional[Dict[str, Any]] = None,
+        omit: Optional[UserOmitInput] = None,
     ) -> User: ...
 
     @overload
@@ -1222,6 +1259,7 @@ class UserDelegate:
         order_by: Optional[Union[UserOrderByInput, List[UserOrderByInput]]] = None,
         select: UserSelectInput,
         include: Optional[Dict[str, Any]] = None,
+        omit: Optional[UserOmitInput] = None,
     ) -> UserProjection: ...
 
     async def find_first_or_throw(
@@ -1231,6 +1269,7 @@ class UserDelegate:
         order_by: Optional[Union[UserOrderByInput, List[UserOrderByInput]]] = None,
         select: Optional[UserSelectInput] = None,
         include: Optional[Dict[str, Any]] = None,
+        omit: Optional[UserOmitInput] = None,
     ) -> Union[User, UserProjection]:
         """Find the first User record matching ``where``, or raise if not found.
 
@@ -1243,16 +1282,16 @@ class UserDelegate:
         from ..errors import NotFoundError
         record: Union[User, UserProjection, None]
         if select is not None:
-            record = await self.find_first(where=where, order_by=order_by, select=select, include=include)
+            record = await self.find_first(where=where, order_by=order_by, select=select, include=include, omit=omit)
         else:
-            record = await self.find_first(where=where, order_by=order_by, include=include)
+            record = await self.find_first(where=where, order_by=order_by, include=include, omit=omit)
         if record is None:
             raise NotFoundError(
                 f"findFirstOrThrow: no User record found matching the given filter"
             )
         return record
 
-    async def create(self, data: UserCreateInput, *, return_data: bool = True) -> Optional[User]:
+    async def create(self, data: UserCreateInput, *, return_data: bool = True, omit: Optional[UserOmitInput] = None) -> Optional[User]:
         """Create a new User record.
 
         Args:
@@ -1260,6 +1299,8 @@ class UserDelegate:
             return_data: When ``True`` (default) the created record is returned.
                 Set to ``False`` for fire-and-forget inserts to avoid the
                 round-trip overhead of ``RETURNING``.
+            omit: Fields to leave out of the returned record, or ``@omit``
+                fields to bring back (``{"password": False}``).
 
         Returns:
             The newly created ``User`` instance, or ``None`` when
@@ -1272,6 +1313,8 @@ class UserDelegate:
             "data": _process_create_data(data, _User_py_to_db),
             "returnData": return_data,
         }
+        if omit is not None:
+            _payload["omit"] = _serialize_user_omit(omit)
         _state: Dict[str, Any] = {}
         try:
             _before_ctx = _user_event_context(
@@ -1320,6 +1363,7 @@ class UserDelegate:
         data: List[UserCreateInput],
         *,
         return_data: bool = True,
+        omit: Optional[UserOmitInput] = None,
     ) -> List[User]:
         """Create multiple User records in a single batch.
 
@@ -1327,6 +1371,8 @@ class UserDelegate:
             data: List of field-value dicts for the records to create.
             return_data: When ``True`` (default) the created records are returned.
                 Set to ``False`` for bulk inserts to skip ``RETURNING`` overhead.
+            omit: Fields to leave out of the returned records, or ``@omit``
+                fields to bring back (``{"password": False}``).
 
         Returns:
             The list of newly created ``User`` instances, or an empty
@@ -1339,6 +1385,8 @@ class UserDelegate:
             "data": [_process_create_data(_entry, _User_py_to_db) for _entry in data],
             "returnData": return_data,
         }
+        if omit is not None:
+            _payload["omit"] = _serialize_user_omit(omit)
         _state: Dict[str, Any] = {}
         try:
             _before_ctx = _user_event_context(
@@ -1383,6 +1431,7 @@ class UserDelegate:
         where: Optional[UserWhereInput] = None,
         data: UserUpdateInput,
         return_data: bool = True,
+        omit: Optional[UserOmitInput] = None,
     ) -> Union[List[User], int]:
         """Update User records matching ``where``.
 
@@ -1392,6 +1441,8 @@ class UserDelegate:
             return_data: When ``True`` (default) returns the updated records.
                 Set to ``False`` for bulk updates to skip ``RETURNING`` overhead;
                 the affected-row count is returned instead.
+            omit: Fields to leave out of the returned records, or ``@omit``
+                fields to bring back (``{"password": False}``).
 
         Returns:
             ``List[User]`` when ``return_data=True``, or ``int``
@@ -1409,6 +1460,8 @@ class UserDelegate:
             "data": _process_create_data(data, _User_py_to_db),
             "returnData": return_data,
         }
+        if omit is not None:
+            _payload["omit"] = _serialize_user_omit(omit)
         _state: Dict[str, Any] = {}
         try:
             _before_ctx = _user_event_context(
@@ -1456,6 +1509,7 @@ class UserDelegate:
         *,
         where: UserWhereInput,
         return_data: bool = True,
+        omit: Optional[UserOmitInput] = None,
     ) -> Optional["User"]:
         """Delete the first User record matching ``where``.
 
@@ -1466,6 +1520,8 @@ class UserDelegate:
             return_data: When ``True`` (default) returns the deleted record.
                 Set to ``False`` to skip ``RETURNING`` overhead; ``None`` is
                 returned in that case.
+            omit: Fields to leave out of the returned record, or ``@omit``
+                fields to bring back (``{"password": False}``).
 
         Returns:
             The deleted ``User`` instance when ``return_data=True``,
@@ -1490,6 +1546,8 @@ class UserDelegate:
             "filter": _process_where_filters(pk_filter, _User_py_to_db),
             "returnData": return_data,
         }
+        if omit is not None:
+            _payload["omit"] = _serialize_user_omit(omit)
         _state: Dict[str, Any] = {}
         try:
             _before_ctx = _user_event_context(
@@ -1538,6 +1596,7 @@ class UserDelegate:
         *,
         where: Optional[UserWhereInput] = None,
         return_data: bool = False,
+        omit: Optional[UserOmitInput] = None,
     ) -> Union[List[User], int]:
         """Delete all User records matching ``where``.
 
@@ -1545,6 +1604,8 @@ class UserDelegate:
             where: Filter conditions. If ``None``, all records are deleted.
             return_data: When ``True`` returns the deleted records (uses
                 ``RETURNING``). Defaults to ``False`` for efficiency.
+            omit: Fields to leave out of the returned records, or ``@omit``
+                fields to bring back (``{"password": False}``).
 
         Returns:
             ``int`` (affected-row count) when ``return_data=False`` (default),
@@ -1557,6 +1618,8 @@ class UserDelegate:
             "filter": _process_where_filters(where or {}, _User_py_to_db),
             "returnData": return_data,
         }
+        if omit is not None and return_data:
+            _payload["omit"] = _serialize_user_omit(omit)
         _state: Dict[str, Any] = {}
         try:
             _before_ctx = _user_event_context(
@@ -1950,6 +2013,7 @@ class UserDelegate:
         data: UserUpsertInput,
         include: Optional[Dict[str, Any]] = None,
         return_data: bool = True,
+        omit: Optional[UserOmitInput] = None,
     ) -> Optional[User]:
         """Create or update a User record in one atomic statement.
 
@@ -1968,6 +2032,8 @@ class UserDelegate:
             return_data: When ``True`` (default) returns the record.
                 Set to ``False`` to skip ``RETURNING`` overhead; ``None`` is
                 returned in that case.
+            omit: Fields to leave out of the returned record, or ``@omit``
+                fields to bring back (``{"password": False}``).
 
         Returns:
             The created or updated ``User`` instance, or ``None`` when
@@ -1983,6 +2049,8 @@ class UserDelegate:
             "update": _process_create_data(update_data, _User_py_to_db),
             "returnData": return_data,
         }
+        if omit is not None:
+            _payload["omit"] = _serialize_user_omit(omit)
         result = await self._client._rpc("query.upsert", _payload)
         if not return_data:
             return None
@@ -1990,7 +2058,7 @@ class UserDelegate:
         if record is None:
             raise RuntimeError("upsert: engine returned no data")
         if include:
-            rows = await self.find_many(where=where, take=1, include=include)
+            rows = await self.find_many(where=where, take=1, include=include, omit=omit)
             return rows[0] if rows else record
         return record
 
@@ -2031,6 +2099,7 @@ __all__ = [
     "UserEventContext",
     "UserOrderByInput",
     "UserSelectInput",
+    "UserOmitInput",
     "UserScalarFieldKeys",
     "UserComparableFieldKeys",
     "UserCountAggregateInput",

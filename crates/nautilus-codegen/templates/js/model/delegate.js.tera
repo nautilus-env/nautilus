@@ -47,6 +47,7 @@ export class {{ delegate_name }} {
     if (args?.skip     != null) rpcArgs['skip']    = args.skip;
     if (args?.select   != null) rpcArgs['select']  = _serialize{{ model_name }}Select(args.select);
     if (args?.include  != null) rpcArgs['include'] = _serialize{{ model_name }}Include(args.include);
+    if (args?.omit     != null) rpcArgs['omit']    = args.omit;
     if (args?.cursor   != null) rpcArgs['cursor']  = args.cursor;
     if (args?.distinct != null) rpcArgs['distinct'] = args.distinct;
 
@@ -79,6 +80,7 @@ export class {{ delegate_name }} {
     rpcArgs['take'] = 1;
     if (args?.select   != null) rpcArgs['select']  = _serialize{{ model_name }}Select(args.select);
     if (args?.include  != null) rpcArgs['include'] = _serialize{{ model_name }}Include(args.include);
+    if (args?.omit     != null) rpcArgs['omit']    = args.omit;
     const request = {
       protocolVersion: PROTOCOL_VERSION,
       model: '{{ model_name }}',
@@ -90,8 +92,8 @@ export class {{ delegate_name }} {
   }
 
   async findUnique(args) {
-    if (args.select != null || args.include != null) {
-      return this.findFirst({ where: args.where, select: args.select, include: args.include });
+    if (args.select != null || args.include != null || args.omit != null) {
+      return this.findFirst({ where: args.where, select: args.select, include: args.include, omit: args.omit });
     }
     const request = {
       protocolVersion: PROTOCOL_VERSION,
@@ -125,6 +127,7 @@ export class {{ delegate_name }} {
       data:       _processCreateData(args.data, _{{ table_name }}FieldToDb),
       returnData,
     };
+    if (args.omit != null) payload.omit = args.omit;
     const state = {};
     try {
       let stop = await runCrudEvent(_{{ model_name }}EventContext(
@@ -167,6 +170,7 @@ export class {{ delegate_name }} {
       data:       args.data.map(d => _processCreateData(d, _{{ table_name }}FieldToDb)),
       returnData,
     };
+    if (args.omit != null) payload.omit = args.omit;
     const state = {};
     try {
       let stop = await runCrudEvent(_{{ model_name }}EventContext(
@@ -207,6 +211,7 @@ export class {{ delegate_name }} {
       data:       _processCreateData(args.data, _{{ table_name }}FieldToDb),
       returnData,
     };
+    if (args.omit != null) payload.omit = args.omit;
     const state = {};
     try {
       let stop = await runCrudEvent(_{{ model_name }}EventContext(
@@ -253,6 +258,7 @@ export class {{ delegate_name }} {
       filter:     _processWhereFilters(pkFilter, _{{ table_name }}FieldToDb),
       returnData,
     };
+    if (args.omit != null) payload.omit = args.omit;
     const state = {};
     try {
       let stop = await runCrudEvent(_{{ model_name }}EventContext(
@@ -294,6 +300,7 @@ export class {{ delegate_name }} {
       filter:     _processWhereFilters((args?.where ?? {}), _{{ table_name }}FieldToDb),
       returnData,
     };
+    if (returnData && args?.omit != null) payload.omit = args.omit;
     const state = {};
     try {
       let stop = await runCrudEvent(_{{ model_name }}EventContext(
@@ -433,12 +440,13 @@ export class {{ delegate_name }} {
       create:     _processCreateData(args.data.create, _{{ table_name }}FieldToDb),
       update:     _processCreateData(args.data.update ?? {}, _{{ table_name }}FieldToDb),
       returnData,
+      ...(args.omit != null ? { omit: args.omit } : {}),
     });
     if (!returnData) return null;
     const rows = result['data'];
     if (!rows?.length) throw new Error('upsert: engine returned no data');
     if (args.include) {
-      const included = await this.findMany({ where: args.where, take: 1, include: args.include });
+      const included = await this.findMany({ where: args.where, take: 1, include: args.include, omit: args.omit });
       return included[0] ?? _coerce{{ model_name }}(rows[0]);
     }
     return _coerce{{ model_name }}(rows[0]);

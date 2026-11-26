@@ -147,6 +147,7 @@ impl<'a> SchemaValidator<'a> {
         self.validate_computed_fields();
         self.validate_check_constraints();
         self.validate_ignored_declarations();
+        self.validate_omitted_fields();
         self.check_physical_name_collisions();
     }
 }

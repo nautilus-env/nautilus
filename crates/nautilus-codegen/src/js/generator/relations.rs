@@ -52,6 +52,7 @@ pub(super) fn build_relation_fields(view: &ModelView<'_>) -> Vec<JsFieldContext>
                     "null".to_string()
                 },
                 is_pk: false,
+                is_omitted: false,
                 doc_comment: crate::schema_docs::field_modifier_doc(view.model, relation.field),
                 index: relation.index,
             }

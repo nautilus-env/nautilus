@@ -202,6 +202,15 @@ impl SchemaValidator<'_> {
                             field.span,
                         ));
                     }
+                    FieldAttribute::Omit { .. } => {
+                        self.errors.push_back(SchemaError::Validation(
+                            format!(
+                                "@omit is not allowed on fields inside a composite type (field '{}' in type '{}')",
+                                name, type_decl.name.value
+                            ),
+                            field.span,
+                        ));
+                    }
                 }
             }
         }

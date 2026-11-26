@@ -55,6 +55,11 @@ def _serialize_{{ snake_name }}_relation_count(spec: Any) -> Any:
 
 
 {% endif -%}
+def _serialize_{{ snake_name }}_omit(omit: Any) -> Dict[str, bool]:
+    """Prepare a {{ model_name }} ``omit``: logical field names."""
+    return _process_select_fields(omit, _{{ table_name }}_py_to_logical)
+
+
 def _serialize_{{ snake_name }}_select(select: Any) -> Dict[str, Any]:
     """Prepare a {{ model_name }} projection: logical field names, and its ``_count``."""
     result = _process_select_fields(select, _{{ table_name }}_py_to_logical)

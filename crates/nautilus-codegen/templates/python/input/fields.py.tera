@@ -112,6 +112,14 @@ class {{ model_name }}OrderByInput(TypedDict, total=False):
 {% endif %}
 
 
+class {{ model_name }}OmitInput(TypedDict, total=False):
+    """Fields to leave out of {{ model_name }} results (``True``), or to bring
+    back when the schema marks them ``@omit`` (``False``)."""
+    {% for field in scalar_fields %}{% if not field.is_pk %}
+    {{ field.name }}: NotRequired[bool]
+    {% endif %}{% endfor %}
+
+
 class {{ model_name }}SelectInput(TypedDict, total=False):
     """Scalar field projection for {{ model_name }} queries."""
     {% for field in scalar_fields %}

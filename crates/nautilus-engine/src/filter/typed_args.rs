@@ -11,7 +11,7 @@ use nautilus_core::{ColumnRef, FindManyArgs, IncludeRelation, OrderBy, RelationC
 use nautilus_protocol::ProtocolError;
 use nautilus_schema::ir::{ResolvedFieldType, ScalarType};
 
-use super::types::{FieldTypeMap, IncludeNode, QueryArgs, VectorNearestQuery};
+use super::types::{FieldTypeMap, IncludeNode, OmitMap, QueryArgs, VectorNearestQuery};
 use super::validate::{ensure_nearest_supported, ensure_select_include_exclusive};
 
 /// The typed ordering names a column of the model, qualified by its table;
@@ -39,6 +39,7 @@ fn include_relation_to_node(include: &IncludeRelation) -> IncludeNode {
         skip: include.skip,
         order_by: normalize_order_by(&include.order_by),
         counts: include.count.clone(),
+        omit: OmitMap::new(),
     }
 }
 
@@ -115,6 +116,7 @@ impl QueryArgs {
             skip: args.skip.filter(|&skip| skip > 0),
             include,
             select,
+            omit: OmitMap::new(),
             counts: args.count.clone(),
             cursor,
             backward,

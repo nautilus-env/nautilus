@@ -51,7 +51,7 @@ where
         let supports_returning = self.client.dialect().supports_returning();
         if supports_returning {
             let returning_cols = vec![
-{%- for field in all_scalar_fields %}
+{%- for field in result_scalar_fields %}
                 ColumnMarker::from_static("{{ table_name }}", "{{ field.db_name }}"),
 {%- endfor %}
             ];
@@ -67,6 +67,6 @@ where
             .into();
         let row = row.restore_result_names(&sql.aliases);
 
-        decode_model_row_with_hints(row, all_scalar_decode_slots(), all_scalar_value_hints())
+        decode_model_row_with_hints(row, result_scalar_decode_slots(), result_scalar_value_hints())
     }
 }

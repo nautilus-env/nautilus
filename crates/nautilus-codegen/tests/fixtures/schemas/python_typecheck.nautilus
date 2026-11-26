@@ -71,6 +71,7 @@ model Order {
 model Customer {
   id Int @id
   name String
+  secret String @omit
   orders Order[]
   profile Profile?
 }

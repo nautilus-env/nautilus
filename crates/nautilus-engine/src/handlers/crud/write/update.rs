@@ -20,7 +20,7 @@ use super::input::{ensure_known_data_keys, update_assignments};
 use super::read_back::updated_rows_filter;
 use crate::conversion::{count_result, mutation_result};
 use crate::handlers::crud::common::{
-    MutationResultData, ensure_single_record_filter, execute_mutation_result,
+    MutationResultData, ensure_single_record_filter, execute_mutation_result, left_out_columns,
     parse_optional_model_filter,
 };
 use crate::handlers::crud::nested;
@@ -184,6 +184,18 @@ pub(in crate::handlers::crud) async fn execute_update(
         .await
 }
 
+/// [`execute_update`] for a caller that answers with the returned rows, which
+/// leave out the columns the result omits.
+async fn update_result(
+    state: &EngineState,
+    params: UpdateParams,
+) -> Result<MutationResultData, ProtocolError> {
+    let hidden = left_out_columns(state, &params.model, params.omit.as_ref())?;
+    Ok(execute_update(state, params)
+        .await?
+        .without_columns(&hidden))
+}
+
 /// Handle `query.update`.
 pub(in crate::handlers) async fn handle_update(
     state: &EngineState,
@@ -193,7 +205,7 @@ pub(in crate::handlers) async fn handle_update(
     ensure_single_record_filter("update", &params.filter)?;
 
     let format = RowFormat::for_version(params.protocol_version);
-    match execute_update(state, params).await? {
+    match update_result(state, params).await? {
         MutationResultData::Rows(rows) => mutation_result(&rows, format),
         MutationResultData::Count(count) => count_result(count),
     }
@@ -205,7 +217,7 @@ pub(in crate::handlers) async fn handle_update_embedded(
 ) -> Result<Vec<Row>, ProtocolError> {
     let params: UpdateParams = parse_params(&request, "update")?;
     ensure_single_record_filter("update", &params.filter)?;
-    execute_update(state, params).await?.into_rows("update")
+    update_result(state, params).await?.into_rows("update")
 }
 
 pub(in crate::handlers) async fn handle_update_typed(
@@ -213,7 +225,7 @@ pub(in crate::handlers) async fn handle_update_typed(
     params: UpdateParams,
 ) -> Result<Vec<Row>, ProtocolError> {
     ensure_single_record_filter("update", &params.filter)?;
-    execute_update(state, params).await?.into_rows("update")
+    update_result(state, params).await?.into_rows("update")
 }
 
 /// Handle `query.updateMany`.
@@ -250,6 +262,7 @@ async fn execute_update_many(
             data: params.data,
             transaction_id: params.transaction_id,
             return_data: false,
+            omit: None,
         },
     )
     .await?

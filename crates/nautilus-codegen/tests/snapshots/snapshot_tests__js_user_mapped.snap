@@ -45,6 +45,7 @@ function _UserReadArgs(args) {
   if (args?.skip     != null) rpcArgs['skip']    = args.skip;
   if (args?.select   != null) rpcArgs['select']  = _serializeUserSelect(args.select);
   if (args?.include  != null) rpcArgs['include'] = _serializeUserInclude(args.include);
+  if (args?.omit     != null) rpcArgs['omit']    = args.omit;
   if (args?.cursor   != null) rpcArgs['cursor']  = args.cursor;
   if (args?.distinct != null) rpcArgs['distinct'] = args.distinct;
   return rpcArgs;
@@ -300,6 +301,7 @@ export function _serializeUserIncludeArgs(spec) {
   if (spec.cursor   != null) node['cursor']   = spec.cursor;
   if (spec.distinct != null) node['distinct'] = spec.distinct;
   if (spec.include  != null) node['include']  = _serializeUserInclude(spec.include);
+  if (spec.omit     != null) node['omit']     = spec.omit;
   return node;
 }
 
@@ -372,6 +374,7 @@ export class UserDelegate {
     if (args?.skip     != null) rpcArgs['skip']    = args.skip;
     if (args?.select   != null) rpcArgs['select']  = _serializeUserSelect(args.select);
     if (args?.include  != null) rpcArgs['include'] = _serializeUserInclude(args.include);
+    if (args?.omit     != null) rpcArgs['omit']    = args.omit;
     if (args?.cursor   != null) rpcArgs['cursor']  = args.cursor;
     if (args?.distinct != null) rpcArgs['distinct'] = args.distinct;
 
@@ -401,6 +404,7 @@ export class UserDelegate {
     rpcArgs['take'] = 1;
     if (args?.select   != null) rpcArgs['select']  = _serializeUserSelect(args.select);
     if (args?.include  != null) rpcArgs['include'] = _serializeUserInclude(args.include);
+    if (args?.omit     != null) rpcArgs['omit']    = args.omit;
     const request = {
       protocolVersion: PROTOCOL_VERSION,
       model: 'User',
@@ -412,8 +416,8 @@ export class UserDelegate {
   }
 
   async findUnique(args) {
-    if (args.select != null || args.include != null) {
-      return this.findFirst({ where: args.where, select: args.select, include: args.include });
+    if (args.select != null || args.include != null || args.omit != null) {
+      return this.findFirst({ where: args.where, select: args.select, include: args.include, omit: args.omit });
     }
     const request = {
       protocolVersion: PROTOCOL_VERSION,
@@ -445,6 +449,7 @@ export class UserDelegate {
       data:       _processCreateData(args.data, _usersFieldToDb),
       returnData,
     };
+    if (args.omit != null) payload.omit = args.omit;
     const state = {};
     try {
       let stop = await runCrudEvent(_UserEventContext(
@@ -485,6 +490,7 @@ export class UserDelegate {
       data:       args.data.map(d => _processCreateData(d, _usersFieldToDb)),
       returnData,
     };
+    if (args.omit != null) payload.omit = args.omit;
     const state = {};
     try {
       let stop = await runCrudEvent(_UserEventContext(
@@ -523,6 +529,7 @@ export class UserDelegate {
       data:       _processCreateData(args.data, _usersFieldToDb),
       returnData,
     };
+    if (args.omit != null) payload.omit = args.omit;
     const state = {};
     try {
       let stop = await runCrudEvent(_UserEventContext(
@@ -565,6 +572,7 @@ export class UserDelegate {
       filter:     _processWhereFilters(pkFilter, _usersFieldToDb),
       returnData,
     };
+    if (args.omit != null) payload.omit = args.omit;
     const state = {};
     try {
       let stop = await runCrudEvent(_UserEventContext(
@@ -604,6 +612,7 @@ export class UserDelegate {
       filter:     _processWhereFilters((args?.where ?? {}), _usersFieldToDb),
       returnData,
     };
+    if (returnData && args?.omit != null) payload.omit = args.omit;
     const state = {};
     try {
       let stop = await runCrudEvent(_UserEventContext(
@@ -737,12 +746,13 @@ export class UserDelegate {
       create:     _processCreateData(args.data.create, _usersFieldToDb),
       update:     _processCreateData(args.data.update ?? {}, _usersFieldToDb),
       returnData,
+      ...(args.omit != null ? { omit: args.omit } : {}),
     });
     if (!returnData) return null;
     const rows = result['data'];
     if (!rows?.length) throw new Error('upsert: engine returned no data');
     if (args.include) {
-      const included = await this.findMany({ where: args.where, take: 1, include: args.include });
+      const included = await this.findMany({ where: args.where, take: 1, include: args.include, omit: args.omit });
       return included[0] ?? _coerceUser(rows[0]);
     }
     return _coerceUser(rows[0]);

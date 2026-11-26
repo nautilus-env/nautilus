@@ -16,7 +16,9 @@ use serde_json::Value as JsonValue;
 use super::input::{ensure_known_data_keys, insert_columns};
 use super::read_back::inserted_row_filter;
 use crate::conversion::{count_result, mutation_result};
-use crate::handlers::crud::common::{MutationResultData, execute_mutation_result};
+use crate::handlers::crud::common::{
+    MutationResultData, execute_mutation_result, left_out_columns,
+};
 use crate::handlers::crud::nested;
 use crate::handlers::crud::read::find_rows_by_expr;
 use crate::handlers::{get_writable_model_or_error, parse_params};
@@ -134,6 +136,18 @@ pub(in crate::handlers::crud) async fn execute_create(
         .await
 }
 
+/// [`execute_create`] for a caller that answers with the returned rows, which
+/// leave out the columns the result omits.
+async fn create_result(
+    state: &EngineState,
+    params: CreateParams,
+) -> Result<MutationResultData, ProtocolError> {
+    let hidden = left_out_columns(state, &params.model, params.omit.as_ref())?;
+    Ok(execute_create(state, params)
+        .await?
+        .without_columns(&hidden))
+}
+
 /// Handle `query.create`.
 pub(in crate::handlers) async fn handle_create(
     state: &EngineState,
@@ -142,7 +156,7 @@ pub(in crate::handlers) async fn handle_create(
     let params: CreateParams = parse_params(&request, "create")?;
 
     let format = RowFormat::for_version(params.protocol_version);
-    match execute_create(state, params).await? {
+    match create_result(state, params).await? {
         MutationResultData::Rows(rows) => mutation_result(&rows, format),
         MutationResultData::Count(count) => count_result(count),
     }
@@ -153,12 +167,12 @@ pub(in crate::handlers) async fn handle_create_embedded(
     request: RpcRequest,
 ) -> Result<Vec<Row>, ProtocolError> {
     let params: CreateParams = parse_params(&request, "create")?;
-    execute_create(state, params).await?.into_rows("create")
+    create_result(state, params).await?.into_rows("create")
 }
 
 pub(in crate::handlers) async fn handle_create_typed(
     state: &EngineState,
     params: CreateParams,
 ) -> Result<Vec<Row>, ProtocolError> {
-    execute_create(state, params).await?.into_rows("create")
+    create_result(state, params).await?.into_rows("create")
 }

@@ -27,20 +27,32 @@ use crate::handlers::{get_model_or_error, parse_params};
 use crate::plan_cache::{CachedReadPlan, extract_simple_eq_filter};
 use crate::state::EngineState;
 
+/// The scalar columns a single-table read projects.
+#[derive(Clone, Copy)]
+pub(in crate::handlers::crud) enum Projection<'a> {
+    /// Every scalar column: the rows the engine reads for itself, such as a
+    /// write's own read-back, whatever the result will leave out.
+    Every,
+    /// The columns a result carries: the fields named here plus the primary
+    /// key the callers rely on to identify a row, or, when none are named,
+    /// every field but the `@omit` ones.
+    Result(&'a HashSet<&'a str>),
+}
+
 /// Render a single-table SELECT over `model` and the hints to decode its rows.
-///
-/// An empty `selected_fields` projects every scalar column; otherwise only the
-/// named logical fields, plus the primary key the callers rely on to identify
-/// a row whether or not they asked for it.
 fn build_scalar_select(
     state: &EngineState,
     model: &ModelIr,
     qualified_filter: Option<Expr>,
-    selected_fields: &HashSet<&str>,
+    projection: Projection<'_>,
     limit: Option<i32>,
 ) -> Result<(SqlOutput, Vec<Option<ValueHint>>), ProtocolError> {
     let metadata = state.model_metadata(model);
     let pk_fields = metadata.primary_key_fields();
+    let selected_fields = match projection {
+        Projection::Every => None,
+        Projection::Result(selected_fields) => Some(selected_fields),
+    };
 
     let mut builder =
         Select::from_table(crate::metadata::model_table(model)).with_capacity(SelectCapacity {
@@ -50,12 +62,17 @@ fn build_scalar_select(
     let mut row_hints = Vec::with_capacity(metadata.scalar_fields().len());
 
     for field in metadata.scalar_fields() {
-        if !selected_fields.is_empty()
-            && !selected_fields.contains(field.logical_name())
-            && !pk_fields
-                .iter()
-                .any(|pk_field| pk_field.logical_name() == field.logical_name())
-        {
+        let projected = match selected_fields {
+            None => true,
+            Some(selected) if selected.is_empty() => !field.is_omitted(),
+            Some(selected) => {
+                selected.contains(field.logical_name())
+                    || pk_fields
+                        .iter()
+                        .any(|pk_field| pk_field.logical_name() == field.logical_name())
+            }
+        };
+        if !projected {
             continue;
         }
 
@@ -86,15 +103,9 @@ pub(in crate::handlers::crud) fn build_find_unique_sql(
     state: &EngineState,
     model: &ModelIr,
     qualified_filter: Expr,
-    selected_fields: &HashSet<&str>,
+    projection: Projection<'_>,
 ) -> Result<(SqlOutput, Vec<Option<ValueHint>>), ProtocolError> {
-    build_scalar_select(
-        state,
-        model,
-        Some(qualified_filter),
-        selected_fields,
-        Some(1),
-    )
+    build_scalar_select(state, model, Some(qualified_filter), projection, Some(1))
 }
 
 async fn execute_find_unique_rows(
@@ -104,7 +115,12 @@ async fn execute_find_unique_rows(
     selected_fields: &HashSet<&str>,
     tx_id: Option<&str>,
 ) -> Result<Vec<Row>, ProtocolError> {
-    let (sql, row_hints) = build_find_unique_sql(state, model, qualified_filter, selected_fields)?;
+    let (sql, row_hints) = build_find_unique_sql(
+        state,
+        model,
+        qualified_filter,
+        Projection::Result(selected_fields),
+    )?;
     normalize_rows_with_hints(
         state.execute_output_on(&sql, "Query", tx_id).await?,
         &row_hints,
@@ -168,8 +184,12 @@ pub(in crate::handlers) async fn execute_find_unique_typed(
             &model.db_name,
             metadata.logical_to_db(),
         );
-        let (sql, row_hints) =
-            build_find_unique_sql(state, model, qualified_filter, &selected_fields)?;
+        let (sql, row_hints) = build_find_unique_sql(
+            state,
+            model,
+            qualified_filter,
+            Projection::Result(&selected_fields),
+        )?;
         state.plan_cache().insert_find_unique(
             cache_key,
             Arc::new(CachedReadPlan {
@@ -294,7 +314,7 @@ pub(in crate::handlers::crud) async fn find_rows_by_expr(
     tx_id: Option<&str>,
 ) -> Result<Vec<Row>, ProtocolError> {
     let (sql, row_hints) =
-        build_scalar_select(state, model, qualified_filter, &HashSet::new(), limit)?;
+        build_scalar_select(state, model, qualified_filter, Projection::Every, limit)?;
 
     normalize_rows_with_hints(
         state.execute_output_on(&sql, "Query", tx_id).await?,

@@ -91,7 +91,7 @@ where
         }
 
         let returning_cols = vec![
-{%- for field in all_scalar_fields %}
+{%- for field in result_scalar_fields %}
             ColumnMarker::from_static("{{ table_name }}", "{{ field.db_name }}"),
 {%- endfor %}
         ];
@@ -118,8 +118,8 @@ where
             let row = row.restore_result_names(&sql.aliases);
             let decoded = decode_model_row_with_hints(
                 row,
-                all_scalar_decode_slots(),
-                all_scalar_value_hints(),
+                result_scalar_decode_slots(),
+                result_scalar_value_hints(),
             )?;
             results.push(decoded);
         }

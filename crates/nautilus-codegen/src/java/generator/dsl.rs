@@ -118,6 +118,8 @@ struct DslTemplateContext {
     min_max_field_names: Vec<String>,
     vector_field_names: Vec<String>,
     all_scalar_field_names: Vec<String>,
+    /// The scalar fields an `omit` may name: all but the primary key.
+    omittable_field_names: Vec<String>,
 }
 
 /// Reserve a DSL order-by method name, suffixing it until it stops colliding
@@ -203,6 +205,7 @@ pub(super) fn generate_dsl_file(
     let mut order_by_fields: Vec<DslOrderByFieldCtx> = Vec::new();
     let mut min_max_field_names: Vec<String> = Vec::new();
     let mut all_scalar_field_names: Vec<String> = Vec::new();
+    let mut omittable_field_names: Vec<String> = Vec::new();
     let mut used_order_by_methods: BTreeSet<String> = BTreeSet::new();
 
     for scalar in &view.scalars {
@@ -256,6 +259,9 @@ pub(super) fn generate_dsl_file(
         }
 
         all_scalar_field_names.push(field.logical_name.clone());
+        if !scalar.is_pk {
+            omittable_field_names.push(field.logical_name.clone());
+        }
 
         if scalar.numeric_scalar().is_some() {
             numeric_field_names.push(field.logical_name.clone());
@@ -354,6 +360,7 @@ pub(super) fn generate_dsl_file(
         min_max_field_names,
         vector_field_names: view.vector_field_names,
         all_scalar_field_names,
+        omittable_field_names,
     })
     .expect("Java DSL context should serialize");
     for (flag, value) in config.extensions.template_flags() {

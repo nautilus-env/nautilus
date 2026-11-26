@@ -38,6 +38,9 @@ pub(super) struct PythonFieldContext {
     pub(super) model_has_default: bool,
     pub(super) model_default: String,
     pub(super) is_pk: bool,
+    /// `true` for an `@omit` field: results leave it out unless a query
+    /// brings it back, so the model reads it as `None`.
+    pub(super) is_omitted: bool,
     pub(super) doc_comment: String,
     pub(super) index: usize,
 }
@@ -356,7 +359,14 @@ fn scalar_field_context(
         default_val = Some(format!("{}.{}", enum_name, def));
     }
 
-    let (model_has_default, model_default) = if field.is_array {
+    let model_python_type = if field.is_omitted && (field.is_required || field.is_array) {
+        add_none_to_python_union(python_type.clone())
+    } else {
+        python_type.clone()
+    };
+    let (model_has_default, model_default) = if field.is_omitted {
+        (true, "None".to_string())
+    } else if field.is_array {
         (true, "Field(default_factory=list)".to_string())
     } else if !field.is_required {
         (true, "None".to_string())
@@ -376,7 +386,7 @@ fn scalar_field_context(
         name: field.logical_name.to_snake_case(),
         logical_name: field.logical_name.clone(),
         db_name: field.db_name.clone(),
-        model_python_type: python_type.clone(),
+        model_python_type,
         python_type,
         input_python_type,
         base_type: output_base_type,
@@ -390,6 +400,7 @@ fn scalar_field_context(
         model_has_default,
         model_default,
         is_pk: scalar.is_pk,
+        is_omitted: field.is_omitted,
         doc_comment: scalar.doc_comment.clone(),
         has_default: default_val.is_some(),
         default: default_val.unwrap_or_default(),

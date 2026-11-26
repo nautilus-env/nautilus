@@ -6,6 +6,7 @@
         data: {{ model_name }}UpsertInput,
         include: Optional[{% if has_includes %}{{ model_name }}IncludeInput{% else %}Dict[str, Any]{% endif %}] = None,
         return_data: bool = True,
+        omit: Optional[{{ model_name }}OmitInput] = None,
     ) -> Optional[{{ model_name }}]:
         """Create or update a {{ model_name }} record in one atomic statement.
 
@@ -24,6 +25,8 @@
             return_data: When ``True`` (default) returns the record.
                 Set to ``False`` to skip ``RETURNING`` overhead; ``None`` is
                 returned in that case.
+            omit: Fields to leave out of the returned record, or ``@omit``
+                fields to bring back (``{"password": False}``).
 
         Returns:
             The created or updated ``{{ model_name }}`` instance, or ``None`` when
@@ -39,6 +42,8 @@
             "update": _process_create_data(update_data, _{{ table_name }}_py_to_db),
             "returnData": return_data,
         }
+        if omit is not None:
+            _payload["omit"] = _serialize_{{ snake_name }}_omit(omit)
         result = {% if is_async %}await self._client._rpc({% else %}self._client._sync_rpc({% endif %}"query.upsert", _payload)
         if not return_data:
             return None
@@ -46,7 +51,7 @@
         if record is None:
             raise RuntimeError("upsert: engine returned no data")
         if include:
-            rows = {% if is_async %}await {% endif %}self.find_many(where=where, take=1, include=include)
+            rows = {% if is_async %}await {% endif %}self.find_many(where=where, take=1, include=include, omit=omit)
             return rows[0] if rows else record
         return record
 {% endif %}

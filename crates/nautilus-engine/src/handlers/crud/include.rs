@@ -28,7 +28,9 @@ use super::read::execute_find_many_rows;
 use crate::conversion::hydrated::{
     ChildField, GroupKey, HydratedRows, IncludeChildren, column_position, column_value, group_key,
 };
-use crate::filter::{IncludeNode, QueryArgs, RELATION_COUNT_KEY, RelationInfo, RelationJoin};
+use crate::filter::{
+    IncludeNode, OmitMap, QueryArgs, RELATION_COUNT_KEY, RelationInfo, RelationJoin,
+};
 use crate::state::EngineState;
 
 /// Concurrency cap for the per-parent fallback path (include with
@@ -185,13 +187,51 @@ fn empty_rows(
 }
 
 /// The fields a child row of `include_node` is written with: the target's
-/// scalar fields, then `_count` when the include counts relations.
-fn child_fields(target: &ModelIr, include_node: &IncludeNode) -> Vec<ChildField> {
-    let mut fields = ChildField::for_model(target);
+/// scalar fields but those its `omit` leaves out, then `_count` when the
+/// include counts relations.
+fn child_fields(
+    state: &EngineState,
+    target: &ModelIr,
+    include_node: &IncludeNode,
+) -> Vec<ChildField> {
+    let metadata = state.model_metadata(target);
+    let mut fields = if metadata.omits_any(&include_node.omit) {
+        metadata
+            .scalar_fields()
+            .iter()
+            .filter(|field| !field.is_left_out(&include_node.omit))
+            .map(|field| ChildField::new(field.marker().alias(), field.logical_name()))
+            .collect()
+    } else {
+        ChildField::for_model(target)
+    };
     if !include_node.counts.is_none() {
         fields.push(ChildField::new(RELATION_COUNT_KEY, RELATION_COUNT_KEY));
     }
     fields
+}
+
+/// The `omit` the child query of `include_node` runs with: the include's
+/// own, except that the column the children are grouped by is always read,
+/// whether or not they are written with it.
+fn child_query_omit(
+    state: &EngineState,
+    target: &ModelIr,
+    rel_info: &RelationInfo,
+    include_node: &IncludeNode,
+) -> OmitMap {
+    let mut omit = include_node.omit.clone();
+    if rel_info.via.is_none()
+        && let Some(key) = state
+            .model_metadata(target)
+            .scalar_fields()
+            .iter()
+            .find(|field| field.db_name() == rel_info.fk_db)
+        && key.is_left_out(&omit)
+    {
+        omit.insert(key.logical_name().to_string(), false);
+    }
+    omit
 }
 
 /// The include `field_name` for no rows yet.
@@ -205,7 +245,7 @@ fn empty_include(
     Ok(IncludeChildren::new(
         include_alias(field_name),
         rel_info.is_array,
-        child_fields(target, include_node),
+        child_fields(state, target, include_node),
         empty_rows(state, target, &include_node.nested)?,
     ))
 }
@@ -275,6 +315,7 @@ async fn load_relation_include_value(
         skip: include_node.skip,
         include: include_node.nested.clone(),
         select: HashSet::new(),
+        omit: child_query_omit(state, target_model, rel_info, include_node),
         counts: include_node.counts.clone(),
         cursor: None,
         backward: false,
@@ -362,6 +403,7 @@ async fn batch_load_relation_include(
             skip: None,
             include: include_node.nested.clone(),
             select: HashSet::new(),
+            omit: child_query_omit(state, target_model, rel_info, include_node),
             counts: include_node.counts.clone(),
             cursor: None,
             backward: false,
@@ -391,7 +433,7 @@ async fn batch_load_relation_include(
     Ok(Some(IncludeChildren::grouped(
         include_alias(field_name),
         rel_info.is_array,
-        child_fields(target_model, include_node),
+        child_fields(state, target_model, include_node),
         children,
         &child_join_column(rel_info).alias(),
         &row_keys,

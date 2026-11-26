@@ -73,6 +73,7 @@ pub(super) fn build_relation_fields(
                 model_has_default: true,
                 model_default: "None".to_string(),
                 is_pk: false,
+                is_omitted: false,
                 doc_comment: crate::schema_docs::field_modifier_doc(view.model, field),
                 index: relation.index,
             }

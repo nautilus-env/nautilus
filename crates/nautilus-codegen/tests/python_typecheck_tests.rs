@@ -136,6 +136,14 @@ async def subclass_context() -> None:
         consumer.push_str(&format!(
             "    counted = {await_call}client.order.find_many(include={{\"_count\": {{\"select\": {{\"children\": True, \"tags\": {{\"where\": {{\"id\": 1}}}}}}}}, \"customer\": {{\"include\": {{\"_count\": True}}}}}}, order_by=[{{\"children\": {{\"_count\": \"desc\"}}}}, {{\"id\": \"asc\"}}])\n    count = counted[0].relation_count\n    children: int | None = count.children if count is not None else None\n    {await_call}client.order.find_many(select={{\"note\": True, \"_count\": True}})\n    {await_call}client.customer.find_many(include={{\"orders\": {{\"include\": {{\"_count\": {{\"select\": {{\"tags\": True}}}}}}}}}})\n"
         ));
+        consumer.push_str(&format!(
+            "    customers = {await_call}client.customer.find_many(omit={{\"secret\": False, \"name\": True}}, include={{\"orders\": {{\"omit\": {{\"note\": True}}}}, \"profile\": {{\"omit\": {{\"customer_id\": False}}}}}})
+    secret: str | None = customers[0].secret
+    {await_call}client.customer.create(data={{\"id\": 1, \"name\": \"a\", \"secret\": \"s\"}}, omit={{\"secret\": False}})
+    {await_call}client.customer.find_unique(where={{\"id\": 1}}, omit={{\"secret\": False}})
+    {await_call}client.customer.update(where={{\"id\": 1}}, data={{\"secret\": \"t\"}}, omit={{\"name\": True}})
+"
+        ));
         for field in [
             "email",
             "path",
@@ -320,6 +328,9 @@ async def subclass_context() -> None:
             "find_many(order_by={\"children\": {\"_count\": \"up\"}})",
             "find_many(include={\"_count\": {\"select\": {\"tags\": {\"where\": {\"nope\": 1}}}}})",
             "find_many(select={\"_count\": 1})",
+            "find_many(omit={\"id\": True})",
+            "find_many(omit={\"nope\": True})",
+            "find_many(omit={\"note\": 1})",
         ] {
             let prefix = if call.starts_with("stream_many") {
                 ""
@@ -329,6 +340,13 @@ async def subclass_context() -> None:
             invalid.push_str(&format!("    {prefix}client.order.{call}\n"));
             expected_errors += 1;
         }
+        invalid.push_str(&format!(
+            "    {await_call}client.customer.find_many(include={{\"orders\": {{\"omit\": {{\"nope\": True}}}}}})
+    hidden = {await_call}client.customer.find_first_or_throw()
+    leaked: str = hidden.secret
+"
+        ));
+        expected_errors += 2;
         for field in [
             "email",
             "path",

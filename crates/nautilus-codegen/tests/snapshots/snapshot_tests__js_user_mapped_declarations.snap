@@ -119,6 +119,17 @@ export interface UserSelectInput {
   displayName?: boolean;
 }
 
+/** Fields to leave out of User results (`true`), or to bring back when the schema marks them `@omit` (`false`). */
+export interface UserOmitInput {
+  displayName?: boolean;
+}
+
+/** A User as a read with `omit: O` returns it: without the fields `O` leaves out, with those it brings back. */
+export type UserOmitted<O extends UserOmitInput> = Omit<
+  UserModel,
+  { [K in keyof O]-?: O[K] extends true ? K : never }[keyof O]
+> & { [K in keyof O as O[K] extends false ? K : never]-?: Exclude<UserModel[K & keyof UserModel], undefined> };
+
 export type UserPrimaryKeyKeys = 'id';
 export type UserTruthySelectKeys<S extends UserSelectInput> = {
   [K in keyof S]-?: S[K] extends true ? K : never;
@@ -320,6 +331,7 @@ export interface UserFindManyArgs {
   skip?:     number;
   select?:   UserSelectInput;
   include?:  Record<string, unknown>;
+  omit?:     UserOmitInput;
   cursor?:   Record<string, unknown>;
   distinct?: UserComparableFieldKeys[];
   chunkSize?: number;
@@ -330,12 +342,14 @@ export interface UserFindFirstArgs {
   orderBy?: UserOrderByInput | UserOrderByInput[];
   select?:  UserSelectInput;
   include?: Record<string, unknown>;
+  omit?:    UserOmitInput;
 }
 
 export interface UserFindUniqueArgs {
   where:    UserWhereInput;
   select?:  UserSelectInput;
   include?: Record<string, unknown>;
+  omit?:    UserOmitInput;
 }
 
 export declare class UserDelegate {
@@ -348,7 +362,7 @@ export declare class UserDelegate {
    * Prefer this for small or medium result sets, eager-loaded reads, and any
    * downstream path that already wants the whole collection before continuing.
    */
-  findMany(args?: Omit<UserFindManyArgs, 'select'> & { select?: undefined }): Promise<UserModel[]>;
+  findMany<const O extends UserOmitInput = {}>(args?: Omit<UserFindManyArgs, 'select' | 'omit'> & { select?: undefined; omit?: O }): Promise<Array<UserOmitted<O>>>;
   findMany<const S extends UserSelectInput>(args: Omit<UserFindManyArgs, 'select'> & { select: S }): Promise<Array<UserSelected<S>>>;
 
   /**
@@ -359,45 +373,50 @@ export declare class UserDelegate {
    * The underlying request keeps a pooled connection busy until iteration
    * finishes or the iterable is closed.
    */
-  streamMany(args?: Omit<UserFindManyArgs, 'select'> & { select?: undefined }): AsyncIterable<UserModel>;
+  streamMany<const O extends UserOmitInput = {}>(args?: Omit<UserFindManyArgs, 'select' | 'omit'> & { select?: undefined; omit?: O }): AsyncIterable<UserOmitted<O>>;
   streamMany<const S extends UserSelectInput>(args: Omit<UserFindManyArgs, 'select'> & { select: S }): AsyncIterable<UserSelected<S>>;
 
-  findFirst(args?: Omit<UserFindFirstArgs, 'select'> & { select?: undefined }): Promise<UserModel | null>;
+  findFirst<const O extends UserOmitInput = {}>(args?: Omit<UserFindFirstArgs, 'select' | 'omit'> & { select?: undefined; omit?: O }): Promise<UserOmitted<O> | null>;
   findFirst<const S extends UserSelectInput>(args: Omit<UserFindFirstArgs, 'select'> & { select: S }): Promise<UserSelected<S> | null>;
 
-  findUnique(args: Omit<UserFindUniqueArgs, 'select'> & { select?: undefined }): Promise<UserModel | null>;
+  findUnique<const O extends UserOmitInput = {}>(args: Omit<UserFindUniqueArgs, 'select' | 'omit'> & { select?: undefined; omit?: O }): Promise<UserOmitted<O> | null>;
   findUnique<const S extends UserSelectInput>(args: Omit<UserFindUniqueArgs, 'select'> & { select: S }): Promise<UserSelected<S> | null>;
 
-  findUniqueOrThrow(args: Omit<UserFindUniqueArgs, 'select'> & { select?: undefined }): Promise<UserModel>;
+  findUniqueOrThrow<const O extends UserOmitInput = {}>(args: Omit<UserFindUniqueArgs, 'select' | 'omit'> & { select?: undefined; omit?: O }): Promise<UserOmitted<O>>;
   findUniqueOrThrow<const S extends UserSelectInput>(args: Omit<UserFindUniqueArgs, 'select'> & { select: S }): Promise<UserSelected<S>>;
 
-  findFirstOrThrow(args?: Omit<UserFindFirstArgs, 'select'> & { select?: undefined }): Promise<UserModel>;
+  findFirstOrThrow<const O extends UserOmitInput = {}>(args?: Omit<UserFindFirstArgs, 'select' | 'omit'> & { select?: undefined; omit?: O }): Promise<UserOmitted<O>>;
   findFirstOrThrow<const S extends UserSelectInput>(args: Omit<UserFindFirstArgs, 'select'> & { select: S }): Promise<UserSelected<S>>;
-  create(args: {
+  create<const O extends UserOmitInput = {}>(args: {
     data:        UserCreateInput;
     returnData?: boolean;
-  }): Promise<UserModel | null>;
+    omit?:       O;
+  }): Promise<UserOmitted<O> | null>;
 
-  createMany(args: {
+  createMany<const O extends UserOmitInput = {}>(args: {
     data:        UserCreateInput[];
     returnData?: boolean;
-  }): Promise<UserModel[]>;
+    omit?:       O;
+  }): Promise<Array<UserOmitted<O>>>;
 
-  update(args: {
+  update<const O extends UserOmitInput = {}>(args: {
     where?:      UserWhereInput;
     data:        UserUpdateInput;
     returnData?: boolean;
-  }): Promise<UserModel[] | number>;
+    omit?:       O;
+  }): Promise<Array<UserOmitted<O>> | number>;
 
-  delete(args: {
+  delete<const O extends UserOmitInput = {}>(args: {
     where:       UserWhereInput;
     returnData?: boolean;
-  }): Promise<UserModel | null>;
+    omit?:       O;
+  }): Promise<UserOmitted<O> | null>;
 
-  deleteMany(args?: {
+  deleteMany<const O extends UserOmitInput = {}>(args?: {
     where?:      UserWhereInput;
     returnData?: boolean;
-  }): Promise<UserModel[] | number>;
+    omit?:       O;
+  }): Promise<Array<UserOmitted<O>> | number>;
 
   /**
    * Update every row matching `where` and resolve to the affected-row count.
@@ -454,12 +473,13 @@ export declare class UserDelegate {
    * those columns become the conflict target, and `data.create` must supply a
    * value for each of them.
    */
-  upsert(args: {
+  upsert<const O extends UserOmitInput = {}>(args: {
     where:       UserWhereInput;
     data:        UserUpsertInput;
     include?:    Record<string, unknown>;
     returnData?: boolean;
-  }): Promise<UserModel | null>;
+    omit?:       O;
+  }): Promise<UserOmitted<O> | null>;
 
 
   groupBy(args: {

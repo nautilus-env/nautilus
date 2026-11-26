@@ -106,6 +106,7 @@ impl SchemaValidator<'_> {
             computed,
             check,
             is_ignored: field.is_ignored(),
+            is_omitted: field.omit_span().is_some(),
             span: field.span,
         })
     }

@@ -65,6 +65,7 @@ function _{{ model_name }}ReadArgs(args) {
   if (args?.skip     != null) rpcArgs['skip']    = args.skip;
   if (args?.select   != null) rpcArgs['select']  = _serialize{{ model_name }}Select(args.select);
   if (args?.include  != null) rpcArgs['include'] = _serialize{{ model_name }}Include(args.include);
+  if (args?.omit     != null) rpcArgs['omit']    = args.omit;
   if (args?.cursor   != null) rpcArgs['cursor']  = args.cursor;
   if (args?.distinct != null) rpcArgs['distinct'] = args.distinct;
   return rpcArgs;
@@ -379,6 +380,7 @@ export function _serialize{{ model_name }}IncludeArgs(spec) {
   if (spec.cursor   != null) node['cursor']   = spec.cursor;
   if (spec.distinct != null) node['distinct'] = spec.distinct;
   if (spec.include  != null) node['include']  = _serialize{{ model_name }}Include(spec.include);
+  if (spec.omit     != null) node['omit']     = spec.omit;
   return node;
 }
 

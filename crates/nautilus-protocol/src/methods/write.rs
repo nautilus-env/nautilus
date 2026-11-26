@@ -32,6 +32,10 @@ pub struct CreateParams {
     /// Whether to return the created row(s). Defaults to `true`.
     #[serde(default = "default_true")]
     pub return_data: bool,
+    /// Fields left out of the returned rows (`true`) or brought back when
+    /// the schema marks them `@omit` (`false`), by field name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub omit: Option<Value>,
 }
 
 /// Create many request parameters.
@@ -47,6 +51,10 @@ pub struct CreateManyParams {
     /// Whether to return the created row(s). Defaults to `true`.
     #[serde(default = "default_true")]
     pub return_data: bool,
+    /// Fields left out of the returned rows (`true`) or brought back when
+    /// the schema marks them `@omit` (`false`), by field name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub omit: Option<Value>,
 }
 
 /// Update request parameters.
@@ -63,6 +71,10 @@ pub struct UpdateParams {
     /// Whether to return the updated row(s). Defaults to `true`.
     #[serde(default = "default_true")]
     pub return_data: bool,
+    /// Fields left out of the returned rows (`true`) or brought back when
+    /// the schema marks them `@omit` (`false`), by field name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub omit: Option<Value>,
 }
 
 /// Delete request parameters.
@@ -78,6 +90,10 @@ pub struct DeleteParams {
     /// Whether to return the deleted row(s). Defaults to `true`.
     #[serde(default = "default_true")]
     pub return_data: bool,
+    /// Fields left out of the returned rows (`true`) or brought back when
+    /// the schema marks them `@omit` (`false`), by field name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub omit: Option<Value>,
 }
 
 /// Upsert request parameters.
@@ -102,6 +118,10 @@ pub struct UpsertParams {
     /// Whether to return the inserted/updated row. Defaults to `true`.
     #[serde(default = "default_true")]
     pub return_data: bool,
+    /// Fields left out of the returned rows (`true`) or brought back when
+    /// the schema marks them `@omit` (`false`), by field name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub omit: Option<Value>,
 }
 
 /// Update-many request parameters.

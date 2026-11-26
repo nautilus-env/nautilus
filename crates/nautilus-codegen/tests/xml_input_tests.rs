@@ -29,7 +29,7 @@ fn python_xml_inputs_only_offer_null_filters_and_comparable_keys() {
         .split("class OrderOrderByInput(")
         .nth(1)
         .unwrap()
-        .split("class OrderSelectInput(")
+        .split("\nclass ")
         .next()
         .unwrap();
     assert!(!ordering.contains("invoice") && !ordering.contains("receipt"));

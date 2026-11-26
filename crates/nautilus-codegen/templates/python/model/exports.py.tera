@@ -41,6 +41,7 @@ __all__ = [
     "{{ model_name }}EventContext",
     "{{ model_name }}OrderByInput",
     "{{ model_name }}SelectInput",
+    "{{ model_name }}OmitInput",
     "{{ model_name }}ScalarFieldKeys",
     "{{ model_name }}ComparableFieldKeys",
     "{{ model_name }}CountAggregateInput",

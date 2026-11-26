@@ -2058,3 +2058,110 @@ model Revision {
         other => panic!("Expected a validation error, got {other:?}"),
     }
 }
+
+#[test]
+fn an_omit_field_is_marked_in_the_ir() {
+    let source = r#"
+model User {
+  id       Int     @id
+  password String  @omit
+  token    String? @omit @map("api_token")
+  name     String
+}
+
+view Account {
+  id     Int    @id
+  secret String @omit
+}
+"#;
+    let ir = validate_schema(parse(source).unwrap()).unwrap();
+    let omitted = |model: &str| -> Vec<&str> {
+        ir.models[model]
+            .fields
+            .iter()
+            .filter(|field| field.is_omitted)
+            .map(|field| field.logical_name.as_str())
+            .collect()
+    };
+    assert_eq!(omitted("User"), ["password", "token"]);
+    assert_eq!(omitted("Account"), ["secret"]);
+}
+
+#[test]
+fn omit_is_refused_where_a_field_cannot_be_left_out() {
+    let cases = [
+        (
+            "model User {\n  id Int @id @omit\n}\n",
+            "Field 'id' in model 'User' cannot be @omit: the primary key is part of every result",
+        ),
+        (
+            "model Pair {\n  a Int @omit\n  b Int\n  @@id([a, b])\n}\n",
+            "Field 'a' in model 'Pair' cannot be @omit: the primary key is part of every result",
+        ),
+        (
+            "model User {\n  id Int @id\n  posts Post[] @omit\n}\n\nmodel Post {\n  id Int @id\n  userId Int\n  user User @relation(fields: [userId], references: [id])\n}\n",
+            "Field 'posts' in model 'User' cannot be @omit: a relation is loaded only when include asks for it",
+        ),
+        (
+            "model User {\n  id Int @id\n  posts Post[]\n}\n\nmodel Post {\n  id Int @id\n  userId Int\n  user User @relation(fields: [userId], references: [id]) @omit\n}\n",
+            "Field 'user' in model 'Post' cannot be @omit: a relation is loaded only when include asks for it",
+        ),
+        (
+            "model User {\n  id Int @id\n  legacy String? @ignore @omit\n}\n",
+            "Field 'legacy' in model 'User' cannot be @omit: @ignore already leaves it out of the client",
+        ),
+        (
+            "view Report {\n  id Int @id @omit\n}\n",
+            "Field 'id' in view 'Report' cannot be @omit: the primary key is part of every result",
+        ),
+        (
+            "type Address {\n  street String @omit\n}\n\nmodel User {\n  id Int @id\n  home Address?\n}\n",
+            "@omit is not allowed on fields inside a composite type (field 'street' in type 'Address')",
+        ),
+    ];
+    for (source, expected) in cases {
+        let ast = parse(source).unwrap();
+        match validate_schema(ast).unwrap_err() {
+            SchemaError::Validation(msg, _) => assert!(msg.contains(expected), "{source}\n{msg}"),
+            other => panic!("expected a validation error for {source}, got {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn omit_is_allowed_on_a_foreign_key_and_on_enum_and_list_fields() {
+    let source = r#"
+enum Role {
+  USER
+  ADMIN
+}
+
+model User {
+  id    Int      @id
+  role  Role     @omit
+  tags  String[] @omit
+  posts Post[]
+}
+
+model Post {
+  id     Int  @id
+  userId Int  @omit
+  user   User @relation(fields: [userId], references: [id])
+}
+"#;
+    let ir = validate_schema(parse(source).unwrap()).unwrap();
+    assert!(
+        ir.models["Post"]
+            .fields
+            .iter()
+            .any(|f| f.logical_name == "userId" && f.is_omitted)
+    );
+    assert!(
+        ir.models["User"]
+            .fields
+            .iter()
+            .filter(|f| f.is_omitted)
+            .count()
+            == 2
+    );
+}

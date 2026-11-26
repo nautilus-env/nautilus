@@ -7,7 +7,7 @@ use nautilus_schema::ast::StorageStrategy;
 use nautilus_schema::ir::{CompositeTypeIr, FieldIr, ModelIr, ResolvedFieldType, ScalarType};
 
 use crate::conversion::ValueHint;
-use crate::filter::{FieldTypeMap, FilterFieldType};
+use crate::filter::{FieldTypeMap, FilterFieldType, OmitMap};
 
 #[derive(Debug, Clone)]
 pub(crate) struct ScalarFieldMetadata {
@@ -15,6 +15,7 @@ pub(crate) struct ScalarFieldMetadata {
     db_name: String,
     marker: ColumnMarker,
     hint: Option<ValueHint>,
+    omitted: bool,
 }
 
 impl ScalarFieldMetadata {
@@ -31,6 +32,7 @@ impl ScalarFieldMetadata {
                 db_name: field.db_name.clone(),
                 marker: ColumnMarker::new(&model.db_name, &field.db_name),
                 hint: field_value_hint(field, composite_types, native_composites),
+                omitted: field.is_omitted,
             })
             .collect()
     }
@@ -49,6 +51,20 @@ impl ScalarFieldMetadata {
 
     pub(crate) fn hint(&self) -> Option<ValueHint> {
         self.hint.clone()
+    }
+
+    /// Whether the schema marks the field `@omit`.
+    pub(crate) fn is_omitted(&self) -> bool {
+        self.omitted
+    }
+
+    /// Whether a result asked for with `omit` leaves the field out: the
+    /// query's choice, by field or column name, or else the schema's `@omit`.
+    pub(crate) fn is_left_out(&self, omit: &OmitMap) -> bool {
+        omit.get(&self.logical_name)
+            .or_else(|| omit.get(&self.db_name))
+            .copied()
+            .unwrap_or(self.omitted)
     }
 }
 

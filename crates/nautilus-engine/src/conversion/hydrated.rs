@@ -59,6 +59,17 @@ impl HydratedRows {
         self.rows.is_empty()
     }
 
+    /// Drop the columns named `columns` from every row, once nothing needs
+    /// them any more.
+    pub(crate) fn drop_columns(&mut self, columns: &[String]) {
+        if columns.is_empty() {
+            return;
+        }
+        for row in &mut self.rows {
+            row.retain_columns(|name| !columns.iter().any(|column| column == name));
+        }
+    }
+
     /// Add `other` after these rows. Both must come from the same query
     /// shape: the same includes, in the same order.
     pub(crate) fn append(&mut self, other: HydratedRows) {

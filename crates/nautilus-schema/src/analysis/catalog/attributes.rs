@@ -154,6 +154,25 @@ pub(in crate::analysis) const FIELD_ATTRIBUTES: &[AttributeDoc] = &[
             "```",
         ],
     },
+    AttributeDoc {
+        name: "omit",
+        label: "omit",
+        snippet: None,
+        detail: "Leave this column out of results unless a query asks for it",
+        documentation: &[
+            "**@omit**  \n",
+            "Leaves the field out of every result: reads, included relations at any depth and the rows a write returns.  \n\n",
+            "A query brings it back with `omit: { field: false }` or by naming it in `select`. The field can still be written, filtered and sorted on.  \n\n",
+            "Not allowed on relation fields or on the primary key, which every result carries.  \n\n",
+            "**Example:**  \n",
+            "```  \n",
+            "model User {  \n",
+            "  id       Int    @id  \n",
+            "  password String @omit  \n",
+            "}  \n",
+            "```",
+        ],
+    },
 ];
 
 /// Every model-level attribute, in the order completion offers them.

@@ -1,16 +1,22 @@
 {%- if not is_view %}
-fn all_scalar_value_hints() -> &'static [Option<crate::ValueHint>] {
+/// The hints of the columns a write's returned rows carry: every scalar
+/// field but the `@omit` ones.
+fn result_scalar_value_hints() -> &'static [Option<crate::ValueHint>] {
     &[
 {%- for field in scalar_fields %}
+{%- if not field.is_omitted %}
         {{ field.read_hint_expr }},
+{%- endif %}
 {%- endfor %}
     ]
 }
 
-fn all_scalar_decode_slots() -> &'static [usize] {
+fn result_scalar_decode_slots() -> &'static [usize] {
     &[
 {%- for field in scalar_fields %}
+{%- if not field.is_omitted %}
         {{ loop.index0 }},
+{%- endif %}
 {%- endfor %}
     ]
 }
@@ -23,6 +29,10 @@ fn projected_scalar_value_hints(
 {%- for field in scalar_fields %}
 {%- if field.is_pk %}
     hints.push({{ field.read_hint_expr }});
+{%- elif field.is_omitted %}
+    if fields.contains("{{ field.name }}") {
+        hints.push({{ field.read_hint_expr }});
+    }
 {%- else %}
     if fields.is_empty() || fields.contains("{{ field.name }}") {
         hints.push({{ field.read_hint_expr }});
@@ -37,6 +47,10 @@ fn projected_scalar_decode_slots(fields: &std::collections::HashSet<String>) -> 
 {%- for field in scalar_fields %}
 {%- if field.is_pk %}
     slots.push({{ loop.index0 }});
+{%- elif field.is_omitted %}
+    if fields.contains("{{ field.name }}") {
+        slots.push({{ loop.index0 }});
+    }
 {%- else %}
     if fields.is_empty() || fields.contains("{{ field.name }}") {
         slots.push({{ loop.index0 }});
@@ -90,7 +104,9 @@ fn decode_model_row_with_hints(
     }
 
 {%- for field in scalar_fields %}
-{%- if field.is_optional %}
+{%- if field.is_omitted %}
+    let mut {{ field.name }}: {{ field.model_rust_type }} = None;
+{%- elif field.is_optional %}
     let mut {{ field.name }}: {{ field.rust_type }} = None;
     let mut {{ field.name }}_seen = false;
 {%- else %}
@@ -149,7 +165,9 @@ fn decode_model_row_with_hints(
         match decode_slots[column_idx] {
 {%- for field in scalar_fields %}
             {{ loop.index0 }} => {
-{%- if field.is_optional %}
+{%- if field.is_omitted %}
+                {{ field.name }} = nautilus_core::FromValue::from_value_owned(value)?;
+{%- elif field.is_optional %}
                 {{ field.name }}_seen = true;
                 {{ field.name }} = match value {
                     nautilus_core::Value::Null => None,
@@ -171,7 +189,9 @@ fn decode_model_row_with_hints(
 
     Ok({{ model_name }} {
 {%- for field in scalar_fields %}
-{%- if field.is_optional %}
+{%- if field.is_omitted %}
+        {{ field.name }},
+{%- elif field.is_optional %}
         {{ field.name }}: {
             if !{{ field.name }}_seen {
                 return Err(nautilus_core::Error::TypeError(

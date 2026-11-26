@@ -37,6 +37,10 @@ pub(super) struct FindManyPlan {
     /// Set when `distinct` has to be honoured after the rows come back, because
     /// the dialect has no `DISTINCT ON`.
     pub(super) distinct: Option<DistinctFallback>,
+    /// Row keys of the columns the result leaves out but the engine reads
+    /// anyway, as the key of an included relation or of the `distinct`
+    /// fallback: they are dropped once the rows no longer need them.
+    pub(super) hidden: Vec<String>,
 }
 
 /// Deduplication the engine performs itself, standing in for `DISTINCT ON`.
@@ -101,6 +105,7 @@ pub(super) fn build_find_many_plan(
         skip,
         include,
         select,
+        omit,
         counts,
         cursor,
         backward,
@@ -115,6 +120,14 @@ pub(super) fn build_find_many_plan(
     let qualified_filter =
         filter.map(|expr| qualify_filter_columns(expr, &model.db_name, logical_to_db));
     let pk_fields = metadata.primary_key_fields();
+    let omits = select.is_empty() && metadata.omits_any(&omit);
+    let required = if omits {
+        metadata.ensure_omittable(&omit, "omit")?;
+        required_columns(state, model, &include, &distinct)?
+    } else {
+        Vec::new()
+    };
+    let mut hidden = Vec::new();
 
     let mut builder =
         Select::from_table(crate::metadata::model_table(model)).with_capacity(SelectCapacity {
@@ -135,6 +148,12 @@ pub(super) fn build_find_many_plan(
                 .any(|pk_field| pk_field.logical_name() == field.logical_name())
         {
             continue;
+        }
+        if omits && field.is_left_out(&omit) {
+            if !required.contains(&field.db_name()) {
+                continue;
+            }
+            hidden.push(field.marker().alias());
         }
         builder = builder.item(SelectItem::from(field.marker().clone()));
         row_hints.push(field.hint());
@@ -296,11 +315,43 @@ pub(super) fn build_find_many_plan(
         backward,
         include,
         distinct: distinct_fallback,
+        hidden,
     })
 }
 
+/// The columns of `model` a read has to fetch whatever its `omit` says: the
+/// parent-side key of every relation it includes, and the columns it
+/// deduplicates on when the dialect cannot do it in SQL.
+fn required_columns<'m>(
+    state: &'m EngineState,
+    model: &ModelIr,
+    include: &HashMap<String, IncludeNode>,
+    distinct: &'m [String],
+) -> Result<Vec<&'m str>, ProtocolError> {
+    let mut required = Vec::new();
+    if !include.is_empty() {
+        let relations = state.relation_map_for_model(model)?;
+        required.extend(
+            include
+                .keys()
+                .filter_map(|field| relations.get(field))
+                .map(|relation| relation.pk_db.as_str()),
+        );
+    }
+    if !state.dialect().supports_distinct_on() {
+        let logical_to_db = state.model_metadata(model).logical_to_db();
+        required.extend(distinct.iter().map(|field| {
+            logical_to_db
+                .get(field.as_str())
+                .map_or(field.as_str(), String::as_str)
+        }));
+    }
+    Ok(required)
+}
+
 /// Canonicalise a projection for use in a plan-cache key: selected fields
-/// plus implicit PK fields, sorted, or empty when all columns are selected.
+/// plus implicit PK fields, sorted, or empty for the projection of a read with
+/// neither `select` nor `omit`.
 fn resolved_projection(
     metadata: &crate::metadata::ModelMetadata,
     selected_fields: &std::collections::HashSet<&str>,
@@ -374,13 +425,25 @@ pub(super) fn find_many_cache_request(
     }
 
     let metadata = state.model_metadata(model);
-    let selected_refs: std::collections::HashSet<&str> =
-        query_args.select.iter().map(String::as_str).collect();
+    let selected_logical_fields = if query_args.omit.is_empty() {
+        let selected_refs: std::collections::HashSet<&str> =
+            query_args.select.iter().map(String::as_str).collect();
+        resolved_projection(metadata, &selected_refs)
+    } else {
+        let mut kept: Vec<String> = metadata
+            .scalar_fields()
+            .iter()
+            .filter(|field| !field.is_left_out(&query_args.omit))
+            .map(|field| field.logical_name().to_string())
+            .collect();
+        kept.sort();
+        kept
+    };
 
     Some((
         crate::plan_cache::FindManyPlanKey {
             model_db_name: crate::metadata::model_table(model).to_string(),
-            selected_logical_fields: resolved_projection(metadata, &selected_refs),
+            selected_logical_fields,
             filter_shape,
             order_by: query_args
                 .order_by

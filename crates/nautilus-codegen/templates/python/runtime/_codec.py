@@ -617,6 +617,8 @@ def serialize_include_args(
             )
         elif key == "include":
             node["include"] = serialize_include(value)
+        elif key == "omit":
+            node["omit"] = process_select_fields(value, py_to_db) if isinstance(value, dict) else value
         else:
             node[key] = value
     return node

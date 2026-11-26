@@ -69,6 +69,12 @@ pub enum FieldAttribute {
         /// Span covering `@ignore`.
         span: Span,
     },
+    /// @omit — the column is left out of every result unless a query asks
+    /// for it, with `omit: {field: false}` or by naming it in `select`.
+    Omit {
+        /// Span covering `@omit`.
+        span: Span,
+    },
 }
 
 /// Referential actions for foreign key constraints.

@@ -10,7 +10,7 @@ use nautilus_protocol::ProtocolError;
 
 use super::context::{NestedIncludeContext, SchemaContext, nested_include_context};
 use super::ordering::parse_order_by;
-use super::types::{FieldTypeMap, IncludeNode, RelationMap};
+use super::types::{FieldTypeMap, IncludeNode, OmitMap, RelationMap};
 use super::where_filter::{parse_where_filter, qualify_filter_columns};
 
 /// The key of `include` and `select` that asks for relation counts, and the
@@ -65,12 +65,49 @@ pub(super) fn parse_select(
     Ok(Selection { fields, counts })
 }
 
+/// Parse an `omit` object (`path` names it, for messages): each key a scalar
+/// field, `true` to leave it out of the result and `false` to bring back an
+/// `@omit` one. A relation or an unknown name is refused here; a field of the
+/// primary key is refused against the model, with
+/// [`crate::metadata::ModelMetadata::ensure_omittable`].
+pub(crate) fn parse_omit(
+    value: &JsonValue,
+    field_types: &FieldTypeMap,
+    relations: &RelationMap,
+    path: &str,
+) -> Result<OmitMap, ProtocolError> {
+    let obj = value.as_object().ok_or_else(|| {
+        ProtocolError::InvalidParams(format!("{path} must be an object of field names"))
+    })?;
+    let mut omit = OmitMap::with_capacity(obj.len());
+    for (field, flag) in obj {
+        let JsonValue::Bool(flag) = flag else {
+            return Err(ProtocolError::InvalidParams(format!(
+                "{path}.{field} must be true or false"
+            )));
+        };
+        if !field_types.is_empty() && !field_types.contains_key(field) {
+            return Err(ProtocolError::InvalidParams(
+                if relations.contains_key(field) || field == RELATION_COUNT_KEY {
+                    format!(
+                        "{path} names '{field}', which is not a scalar field: a relation is loaded only when include asks for it"
+                    )
+                } else {
+                    format!("{path} names unknown field '{field}'")
+                },
+            ));
+        }
+        omit.insert(field.clone(), *flag);
+    }
+    Ok(omit)
+}
+
 /// The keys an `include` spec object accepts.
 ///
 /// Anything else — a nested `select`, say — describes a feature the include
 /// path does not implement, and silently dropping it hands the caller a result
 /// that does not match what they asked for.
-const INCLUDE_SPEC_KEYS: [&str; 5] = ["where", "include", "take", "skip", "orderBy"];
+const INCLUDE_SPEC_KEYS: [&str; 6] = ["where", "include", "take", "skip", "orderBy", "omit"];
 
 fn ensure_known_relation(
     field: &str,
@@ -339,6 +376,32 @@ pub(super) fn parse_include(
                 } else {
                     vec![]
                 };
+                let omit = match child_obj.get("omit") {
+                    Some(omit_val) => {
+                        let path = format!("include.{field}.omit");
+                        let omit = parse_omit(
+                            omit_val,
+                            child_ctx
+                                .as_ref()
+                                .map_or(&FieldTypeMap::new(), |ctx| ctx.field_types.as_ref()),
+                            child_ctx
+                                .as_ref()
+                                .map_or(&RelationMap::new(), |ctx| ctx.relations.as_ref()),
+                            &path,
+                        )?;
+                        if let Some((_, target)) = schema_context
+                            .state()
+                            .zip(relations.get(field))
+                            .and_then(|(state, relation)| {
+                                state.related_model(&relation.target_logical_name)
+                            })
+                        {
+                            target.ensure_omittable(&omit, &path)?;
+                        }
+                        omit
+                    }
+                    None => OmitMap::new(),
+                };
                 IncludeNode {
                     filter,
                     nested: nested.relations,
@@ -346,6 +409,7 @@ pub(super) fn parse_include(
                     skip,
                     order_by,
                     counts: nested.counts,
+                    omit,
                 }
             }
             _ => {

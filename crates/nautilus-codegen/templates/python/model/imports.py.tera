@@ -76,6 +76,7 @@ if TYPE_CHECKING:
 {%- if field.target_model != model_name %}
     from .{{ field.target_snake }} import (
         {{ field.target_model }}WhereInput,
+        {{ field.target_model }}OmitInput,
         {{ field.target_model }}OrderByInput,
         {{ field.target_model }}ScalarFieldKeys,
         {{ field.target_model }}ComparableFieldKeys,

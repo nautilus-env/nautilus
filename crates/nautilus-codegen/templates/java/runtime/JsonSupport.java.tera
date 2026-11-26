@@ -500,6 +500,11 @@ public final class JsonSupport {
         return mapper.apply(node);
     }
 
+    /** {@link #asList}, or {@code null} for a field the row does not carry. */
+    public static <T> List<T> asListIfPresent(JsonNode node, Function<JsonNode, T> mapper) {
+        return node == null ? null : asList(node, mapper);
+    }
+
     public static <T> List<T> asList(JsonNode node, Function<JsonNode, T> mapper) {
         if (node == null || node.isNull() || !node.isArray()) {
             return List.of();

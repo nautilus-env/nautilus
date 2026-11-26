@@ -1013,6 +1013,7 @@ where
         data,
         transaction_id: client.transaction_id(),
         return_data: true,
+        omit: None,
     };
 
     let rows = handlers::handle_create_typed(state.as_ref(), params)
@@ -1042,6 +1043,7 @@ where
         data,
         transaction_id: client.transaction_id(),
         return_data: true,
+        omit: None,
     };
 
     let rows = handlers::handle_create_many_typed(state.as_ref(), params)
@@ -1073,6 +1075,7 @@ where
         data,
         transaction_id: client.transaction_id(),
         return_data: true,
+        omit: None,
     };
 
     let rows = handlers::handle_update_typed(state.as_ref(), params)
@@ -1105,6 +1108,7 @@ where
         update,
         transaction_id: client.transaction_id(),
         return_data: true,
+        omit: None,
     };
 
     let rows = handlers::handle_upsert_typed(state.as_ref(), params)

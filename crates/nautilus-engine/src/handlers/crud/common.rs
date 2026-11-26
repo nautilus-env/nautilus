@@ -46,6 +46,42 @@ impl MutationResultData {
             MutationResultData::Rows(rows) => rows.len(),
         }
     }
+
+    /// The result without the columns named in `hidden`, the row keys
+    /// [`left_out_columns`] returns.
+    pub(super) fn without_columns(self, hidden: &[String]) -> Self {
+        match self {
+            MutationResultData::Rows(mut rows) if !hidden.is_empty() => {
+                for row in &mut rows {
+                    row.retain_columns(|name| !hidden.iter().any(|column| column == name));
+                }
+                MutationResultData::Rows(rows)
+            }
+            other => other,
+        }
+    }
+}
+
+/// The row keys of the columns a write's returned rows leave out: the
+/// `@omit` fields of `model_name` and those its `omit` argument names, read
+/// and checked before the write runs so a bad `omit` changes nothing.
+pub(super) fn left_out_columns(
+    state: &EngineState,
+    model_name: &str,
+    omit: Option<&JsonValue>,
+) -> Result<Vec<String>, ProtocolError> {
+    let model = crate::handlers::get_model_or_error(state, model_name)?;
+    let metadata = state.model_metadata(model);
+    let omit = match omit {
+        Some(omit) => crate::filter::parse_omit(
+            omit,
+            metadata.field_types(),
+            state.relation_map_for_model(model)?,
+            "omit",
+        )?,
+        None => crate::filter::OmitMap::new(),
+    };
+    metadata.left_out_columns(&omit, "omit")
 }
 
 /// The primary key or unique constraint whose columns are exactly `keys`, or

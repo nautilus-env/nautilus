@@ -2431,6 +2431,118 @@ fn generated_java_relation_counts() {
     );
 }
 
+const OMIT_MODELS: &str = r#"
+model Member {
+  id           Int       @id
+  email        String
+  displayName  String    @map("display_name")
+  passwordHash String    @omit @map("password_hash")
+  apiToken     String?   @omit @map("api_token")
+  tags         String[]  @omit @store(json)
+  posts        Article[]
+  @@map("members")
+}
+
+model Article {
+  id       Int    @id
+  title    String
+  body     String @omit
+  memberId Int    @omit @map("member_id")
+  member   Member @relation(fields: [memberId], references: [id])
+  @@map("articles")
+}
+"#;
+
+/// `@omit` fields and `omit` through the Python client: reads, a single-row
+/// read that goes through `findFirst`, included rows and their grouping key,
+/// a streamed read and every write that returns rows, each field read as
+/// `None` and left out of `model_fields_set` when the result omits it.
+#[test]
+fn generated_python_omit() {
+    let schema = format!(
+        r#"
+datasource db {{ provider = "sqlite" url = env("DATABASE_URL") }}
+generator client {{ provider = "nautilus-client-py" interface = "async" output = "./pyclient" }}
+{OMIT_MODELS}"#
+    );
+    let Some(values) = run_generated_python(
+        &schema,
+        "omit.sqlite",
+        (
+            "run_python_omit.py",
+            include_str!("fixtures/stream_runtime_e2e/run_python_omit.py"),
+        ),
+        "Python omit",
+    ) else {
+        return;
+    };
+    assert_eq!(values.get("omit").map(String::as_str), Some("ok"));
+}
+
+/// [`generated_python_omit`] through the JavaScript client, where an omitted
+/// field is a key the object does not have.
+#[test]
+fn generated_js_omit() {
+    let Some(values) = run_generated_js(
+        OMIT_MODELS,
+        (
+            "run_js_omit.mjs",
+            include_str!("fixtures/stream_runtime_e2e/run_js_omit.mjs"),
+        ),
+        "JavaScript omit",
+    ) else {
+        return;
+    };
+    assert_eq!(values.get("omit").map(String::as_str), Some("ok"));
+}
+
+/// [`generated_python_omit`] through `omit(...)` on the Java builders and the
+/// `create`/`createMany` overloads that take one.
+#[test]
+fn generated_java_omit() {
+    let Some(values) = run_generated_java(
+        OMIT_MODELS,
+        (
+            "OmitE2e",
+            include_str!("fixtures/stream_runtime_e2e/OmitE2e.java.tpl"),
+        ),
+        "java omit e2e",
+    ) else {
+        return;
+    };
+    assert_eq!(values.get("omit").map(String::as_str), Some("ok"));
+}
+
+const JS_OMIT_SCHEMA: &str = r#"
+datasource db { provider = "sqlite" url = env("DATABASE_URL") }
+model Member {
+  id           Int      @id
+  name         String
+  passwordHash String   @omit @map("password_hash")
+  bio          String?  @omit
+  invitedById  Int?     @map("invited_by_id")
+  invitedBy    Member?  @relation(name: "Invites", fields: [invitedById], references: [id])
+  invitees     Member[] @relation(name: "Invites")
+}
+"#;
+
+/// The TypeScript types of `@omit` and `omit`: an `@omit` field is optional on
+/// the model, a read or write with a literal `omit` drops the fields it leaves
+/// out and makes the ones it brings back required, and an `omit` names the
+/// model's own fields other than the primary key.
+#[test]
+fn generated_js_omit_compiles() {
+    let Some(dependencies) = typescript_dependencies() else {
+        return;
+    };
+    check_typescript_consumer(
+        &dependencies,
+        &validate(JS_OMIT_SCHEMA),
+        include_str!("fixtures/stream_runtime_e2e/js_omit_consumer.ts"),
+        "generated TypeScript omit",
+    );
+}
+
 const JS_RELATION_COUNT_SCHEMA: &str = r#"
 datasource db { provider = "sqlite" url = env("DATABASE_URL") }
 model Author {

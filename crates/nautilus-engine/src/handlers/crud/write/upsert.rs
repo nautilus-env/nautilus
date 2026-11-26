@@ -18,7 +18,8 @@ use super::read_back::read_back_upserted_row;
 use crate::conversion::{count_result, mutation_result};
 use crate::filter::qualify_filter_columns;
 use crate::handlers::crud::common::{
-    MutationResultData, execute_mutation_result, matching_unique_constraint, protocol_filter_body,
+    MutationResultData, execute_mutation_result, left_out_columns, matching_unique_constraint,
+    protocol_filter_body,
 };
 use crate::handlers::{field_marker, get_writable_model_or_error, parse_params};
 use crate::state::EngineState;
@@ -192,6 +193,18 @@ async fn execute_upsert(
     .await
 }
 
+/// [`execute_upsert`] for a caller that answers with the returned rows, which
+/// leave out the columns the result omits.
+async fn upsert_result(
+    state: &EngineState,
+    params: UpsertParams,
+) -> Result<MutationResultData, ProtocolError> {
+    let hidden = left_out_columns(state, &params.model, params.omit.as_ref())?;
+    Ok(execute_upsert(state, params)
+        .await?
+        .without_columns(&hidden))
+}
+
 /// Handle `query.upsert`.
 pub(in crate::handlers) async fn handle_upsert(
     state: &EngineState,
@@ -200,7 +213,7 @@ pub(in crate::handlers) async fn handle_upsert(
     let params: UpsertParams = parse_params(&request, "upsert")?;
 
     let format = RowFormat::for_version(params.protocol_version);
-    match execute_upsert(state, params).await? {
+    match upsert_result(state, params).await? {
         MutationResultData::Rows(rows) => mutation_result(&rows, format),
         MutationResultData::Count(count) => count_result(count),
     }
@@ -211,14 +224,14 @@ pub(in crate::handlers) async fn handle_upsert_embedded(
     request: RpcRequest,
 ) -> Result<Vec<Row>, ProtocolError> {
     let params: UpsertParams = parse_params(&request, "upsert")?;
-    execute_upsert(state, params).await?.into_rows("upsert")
+    upsert_result(state, params).await?.into_rows("upsert")
 }
 
 pub(in crate::handlers) async fn handle_upsert_typed(
     state: &EngineState,
     params: UpsertParams,
 ) -> Result<Vec<Row>, ProtocolError> {
-    execute_upsert(state, params).await?.into_rows("upsert")
+    upsert_result(state, params).await?.into_rows("upsert")
 }
 
 #[cfg(test)]

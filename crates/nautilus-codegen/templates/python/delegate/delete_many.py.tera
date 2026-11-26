@@ -4,6 +4,7 @@
         *,
         where: Optional[{{ model_name }}WhereInput] = None,
         return_data: bool = False,
+        omit: Optional[{{ model_name }}OmitInput] = None,
     ) -> Union[List[{{ model_name }}], int]:
         """Delete all {{ model_name }} records matching ``where``.
 
@@ -11,6 +12,8 @@
             where: Filter conditions. If ``None``, all records are deleted.
             return_data: When ``True`` returns the deleted records (uses
                 ``RETURNING``). Defaults to ``False`` for efficiency.
+            omit: Fields to leave out of the returned records, or ``@omit``
+                fields to bring back (``{"password": False}``).
 
         Returns:
             ``int`` (affected-row count) when ``return_data=False`` (default),
@@ -23,6 +26,8 @@
             "filter": _process_where_filters(where or {}, _{{ table_name }}_py_to_db),
             "returnData": return_data,
         }
+        if omit is not None and return_data:
+            _payload["omit"] = _serialize_{{ snake_name }}_omit(omit)
         _state: Dict[str, Any] = {}
         try:
             _before_ctx = _{{ snake_name }}_event_context(

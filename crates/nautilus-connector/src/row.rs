@@ -143,6 +143,12 @@ impl Row {
         self.index = OnceLock::new();
     }
 
+    /// Keep only the columns whose name `keep` accepts, in their order.
+    pub fn retain_columns(&mut self, mut keep: impl FnMut(&str) -> bool) {
+        self.columns.retain(|(name, _)| keep(name));
+        self.index = OnceLock::new();
+    }
+
     /// Get a value by column position (0-indexed).
     pub fn get_by_pos(&self, idx: usize) -> Option<&Value> {
         self.columns.get(idx).map(|(_, v)| v)

@@ -393,6 +393,7 @@ fn format_field_attrs_short(attrs: &[FieldAttribute]) -> String {
             FieldAttribute::Id => Some("@id".to_string()),
             FieldAttribute::Unique => Some("@unique".to_string()),
             FieldAttribute::Ignore { .. } => Some("@ignore".to_string()),
+            FieldAttribute::Omit { .. } => Some("@omit".to_string()),
             FieldAttribute::Default(expr, _) => {
                 Some(format!("@default({})", crate::formatter::format_expr(expr)))
             }

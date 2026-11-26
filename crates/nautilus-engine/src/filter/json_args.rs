@@ -14,10 +14,14 @@ use nautilus_protocol::ProtocolError;
 use nautilus_schema::ir::{ResolvedFieldType, ScalarType};
 
 use super::context::SchemaContext;
-use super::include::{parse_include, parse_select};
+use super::include::{parse_include, parse_omit, parse_select};
 use super::ordering::{parse_int, parse_order_by, parse_signed_int};
-use super::types::{FieldTypeMap, FilterFieldType, QueryArgs, RelationMap, VectorNearestQuery};
-use super::validate::{ensure_nearest_supported, ensure_select_include_exclusive};
+use super::types::{
+    FieldTypeMap, FilterFieldType, OmitMap, QueryArgs, RelationMap, VectorNearestQuery,
+};
+use super::validate::{
+    ensure_nearest_supported, ensure_select_include_exclusive, ensure_select_omit_exclusive,
+};
 use super::where_filter::parse_where_filter;
 use crate::conversion::{json_to_value, json_to_value_field};
 
@@ -54,8 +58,9 @@ pub(crate) fn ensure_known_arg_keys(
 }
 
 /// The `args` keys a read query accepts.
-const FIND_ARG_KEYS: [&str; 9] = [
-    "where", "orderBy", "take", "skip", "cursor", "include", "select", "distinct", "nearest",
+const FIND_ARG_KEYS: [&str; 10] = [
+    "where", "orderBy", "take", "skip", "cursor", "include", "select", "omit", "distinct",
+    "nearest",
 ];
 
 impl QueryArgs {
@@ -126,6 +131,7 @@ impl QueryArgs {
                     skip: None,
                     include: HashMap::new(),
                     select: HashSet::new(),
+                    omit: OmitMap::new(),
                     counts: RelationCounts::None,
                     cursor: None,
                     backward: false,
@@ -216,6 +222,11 @@ impl QueryArgs {
             None => (HashSet::new(), RelationCounts::None),
         };
         ensure_select_include_exclusive(&select, &include, &include_counts)?;
+        let omit = match args.get("omit") {
+            Some(omit_value) => parse_omit(omit_value, field_types, relations, "omit")?,
+            None => OmitMap::new(),
+        };
+        ensure_select_omit_exclusive(&select, &omit)?;
         let counts = if include_counts.is_none() {
             select_counts
         } else {
@@ -268,6 +279,7 @@ impl QueryArgs {
             skip,
             include,
             select,
+            omit,
             counts,
             cursor,
             backward,

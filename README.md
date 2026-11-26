@@ -1064,6 +1064,66 @@ In Rust, a read that counts or orders by a count runs on the embedded engine;
 `EngineMode::Never` refuses it, and the `find_*_select` projections do not
 take counts.
 
+### Omitting fields
+
+`@omit` on a field leaves it out of every result: reads, included rows at any
+depth, streamed chunks and the rows a write returns. The engine applies it, so
+every client gets it from the schema alone. The field can still be written,
+filtered, sorted and grouped on.
+
+```prisma
+model User {
+  id           Int    @id
+  email        String @unique
+  passwordHash String @omit
+}
+```
+
+A query brings an `@omit` field back with `omit: {field: false}`, or by naming
+it in `select`, and leaves any other field out with `omit: {field: true}`. Reads
+(`findMany`, `findFirst`, `findUnique` and their `OrThrow` forms, streams), the
+`include` of a relation and the writes that return rows (`create`,
+`createMany`, `update`, `upsert`, `delete`, and `deleteMany` with `returnData`)
+take `omit`.
+
+```python
+user = await client.user.find_unique(where={"id": 1})
+user.password_hash                      # None, and not in model_fields_set
+user = await client.user.find_unique(where={"id": 1}, omit={"password_hash": False})
+created = await client.user.create(data, omit={"email": True})
+```
+
+```typescript
+const user = await client.user.findUnique({ where: { id: 1 }, omit: { passwordHash: false } });
+user?.passwordHash;                     // string: a literal omit types the result
+const posts = await client.post.findMany({ include: { author: { omit: { email: true } } } });
+```
+
+```java
+User user = client.user().findUnique(f -> f.where(w -> w.id(1)).omit(o -> o.passwordHash(false))).join();
+User created = client.user().create(c -> c.id(2).email("b@x.io").passwordHash("…"), o -> o.email()).join();
+```
+
+```rust
+// Model results never carry an @omit field; a typed projection reads it.
+let user = User::nautilus(&client).find_first(args.clone()).await?.unwrap();
+assert!(user.password_hash.is_none());
+let hashes = User::nautilus(&client)
+    .find_many_select(args, |c| (c.id(), c.password_hash()))
+    .await?;
+```
+
+An omitted field reads as `None` in Python and is left out of
+`model_fields_set`; TypeScript objects do not have the key, and the model type
+marks an `@omit` field optional; Java reads `null`. In Rust an `@omit` field is
+an `Option` on the model struct and `None` in every model result, on every
+engine mode; read it with a `find_*_select` projection. `select` and `omit`
+cannot be used together, and the primary key, which every result carries,
+cannot be left out (`@omit` is also refused on relation fields). A column an
+include or the `distinct` emulation of SQLite and MySQL needs as a key is still
+read, and dropped before the result is written. Raw queries return what their
+SQL selects.
+
 ### Streaming Reads
 
 Use `findMany` / `find_many` when you want the final collection in memory and

@@ -82,6 +82,8 @@ pub struct IncludeNode {
     pub order_by: Vec<OrderBy>,
     /// Relation counts each child row carries under `_count`.
     pub counts: RelationCounts,
+    /// The child fields `omit` leaves out or brings back; see [`QueryArgs::omit`].
+    pub omit: OmitMap,
 }
 
 impl IncludeNode {
@@ -94,9 +96,14 @@ impl IncludeNode {
             skip: None,
             order_by: vec![],
             counts: RelationCounts::None,
+            omit: OmitMap::new(),
         }
     }
 }
+
+/// An `omit` argument by field name: `true` leaves a scalar field out of the
+/// result, `false` brings back one the schema marks `@omit`.
+pub type OmitMap = HashMap<String, bool>;
 
 /// pgvector nearest-neighbor search specification parsed from query args.
 #[derive(Debug, Clone)]
@@ -126,6 +133,9 @@ pub struct QueryArgs {
     /// columns. Holds `_count` too when `select` asks for relation counts, so a
     /// `select` of `_count` alone still projects only the primary key.
     pub select: HashSet<String>,
+    /// The fields `omit` leaves out or brings back, when `select` is empty.
+    /// Every other field follows the schema: an `@omit` field is left out.
+    pub omit: OmitMap,
     /// Relation counts each row carries under `_count`, asked for in either
     /// `include` or `select`.
     pub counts: RelationCounts,

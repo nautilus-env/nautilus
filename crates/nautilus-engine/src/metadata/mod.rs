@@ -13,7 +13,7 @@ use nautilus_protocol::ProtocolError;
 use nautilus_schema::ir::{CompositeTypeIr, ModelIr};
 
 use crate::conversion::ValueHint;
-use crate::filter::{FieldTypeMap, RelationMap};
+use crate::filter::{FieldTypeMap, OmitMap, RelationMap};
 
 pub(crate) use fields::{
     PrimaryKeyFieldMetadata, ScalarFieldMetadata, build_db_to_logical_map, build_field_type_map,
@@ -96,6 +96,51 @@ impl ModelMetadata {
 
     pub(crate) fn primary_key_fields(&self) -> &[PrimaryKeyFieldMetadata] {
         &self.primary_key_fields
+    }
+
+    /// Whether a result asked for with `omit` can leave out a scalar column:
+    /// when not, it carries every one.
+    pub(crate) fn omits_any(&self, omit: &OmitMap) -> bool {
+        !omit.is_empty()
+            || self
+                .scalar_fields
+                .iter()
+                .any(ScalarFieldMetadata::is_omitted)
+    }
+
+    /// Refuse an `omit` (named `path` in the message) that leaves out a field
+    /// of the primary key, which every result carries.
+    pub(crate) fn ensure_omittable(&self, omit: &OmitMap, path: &str) -> Result<(), ProtocolError> {
+        let Some(key) = self.primary_key_fields.iter().find(|key| {
+            omit.get(key.logical_name())
+                .or_else(|| omit.get(key.db_name()))
+                .is_some_and(|left_out| *left_out)
+        }) else {
+            return Ok(());
+        };
+        Err(ProtocolError::InvalidParams(format!(
+            "{path} cannot leave out '{}': the primary key is part of every result",
+            key.logical_name()
+        )))
+    }
+
+    /// The row keys (`table__column`) of the scalar columns a result asked for
+    /// with `omit` leaves out, after checking it with [`Self::ensure_omittable`].
+    pub(crate) fn left_out_columns(
+        &self,
+        omit: &OmitMap,
+        path: &str,
+    ) -> Result<Vec<String>, ProtocolError> {
+        if !self.omits_any(omit) {
+            return Ok(Vec::new());
+        }
+        self.ensure_omittable(omit, path)?;
+        Ok(self
+            .scalar_fields
+            .iter()
+            .filter(|field| field.is_left_out(omit))
+            .map(|field| field.marker().alias())
+            .collect())
     }
 
     /// The relation map for this model, built on first use and cached.

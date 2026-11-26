@@ -15,6 +15,7 @@ from ._{{ snake_name }}_codec import (
     _serialize_{{ snake_name }}_include_args as _serialize_{{ snake_name }}_include_args,
     _serialize_{{ snake_name }}_include as _serialize_{{ snake_name }}_include,
     _serialize_{{ snake_name }}_select as _serialize_{{ snake_name }}_select,
+    _serialize_{{ snake_name }}_omit as _serialize_{{ snake_name }}_omit,
     _coerce_{{ snake_name }}_scalar as _coerce_{{ snake_name }}_scalar,
     _{{ snake_name }}_reader as _{{ snake_name }}_reader,
     _{{ snake_name }}_models as _{{ snake_name }}_models,

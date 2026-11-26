@@ -32,8 +32,8 @@
                         |row| {
                             decode_model_row_with_hints(
                                 row,
-                                all_scalar_decode_slots(),
-                                all_scalar_value_hints(),
+                                result_scalar_decode_slots(),
+                                result_scalar_value_hints(),
                             )
                         },
                     )

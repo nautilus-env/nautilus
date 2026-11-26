@@ -104,7 +104,12 @@ fn model_context(
 
     context.insert("create_fields", &fields.create);
     context.insert("updated_at_fields", &fields.updated_at);
-    context.insert("all_scalar_fields", &fields.scalar);
+    let result_scalar_fields: Vec<_> = fields
+        .scalar
+        .iter()
+        .filter(|field| !field.is_omitted)
+        .collect();
+    context.insert("result_scalar_fields", &result_scalar_fields);
     context.insert("numeric_fields", &fields.numeric);
     context.insert("min_max_fields", &fields.min_max);
     context.insert("nested_order_by_fields", &nested_order_by_fields);

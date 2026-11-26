@@ -17,7 +17,7 @@ use serde_json::{Map as JsonMap, Value as JsonValue};
 use super::input::{FieldInputMode, field_input_value};
 use crate::conversion::normalize_rows_with_hints;
 use crate::handlers::crud::common::{MutationResultData, parse_and_qualify_model_filter};
-use crate::handlers::crud::read::build_find_unique_sql;
+use crate::handlers::crud::read::{Projection, build_find_unique_sql};
 use crate::state::EngineState;
 
 /// Whether the database supplies this field's value on insert without being
@@ -145,12 +145,8 @@ pub(super) async fn read_back_upserted_row(
         metadata.logical_to_db(),
     )?;
 
-    let (sql, row_hints) = build_find_unique_sql(
-        state,
-        model,
-        qualified_filter,
-        &std::collections::HashSet::new(),
-    )?;
+    let (sql, row_hints) =
+        build_find_unique_sql(state, model, qualified_filter, Projection::Every)?;
 
     let rows = normalize_rows_with_hints(
         state.execute_output_on(&sql, "Query", tx_id).await?,

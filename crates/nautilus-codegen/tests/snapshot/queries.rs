@@ -267,8 +267,8 @@ fn test_python_single_row_finds_use_dedicated_engine_methods() {
         "expected generated Python find_unique() to call query.findUnique when possible:\n{py_model}"
     );
     assert!(
-        py_model.contains("if select is not None or include is not None:"),
-        "expected generated Python find_unique() to fall back to the single-row projection path when select/include are used:\n{py_model}"
+        py_model.contains("if select is not None or include is not None or omit is not None:"),
+        "expected generated Python find_unique() to fall back to the single-row projection path when select/include/omit are used:\n{py_model}"
     );
     assert!(
         !py_model.contains("rows = self.find_many(where=where, order_by=order_by, take=1, select=select, include=include)"),
@@ -346,8 +346,8 @@ fn test_js_single_row_finds_use_dedicated_engine_methods() {
         "expected generated JS findUnique() to call query.findUnique when possible:\n{js_model}"
     );
     assert!(
-        js_model.contains("if (args.select != null || args.include != null)"),
-        "expected generated JS findUnique() to fall back to the single-row projection path when select/include are used:\n{js_model}"
+        js_model.contains("if (args.select != null || args.include != null || args.omit != null)"),
+        "expected generated JS findUnique() to fall back to the single-row projection path when select/include/omit are used:\n{js_model}"
     );
     assert!(
         !js_model.contains("const rows = await this.findMany({ where: args?.where, orderBy: args?.orderBy, take: 1, select: args?.select, include: args?.include });"),

@@ -107,6 +107,9 @@ pub struct FieldIr {
     /// Whether the field carries `@ignore` — the column exists but Nautilus
     /// does not manage it. See [`SchemaIr::without_ignored`](super::SchemaIr::without_ignored).
     pub is_ignored: bool,
+    /// Whether the field carries `@omit` — left out of every result unless a
+    /// query asks for it.
+    pub is_omitted: bool,
     /// Span of the field declaration.
     pub span: Span,
 }

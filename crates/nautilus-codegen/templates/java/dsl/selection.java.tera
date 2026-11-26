@@ -35,6 +35,35 @@
 {% include "dsl/serializable_tail.java.tera" %}
     }
 
+    /** The fields {@code omit(...)} leaves out of a result, or the {@code @omit} ones it brings back. */
+    public static final class Omit implements WireSerializable {
+        private final ObjectNode node = JsonSupport.object();
+
+{%- for name in omittable_field_names %}
+        /** Leave {{ name }} out of the result. */
+        public Omit {{ name }}() {
+            return {{ name }}(true);
+        }
+
+        /** Leave {{ name }} out of the result ({@code true}), or bring it back ({@code false}). */
+        public Omit {{ name }}(boolean omitted) {
+            this.node.put("{{ name }}", omitted);
+            return this;
+        }
+
+{%- endfor %}
+{% include "dsl/serializable_tail.java.tera" %}
+    }
+
+    /** The {@code omit} node {@code spec} builds. */
+    public static ObjectNode buildOmit(Consumer<Omit> spec) {
+        Omit omit = new Omit();
+        if (spec != null) {
+            spec.accept(omit);
+        }
+        return omit.node();
+    }
+
     public static final class Include implements WireSerializable {
         private final ObjectNode node = JsonSupport.object();
 

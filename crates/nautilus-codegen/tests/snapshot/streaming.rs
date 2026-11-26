@@ -121,11 +121,11 @@ fn test_js_async_delegate_exposes_stream_many() {
     let dts_code = generated_named_file(&dts_models, "user.d.ts");
 
     assert!(
-        dts_code.contains("streamMany(args?: Omit<UserFindManyArgs, 'select'>"),
+        dts_code.contains("streamMany<const O extends UserOmitInput = {}>(args?: Omit<UserFindManyArgs, 'select' | 'omit'>"),
         "expected generated JS typings to expose streamMany():\n{dts_code}"
     );
     assert!(
-        dts_code.contains("): AsyncIterable<UserModel>;"),
+        dts_code.contains("): AsyncIterable<UserOmitted<O>>;"),
         "expected generated JS streamMany() typings to return an AsyncIterable:\n{dts_code}"
     );
     assert!(

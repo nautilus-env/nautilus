@@ -47,6 +47,7 @@ class FindMany{{ field.target_model }}ArgsFrom{{ model_name }}(TypedDict, total=
     cursor: NotRequired[Dict[str, Any]]
     distinct: NotRequired[List["{{ field.target_model }}ComparableFieldKeys"]]
     {% endif %}
+    omit: NotRequired["{{ field.target_model }}OmitInput"]
     include: NotRequired["{{ field.target_model }}IncludeRecursive1"]
 
 {% endfor %}
@@ -77,6 +78,7 @@ class FindMany{{ field.target_model }}ArgsFrom{{ model_name }}Recursive{{ d }}(T
     cursor: NotRequired[Dict[str, Any]]
     distinct: NotRequired[List["{{ field.target_model }}ComparableFieldKeys"]]
     {% endif %}
+    omit: NotRequired["{{ field.target_model }}OmitInput"]
     {% if d < recursive_type_depth %}
     include: NotRequired["{{ field.target_model }}IncludeRecursive{{ d + 1 }}"]
     {% endif %}

@@ -5,6 +5,7 @@
         where: Optional[{{ model_name }}WhereInput] = None,
         data: {{ model_name }}UpdateInput,
         return_data: bool = True,
+        omit: Optional[{{ model_name }}OmitInput] = None,
     ) -> Union[List[{{ model_name }}], int]:
         """Update {{ model_name }} records matching ``where``.
 
@@ -14,6 +15,8 @@
             return_data: When ``True`` (default) returns the updated records.
                 Set to ``False`` for bulk updates to skip ``RETURNING`` overhead;
                 the affected-row count is returned instead.
+            omit: Fields to leave out of the returned records, or ``@omit``
+                fields to bring back (``{"password": False}``).
 
         Returns:
             ``List[{{ model_name }}]`` when ``return_data=True``, or ``int``
@@ -31,6 +34,8 @@
             "data": _process_create_data(data, _{{ table_name }}_py_to_db),
             "returnData": return_data,
         }
+        if omit is not None:
+            _payload["omit"] = _serialize_{{ snake_name }}_omit(omit)
         _state: Dict[str, Any] = {}
         try:
             _before_ctx = _{{ snake_name }}_event_context(

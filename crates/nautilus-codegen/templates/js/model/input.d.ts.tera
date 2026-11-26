@@ -157,7 +157,7 @@ export interface {{ model_name }}Model {
 {%- if f.doc_comment %}
   /** {{ f.doc_comment }} */
 {%- endif %}
-  {{ f.name }}: {{ f.ts_type }};
+  {{ f.name }}{% if f.is_omitted %}?{% endif %}: {{ f.ts_type }};
 {%- endfor %}
 {%- for f in relation_fields %}
 {%- if f.doc_comment %}
@@ -263,6 +263,21 @@ export interface {{ model_name }}SelectInput {
 {%- endif %}
 }
 
+/** Fields to leave out of {{ model_name }} results (`true`), or to bring back when the schema marks them `@omit` (`false`). */
+export interface {{ model_name }}OmitInput {
+{%- for field in scalar_fields %}
+{%- if not field.is_pk %}
+  {{ field.name }}?: boolean;
+{%- endif %}
+{%- endfor %}
+}
+
+/** A {{ model_name }} as a read with `omit: O` returns it: without the fields `O` leaves out, with those it brings back. */
+export type {{ model_name }}Omitted<O extends {{ model_name }}OmitInput> = Omit<
+  {{ model_name }}Model,
+  { [K in keyof O]-?: O[K] extends true ? K : never }[keyof O]
+> & { [K in keyof O as O[K] extends false ? K : never]-?: Exclude<{{ model_name }}Model[K & keyof {{ model_name }}Model], undefined> };
+
 export type {{ model_name }}PrimaryKeyKeys = {% if primary_key_fields | length > 0 %}{% for f in primary_key_fields %}'{{ f }}'{% if not loop.last %} | {% endif %}{% endfor %}{% else %}never{% endif %};
 export type {{ model_name }}TruthySelectKeys<S extends {{ model_name }}SelectInput> = {
   [K in keyof S]-?: S[K] extends true ? K : never;
@@ -294,6 +309,7 @@ export interface FindMany{{ field.target_model }}ArgsFrom{{ model_name }} {
   distinct?: {{ field.target_model }}ComparableFieldKeys[];
 {%- endif %}
   include?:  {{ field.target_model }}IncludeInput;
+  omit?:     {{ field.target_model }}OmitInput;
 }
 {%- endfor %}
 

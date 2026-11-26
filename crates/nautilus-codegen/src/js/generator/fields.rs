@@ -34,6 +34,9 @@ pub(super) struct JsFieldContext {
     pub(super) has_default: bool,
     pub(super) default: String,
     pub(super) is_pk: bool,
+    /// `true` for an `@omit` field, which a model carries only when the
+    /// query brings it back.
+    pub(super) is_omitted: bool,
     pub(super) doc_comment: String,
     pub(super) index: usize,
 }
@@ -145,6 +148,7 @@ pub(super) fn build_scalar_fields(
             has_default: default_val.is_some(),
             default: default_val.unwrap_or_default(),
             is_pk: scalar.is_pk,
+            is_omitted: field.is_omitted,
             doc_comment: scalar.doc_comment.clone(),
             index: scalar.index,
         });

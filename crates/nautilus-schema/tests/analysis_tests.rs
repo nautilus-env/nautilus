@@ -591,6 +591,11 @@ fn completion_after_at_returns_field_attributes() {
         "missing 'unique' attribute: {:?}",
         labels
     );
+    assert!(
+        labels.contains(&"omit"),
+        "missing 'omit' attribute: {:?}",
+        labels
+    );
 }
 
 #[test]

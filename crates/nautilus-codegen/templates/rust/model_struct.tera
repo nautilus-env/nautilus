@@ -11,7 +11,13 @@ pub struct {{ model_name }} {
 {%- if field.name != field.logical_name %}
     #[serde(alias = "{{ field.logical_name }}")]
 {%- endif %}
+{%- if field.is_omitted %}
+    /// `@omit`: `None` in every model result; read it with a typed projection.
+    #[serde(default)]
+    pub {{ field.name }}: {{ field.model_rust_type }},
+{%- else %}
     pub {{ field.name }}: {{ field.rust_type }},
+{%- endif %}
 {%- endfor %}
 {%- for field in relation_fields %}
     #[serde(default, alias = "{{ field.name }}_json")]

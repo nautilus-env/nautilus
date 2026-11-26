@@ -19,7 +19,9 @@ use super::input::{
     should_omit_server_default,
 };
 use crate::conversion::{count_result, mutation_result};
-use crate::handlers::crud::common::{MutationResultData, execute_mutation_result};
+use crate::handlers::crud::common::{
+    MutationResultData, execute_mutation_result, left_out_columns,
+};
 use crate::handlers::{field_marker, get_writable_model_or_error, parse_params};
 use crate::state::EngineState;
 
@@ -199,6 +201,18 @@ fn render_insert(
         .map_err(|e| ProtocolError::QueryPlanning(format!("Failed to render SQL: {}", e)))
 }
 
+/// [`execute_create_many`] for a caller that answers with the returned rows, which
+/// leave out the columns the result omits.
+async fn create_many_result(
+    state: &EngineState,
+    params: CreateManyParams,
+) -> Result<MutationResultData, ProtocolError> {
+    let hidden = left_out_columns(state, &params.model, params.omit.as_ref())?;
+    Ok(execute_create_many(state, params)
+        .await?
+        .without_columns(&hidden))
+}
+
 /// Handle `query.createMany`.
 pub(in crate::handlers) async fn handle_create_many(
     state: &EngineState,
@@ -207,7 +221,7 @@ pub(in crate::handlers) async fn handle_create_many(
     let params: CreateManyParams = parse_params(&request, "createMany")?;
 
     let format = RowFormat::for_version(params.protocol_version);
-    match execute_create_many(state, params).await? {
+    match create_many_result(state, params).await? {
         MutationResultData::Rows(rows) => mutation_result(&rows, format),
         MutationResultData::Count(count) => count_result(count),
     }
@@ -218,7 +232,7 @@ pub(in crate::handlers) async fn handle_create_many_embedded(
     request: RpcRequest,
 ) -> Result<Vec<Row>, ProtocolError> {
     let params: CreateManyParams = parse_params(&request, "createMany")?;
-    execute_create_many(state, params)
+    create_many_result(state, params)
         .await?
         .into_rows("createMany")
 }
@@ -227,7 +241,7 @@ pub(in crate::handlers) async fn handle_create_many_typed(
     state: &EngineState,
     params: CreateManyParams,
 ) -> Result<Vec<Row>, ProtocolError> {
-    execute_create_many(state, params)
+    create_many_result(state, params)
         .await?
         .into_rows("createMany")
 }

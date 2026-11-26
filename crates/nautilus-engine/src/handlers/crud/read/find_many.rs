@@ -80,7 +80,9 @@ pub(in crate::handlers::crud) async fn execute_find_many_rows(
         rows.reverse();
     }
 
-    hydrate_rows_with_includes(state, model, rows, &plan.include, tx_id).await
+    let mut rows = hydrate_rows_with_includes(state, model, rows, &plan.include, tx_id).await?;
+    rows.drop_columns(&plan.hidden);
+    Ok(rows)
 }
 
 /// The rows a `findMany` or `findFirst` answers with, and the format of the

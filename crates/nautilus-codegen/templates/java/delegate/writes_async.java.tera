@@ -5,20 +5,40 @@
             if (spec != null) {
                 spec.accept(input);
             }
-            return createInternal(input);
+            return createInternal(input, null);
+        });
+    }
+{% endif %}
+
+{%- if not is_view %}
+    /** Create a {{ model_name }}, its returned row leaving out or bringing back the fields {@code omit} names. */
+    public CompletableFuture<{{ model_name }}> create(Consumer<{{ dsl_name }}.CreateInput> spec, Consumer<{{ dsl_name }}.Omit> omit) {
+        return async(() -> {
+            {{ dsl_name }}.CreateInput input = new {{ dsl_name }}.CreateInput();
+            if (spec != null) {
+                spec.accept(input);
+            }
+            return createInternal(input, {{ dsl_name }}.buildOmit(omit));
         });
     }
 {% endif %}
 
 {%- if not is_view %}
     public CompletableFuture<{{ model_name }}> create({{ dsl_name }}.CreateInput data) {
-        return async(() -> createInternal(data == null ? new {{ dsl_name }}.CreateInput() : data));
+        return async(() -> createInternal(data == null ? new {{ dsl_name }}.CreateInput() : data, null));
     }
 {% endif %}
 
 {%- if not is_view %}
     public CompletableFuture<List<{{ model_name }}>> createMany(List<{{ dsl_name }}.CreateInput> data) {
-        return async(() -> createManyInternal(data));
+        return async(() -> createManyInternal(data, null));
+    }
+{% endif %}
+
+{%- if not is_view %}
+    /** Create several {{ model_name }} rows, the returned ones leaving out or bringing back the fields {@code omit} names. */
+    public CompletableFuture<List<{{ model_name }}>> createMany(List<{{ dsl_name }}.CreateInput> data, Consumer<{{ dsl_name }}.Omit> omit) {
+        return async(() -> createManyInternal(data, {{ dsl_name }}.buildOmit(omit)));
     }
 {% endif %}
 

@@ -437,6 +437,20 @@ What the relation counts (see Added) change for existing code:
   `Select` a `table_alias`, and the engine's `QueryArgs` and `IncludeNode` a
   `counts`.
 
+### ⚠️ Breaking — `@omit`
+
+What `@omit` and `omit` (see Added) change for existing code:
+
+- TypeScript: the read and write methods of a delegate are generic in the
+  `omit` they take (`findMany<const O extends UserOmitInput = {}>(…)`) and
+  resolve to `UserOmitted<O>`, which without an `omit` has the fields of
+  `UserModel`.
+- For crates that depend on Nautilus directly: `FieldAttribute::Omit` and
+  `FieldIr::is_omitted` in the schema crate; an `omit` on the engine's
+  `QueryArgs` and `IncludeNode`, and an `omit: Option<Value>` on the protocol's
+  `CreateParams`, `CreateManyParams`, `UpdateParams`, `DeleteParams` and
+  `UpsertParams`, which struct literals have to set.
+
 ### Added
 
 - **`nautilus update`.** The CLI only said that a newer version existed and
@@ -531,6 +545,31 @@ What the relation counts (see Added) change for existing code:
   each with an optional filter) and `OrderBy::by_relation_count` orders by
   one; such a read runs on the embedded engine, and a client in
   `EngineMode::Never` refuses it.
+- **`@omit` and `omit`.** `password String @omit` leaves the field out of every
+  result: reads, included rows at any depth, streamed chunks and the rows a
+  write returns, for every client, since the engine applies it. A query brings
+  it back with `omit: {"password": false}` or by naming it in `select`, and
+  leaves any other field out with `omit: {"bio": true}`; reads, the `include`
+  of a relation and the writes that return rows (`create`, `createMany`,
+  `update`, `delete`, `upsert`) take `omit`. `select` and `omit` together are
+  refused, and so is leaving out the primary key; `@omit` is a schema error on
+  a relation field, on the primary key, beside `@ignore` and inside a composite
+  type. A column an include or the `distinct` emulation of SQLite and MySQL
+  needs as a key is still read, and dropped before the result is written; a
+  write validates its `omit` before it runs. The `findMany` plan cache keys a
+  read by the columns it projects, so reads with different `omit`s do not
+  share a statement. Python models give an `@omit` field an `Optional` type,
+  read an omitted field as `None` and leave it out of `model_fields_set`
+  (an omitted list reads `None`, not `[]`); `{Model}OmitInput` types `omit`.
+  TypeScript models mark an `@omit` field optional and `{Model}Omitted<O>`
+  types a result by its literal `omit`: the fields it leaves out are gone, the
+  `@omit` ones it brings back required. Java has `omit(o -> o.password(false))`
+  on `FindManyArgs`, `UpdateArgs`, `DeleteArgs` and `UpsertArgs`, and `create`
+  and `createMany` overloads that take one; an omitted field reads `null`, a
+  list too. In Rust an `@omit` field is an `Option` on the model struct and
+  `None` in every model result, in every `EngineMode`; the direct path does
+  not select it, and a `find_*_select` projection reads it. The LSP completes
+  and documents `@omit`.
 
 ### Security
 

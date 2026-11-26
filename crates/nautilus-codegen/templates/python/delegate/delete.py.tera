@@ -4,6 +4,7 @@
         *,
         where: {{ model_name }}WhereInput,
         return_data: bool = True,
+        omit: Optional[{{ model_name }}OmitInput] = None,
     ) -> Optional["{{ model_name }}"]:
         """Delete the first {{ model_name }} record matching ``where``.
 
@@ -14,6 +15,8 @@
             return_data: When ``True`` (default) returns the deleted record.
                 Set to ``False`` to skip ``RETURNING`` overhead; ``None`` is
                 returned in that case.
+            omit: Fields to leave out of the returned record, or ``@omit``
+                fields to bring back (``{"password": False}``).
 
         Returns:
             The deleted ``{{ model_name }}`` instance when ``return_data=True``,
@@ -40,6 +43,8 @@
             "filter": _process_where_filters(pk_filter, _{{ table_name }}_py_to_db),
             "returnData": return_data,
         }
+        if omit is not None:
+            _payload["omit"] = _serialize_{{ snake_name }}_omit(omit)
         _state: Dict[str, Any] = {}
         try:
             _before_ctx = _{{ snake_name }}_event_context(
