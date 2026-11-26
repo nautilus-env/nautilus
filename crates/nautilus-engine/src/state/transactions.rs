@@ -96,6 +96,51 @@ impl EngineState {
         outcome
     }
 
+    /// Run `operation` on one connection so that, when it fails, nothing it
+    /// wrote is left behind.
+    ///
+    /// With no `transaction_id` that is [`Self::in_transaction`]. In a
+    /// transaction of the caller's, a savepoint taken first is rolled back to
+    /// on failure, which leaves the caller's transaction as it was and still
+    /// open — as a single failing statement would.
+    pub(crate) async fn atomically<T, F, Fut>(
+        &self,
+        transaction_id: Option<&str>,
+        operation: F,
+    ) -> Result<T, ProtocolError>
+    where
+        F: FnOnce(String) -> Fut,
+        Fut: std::future::Future<Output = Result<T, ProtocolError>>,
+    {
+        let Some(id) = transaction_id else {
+            return self.in_transaction(None, operation).await;
+        };
+
+        self.execute_text_on(id, "SAVEPOINT nautilus_write").await?;
+        match operation(id.to_string()).await {
+            Ok(value) => {
+                self.execute_text_on(id, "RELEASE SAVEPOINT nautilus_write")
+                    .await?;
+                Ok(value)
+            }
+            Err(error) => {
+                let _ = self
+                    .execute_text_on(id, "ROLLBACK TO SAVEPOINT nautilus_write")
+                    .await;
+                Err(error)
+            }
+        }
+    }
+
+    async fn execute_text_on(&self, id: &str, sql: &'static str) -> Result<(), ProtocolError> {
+        let tx_client = self.transaction_client_for_request(id).await?;
+        tx_client
+            .executor()
+            .execute_text(sql)
+            .await
+            .map_err(|e| crate::state::database::connector_to_protocol(e, "Savepoint"))
+    }
+
     /// Begin a new interactive transaction.
     pub async fn begin_transaction(
         &self,

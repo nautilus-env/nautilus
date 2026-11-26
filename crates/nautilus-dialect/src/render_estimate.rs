@@ -9,7 +9,7 @@
 //! remains correct even when the estimate is imperfect, because the underlying
 //! buffers can still grow normally if needed.
 
-use nautilus_core::{Assignment, Delete, Insert, Select, Update, Value};
+use nautilus_core::{Assignment, Delete, Insert, InsertValue, Select, Update, Value};
 
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct RenderEstimate {
@@ -150,14 +150,16 @@ pub(crate) fn estimate_insert_render(insert: &Insert) -> RenderEstimate {
 
     for row in &insert.values {
         estimate.add_sql(4);
-        for value in row {
-            if matches!(value, Value::Null) {
-                estimate.add_sql(4);
-            } else {
-                estimate.add_sql(8);
-                estimate.add_param(true);
-                if let Value::Enum { type_name, .. } = value {
-                    estimate.add_sql(2 + type_name.len());
+        for cell in row {
+            match cell {
+                InsertValue::Default => estimate.add_sql(9),
+                InsertValue::Value(Value::Null) => estimate.add_sql(4),
+                InsertValue::Value(value) => {
+                    estimate.add_sql(8);
+                    estimate.add_param(true);
+                    if let Value::Enum { type_name, .. } = value {
+                        estimate.add_sql(2 + type_name.len());
+                    }
                 }
             }
         }

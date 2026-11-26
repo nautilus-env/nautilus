@@ -1,8 +1,18 @@
 {%- if not is_view %}
+{%- for skip_duplicates in [false, true] %}
+{%- if skip_duplicates %}
+    /// Create multiple {{ model_name }} records in a single batch, leaving out
+    /// those that collide with the primary key or a unique constraint.
+    ///
+    /// Returns the records created, without the ones left out. On MySQL this
+    /// runs on the embedded engine, so it fails with `EngineMode::Never`.
+    pub {% if is_async %}async {% endif %}fn create_many_skip_duplicates(
+{%- else %}
     /// Create multiple {{ model_name }} records in a single batch.
     ///
     /// Executes immediately and returns the created records.
     pub {% if is_async %}async {% endif %}fn create_many(
+{%- endif %}
         &self,
         entries: Vec<{{ entry_name }}>,
     ) -> nautilus_core::Result<Vec<{{ model_name }}>> {
@@ -33,6 +43,7 @@
                         {% if is_async %}&self.client{% else %}&_c{% endif %},
                         "{{ model_name }}",
                         entries.iter().map({{ entry_name }}::to_engine_data).collect(),
+                        {{ skip_duplicates }},
                         |row| {
                             decode_model_row_with_hints(
                                 row,
@@ -46,7 +57,7 @@
                     return Ok(rows);
                 }
 
-                let mut builder = {{ create_many_name }}::new({% if is_async %}self.client.clone(){% else %}_c{% endif %});
+                let mut builder = {{ create_many_name }}::new({% if is_async %}self.client.clone(){% else %}_c{% endif %}){% if skip_duplicates %}.skip_duplicates(){% endif %};
                 for entry in entries {
                     builder = builder.entry(entry);
                 }
@@ -58,4 +69,5 @@
         }))
 {%- endif %}
     }
-{% endif %}
+{% endfor %}
+{%- endif %}

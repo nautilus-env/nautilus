@@ -15,7 +15,7 @@ use crate::error::{ConnectorError as Error, Result};
 use crate::single_row::{SingleRowExpectation, fetch_single_row};
 use crate::{Row, SqlxQuery};
 
-fn bind_query<DB, Bind>(
+pub(super) fn bind_query<DB, Bind>(
     sql_text: String,
     params: &[Value],
     persistent: bool,
@@ -62,6 +62,28 @@ where
             .await
             .map_err(|e| Error::database(e, "Mutation failed"))?;
         Ok(rows_affected(result) as usize)
+    })
+}
+
+pub(super) fn text_on<DB, Tx>(
+    tx_arc: TxHandle<Tx>,
+    sql: &'static str,
+) -> BoxFuture<'static, Result<()>>
+where
+    Tx: DerefMut<Target = DB::Connection> + Send + 'static,
+    DB: sqlx::Database,
+    for<'c> &'c mut <DB as sqlx::Database>::Connection: sqlx::Executor<'c, Database = DB>,
+{
+    Box::pin(async move {
+        let mut guard = tx_arc.lock().await;
+        let tx = guard
+            .as_mut()
+            .ok_or_else(|| Error::database_msg("Transaction already closed"))?;
+        sqlx::raw_sql(sql)
+            .execute(&mut **tx)
+            .await
+            .map_err(|e| Error::database(e, "Statement failed"))?;
+        Ok(())
     })
 }
 

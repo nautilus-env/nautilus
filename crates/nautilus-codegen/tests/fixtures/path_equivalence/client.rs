@@ -1,6 +1,6 @@
 use super::{assert_user, fixture, input, user_value};
 use nautilus_client::{
-    Account, AccountCreateInput, AccountDeleteArgs, AccountUpdateArgs, AccountUpdateInput,
+    Account, AccountCreateEntry, AccountCreateInput, AccountDeleteArgs, AccountUpdateArgs, AccountUpdateInput,
     AccountUpsertArgs, EngineMode, EventControl, EventPhase, User, UserCountArgs,
     UserCreateEventContext, UserUpdateArgs, UserUpdateEventContext, UserUpdateInput,
     UserUpsertArgs,
@@ -304,5 +304,59 @@ async fn omit_fields_are_none_in_model_results_in_every_mode() {
             .unwrap()
             .unwrap();
         assert_eq!(hidden(&deleted), (None, None, None), "delete {mode:?}");
+    }
+}
+
+/// `create_many_skip_duplicates` returns the rows it created and leaves out
+/// those that collide with a stored key or one of the same call, whichever
+/// path answers it; without it, a duplicate fails the whole call.
+#[tokio::test]
+async fn create_many_skip_duplicates_returns_the_rows_created_in_every_mode() {
+    for mode in [EngineMode::Auto, EngineMode::Always, EngineMode::Never] {
+        let (_state, client, _dir) = fixture().await;
+        let client = client.with_engine_mode(mode);
+        let accounts = Account::nautilus(&client);
+        let entry = |id: i32, login: &str| AccountCreateEntry {
+            id,
+            login: login.into(),
+            secret: "h".into(),
+            note: None,
+            tags: vec![],
+        };
+        let logins = |rows: &[Account]| {
+            rows.iter()
+                .map(|account| (account.id, account.login.clone()))
+                .collect::<Vec<_>>()
+        };
+
+        let created = accounts
+            .create_many(vec![entry(1, "ada"), entry(2, "bob")])
+            .await
+            .unwrap();
+        assert_eq!(logins(&created), [(1, "ada".into()), (2, "bob".into())], "{mode:?}");
+        let skipped = accounts
+            .create_many_skip_duplicates(vec![entry(2, "again"), entry(3, "cy"), entry(3, "twice")])
+            .await
+            .unwrap();
+        assert_eq!(logins(&skipped), [(3, "cy".into())], "{mode:?}");
+        assert!(
+            accounts
+                .create_many(vec![entry(4, "dee"), entry(1, "ada")])
+                .await
+                .is_err(),
+            "{mode:?}"
+        );
+        let stored = accounts
+            .find_many(FindManyArgs {
+                order_by: vec![Account::id().asc()],
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            logins(&stored),
+            [(1, "ada".into()), (2, "bob".into()), (3, "cy".into())],
+            "{mode:?}"
+        );
     }
 }

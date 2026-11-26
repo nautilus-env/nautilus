@@ -5,13 +5,70 @@
 //! renderer: that is what lets them be functions rather than macros.
 
 use nautilus_core::{
-    ColumnMarker, ColumnRef, OrderBy, OrderDir, PartitionWindow, Select, SelectItem,
+    ColumnMarker, ColumnRef, Error, Insert, OrderBy, OrderDir, PartitionWindow, Result, Select,
+    SelectItem,
 };
 
 use crate::ident::{
     WINDOW_ROW_NUMBER_ALIAS, WINDOW_SUBQUERY_ALIAS, push_column_alias, push_column_reference,
     push_qualified_identifier, push_quoted_identifier, push_u32, push_u64,
 };
+
+/// How a dialect writes the rows of an INSERT that leaves every column to its
+/// default.
+#[derive(Clone, Copy)]
+pub(crate) enum DefaultsOnlyRows {
+    /// `DEFAULT VALUES`, one row per statement (PostgreSQL, SQLite).
+    DefaultValues,
+    /// `() VALUES (), ...`, any number of rows (MySQL).
+    EmptyRows,
+}
+
+/// Append the rows of an INSERT with no columns.
+pub(crate) fn push_defaults_only_rows(sql: &mut String, rows: usize, style: DefaultsOnlyRows) {
+    match style {
+        DefaultsOnlyRows::DefaultValues => sql.push_str(" DEFAULT VALUES"),
+        DefaultsOnlyRows::EmptyRows => {
+            sql.push_str(" () VALUES ");
+            for row in 0..rows {
+                if row > 0 {
+                    sql.push_str(", ");
+                }
+                sql.push_str("()");
+            }
+        }
+    }
+}
+
+/// The opening words of an INSERT on a dialect that writes a skipped
+/// duplicate in its conflict clause.
+pub(crate) fn insert_into(_insert: &Insert) -> &'static str {
+    "INSERT INTO "
+}
+
+/// Reject an INSERT that `DEFAULT VALUES` cannot write: it inserts exactly
+/// one row, and SQLite takes no conflict clause after it.
+pub(crate) fn check_defaults_only_insert(
+    insert: &Insert,
+    dialect: &str,
+    allows_conflict_clause: bool,
+) -> Result<()> {
+    if !insert.columns.is_empty() {
+        return Ok(());
+    }
+    if insert.values.len() != 1 {
+        return Err(Error::InvalidQuery(format!(
+            "{dialect} inserts one row of DEFAULT VALUES per statement, not {}",
+            insert.values.len()
+        )));
+    }
+    if insert.on_conflict.is_some() && !allows_conflict_clause {
+        return Err(Error::InvalidQuery(format!(
+            "{dialect} takes no conflict clause after DEFAULT VALUES"
+        )));
+    }
+    Ok(())
+}
 
 /// Append `table.column AS table__column`, the projection of a plain column.
 pub(crate) fn push_aliased_column(sql: &mut String, col: &ColumnMarker, quote: char) {

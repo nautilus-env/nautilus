@@ -155,6 +155,7 @@ export interface UserCreateEventArgs {
 export interface UserCreateManyEventArgs {
   data: UserCreateInput[];
   returnData: boolean;
+  skipDuplicates: boolean;
 }
 
 export interface UserUpdateEventArgs {
@@ -394,9 +395,11 @@ export declare class UserDelegate {
   }): Promise<UserOmitted<O> | null>;
 
   createMany<const O extends UserOmitInput = {}>(args: {
-    data:        UserCreateInput[];
-    returnData?: boolean;
-    omit?:       O;
+    data:            UserCreateInput[];
+    returnData?:     boolean;
+    /** Leave out the rows that collide with the primary key or a unique constraint. */
+    skipDuplicates?: boolean;
+    omit?:           O;
   }): Promise<Array<UserOmitted<O>>>;
 
   update<const O extends UserOmitInput = {}>(args: {

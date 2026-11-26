@@ -217,6 +217,8 @@ pub(crate) enum EngineOnly {
     Explain,
     UpdateMany,
     DeleteMany,
+    /// `create_many_skip_duplicates` on MySQL.
+    SkipDuplicates,
 }
 
 impl EngineOnly {
@@ -245,6 +247,9 @@ impl EngineOnly {
             }
             Self::DeleteMany => {
                 "deleteMany requires the embedded engine path in the generated Rust client"
+            }
+            Self::SkipDuplicates => {
+                "createMany skipping duplicates on MySQL requires the embedded engine path in the generated Rust client"
             }
         }
     }
@@ -1028,13 +1033,21 @@ pub(crate) async fn try_create_many_via_engine<E, M>(
     client: &Client<E>,
     model: &str,
     data: Vec<JsonValue>,
+    skip_duplicates: bool,
     decode_row: impl FnMut(crate::Row) -> nautilus_core::Result<M>,
 ) -> nautilus_core::Result<Option<Vec<M>>>
 where
     E: Executor,
 {
-    let Some(state) = client.engine_route(Operation::Write).await? else {
-        return Ok(None);
+    // MySQL skips duplicates with `INSERT IGNORE`, whose warnings only the
+    // engine reads back to tell a duplicate from a row MySQL altered.
+    let state = if skip_duplicates && !client.dialect().supports_returning() {
+        client.required_engine(EngineOnly::SkipDuplicates).await?
+    } else {
+        let Some(state) = client.engine_route(Operation::Write).await? else {
+            return Ok(None);
+        };
+        state
     };
 
     let params = CreateManyParams {
@@ -1043,6 +1056,7 @@ where
         data,
         transaction_id: client.transaction_id(),
         return_data: true,
+        skip_duplicates,
         omit: None,
     };
 

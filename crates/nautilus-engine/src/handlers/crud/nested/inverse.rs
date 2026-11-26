@@ -14,8 +14,8 @@ use super::binding::{RelationBinding, RelationSide, key_filter, null_key_data, r
 use super::execute::{create_related, delete_related, find_related, not_found, update_related};
 use super::many_to_many;
 use super::payload::{
-    child_filters, merge_link, payload_items, require_member, require_object, scoped_filter,
-    unwrap_where,
+    child_filters, create_many_rows, merge_link, payload_items, require_member, require_object,
+    scoped_filter, unwrap_where,
 };
 use super::plan::{NestedPlan, NestedWrite};
 use crate::state::EngineState;
@@ -59,9 +59,7 @@ async fn apply_write(
                 }
             }
             "createMany" => {
-                let object = require_object(payload, "createMany")?;
-                let rows = require_member(object, "data", "createMany")?;
-                for item in payload_items(rows) {
+                for item in create_many_rows(payload)? {
                     let data = merge_link(item, &link, write.field_name)?;
                     create_related(state, &binding.target_model, data, tx).await?;
                 }

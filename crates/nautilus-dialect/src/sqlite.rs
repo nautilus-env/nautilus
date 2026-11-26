@@ -7,7 +7,9 @@ use crate::macros::write::{
     render_delete_body_mut, render_insert_body_mut, render_on_conflict_body_mut,
     render_update_body_mut,
 };
-use nautilus_core::{BinaryOp, Delete, Expr, Insert, OnConflict, Result, Select, Update, Value};
+use nautilus_core::{
+    BinaryOp, Delete, Expr, Insert, InsertValue, OnConflict, Result, Select, Update, Value,
+};
 
 /// SQLite SQL dialect renderer.
 #[derive(Debug, Clone, Copy)]
@@ -23,7 +25,22 @@ impl Dialect for SqliteDialect {
         Ok(ctx.finish())
     }
 
+    fn supports_default_in_values(&self) -> bool {
+        false
+    }
+
     fn render_insert_owned(&self, mut insert: Insert) -> Result<Sql> {
+        if insert
+            .values
+            .iter()
+            .flatten()
+            .any(|cell| matches!(cell, InsertValue::Default))
+        {
+            return Err(nautilus_core::Error::InvalidQuery(
+                "SQLite takes no DEFAULT inside VALUES: insert the rows that leave a column to its default without that column".to_string(),
+            ));
+        }
+        crate::clauses::check_defaults_only_insert(&insert, "SQLite", false)?;
         let mut ctx =
             RenderContext::with_estimate(crate::render_estimate::estimate_insert_render(&insert));
         render_insert_body_mut!(
@@ -32,7 +49,9 @@ impl Dialect for SqliteDialect {
             '"',
             true,
             crate::expr::no_param_cast,
-            render_on_conflict
+            render_on_conflict,
+            crate::clauses::insert_into,
+            crate::clauses::DefaultsOnlyRows::DefaultValues
         );
         Ok(ctx.finish())
     }

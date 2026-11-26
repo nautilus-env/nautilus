@@ -30,6 +30,7 @@ impl {{ entry_name }} {
 pub(crate) struct {{ create_many_name }}<E: crate::Executor> {
     client: crate::Client<E>,
     entries: Vec<{{ entry_name }}>,
+    skip_duplicates: bool,
 }
 
 impl<E> {{ create_many_name }}<E>
@@ -41,6 +42,7 @@ where
         {{ create_many_name }} {
             client,
             entries: vec![],
+            skip_duplicates: false,
         }
     }
 
@@ -48,6 +50,13 @@ where
     #[must_use]
     pub(crate) fn entry(mut self, entry: {{ entry_name }}) -> Self {
         self.entries.push(entry);
+        self
+    }
+
+    /// Leave out the entries that collide with a unique constraint.
+    #[must_use]
+    pub(crate) fn skip_duplicates(mut self) -> Self {
+        self.skip_duplicates = true;
         self
     }
 
@@ -62,6 +71,11 @@ where
 
         // MySQL does not support RETURNING — fall back to per-row inserts.
         if !self.client.dialect().supports_returning() {
+            if self.skip_duplicates {
+                return Err(crate::runtime::engine_required(
+                    crate::runtime::EngineOnly::SkipDuplicates,
+                ));
+            }
             let mut results = Vec::with_capacity(self.entries.len());
             for entry in self.entries {
                 let result = {{ create_name }}::new(self.client.clone())
@@ -95,7 +109,7 @@ where
             ColumnMarker::from_static("{{ table_name }}", "{{ field.db_name }}"),
 {%- endfor %}
         ];
-        let builder = Insert::into_table("{{ table_name }}")
+        let mut builder = Insert::into_table("{{ table_name }}")
             .with_capacity(InsertCapacity {
                 columns: columns.len(),
                 rows: rows.len(),
@@ -104,6 +118,9 @@ where
             .columns(columns)
             .rows(rows)
             .returning(returning_cols);
+        if self.skip_duplicates {
+            builder = builder.on_conflict(OnConflict::skip_duplicates());
+        }
 
         let insert = builder.build()?;
         let sql = self.client.dialect().render_insert_output_owned(insert)?;

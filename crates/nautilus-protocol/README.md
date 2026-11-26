@@ -34,6 +34,7 @@ Each family has its own module under `src/methods/` and its own test file; `meth
 - `returnData`: optional on the row-returning mutations, defaults to `true`; `query.updateMany` and `query.deleteMany` accept it and ignore it, since they always answer with a count
 - `chunkSize`: optional on `query.findMany`; lets the engine emit partial responses
 - `omit`: optional on the row-returning mutations, the same object a read's `args` take (see [Omitted fields](#omitted-fields)); the count-only `query.updateMany` and `query.deleteMany` refuse it
+- `skipDuplicates`: optional on `query.createMany`, defaults to `false`; leaves out the rows that collide with the primary key or a unique constraint, and the count and returned rows cover the rows inserted. The rows of `data` need not name the same fields: one that leaves a field out gets the column's default, and a row that names a relation is refused (nested writes go through `query.create`)
 
 ## Minimal request example
 

@@ -2529,7 +2529,8 @@ model Member {
 /// The TypeScript types of `@omit` and `omit`: an `@omit` field is optional on
 /// the model, a read or write with a literal `omit` drops the fields it leaves
 /// out and makes the ones it brings back required, and an `omit` names the
-/// model's own fields other than the primary key.
+/// model's own fields other than the primary key. A `createMany` also takes a
+/// boolean `skipDuplicates`.
 #[test]
 fn generated_js_omit_compiles() {
     let Some(dependencies) = typescript_dependencies() else {
@@ -2585,4 +2586,74 @@ fn generated_java_list_filters_and_push() {
         return;
     };
     assert_eq!(values.get("list_filters").map(String::as_str), Some("ok"));
+}
+
+const CREATE_MANY_MODELS: &str = r#"
+model Account {
+  id       Int     @id @default(autoincrement())
+  email    String  @unique
+  nickname String?
+  score    Int     @default(7)
+  @@map("accounts")
+}
+"#;
+
+/// `create_many` through the Python client: rows that leave different fields
+/// to their defaults, `skip_duplicates` against stored rows and rows of the
+/// same call (returning rows and counting), and a duplicate without it, which
+/// writes nothing.
+#[test]
+fn generated_python_create_many() {
+    let schema = format!(
+        r#"
+datasource db {{ provider = "sqlite" url = env("DATABASE_URL") }}
+generator client {{ provider = "nautilus-client-py" interface = "async" output = "./pyclient" }}
+{CREATE_MANY_MODELS}"#
+    );
+    let Some(values) = run_generated_python(
+        &schema,
+        "create_many.sqlite",
+        (
+            "run_python_create_many.py",
+            include_str!("fixtures/stream_runtime_e2e/run_python_create_many.py"),
+        ),
+        "Python createMany",
+    ) else {
+        return;
+    };
+    assert_eq!(values.get("create_many").map(String::as_str), Some("ok"));
+}
+
+/// [`generated_python_create_many`] through `skipDuplicates` of the
+/// JavaScript client.
+#[test]
+fn generated_js_create_many() {
+    let Some(values) = run_generated_js(
+        CREATE_MANY_MODELS,
+        (
+            "run_js_create_many.mjs",
+            include_str!("fixtures/stream_runtime_e2e/run_js_create_many.mjs"),
+        ),
+        "JavaScript createMany",
+    ) else {
+        return;
+    };
+    assert_eq!(values.get("create_many").map(String::as_str), Some("ok"));
+}
+
+/// [`generated_python_create_many`] through `createManySkipDuplicates` of the
+/// Java client, with and without `omit`.
+#[test]
+fn generated_java_create_many() {
+    let Some(values) = run_generated_java(
+        CREATE_MANY_MODELS,
+        (
+            "CreateManyE2e",
+            include_str!("fixtures/stream_runtime_e2e/CreateManyE2e.java.tpl"),
+        ),
+        "java createMany e2e",
+    ) else {
+        return;
+    };
+    assert_eq!(values.get("create_many").map(String::as_str), Some("ok"));
 }

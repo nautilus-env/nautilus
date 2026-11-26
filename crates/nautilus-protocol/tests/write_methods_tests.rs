@@ -42,6 +42,7 @@ fn test_create_many_params_serialization() {
         data: vec![json!({"name": "Alice"}), json!({"name": "Bob"})],
         transaction_id: None,
         return_data: true,
+        skip_duplicates: false,
         omit: None,
     };
 
@@ -50,9 +51,24 @@ fn test_create_many_params_serialization() {
     assert_eq!(json["model"], "User");
     assert_eq!(json["data"][0]["name"], "Alice");
     assert_eq!(json["data"][1]["name"], "Bob");
+    assert!(json.get("skipDuplicates").is_none());
 
     let parsed: CreateManyParams = serde_json::from_value(json).unwrap();
     assert_eq!(parsed.data.len(), 2);
+    assert!(!parsed.skip_duplicates);
+
+    let skipping: CreateManyParams = serde_json::from_value(json!({
+        "protocolVersion": 2,
+        "model": "User",
+        "data": [{"name": "Alice"}],
+        "skipDuplicates": true
+    }))
+    .unwrap();
+    assert!(skipping.skip_duplicates);
+    assert_eq!(
+        serde_json::to_value(&skipping).unwrap()["skipDuplicates"],
+        true
+    );
 }
 
 #[test]

@@ -97,6 +97,15 @@ pub trait Dialect {
         true
     }
 
+    /// Whether a row of a multi-row INSERT can leave one of its columns to
+    /// the default with `DEFAULT` ([`nautilus_core::InsertValue::Default`]).
+    ///
+    /// A dialect that returns `false` (SQLite) only writes the rows that leave
+    /// the same columns out together, in a statement without those columns.
+    fn supports_default_in_values(&self) -> bool {
+        true
+    }
+
     /// Whether this dialect can restrict a result set to one row per
     /// distinct-column combination on its own (PostgreSQL's `DISTINCT ON`).
     ///

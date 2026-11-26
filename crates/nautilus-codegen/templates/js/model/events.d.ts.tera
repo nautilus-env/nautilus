@@ -6,6 +6,7 @@ export interface {{ model_name }}CreateEventArgs {
 export interface {{ model_name }}CreateManyEventArgs {
   data: {{ model_name }}CreateInput[];
   returnData: boolean;
+  skipDuplicates: boolean;
 }
 
 export interface {{ model_name }}UpdateEventArgs {

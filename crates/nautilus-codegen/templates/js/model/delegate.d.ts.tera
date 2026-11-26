@@ -135,9 +135,11 @@ export declare class {{ delegate_name }} {
 
 {%- if not is_view %}
   createMany<const O extends {{ model_name }}OmitInput = {}>(args: {
-    data:        {{ model_name }}CreateInput[];
-    returnData?: boolean;
-    omit?:       O;
+    data:            {{ model_name }}CreateInput[];
+    returnData?:     boolean;
+    /** Leave out the rows that collide with the primary key or a unique constraint. */
+    skipDuplicates?: boolean;
+    omit?:           O;
   }): Promise<Array<{{ model_name }}Omitted<O>>>;
 {% endif %}
 

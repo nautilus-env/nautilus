@@ -163,13 +163,15 @@ export class {{ delegate_name }} {
 {%- if not is_view %}
   async createMany(args) {
     const returnData = args.returnData ?? true;
-    const eventArgs = { data: args.data, returnData };
+    const skipDuplicates = args.skipDuplicates ?? false;
+    const eventArgs = { data: args.data, returnData, skipDuplicates };
     const payload = {
       protocolVersion: PROTOCOL_VERSION,
       model:      '{{ model_name }}',
       data:       args.data.map(d => _processCreateData(d, _{{ table_name }}FieldToDb)),
       returnData,
     };
+    if (skipDuplicates) payload.skipDuplicates = true;
     if (args.omit != null) payload.omit = args.omit;
     const state = {};
     try {

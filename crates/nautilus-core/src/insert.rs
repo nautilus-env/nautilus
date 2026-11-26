@@ -12,6 +12,9 @@ use crate::value::Value;
 /// SQLite, and as `ON DUPLICATE KEY UPDATE` on MySQL. MySQL has no conflict
 /// target in its syntax and picks the violated key itself, so `target` is only
 /// used by the dialects that require it.
+///
+/// An empty `target` with no `update` is [`OnConflict::skip_duplicates`]: a
+/// row that collides with any unique constraint is left out.
 #[derive(Debug, Clone, PartialEq)]
 pub struct OnConflict {
     /// Columns forming the unique constraint the insert may violate.
@@ -33,6 +36,43 @@ impl OnConflict {
     pub fn do_update(target: Vec<ColumnMarker>, update: Vec<(ColumnMarker, Assignment)>) -> Self {
         Self { target, update }
     }
+
+    /// Conflict clause that leaves out every row colliding with the primary
+    /// key or any unique constraint, and inserts the others.
+    ///
+    /// PostgreSQL and SQLite render it `ON CONFLICT DO NOTHING`, which only
+    /// ever catches uniqueness. MySQL renders it `INSERT IGNORE`, which also
+    /// turns the other errors of a row into warnings: a string cut to the
+    /// column's length, a NOT NULL column written with its type's zero value,
+    /// a row dropped for a failing foreign key. A caller there has to read
+    /// `SHOW WARNINGS` on the same connection to tell those from duplicates.
+    pub fn skip_duplicates() -> Self {
+        Self {
+            target: Vec::new(),
+            update: Vec::new(),
+        }
+    }
+
+    /// Whether this is [`OnConflict::skip_duplicates`].
+    pub fn skips_duplicates(&self) -> bool {
+        self.target.is_empty() && self.update.is_empty()
+    }
+}
+
+/// One cell of an inserted row.
+#[derive(Debug, Clone, PartialEq)]
+pub enum InsertValue {
+    /// A value written to the column; [`Value::Null`] is written as `NULL`.
+    Value(Value),
+    /// The column's own default, as if the row had left the column out: SQL
+    /// `DEFAULT`, which SQLite does not accept inside `VALUES`.
+    Default,
+}
+
+impl From<Value> for InsertValue {
+    fn from(value: Value) -> Self {
+        Self::Value(value)
+    }
 }
 
 /// INSERT query AST node.
@@ -40,10 +80,11 @@ impl OnConflict {
 pub struct Insert {
     /// Table name.
     pub table: TableName,
-    /// Columns to insert into.
+    /// Columns to insert into. Empty means every column takes its default, and
+    /// then each row is empty too.
     pub columns: Vec<ColumnMarker>,
     /// Rows of values to insert (each inner Vec is one row).
-    pub values: Vec<Vec<Value>>,
+    pub values: Vec<Vec<InsertValue>>,
     /// Conflict-resolution clause. `None` = plain insert, errors on collision.
     pub on_conflict: Option<OnConflict>,
     /// Columns to return (RETURNING clause). Empty = no RETURNING.
@@ -79,9 +120,13 @@ pub struct InsertCapacity {
 pub struct InsertBuilder {
     table: TableName,
     columns: Vec<ColumnMarker>,
-    values: Vec<Vec<Value>>,
+    values: Vec<Vec<InsertValue>>,
     on_conflict: Option<OnConflict>,
     returning: Vec<ColumnMarker>,
+}
+
+fn insert_row(row: Vec<Value>) -> Vec<InsertValue> {
+    row.into_iter().map(InsertValue::Value).collect()
 }
 
 impl InsertBuilder {
@@ -114,13 +159,21 @@ impl InsertBuilder {
     /// the number of columns when `build()` is called.
     #[must_use]
     pub fn values(mut self, row: Vec<Value>) -> Self {
-        self.values.push(row);
+        self.values.push(insert_row(row));
         self
     }
 
     /// Sets all rows to insert in one call.
     #[must_use]
     pub fn rows(mut self, rows: Vec<Vec<Value>>) -> Self {
+        self.values = rows.into_iter().map(insert_row).collect();
+        self
+    }
+
+    /// Sets all rows to insert in one call, with cells that may leave their
+    /// column to its default.
+    #[must_use]
+    pub fn rows_with_defaults(mut self, rows: Vec<Vec<InsertValue>>) -> Self {
         self.values = rows;
         self
     }
@@ -145,17 +198,14 @@ impl InsertBuilder {
     ///
     /// Returns an error if:
     /// - The table name is empty
-    /// - No columns are specified
     /// - No rows of values are specified
     /// - Any row has a different number of values than columns
-    /// - A conflict clause is present with an empty target
+    /// - A conflict clause that updates the row has an empty target
+    ///
+    /// No columns at all is an insert of rows made only of defaults.
     pub fn build(self) -> Result<Insert> {
         if self.table.is_empty() {
             return Err(Error::MissingField("table".to_string()));
-        }
-
-        if self.columns.is_empty() {
-            return Err(Error::MissingField("columns".to_string()));
         }
 
         if self.values.is_empty() {
@@ -176,6 +226,7 @@ impl InsertBuilder {
 
         if let Some(on_conflict) = &self.on_conflict
             && on_conflict.target.is_empty()
+            && !on_conflict.update.is_empty()
         {
             return Err(Error::MissingField("on_conflict.target".to_string()));
         }
@@ -259,14 +310,62 @@ mod tests {
     }
 
     #[test]
-    fn test_on_conflict_requires_a_target() {
+    fn test_on_conflict_update_requires_a_target() {
         let result = Insert::into_table("users")
             .column(ColumnMarker::new("users", "email"))
             .values(vec![Value::String("alice@example.com".to_string())])
-            .on_conflict(OnConflict::do_nothing(Vec::new()))
+            .on_conflict(OnConflict::do_update(
+                Vec::new(),
+                vec![(
+                    ColumnMarker::new("users", "name"),
+                    Assignment::Value(Value::String("Alice".to_string())),
+                )],
+            ))
             .build();
 
         assert!(matches!(result, Err(Error::MissingField(field)) if field == "on_conflict.target"));
+    }
+
+    #[test]
+    fn test_skip_duplicates_needs_no_target() {
+        let insert = Insert::into_table("users")
+            .column(ColumnMarker::new("users", "email"))
+            .values(vec![Value::String("alice@example.com".to_string())])
+            .on_conflict(OnConflict::skip_duplicates())
+            .build()
+            .unwrap();
+
+        let on_conflict = insert.on_conflict.expect("conflict clause should be kept");
+        assert!(on_conflict.skips_duplicates());
+        assert!(
+            !OnConflict::do_nothing(vec![ColumnMarker::new("users", "email")]).skips_duplicates()
+        );
+    }
+
+    #[test]
+    fn test_rows_may_leave_cells_to_the_default_or_write_no_column() {
+        let insert = Insert::into_table("users")
+            .columns(vec![
+                ColumnMarker::new("users", "email"),
+                ColumnMarker::new("users", "name"),
+            ])
+            .rows_with_defaults(vec![
+                vec![
+                    InsertValue::Value(Value::String("a@x".to_string())),
+                    InsertValue::Default,
+                ],
+                vec![InsertValue::Default, Value::String("B".to_string()).into()],
+            ])
+            .build()
+            .unwrap();
+        assert_eq!(insert.values[0][1], InsertValue::Default);
+
+        let defaults_only = Insert::into_table("users")
+            .rows_with_defaults(vec![vec![], vec![]])
+            .build()
+            .unwrap();
+        assert!(defaults_only.columns.is_empty());
+        assert_eq!(defaults_only.values.len(), 2);
     }
 
     #[test]

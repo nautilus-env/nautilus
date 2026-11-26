@@ -1407,6 +1407,7 @@ where
                         &_c,
                         "User",
                         entries.iter().map(UserCreateEntry::to_engine_data).collect(),
+                        false,
                         |row| {
                             decode_model_row_with_hints(
                                 row,
@@ -1421,6 +1422,65 @@ where
                 }
 
                 let mut builder = UserCreateMany::new(_c);
+                for entry in entries {
+                    builder = builder.entry(entry);
+                }
+                builder.exec().await
+            },
+        )
+        .await
+        }))
+    }
+
+    /// Create multiple User records in a single batch, leaving out
+    /// those that collide with the primary key or a unique constraint.
+    ///
+    /// Returns the records created, without the ones left out. On MySQL this
+    /// runs on the embedded engine, so it fails with `EngineMode::Never`.
+    pub fn create_many_skip_duplicates(
+        &self,
+        entries: Vec<UserCreateEntry>,
+    ) -> nautilus_core::Result<Vec<User>> {
+        let _c = self.client.clone();
+        tokio::task::block_in_place(|| tokio::runtime::Handle::current().block_on(async move {
+        let _events = _c.events().clone();
+        let _transaction_id = _c.transaction_id();
+        let _event_args = entries.clone();
+        let _event_payload = serde_json::Value::Array(
+            entries.iter().map(UserCreateEntry::to_engine_data).collect(),
+        );
+        crate::events::run_with_crud_events(
+            &_events,
+            "User",
+            crate::CrudOperation::CreateMany,
+            _transaction_id,
+            _event_args,
+            _event_payload,
+            || async move {
+                if entries.is_empty() {
+                    return Ok(vec![]);
+                }
+
+                if let Some(rows) =
+                    crate::runtime::try_create_many_via_engine::<_, User>(
+                        &_c,
+                        "User",
+                        entries.iter().map(UserCreateEntry::to_engine_data).collect(),
+                        true,
+                        |row| {
+                            decode_model_row_with_hints(
+                                row,
+                                result_scalar_decode_slots(),
+                                result_scalar_value_hints(),
+                            )
+                        },
+                    )
+                    .await?
+                {
+                    return Ok(rows);
+                }
+
+                let mut builder = UserCreateMany::new(_c).skip_duplicates();
                 for entry in entries {
                     builder = builder.entry(entry);
                 }
@@ -2579,6 +2639,7 @@ impl UserCreateEntry {
 pub(crate) struct UserCreateMany<E: crate::Executor> {
     client: crate::Client<E>,
     entries: Vec<UserCreateEntry>,
+    skip_duplicates: bool,
 }
 
 impl<E> UserCreateMany<E>
@@ -2590,6 +2651,7 @@ where
         UserCreateMany {
             client,
             entries: vec![],
+            skip_duplicates: false,
         }
     }
 
@@ -2597,6 +2659,13 @@ where
     #[must_use]
     pub(crate) fn entry(mut self, entry: UserCreateEntry) -> Self {
         self.entries.push(entry);
+        self
+    }
+
+    /// Leave out the entries that collide with a unique constraint.
+    #[must_use]
+    pub(crate) fn skip_duplicates(mut self) -> Self {
+        self.skip_duplicates = true;
         self
     }
 
@@ -2611,6 +2680,11 @@ where
 
         // MySQL does not support RETURNING — fall back to per-row inserts.
         if !self.client.dialect().supports_returning() {
+            if self.skip_duplicates {
+                return Err(crate::runtime::engine_required(
+                    crate::runtime::EngineOnly::SkipDuplicates,
+                ));
+            }
             let mut results = Vec::with_capacity(self.entries.len());
             for entry in self.entries {
                 let result = UserCreate::new(self.client.clone())
@@ -2640,7 +2714,7 @@ where
             ColumnMarker::from_static("User", "id"),
             ColumnMarker::from_static("User", "email"),
         ];
-        let builder = Insert::into_table("User")
+        let mut builder = Insert::into_table("User")
             .with_capacity(InsertCapacity {
                 columns: columns.len(),
                 rows: rows.len(),
@@ -2649,6 +2723,9 @@ where
             .columns(columns)
             .rows(rows)
             .returning(returning_cols);
+        if self.skip_duplicates {
+            builder = builder.on_conflict(OnConflict::skip_duplicates());
+        }
 
         let insert = builder.build()?;
         let sql = self.client.dialect().render_insert_output_owned(insert)?;

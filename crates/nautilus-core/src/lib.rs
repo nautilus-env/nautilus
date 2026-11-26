@@ -47,7 +47,7 @@ pub use ident::{
     push_qualified_ident, push_quoted_ident, push_quoted_ident_segments, push_table_name,
     quote_ident, quote_table_name,
 };
-pub use insert::{Insert, InsertBuilder, InsertCapacity, OnConflict};
+pub use insert::{Insert, InsertBuilder, InsertCapacity, InsertValue, OnConflict};
 pub use protocol_json::{
     find_many_args_to_protocol_json, find_many_args_to_protocol_object, where_expr_to_protocol_json,
 };

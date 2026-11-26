@@ -98,6 +98,7 @@ impl PostgresDialect {
     }
 
     fn render_insert_with_aliases(mut insert: Insert, aliases: OutputAliases) -> Result<SqlOutput> {
+        crate::clauses::check_defaults_only_insert(&insert, "PostgreSQL", true)?;
         let mut ctx =
             RenderContext::with_estimate(crate::render_estimate::estimate_insert_render(&insert));
         ctx.aliases = aliases;
@@ -107,7 +108,9 @@ impl PostgresDialect {
             '"',
             true,
             postgres_assignment_cast,
-            render_on_conflict
+            render_on_conflict,
+            crate::clauses::insert_into,
+            crate::clauses::DefaultsOnlyRows::DefaultValues
         );
         Ok(ctx.finish())
     }

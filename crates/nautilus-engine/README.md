@@ -113,8 +113,19 @@ only for the criterion benchmarks.
 - On a backend without `RETURNING` (MySQL), `returnData: true` reads the written
   rows back on the same connection: `LAST_INSERT_ID()` for a generated key, the
   supplied key otherwise, and the primary keys captured before the statement for
-  an update or a delete. `query.createMany` is the exception — a multi-row
-  insert reports only the first generated key — and still answers with a count.
+  an update or a delete. A `query.createMany` reads its rows back by the keys
+  they write, or by the block of `AUTO_INCREMENT` values its insert took
+  (consecutive from `LAST_INSERT_ID()`, `@@auto_increment_increment` apart)
+  when none writes one; rows that mix the two, and any with `skipDuplicates`,
+  are inserted and read back one at a time.
+- `query.createMany` rows may write different fields; a field a row leaves out
+  takes the column's default (`DEFAULT` inside the row on PostgreSQL and MySQL,
+  a statement per run of consecutive rows that leave the same fields out on
+  SQLite). `skipDuplicates` is `ON CONFLICT DO NOTHING` on PostgreSQL and
+  SQLite and `INSERT IGNORE` on MySQL, where `SHOW WARNINGS` after each
+  statement has to show a duplicate key for every row left out and nothing
+  else, or the call is undone. A `createMany` of several statements runs in a
+  transaction, or in a savepoint of the caller's.
 - `request.cancel` aborts the engine-side task only; the statement keeps running on the database. Use `--statement-timeout-ms` to bound it server-side.
 - The engine owns schema-aware field mapping, relation hydration for includes, mutation-side `@updatedAt`, transaction timeout handling, and aggregate/raw-query execution.
 

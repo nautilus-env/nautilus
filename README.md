@@ -1064,6 +1064,50 @@ In Rust, a read that counts or orders by a count runs on the embedded engine;
 `EngineMode::Never` refuses it, and the `find_*_select` projections do not
 take counts.
 
+### Creating many rows
+
+`createMany` writes its rows in as few statements as the database's bind limit
+allows. A row may leave out fields the others write: those take the column's
+default, as in a `create`. `skipDuplicates` leaves out the rows that collide
+with the primary key or a unique constraint, stored already or earlier in the
+same call, instead of failing; the count and the returned rows cover the rows
+inserted.
+
+```python
+await client.user.create_many([{"email": "a@x.io"}, {"email": "b@x.io", "name": "Bea"}])
+created = await client.user.create_many(rows, skip_duplicates=True)
+```
+
+```typescript
+const created = await client.user.createMany({ data: rows, skipDuplicates: true });
+```
+
+```java
+List<User> created = client.user().createManySkipDuplicates(rows).join();
+```
+
+```rust
+let created = User::nautilus(&client).create_many_skip_duplicates(entries).await?;
+```
+
+PostgreSQL and SQLite skip with `ON CONFLICT DO NOTHING`, which catches nothing
+but uniqueness. MySQL skips with `INSERT IGNORE`, which also turns the other
+errors of a row into warnings: a string cut to its column's length, a missing
+required field written as `''` or `0`, a row dropped for its foreign key. The
+engine reads the warnings after each statement and undoes the whole call, with
+the error MySQL would otherwise have raised, unless every row left out was a
+duplicate. On MySQL the Rust client runs `create_many_skip_duplicates` on the
+embedded engine, so it fails with `EngineMode::Never`.
+
+MySQL has no `RETURNING`, so there the rows a `createMany` returns are read back
+after the insert: by the keys they write, or by the `AUTO_INCREMENT` values the
+insert took when none writes one. Rows that mix the two, and any with
+`skipDuplicates`, are inserted one at a time; pass `returnData: false`
+(`return_data=False`) for a bulk import. SQLite has no `DEFAULT` inside
+`VALUES`, so there each run of consecutive rows that leave out the same fields
+is a statement of its own. A `createMany` that fails leaves none of its rows
+behind, inside a transaction of yours too.
+
 ### Omitting fields
 
 `@omit` on a field leaves it out of every result: reads, included rows at any

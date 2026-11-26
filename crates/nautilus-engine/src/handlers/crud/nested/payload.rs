@@ -8,6 +8,20 @@
 use nautilus_protocol::ProtocolError;
 use serde_json::{Map as JsonMap, Value as JsonValue};
 
+/// The rows of a nested `createMany`, `{ "data": [...] }`.
+///
+/// Each row is created on its own, so `skipDuplicates`, which only the
+/// top-level `query.createMany` implements, is refused rather than ignored.
+pub(super) fn create_many_rows(payload: &JsonValue) -> Result<Vec<&JsonValue>, ProtocolError> {
+    let object = require_object(payload, "createMany")?;
+    if let Some(key) = object.keys().find(|key| key.as_str() != "data") {
+        return Err(ProtocolError::InvalidParams(format!(
+            "a nested createMany takes only 'data', not '{key}'"
+        )));
+    }
+    Ok(payload_items(require_member(object, "data", "createMany")?))
+}
+
 /// One payload or each element of an array of them.
 pub(super) fn payload_items(payload: &JsonValue) -> Vec<&JsonValue> {
     match payload {

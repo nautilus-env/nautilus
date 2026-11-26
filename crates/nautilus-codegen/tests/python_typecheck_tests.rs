@@ -331,6 +331,7 @@ async def subclass_context() -> None:
             "find_many(omit={\"id\": True})",
             "find_many(omit={\"nope\": True})",
             "find_many(omit={\"note\": 1})",
+            "create_many([], skip_duplicates=\"yes\")",
         ] {
             let prefix = if call.starts_with("stream_many") {
                 ""

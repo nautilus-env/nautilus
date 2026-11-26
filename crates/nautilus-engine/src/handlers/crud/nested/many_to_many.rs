@@ -18,7 +18,9 @@ use super::execute::{
     create_related, delete_related, find_all_related, find_related, first_row, not_found,
     update_related,
 };
-use super::payload::{child_filters, payload_items, require_member, require_object, scoped_filter};
+use super::payload::{
+    child_filters, create_many_rows, payload_items, require_member, require_object, scoped_filter,
+};
 use super::plan::NestedWrite;
 use crate::handlers::crud::read::{find_all_rows_by_filter, find_one_row};
 use crate::state::EngineState;
@@ -51,9 +53,7 @@ pub(super) async fn apply(
                 }
             }
             "createMany" => {
-                let object = require_object(payload, "createMany")?;
-                let items = require_member(object, "data", "createMany")?;
-                for item in payload_items(items) {
+                for item in create_many_rows(payload)? {
                     let child =
                         create_one(state, binding, join, write.field_name, item, tx).await?;
                     link_child(state, join, &parent_key, &child, tx).await?;

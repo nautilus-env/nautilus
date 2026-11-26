@@ -385,13 +385,6 @@ fn convert_field_input(
     json_to_value_field(json_val, &field.field_type)
 }
 
-/// Whether an explicit `null` should leave the column out of the INSERT so the
-/// database's own default fills it.
-pub(super) fn should_omit_server_default(json_val: &JsonValue, field: &FieldIr) -> bool {
-    json_val.is_null()
-        && (field.is_updated_at || matches!(&field.default_value, Some(DefaultValue::Function(_))))
-}
-
 /// The columns and bound values of one inserted row.
 ///
 /// A field this leaves out is one the database fills itself, so its column

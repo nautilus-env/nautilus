@@ -36,7 +36,7 @@ model User {
 }
 
 #[tokio::test]
-async fn create_many_rejects_staggered_keys_instead_of_dropping_later_values() {
+async fn create_many_writes_rows_that_leave_different_fields_to_their_defaults() {
     let (state, temp_dir) = sqlite_state("create-many-tests", schema_source()).await;
 
     let response = call_rpc_response(
@@ -47,27 +47,36 @@ async fn create_many_rejects_staggered_keys_instead_of_dropping_later_values() {
             "model": "User",
             "data": [
                 { "email": "alice@example.com" },
-                { "email": "bob@example.com", "nickname": "Bobby" }
+                { "email": "bob@example.com", "nickname": "Bobby" },
+                { "email": "carol@example.com", "nickname": null },
+                { "id": 10, "email": "dave@example.com" }
             ]
         }),
     )
     .await;
 
-    let error = response
-        .error
-        .expect("createMany should reject staggered key sets");
-    assert!(
-        error
-            .message
-            .contains("same key set after omitting server defaults"),
-        "unexpected error message: {}",
-        error.message
+    if let Some(error) = response.error {
+        panic!("createMany failed ({}): {}", error.code, error.message);
+    }
+    let payload = keyed_result(
+        serde_json::from_slice(response.result.expect("missing rpc result").as_bytes())
+            .expect("failed to parse rpc result"),
     );
-    assert!(
-        error.message.contains("nickname"),
-        "error should identify the staggered field: {}",
-        error.message
+    let rows = payload["data"].as_array().expect("inserted rows");
+    let picked: Vec<_> = rows
+        .iter()
+        .map(|row| (row["User__id"].clone(), row["User__nickname"].clone()))
+        .collect();
+    assert_eq!(
+        picked,
+        vec![
+            (json!(1), json!(null)),
+            (json!(2), json!("Bobby")),
+            (json!(3), json!(null)),
+            (json!(10), json!(null)),
+        ]
     );
+    assert!(rows.iter().all(|row| row["User__created_at"].is_string()));
 
     drop(state);
     drop(temp_dir);

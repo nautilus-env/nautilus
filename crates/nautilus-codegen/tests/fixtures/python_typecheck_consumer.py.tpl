@@ -26,6 +26,7 @@ __ASYNC__def exercise(client: Nautilus, data: OrderCreateInput) -> None:
     assert_type(__AWAIT__client.order.find_unique_or_throw(where={"id": 1}), Order)
     assert_type(__AWAIT__client.order.create(data), Order | None)
     assert_type(__AWAIT__client.order.create_many([data]), list[Order])
+    assert_type(__AWAIT__client.order.create_many([data], skip_duplicates=True), list[Order])
     assert_type(__AWAIT__client.order.update(data={"note": "updated"}), list[Order] | int)
     assert_type(__AWAIT__client.order.delete_many(), list[Order] | int)
     assert_type(__AWAIT__client.order.update_many(data={"note": "updated"}), int)

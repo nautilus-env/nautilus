@@ -2,7 +2,9 @@
 //! of these entry points, which pick the pooled, direct or transaction-scoped
 //! connection and time what they run.
 
-use nautilus_connector::{ConnectorError, Executor, Row, RowStream, SqlxErrorKind, execute_all};
+use nautilus_connector::{
+    ConnectorError, Executor, MysqlWarnings, Row, RowStream, SqlxErrorKind, execute_all,
+};
 use nautilus_dialect::Sql;
 use nautilus_protocol::ProtocolError;
 
@@ -178,5 +180,25 @@ impl EngineState {
         };
         timer.finish();
         affected
+    }
+
+    /// [`Self::execute_affected_on`] inside the transaction `tx_id`, which also
+    /// reads back the warnings the statement raised on MySQL (`None`
+    /// elsewhere).
+    pub(crate) async fn execute_affected_with_warnings_on(
+        &self,
+        sql: &Sql,
+        context: &str,
+        tx_id: &str,
+    ) -> Result<(usize, Option<MysqlWarnings>), ProtocolError> {
+        let timer = self.time_statement(sql, context);
+        let tx_client = self.transaction_client_for_request(tx_id).await?;
+        let outcome = tx_client
+            .executor()
+            .execute_affected_with_warnings(sql)
+            .await
+            .map_err(|e| connector_to_protocol(e, context));
+        timer.finish();
+        outcome
     }
 }

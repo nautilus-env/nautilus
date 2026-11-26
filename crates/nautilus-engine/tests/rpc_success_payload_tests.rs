@@ -734,6 +734,32 @@ fn writes_answer_with_the_count_and_the_rows_they_touched() {
     );
 
     engine.expect(
+        QUERY_CREATE_MANY,
+        json!({
+            "model": "User",
+            "skipDuplicates": true,
+            "data": [
+                { "email": "alice@example.com" },
+                { "email": "dave@example.com", "name": "Dave" },
+                { "email": "eve@example.com" }
+            ]
+        }),
+        &[&format!(
+            r#"{{"count":2,"columns":{USER_COLUMNS},"rows":[[6,"dave@example.com","Dave"],[7,"eve@example.com",null]]}}"#
+        )],
+    );
+    engine.expect(
+        QUERY_CREATE_MANY,
+        json!({
+            "model": "User",
+            "skipDuplicates": true,
+            "returnData": false,
+            "data": [{ "email": "bob@example.com" }, { "email": "frank@example.com" }]
+        }),
+        &[r#"{"count":1}"#],
+    );
+
+    engine.expect(
         QUERY_DELETE,
         json!({ "model": "Post", "filter": { "id": 5 } }),
         &[&format!(

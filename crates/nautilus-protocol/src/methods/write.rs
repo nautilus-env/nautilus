@@ -39,6 +39,9 @@ pub struct CreateParams {
 }
 
 /// Create many request parameters.
+///
+/// The rows of `data` need not name the same fields: a field a row leaves out
+/// takes the column's default, as it would in a `create`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CreateManyParams {
@@ -51,6 +54,11 @@ pub struct CreateManyParams {
     /// Whether to return the created row(s). Defaults to `true`.
     #[serde(default = "default_true")]
     pub return_data: bool,
+    /// Leave out the rows that collide with the primary key or a unique
+    /// constraint, an existing row or an earlier row of `data`, instead of
+    /// failing. The count and the returned rows cover the rows inserted.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub skip_duplicates: bool,
     /// Fields left out of the returned rows (`true`) or brought back when
     /// the schema marks them `@omit` (`false`), by field name.
     #[serde(default, skip_serializing_if = "Option::is_none")]

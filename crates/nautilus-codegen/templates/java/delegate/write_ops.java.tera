@@ -20,9 +20,10 @@
 {% endif %}
 
 {%- if not is_view %}
-    private List<{{ model_name }}> createManyInternal(List<{{ dsl_name }}.CreateInput> data, ObjectNode omit) {
+    private List<{{ model_name }}> createManyInternal(List<{{ dsl_name }}.CreateInput> data, ObjectNode omit, boolean skipDuplicates) {
         Map<String, Object> eventArgs = new HashMap<>();
         eventArgs.put("data", data);
+        eventArgs.put("skipDuplicates", skipDuplicates);
         ObjectNode request = request();
         ArrayNode items = JsonSupport.array();
         for ({{ dsl_name }}.CreateInput item : data) {
@@ -30,6 +31,9 @@
         }
         request.set("data", items);
         request.put("returnData", true);
+        if (skipDuplicates) {
+            request.put("skipDuplicates", true);
+        }
         if (omit != null) {
             request.set("omit", omit);
         }

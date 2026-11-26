@@ -6,6 +6,7 @@ class {{ model_name }}CreateEventArgs(TypedDict):
 class {{ model_name }}CreateManyEventArgs(TypedDict):
     data: List[{{ model_name }}CreateInput]
     return_data: bool
+    skip_duplicates: bool
 
 
 class {{ model_name }}UpdateEventArgs(TypedDict):

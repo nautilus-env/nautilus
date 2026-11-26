@@ -20,6 +20,14 @@ for await (const member of db.member.streamMany({ omit: { passwordHash: false } 
 }
 
 const created = await db.member.create({ data: { id: 1, name: 'a', passwordHash: 'h' }, omit: { passwordHash: false } });
+const skipped = await db.member.createMany({
+  data: [{ id: 2, name: 'b', passwordHash: 'h' }, { id: 3, name: 'c', passwordHash: 'h', bio: 'x' }],
+  skipDuplicates: true,
+  omit: { passwordHash: false },
+});
+const skippedHash: string = skipped[0].passwordHash;
+// @ts-expect-error skipDuplicates is a boolean
+await db.member.createMany({ data: [], skipDuplicates: 'yes' });
 const createdHash: string | undefined = created?.passwordHash;
 const updated = await db.member.update({ where: { id: 1 }, data: { name: 'b' }, omit: { name: true } });
 if (typeof updated !== 'number') {

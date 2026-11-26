@@ -8,7 +8,7 @@
 //! which is why the callers wrap them in a transaction.
 
 use nautilus_connector::Row;
-use nautilus_core::Expr;
+use nautilus_core::{Expr, Value};
 use nautilus_migrate::DatabaseProvider;
 use nautilus_protocol::ProtocolError;
 use nautilus_schema::ir::{DefaultValue, FieldIr, ModelIr};
@@ -49,47 +49,84 @@ fn qualified_column(model: &ModelIr, field: &FieldIr) -> Expr {
     Expr::qualified_column(&model.db_name, &field.db_name)
 }
 
-/// Predicate identifying the row an `INSERT` just wrote, for a backend that
-/// cannot return it inline.
+/// The primary key of a row an `INSERT` is about to write, as far as the
+/// engine can know it for the read-back.
+pub(super) struct InsertedKey<'a> {
+    /// The key columns the row writes, with their values.
+    pub(super) known: Vec<(&'a FieldIr, Value)>,
+    /// The one key column the row leaves to MySQL's `AUTO_INCREMENT`.
+    pub(super) generated: Option<&'a FieldIr>,
+}
+
+impl InsertedKey<'_> {
+    /// The predicate on the row's key, the generated column read as
+    /// `LAST_INSERT_ID()`: right after the insert, on its connection.
+    pub(super) fn filter(&self, model: &ModelIr) -> Expr {
+        let known = self
+            .known
+            .iter()
+            .map(|(field, value)| qualified_column(model, field).eq(Expr::param(value.clone())));
+        let generated = self.generated.map(|field| {
+            qualified_column(model, field).eq(Expr::FunctionCall {
+                name: "LAST_INSERT_ID".to_string(),
+                args: vec![],
+            })
+        });
+        known
+            .chain(generated)
+            .reduce(Expr::and)
+            .expect("an inserted key names at least one column")
+    }
+}
+
+/// The key the read-back of an inserted row looks for, for a backend that
+/// cannot return the row inline.
 ///
 /// A key the caller supplied is known outright. The only generated key that can
 /// be recovered afterwards is MySQL's single `AUTO_INCREMENT` column, whose
 /// value the server reports as `LAST_INSERT_ID()` — on the same connection,
 /// which is why the read-back runs inside a transaction.
-pub(super) fn inserted_row_filter(
+pub(super) fn inserted_row_key<'a>(
     state: &EngineState,
-    model: &ModelIr,
+    model: &'a ModelIr,
     data_obj: &JsonMap<String, JsonValue>,
-) -> Result<Expr, ProtocolError> {
-    let mut conditions: Vec<Expr> = Vec::new();
-    let mut generated: Option<&FieldIr> = None;
+) -> Result<InsertedKey<'a>, ProtocolError> {
+    let mut key = InsertedKey {
+        known: Vec::new(),
+        generated: None,
+    };
 
     for name in model.primary_key.fields() {
         let field = primary_key_field(model, name)?;
-        let column = qualified_column(model, field);
-
         match field_input_value(state, data_obj, field, FieldInputMode::Create)? {
-            Some(value) => conditions.push(column.eq(Expr::param(value))),
-            None if generated.is_none() => {
-                if state.provider() != DatabaseProvider::Mysql || !is_autoincrement(field) {
-                    return Err(unresolvable_key(model, field));
-                }
-                generated = Some(field);
-                conditions.push(column.eq(Expr::FunctionCall {
-                    name: "LAST_INSERT_ID".to_string(),
-                    args: vec![],
-                }));
+            Some(value) => key.known.push((field, value)),
+            None if key.generated.is_none()
+                && state.provider() == DatabaseProvider::Mysql
+                && is_autoincrement(field) =>
+            {
+                key.generated = Some(field);
             }
             None => return Err(unresolvable_key(model, field)),
         }
     }
 
-    conditions.into_iter().reduce(Expr::and).ok_or_else(|| {
-        ProtocolError::QueryPlanning(format!(
+    if key.known.is_empty() && key.generated.is_none() {
+        return Err(ProtocolError::QueryPlanning(format!(
             "Model '{}' has no primary key to read a written row back by",
             model.logical_name
-        ))
-    })
+        )));
+    }
+    Ok(key)
+}
+
+/// Predicate identifying the row an `INSERT` just wrote, for a backend that
+/// cannot return it inline: [`inserted_row_key`] as a filter.
+pub(super) fn inserted_row_filter(
+    state: &EngineState,
+    model: &ModelIr,
+    data_obj: &JsonMap<String, JsonValue>,
+) -> Result<Expr, ProtocolError> {
+    Ok(inserted_row_key(state, model, data_obj)?.filter(model))
 }
 
 /// Predicate matching the rows an `UPDATE` touched, keyed on the primary key

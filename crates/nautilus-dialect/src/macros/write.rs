@@ -2,36 +2,52 @@
 //! the assignment and ON CONFLICT clauses they share.
 
 /// Render the body of an INSERT, including its conflict clause and RETURNING.
+///
+/// `$insert_into` is the statement's opening words, which MySQL changes to
+/// skip duplicates; `$defaults_only` is how the dialect writes rows that leave
+/// every column to its default.
 macro_rules! render_insert_body_mut {
-    ($ctx:expr, $insert:expr, $quote:expr, $supports_returning:expr, $param_cast:expr, $conflict_clause:ident) => {{
-        $ctx.sql.push_str("INSERT INTO ");
+    ($ctx:expr, $insert:expr, $quote:expr, $supports_returning:expr, $param_cast:expr, $conflict_clause:ident, $insert_into:expr, $defaults_only:expr) => {{
+        $ctx.sql.push_str($insert_into(&$insert));
         crate::ident::push_table_name(&mut $ctx.sql, &$insert.table, $quote);
 
-        $ctx.sql.push_str(" (");
-        crate::clauses::push_column_names(&mut $ctx.sql, &$insert.columns, $quote);
-        $ctx.sql.push(')');
+        if $insert.columns.is_empty() {
+            crate::clauses::push_defaults_only_rows(
+                &mut $ctx.sql,
+                $insert.values.len(),
+                $defaults_only,
+            );
+        } else {
+            $ctx.sql.push_str(" (");
+            crate::clauses::push_column_names(&mut $ctx.sql, &$insert.columns, $quote);
+            $ctx.sql.push(')');
 
-        $ctx.sql.push_str(" VALUES ");
-        for (row_idx, row) in $insert.values.iter_mut().enumerate() {
-            if row_idx > 0 {
-                $ctx.sql.push_str(", ");
-            }
-            $ctx.sql.push('(');
-            for (val_idx, value) in row.iter_mut().enumerate() {
-                if val_idx > 0 {
+            $ctx.sql.push_str(" VALUES ");
+            for (row_idx, row) in $insert.values.iter_mut().enumerate() {
+                if row_idx > 0 {
                     $ctx.sql.push_str(", ");
                 }
-                if matches!(value, nautilus_core::Value::Null) {
-                    $ctx.sql.push_str("NULL");
-                } else {
-                    let cast = $param_cast(&*value);
-                    $ctx.take_param(value);
-                    if let Some(cast) = cast.as_deref() {
-                        $ctx.sql.push_str(cast);
+                $ctx.sql.push('(');
+                for (val_idx, cell) in row.iter_mut().enumerate() {
+                    if val_idx > 0 {
+                        $ctx.sql.push_str(", ");
+                    }
+                    match cell {
+                        nautilus_core::InsertValue::Default => $ctx.sql.push_str("DEFAULT"),
+                        nautilus_core::InsertValue::Value(nautilus_core::Value::Null) => {
+                            $ctx.sql.push_str("NULL")
+                        }
+                        nautilus_core::InsertValue::Value(value) => {
+                            let cast = $param_cast(&*value);
+                            $ctx.take_param(value);
+                            if let Some(cast) = cast.as_deref() {
+                                $ctx.sql.push_str(cast);
+                            }
+                        }
                     }
                 }
+                $ctx.sql.push(')');
             }
-            $ctx.sql.push(')');
         }
 
         if let Some(on_conflict) = $insert.on_conflict.as_mut() {
@@ -69,15 +85,19 @@ macro_rules! render_assignment_mut {
 }
 
 /// Append the SQL-standard `ON CONFLICT (...) DO UPDATE SET ... ` / `DO NOTHING`
-/// clause shared by PostgreSQL and SQLite.
+/// clause shared by PostgreSQL and SQLite. With no target, `DO NOTHING`
+/// catches a collision with any unique constraint.
 ///
 /// MySQL spells the same idea `ON DUPLICATE KEY UPDATE` and has no conflict
 /// target, so it renders its own clause instead of calling this.
 macro_rules! render_on_conflict_body_mut {
     ($ctx:expr, $on_conflict:expr, $quote:expr, $render_expr:ident, $param_cast:expr) => {{
-        $ctx.sql.push_str(" ON CONFLICT (");
-        crate::clauses::push_column_names(&mut $ctx.sql, &$on_conflict.target, $quote);
-        $ctx.sql.push(')');
+        $ctx.sql.push_str(" ON CONFLICT");
+        if !$on_conflict.target.is_empty() {
+            $ctx.sql.push_str(" (");
+            crate::clauses::push_column_names(&mut $ctx.sql, &$on_conflict.target, $quote);
+            $ctx.sql.push(')');
+        }
 
         if $on_conflict.update.is_empty() {
             $ctx.sql.push_str(" DO NOTHING");

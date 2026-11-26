@@ -31,14 +31,28 @@
 
 {%- if not is_view %}
     public CompletableFuture<List<{{ model_name }}>> createMany(List<{{ dsl_name }}.CreateInput> data) {
-        return async(() -> createManyInternal(data, null));
+        return async(() -> createManyInternal(data, null, false));
     }
 {% endif %}
 
 {%- if not is_view %}
     /** Create several {{ model_name }} rows, the returned ones leaving out or bringing back the fields {@code omit} names. */
     public CompletableFuture<List<{{ model_name }}>> createMany(List<{{ dsl_name }}.CreateInput> data, Consumer<{{ dsl_name }}.Omit> omit) {
-        return async(() -> createManyInternal(data, {{ dsl_name }}.buildOmit(omit)));
+        return async(() -> createManyInternal(data, {{ dsl_name }}.buildOmit(omit), false));
+    }
+{% endif %}
+
+{%- if not is_view %}
+    /** Create several {{ model_name }} rows, leaving out those that collide with the primary key or a unique constraint; returns the rows created. */
+    public CompletableFuture<List<{{ model_name }}>> createManySkipDuplicates(List<{{ dsl_name }}.CreateInput> data) {
+        return async(() -> createManyInternal(data, null, true));
+    }
+{% endif %}
+
+{%- if not is_view %}
+    /** {@link #createManySkipDuplicates(List)}, the returned rows leaving out or bringing back the fields {@code omit} names. */
+    public CompletableFuture<List<{{ model_name }}>> createManySkipDuplicates(List<{{ dsl_name }}.CreateInput> data, Consumer<{{ dsl_name }}.Omit> omit) {
+        return async(() -> createManyInternal(data, {{ dsl_name }}.buildOmit(omit), true));
     }
 {% endif %}
 

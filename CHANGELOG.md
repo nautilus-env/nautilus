@@ -451,6 +451,22 @@ What `@omit` and `omit` (see Added) change for existing code:
   `CreateParams`, `CreateManyParams`, `UpdateParams`, `DeleteParams` and
   `UpsertParams`, which struct literals have to set.
 
+### ⚠️ Breaking — `createMany`
+
+What rows with different fields and `skipDuplicates` (see Added) change for
+existing code:
+
+- A `createMany` row that names a relation field is refused. The relation used
+  to be dropped without a word; nested writes go through `create`.
+- A nested `createMany` takes only `data`. `skipDuplicates` there, which only
+  the top-level `createMany` implements, used to be ignored.
+- For crates that depend on Nautilus directly: an `Insert` holds its rows as
+  `InsertValue`s (`Value`, or `Default` for SQL `DEFAULT`) and may name no
+  column at all; `OnConflict::skip_duplicates()` has no target, which
+  `InsertBuilder::build` accepts when the clause updates nothing;
+  `Dialect::supports_default_in_values`; `CreateManyParams` has a
+  `skip_duplicates` field, which struct literals have to set.
+
 ### Added
 
 - **`nautilus update`.** The CLI only said that a newer version existed and
@@ -570,6 +586,30 @@ What `@omit` and `omit` (see Added) change for existing code:
   `None` in every model result, in every `EngineMode`; the direct path does
   not select it, and a `find_*_select` projection reads it. The LSP completes
   and documents `@omit`.
+- **`createMany`: rows that write different fields, and `skipDuplicates`.** The
+  rows of a `createMany` had to write the same fields, apart from a `null` on a
+  field with a function default; any other difference failed with `rows must
+  use the same key set`. A row may now leave out fields the others write, and
+  those take the column's default as in a `create`: PostgreSQL and MySQL write
+  `DEFAULT` inside the row, and SQLite, which takes no `DEFAULT` in `VALUES`,
+  writes each run of consecutive rows that leave out the same fields as a
+  statement of its own. `skipDuplicates: true` leaves out the rows that collide
+  with the primary key or a unique constraint, stored already or earlier in the
+  same call, instead of failing; the count and the returned rows cover the rows
+  inserted. PostgreSQL and SQLite use `ON CONFLICT DO NOTHING`, which catches
+  nothing but uniqueness. MySQL uses `INSERT IGNORE`, which also writes a string
+  cut to its column's length, a missing required field as `''` or `0`, and drops
+  a row for its foreign key, reporting each as a warning: the engine reads
+  `SHOW WARNINGS` after each statement and undoes the whole call, with the error
+  MySQL would otherwise have raised, unless every row left out was a duplicate
+  key and nothing else was reported. In a transaction of the caller's, a
+  `createMany` of more than one statement (on MySQL also one that skips
+  duplicates or returns rows) runs in a savepoint, so a failure halfway leaves
+  none of its rows there.
+  Clients: `skip_duplicates=True` in Python, `skipDuplicates: true` in
+  TypeScript, `createManySkipDuplicates(...)` in Java (also with an `omit`),
+  `create_many_skip_duplicates(...)` in Rust, which on MySQL runs on the
+  embedded engine and fails with `EngineMode::Never`.
 
 ### Security
 
@@ -645,6 +685,18 @@ What `@omit` and `omit` (see Added) change for existing code:
 
 ### Fixed
 
+- **`createMany` returned no rows on MySQL.** With `returnData`, the default in
+  Python and TypeScript and what Java and Rust always ask, a `createMany` on
+  MySQL answered with no rows and `count: 0` although it wrote them: MySQL has
+  no `RETURNING`, and the rows were not read back. They now are, on the
+  connection that wrote them: by their keys when every row writes its primary
+  key, by the block of `AUTO_INCREMENT` values the insert took when none does,
+  and one row at a time when the rows mix the two. This was already the case in
+  1.4.2.
+- **`create` with no field.** A `create` with `data: {}`, on a model whose every
+  field has a default, failed with `Missing required field: columns`. It now
+  inserts `DEFAULT VALUES` (`() VALUES ()` on MySQL), and a `createMany` of such
+  rows writes them too.
 - **An update operator in an upsert, on PostgreSQL.** An upsert whose `update`
   used `increment`, `decrement`, `multiply` or `divide` failed with `column
   reference "views" is ambiguous`: inside `ON CONFLICT DO UPDATE` a bare column

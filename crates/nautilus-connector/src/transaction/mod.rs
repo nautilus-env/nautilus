@@ -19,6 +19,9 @@
 mod execute;
 mod handle;
 mod mysql;
+mod warnings;
+
+pub use warnings::{MysqlWarning, MysqlWarnings};
 
 use std::time::Duration;
 
@@ -235,6 +238,42 @@ impl TransactionExecutor {
             sql.persistent
         )
         .await
+    }
+
+    /// Run a statement without parameters over the text protocol, as MySQL
+    /// needs for the ones it cannot prepare: `SAVEPOINT`, `ROLLBACK TO
+    /// SAVEPOINT`, `RELEASE SAVEPOINT`.
+    pub async fn execute_text(&self, sql: &'static str) -> Result<()> {
+        match &self.inner {
+            TransactionInner::Postgres(handle) => {
+                execute::text_on::<sqlx::Postgres, _>(std::sync::Arc::clone(handle), sql).await
+            }
+            TransactionInner::Mysql(handle) => {
+                execute::text_on::<sqlx::MySql, _>(std::sync::Arc::clone(handle), sql).await
+            }
+            TransactionInner::Sqlite(handle) => {
+                execute::text_on::<sqlx::Sqlite, _>(std::sync::Arc::clone(handle), sql).await
+            }
+        }
+    }
+
+    /// Execute a mutation inside this transaction and, on MySQL, read back the
+    /// conditions it raised, before any other statement can clear them.
+    ///
+    /// The other backends keep no such list and answer `None`.
+    pub async fn execute_affected_with_warnings(
+        &self,
+        sql: &Sql,
+    ) -> Result<(usize, Option<MysqlWarnings>)> {
+        match &self.inner {
+            TransactionInner::Mysql(handle) => {
+                let (affected, warnings) =
+                    warnings::affected_with_warnings_on(std::sync::Arc::clone(handle), sql.clone())
+                        .await?;
+                Ok((affected, Some(warnings)))
+            }
+            _ => Ok((self.execute_affected(sql).await?, None)),
+        }
     }
 
     /// Execute a SQL query with sqlx statement persistence disabled.

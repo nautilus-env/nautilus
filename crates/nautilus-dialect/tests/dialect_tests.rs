@@ -1,8 +1,8 @@
 //! Shared integration-style tests for the three SQL dialect renderers.
 
 use nautilus_core::{
-    ColumnMarker, ColumnRef, Delete, Expr, Insert, OrderDir, PartitionWindow, Select, SelectItem,
-    Update, Value,
+    ColumnMarker, ColumnRef, Delete, Expr, Insert, InsertValue, OnConflict, OrderDir,
+    PartitionWindow, Select, SelectItem, Update, Value,
 };
 use nautilus_dialect::{Dialect, MysqlDialect, PostgresDialect, SqliteDialect};
 
@@ -2210,4 +2210,146 @@ fn an_aliased_table_is_named_by_its_alias_inside_a_correlated_subquery() {
         );
         assert!(sql.contains(&expected), "[{}] {sql}", h.name);
     }
+}
+
+fn users_insert(rows: Vec<Vec<InsertValue>>) -> nautilus_core::InsertBuilder {
+    Insert::into_table("users")
+        .columns(vec![
+            ColumnMarker::new("users", "email"),
+            ColumnMarker::new("users", "name"),
+        ])
+        .rows_with_defaults(rows)
+}
+
+#[test]
+fn a_cell_left_to_the_default_renders_default_where_values_take_it() {
+    let rows = || {
+        vec![
+            vec![
+                InsertValue::Value(Value::String("a@x".to_string())),
+                InsertValue::Default,
+            ],
+            vec![InsertValue::Default, InsertValue::Value(Value::Null)],
+        ]
+    };
+    for h in [Harness::pg(), Harness::mysql()] {
+        let sql = h
+            .dialect
+            .render_insert(&users_insert(rows()).build().unwrap())
+            .unwrap();
+        assert!(h.dialect.supports_default_in_values(), "[{}]", h.name);
+        assert_eq!(
+            sql.text,
+            format!(
+                "INSERT INTO {} ({}, {}) VALUES ({}, DEFAULT), (DEFAULT, NULL)",
+                (h.q)("users"),
+                (h.q)("email"),
+                (h.q)("name"),
+                (h.p)(1),
+            ),
+            "[{}]",
+            h.name
+        );
+        assert_eq!(sql.params, vec![Value::String("a@x".to_string())]);
+    }
+
+    assert!(!SqliteDialect.supports_default_in_values());
+    let error = SqliteDialect
+        .render_insert(&users_insert(rows()).build().unwrap())
+        .unwrap_err();
+    assert!(
+        error.to_string().contains("no DEFAULT inside VALUES"),
+        "{error}"
+    );
+}
+
+#[test]
+fn skip_duplicates_catches_any_unique_constraint() {
+    let insert = users_insert(vec![vec![
+        InsertValue::Value(Value::String("a@x".to_string())),
+        InsertValue::Value(Value::String("A".to_string())),
+    ]])
+    .on_conflict(OnConflict::skip_duplicates())
+    .returning(vec![ColumnMarker::new("users", "id")])
+    .build()
+    .unwrap();
+
+    for h in [Harness::pg(), Harness::sqlite()] {
+        let sql = h.dialect.render_insert(&insert).unwrap().text;
+        assert!(
+            sql.starts_with(&format!(
+                "INSERT INTO {} ({}, {}) VALUES ({}, {}) ON CONFLICT DO NOTHING RETURNING ",
+                (h.q)("users"),
+                (h.q)("email"),
+                (h.q)("name"),
+                (h.p)(1),
+                (h.p)(2),
+            )),
+            "[{}] {sql}",
+            h.name
+        );
+    }
+    assert_eq!(
+        MysqlDialect.render_insert(&insert).unwrap().text,
+        "INSERT IGNORE INTO `users` (`email`, `name`) VALUES (?, ?)"
+    );
+}
+
+#[test]
+fn rows_made_only_of_defaults_render_without_columns() {
+    let one = Insert::into_table("users")
+        .rows_with_defaults(vec![vec![]])
+        .returning(vec![ColumnMarker::new("users", "id")])
+        .build()
+        .unwrap();
+    for h in [Harness::pg(), Harness::sqlite()] {
+        let sql = h.dialect.render_insert(&one).unwrap().text;
+        assert!(
+            sql.starts_with(&format!(
+                "INSERT INTO {} DEFAULT VALUES RETURNING ",
+                (h.q)("users")
+            )),
+            "[{}] {sql}",
+            h.name
+        );
+    }
+
+    let two = Insert::into_table("users")
+        .rows_with_defaults(vec![vec![], vec![]])
+        .build()
+        .unwrap();
+    assert_eq!(
+        MysqlDialect.render_insert(&two).unwrap().text,
+        "INSERT INTO `users` () VALUES (), ()"
+    );
+    for h in [Harness::pg(), Harness::sqlite()] {
+        let error = h.dialect.render_insert(&two).unwrap_err().to_string();
+        assert!(
+            error.contains("one row of DEFAULT VALUES"),
+            "[{}] {error}",
+            h.name
+        );
+    }
+
+    let skipping = Insert::into_table("users")
+        .rows_with_defaults(vec![vec![]])
+        .on_conflict(OnConflict::skip_duplicates())
+        .build()
+        .unwrap();
+    assert_eq!(
+        PostgresDialect.render_insert(&skipping).unwrap().text,
+        "INSERT INTO \"users\" DEFAULT VALUES ON CONFLICT DO NOTHING"
+    );
+    assert_eq!(
+        MysqlDialect.render_insert(&skipping).unwrap().text,
+        "INSERT IGNORE INTO `users` () VALUES ()"
+    );
+    let error = SqliteDialect
+        .render_insert(&skipping)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("no conflict clause after DEFAULT VALUES"),
+        "{error}"
+    );
 }

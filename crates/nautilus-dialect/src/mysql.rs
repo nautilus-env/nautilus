@@ -44,7 +44,9 @@ impl Dialect for MysqlDialect {
             '`',
             false,
             crate::expr::no_param_cast,
-            render_on_duplicate_key
+            render_on_duplicate_key,
+            mysql_insert_into,
+            crate::clauses::DefaultsOnlyRows::EmptyRows
         );
         ctx.finish()
     }
@@ -143,6 +145,17 @@ impl RenderContext {
     }
 }
 
+/// `INSERT IGNORE INTO ` for [`OnConflict::skip_duplicates`]: a self-assignment
+/// in `ON DUPLICATE KEY UPDATE` would skip the same rows, but with the
+/// `CLIENT_FOUND_ROWS` flag sqlx connects with, MySQL counts each of them as
+/// affected.
+fn mysql_insert_into(insert: &Insert) -> &'static str {
+    match &insert.on_conflict {
+        Some(on_conflict) if on_conflict.skips_duplicates() => "INSERT IGNORE INTO ",
+        _ => "INSERT INTO ",
+    }
+}
+
 /// MySQL's counterpart to `ON CONFLICT ... DO UPDATE`.
 ///
 /// The conflict target is not part of the syntax — MySQL matches against every
@@ -150,6 +163,9 @@ impl RenderContext {
 /// "do nothing" case, which MySQL expresses as a self-assignment because it has
 /// no `DO NOTHING`.
 fn render_on_duplicate_key(ctx: &mut RenderContext, on_conflict: &mut OnConflict) {
+    if on_conflict.skips_duplicates() {
+        return;
+    }
     ctx.sql.push_str(" ON DUPLICATE KEY UPDATE ");
 
     if on_conflict.update.is_empty() {

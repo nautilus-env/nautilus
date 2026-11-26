@@ -598,6 +598,7 @@ class UserCreateEventArgs(TypedDict):
 class UserCreateManyEventArgs(TypedDict):
     data: List[UserCreateInput]
     return_data: bool
+    skip_duplicates: bool
 
 
 class UserUpdateEventArgs(TypedDict):
@@ -1363,14 +1364,18 @@ class UserDelegate:
         data: List[UserCreateInput],
         *,
         return_data: bool = True,
+        skip_duplicates: bool = False,
         omit: Optional[UserOmitInput] = None,
     ) -> List[User]:
         """Create multiple User records in a single batch.
 
         Args:
-            data: List of field-value dicts for the records to create.
+            data: List of field-value dicts for the records to create. A record
+                may leave out fields the others set: those take their default.
             return_data: When ``True`` (default) the created records are returned.
                 Set to ``False`` for bulk inserts to skip ``RETURNING`` overhead.
+            skip_duplicates: Leave out the records that collide with the primary
+                key or a unique constraint instead of failing.
             omit: Fields to leave out of the returned records, or ``@omit``
                 fields to bring back (``{"password": False}``).
 
@@ -1378,13 +1383,19 @@ class UserDelegate:
             The list of newly created ``User`` instances, or an empty
             list when ``return_data=False``.
         """
-        _args: Dict[str, Any] = {"data": data, "return_data": return_data}
+        _args: Dict[str, Any] = {
+            "data": data,
+            "return_data": return_data,
+            "skip_duplicates": skip_duplicates,
+        }
         _payload: Dict[str, Any] = {
             "protocolVersion": PROTOCOL_VERSION,
             "model": "User",
             "data": [_process_create_data(_entry, _User_py_to_db) for _entry in data],
             "returnData": return_data,
         }
+        if skip_duplicates:
+            _payload["skipDuplicates"] = True
         if omit is not None:
             _payload["omit"] = _serialize_user_omit(omit)
         _state: Dict[str, Any] = {}
