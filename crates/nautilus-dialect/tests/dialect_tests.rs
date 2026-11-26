@@ -2353,3 +2353,53 @@ fn rows_made_only_of_defaults_render_without_columns() {
         "{error}"
     );
 }
+
+#[test]
+fn test_render_raw_joins_pieces_with_each_dialects_placeholders() {
+    let pieces = [
+        "SELECT * FROM users WHERE id = ".to_string(),
+        " AND name IN (".to_string(),
+        ", ".to_string(),
+        ")".to_string(),
+    ];
+    for h in all_harnesses() {
+        let sql = h
+            .dialect
+            .render_raw(
+                &pieces,
+                vec![Value::I32(1), Value::from("a"), Value::from("b")],
+            )
+            .unwrap();
+        assert_eq!(
+            sql.text,
+            format!(
+                "SELECT * FROM users WHERE id = {} AND name IN ({}, {})",
+                (h.p)(1),
+                (h.p)(2),
+                (h.p)(3)
+            ),
+            "[{}]",
+            h.name
+        );
+        assert_eq!(sql.params.len(), 3, "[{}]", h.name);
+        assert!(!sql.persistent, "[{}]", h.name);
+
+        let alone = h
+            .dialect
+            .render_raw(&["SELECT 1".to_string()], vec![])
+            .unwrap();
+        assert_eq!(alone.text, "SELECT 1", "[{}]", h.name);
+
+        let error = h
+            .dialect
+            .render_raw(&pieces, vec![Value::I32(1)])
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("in 4 pieces takes 3 parameters, not 1"),
+            "[{}] {error}",
+            h.name
+        );
+        assert!(h.dialect.render_raw(&[], vec![]).is_err(), "[{}]", h.name);
+    }
+}

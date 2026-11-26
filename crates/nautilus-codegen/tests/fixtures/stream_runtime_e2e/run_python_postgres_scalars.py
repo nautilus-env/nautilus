@@ -23,7 +23,7 @@ def same_as_validated(model):
 
 async def main() -> None:
     async with Nautilus() as db:
-        await db.host.raw_query(
+        await db.execute_raw(
             'CREATE TABLE "__TABLE__" (id INTEGER PRIMARY KEY, date DATE NOT NULL, time TIME, '
             "at TIMESTAMPTZ NOT NULL, address INET NOT NULL, network CIDR, uptime INTERVAL NOT NULL, "
             "windows INTERVAL[] NOT NULL, seats SMALLINT NOT NULL, ratio REAL NOT NULL)"
@@ -111,7 +111,7 @@ async def main() -> None:
             else:
                 raise AssertionError("an interval with months has no timedelta")
         finally:
-            await db.host.raw_query('DROP TABLE "__TABLE__"')
+            await db.execute_raw('DROP TABLE "__TABLE__"')
     print("postgres_scalars=ok")
 
 

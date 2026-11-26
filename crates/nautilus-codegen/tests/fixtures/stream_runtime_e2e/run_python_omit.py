@@ -10,11 +10,11 @@ async def main() -> None:
     db = Nautilus()
     await db.connect()
     try:
-        await db.member.raw_query(
+        await db.execute_raw(
             "CREATE TABLE members (id INTEGER PRIMARY KEY, email TEXT NOT NULL, "
             "display_name TEXT NOT NULL, password_hash TEXT NOT NULL, api_token TEXT, tags TEXT)"
         )
-        await db.article.raw_query(
+        await db.execute_raw(
             "CREATE TABLE articles (id INTEGER PRIMARY KEY, title TEXT NOT NULL, "
             "body TEXT NOT NULL, member_id INTEGER NOT NULL REFERENCES members(id))"
         )

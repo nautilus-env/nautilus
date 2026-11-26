@@ -6,7 +6,7 @@ from pyclient.errors import QueryError
 
 async def main() -> None:
     async with Nautilus() as db:
-        await db.order.raw_query(
+        await db.execute_raw(
             'CREATE TABLE "__TABLE__" (id INTEGER PRIMARY KEY, invoice_xml XML, region_code TEXT NOT NULL)'
         )
         try:
@@ -42,7 +42,7 @@ async def main() -> None:
             rows = await db.order.update(where={'id': 1}, data={'invoice': None})
             assert len(rows) == 1 and rows[0].invoice is None
         finally:
-            await db.order.raw_query('DROP TABLE "__TABLE__"')
+            await db.execute_raw('DROP TABLE "__TABLE__"')
     print('xml=ok')
 
 

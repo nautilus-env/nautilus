@@ -20,7 +20,7 @@ pub use engine::{
     HandshakeResult, MethodMetrics, PlanCacheMetrics, PlanCacheSectionMetrics, PoolMetrics,
     REQUEST_CANCEL, RequestCancelParams, RequestCancelResult,
 };
-pub use raw::{QUERY_RAW, QUERY_RAW_STMT, RawQueryParams, RawStmtQueryParams};
+pub use raw::{EXECUTE_RAW, QUERY_RAW, RawParamType, RawSql, RawSqlParams};
 pub use read::{
     ExplainParams, ExplainResult, FindFirstOrThrowParams, FindFirstParams, FindManyParams,
     FindUniqueOrThrowParams, FindUniqueParams, QUERY_EXPLAIN, QUERY_FIND_FIRST,

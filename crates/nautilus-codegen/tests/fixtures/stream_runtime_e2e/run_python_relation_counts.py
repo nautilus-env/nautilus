@@ -10,15 +10,15 @@ async def main() -> None:
     db = Nautilus()
     await db.connect()
     try:
-        await db.author.raw_query(
+        await db.execute_raw(
             "CREATE TABLE authors (id INTEGER PRIMARY KEY, name TEXT NOT NULL, "
             "invited_by_id INTEGER REFERENCES authors(id))"
         )
-        await db.post.raw_query(
+        await db.execute_raw(
             "CREATE TABLE posts (id INTEGER PRIMARY KEY, title TEXT NOT NULL, "
             "author_id INTEGER NOT NULL REFERENCES authors(id))"
         )
-        await db.comment.raw_query(
+        await db.execute_raw(
             "CREATE TABLE comments (id INTEGER PRIMARY KEY, body TEXT NOT NULL, "
             "post_id INTEGER NOT NULL REFERENCES posts(id))"
         )

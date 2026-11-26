@@ -4,8 +4,8 @@ import { Nautilus } from './jsclient/index.js';
 const db = new Nautilus();
 await db.connect();
 try {
-  await db.author.rawQuery('CREATE TABLE authors (id INTEGER PRIMARY KEY, name TEXT NOT NULL, email TEXT)');
-  await db.post.rawQuery(
+  await db.$executeRawUnsafe('CREATE TABLE authors (id INTEGER PRIMARY KEY, name TEXT NOT NULL, email TEXT)');
+  await db.$executeRawUnsafe(
     'CREATE TABLE posts (id INTEGER PRIMARY KEY, title TEXT NOT NULL, '
       + 'view_count INTEGER NOT NULL, author_id INTEGER REFERENCES authors(id))',
   );

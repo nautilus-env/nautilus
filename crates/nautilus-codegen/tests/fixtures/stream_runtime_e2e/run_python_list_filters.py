@@ -11,8 +11,8 @@ async def main() -> None:
     db = Nautilus()
     await db.connect()
     try:
-        await db.team.raw_query("CREATE TABLE teams (id INTEGER PRIMARY KEY, name TEXT NOT NULL)")
-        await db.player.raw_query(
+        await db.execute_raw("CREATE TABLE teams (id INTEGER PRIMARY KEY, name TEXT NOT NULL)")
+        await db.execute_raw(
             "CREATE TABLE players (id INTEGER PRIMARY KEY, team_id INTEGER REFERENCES teams(id), "
             "tags TEXT, roles TEXT, scores TEXT)"
         )

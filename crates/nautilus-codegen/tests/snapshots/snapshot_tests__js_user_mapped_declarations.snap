@@ -463,12 +463,6 @@ export declare class UserDelegate {
     skip?:   number;
     cursor?: Record<string, unknown>;
   }): Promise<number>;
-
-  /** Execute a raw SQL string and return result rows as generic objects. */
-  rawQuery(sql: string): Promise<Record<string, unknown>[]>;
-
-  /** Execute a raw prepared-statement query with bound parameters. */
-  rawStmtQuery(sql: string, params?: unknown[]): Promise<Record<string, unknown>[]>;
   /**
    * Create or update a User in one atomic statement.
    *

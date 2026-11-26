@@ -214,12 +214,6 @@ export declare class {{ delegate_name }} {
     cursor?: Record<string, unknown>;
   }): Promise<number>;
 
-  /** Execute a raw SQL string and return result rows as generic objects. */
-  rawQuery(sql: string): Promise<Record<string, unknown>[]>;
-
-  /** Execute a raw prepared-statement query with bound parameters. */
-  rawStmtQuery(sql: string, params?: unknown[]): Promise<Record<string, unknown>[]>;
-
 {%- if not is_view %}
   /**
    * Create or update a {{ model_name }} in one atomic statement.

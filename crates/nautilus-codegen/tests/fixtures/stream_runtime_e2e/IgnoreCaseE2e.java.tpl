@@ -41,8 +41,8 @@ public final class IgnoreCaseE2e {
         }
 
         try (Nautilus db = new Nautilus(options)) {
-            db.author().rawQuery("CREATE TABLE authors (id INTEGER PRIMARY KEY, name TEXT NOT NULL, email TEXT)");
-            db.post().rawQuery("CREATE TABLE posts (id INTEGER PRIMARY KEY, title TEXT NOT NULL, "
+            db.executeRaw("CREATE TABLE authors (id INTEGER PRIMARY KEY, name TEXT NOT NULL, email TEXT)");
+            db.executeRaw("CREATE TABLE posts (id INTEGER PRIMARY KEY, title TEXT NOT NULL, "
                 + "view_count INTEGER NOT NULL, author_id INTEGER REFERENCES authors(id))");
             db.author().createMany(List.of(
                 new AuthorDsl.CreateInput().id(1).name("Alice").email("Alice@Example.COM"),

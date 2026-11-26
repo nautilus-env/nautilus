@@ -5,8 +5,8 @@ import { PROTOCOL_VERSION } from './jsclient/_internal/_protocol.js';
 const db = new Nautilus();
 await db.connect();
 try {
-  await db.author.rawQuery('CREATE TABLE authors (id INTEGER PRIMARY KEY, name TEXT NOT NULL, email TEXT)');
-  await db.post.rawQuery(
+  await db.$executeRawUnsafe('CREATE TABLE authors (id INTEGER PRIMARY KEY, name TEXT NOT NULL, email TEXT)');
+  await db.$executeRawUnsafe(
     'CREATE TABLE posts (id INTEGER PRIMARY KEY, title TEXT NOT NULL, '
       + 'view_count INTEGER NOT NULL, author_id INTEGER REFERENCES authors(id))',
   );
@@ -77,13 +77,13 @@ try {
 
   assert.deepEqual(await db.post.findMany({ where: { views: { gt: 1000 } } }), []);
 
-  assert.deepEqual(await db.post.rawQuery('SELECT title, view_count FROM posts ORDER BY id'), [
+  assert.deepEqual(await db.$queryRawUnsafe('SELECT title, view_count FROM posts ORDER BY id'), [
     { title: 'First', view_count: 10 },
     { title: 'Second', view_count: 25 },
     { title: 'Third', view_count: 6 },
   ]);
   // A key JSON.parse keeps as its own, which a plain assignment would turn into the prototype.
-  assert.deepEqual(await db.post.rawQuery('SELECT 1 AS __proto__, 2 AS other'), [
+  assert.deepEqual(await db.$queryRawUnsafe('SELECT 1 AS __proto__, 2 AS other'), [
     JSON.parse('{"__proto__":1,"other":2}'),
   ]);
 

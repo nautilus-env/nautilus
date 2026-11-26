@@ -36,31 +36,29 @@
 #![warn(missing_docs)]
 #![warn(unreachable_pub)]
 
-/// Generate `execute_affected` for a pool-backed executor.
+/// Generate [`Executor::execute_affected`] for a pool-backed executor.
 ///
 /// Each backend module defines its own `bind_value` function and exposes a
 /// `self.pool` field.  The method body is identical across all three backends
 /// (Postgres, MySQL, SQLite), so this macro produces it from a single source.
 macro_rules! impl_execute_affected {
     () => {
-        /// Execute a mutation SQL and return the number of affected rows.
-        ///
-        /// Used when `return_data = false` — no `RETURNING` clause is emitted
-        /// so the affected-row count must come from the database result.
-        pub async fn execute_affected(
-            &self,
-            sql: &nautilus_dialect::Sql,
-        ) -> $crate::error::Result<usize> {
-            let mut query =
-                sqlx::query(sqlx::AssertSqlSafe(sql.text.as_str())).persistent(sql.persistent);
-            for param in &sql.params {
-                query = bind_value(query, param)?;
-            }
-            let result = query
-                .execute(&self.pool)
-                .await
-                .map_err(|e| $crate::error::ConnectorError::database(e, "Mutation failed"))?;
-            Ok(result.rows_affected() as usize)
+        fn execute_affected<'conn>(
+            &'conn self,
+            sql: &'conn nautilus_dialect::Sql,
+        ) -> futures::future::BoxFuture<'conn, $crate::error::Result<usize>> {
+            Box::pin(async move {
+                let mut query =
+                    sqlx::query(sqlx::AssertSqlSafe(sql.text.as_str())).persistent(sql.persistent);
+                for param in &sql.params {
+                    query = bind_value(query, param)?;
+                }
+                let result = query
+                    .execute(&self.pool)
+                    .await
+                    .map_err(|e| $crate::error::ConnectorError::database(e, "Mutation failed"))?;
+                Ok(result.rows_affected() as usize)
+            })
         }
     };
 }

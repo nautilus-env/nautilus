@@ -51,12 +51,4 @@
         return groupByInternal(args);
     }
 
-    public List<JsonNode> rawQuery(String sql) {
-        return rawQueryInternal(sql);
-    }
-
-    public List<JsonNode> rawStmtQuery(String sql, List<?> params) {
-        return rawStmtQueryInternal(sql, params);
-    }
-
 

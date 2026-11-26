@@ -30,11 +30,11 @@ public final class RelationCountsE2e {
         }
 
         try (Nautilus db = new Nautilus(options)) {
-            db.author().rawQuery("CREATE TABLE authors (id INTEGER PRIMARY KEY, name TEXT NOT NULL, "
+            db.executeRaw("CREATE TABLE authors (id INTEGER PRIMARY KEY, name TEXT NOT NULL, "
                 + "invited_by_id INTEGER REFERENCES authors(id))");
-            db.post().rawQuery("CREATE TABLE posts (id INTEGER PRIMARY KEY, title TEXT NOT NULL, "
+            db.executeRaw("CREATE TABLE posts (id INTEGER PRIMARY KEY, title TEXT NOT NULL, "
                 + "author_id INTEGER NOT NULL REFERENCES authors(id))");
-            db.comment().rawQuery("CREATE TABLE comments (id INTEGER PRIMARY KEY, body TEXT NOT NULL, "
+            db.executeRaw("CREATE TABLE comments (id INTEGER PRIMARY KEY, body TEXT NOT NULL, "
                 + "post_id INTEGER NOT NULL REFERENCES posts(id))");
             db.author().create(c -> c.id(1).name("ada"));
             db.author().create(c -> c.id(2).name("bob").invitedById(1));

@@ -45,16 +45,4 @@
         JsonNode result = rpc("query.groupBy", request);
         return JsonSupport.dataList(result, JsonNode::deepCopy);
     }
-
-    private List<JsonNode> rawQueryInternal(String sql) {
-        JsonNode result = rpc("query.rawQuery", rawRequest(sql));
-        return JsonSupport.dataList(result, JsonNode::deepCopy);
-    }
-
-    private List<JsonNode> rawStmtQueryInternal(String sql, List<?> params) {
-        ObjectNode request = rawRequest(sql);
-        request.set("params", JsonSupport.toJsonNode(params));
-        JsonNode result = rpc("query.rawStmtQuery", request);
-        return JsonSupport.dataList(result, JsonNode::deepCopy);
-    }
 }

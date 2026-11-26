@@ -360,3 +360,73 @@ async fn create_many_skip_duplicates_returns_the_rows_created_in_every_mode() {
         );
     }
 }
+
+/// `query_raw` and `execute_raw` run on the client's own connection in every
+/// mode, so inside a transaction they see and roll back its writes.
+#[tokio::test]
+async fn raw_sql_runs_on_the_clients_connection_in_every_mode() {
+    use nautilus_core::Value;
+
+    for mode in [EngineMode::Auto, EngineMode::Always, EngineMode::Never] {
+        let (_state, client, _dir) = fixture().await;
+        let client = client.with_engine_mode(mode);
+        let created = User::nautilus(&client).create(input()).await.unwrap();
+
+        let changed = client
+            .execute_raw(
+                "UPDATE app_users SET display_name = ? WHERE user_id = ? AND joined_at = ?",
+                vec![
+                    Value::from("raw"),
+                    Value::I32(created.id),
+                    Value::DateTime(created.joined),
+                ],
+            )
+            .await
+            .unwrap();
+        assert_eq!(changed, 1, "{mode:?}");
+        let rows = client
+            .query_raw(
+                "SELECT user_id, display_name FROM app_users WHERE account_balance = ?",
+                vec![Value::Decimal(created.balance)],
+            )
+            .await
+            .unwrap();
+        assert_eq!(rows.len(), 1, "{mode:?}");
+        assert_eq!(rows[0]["user_id"], json!(created.id), "{mode:?}");
+        assert_eq!(rows[0]["display_name"], json!("raw"), "{mode:?}");
+
+        let result = client
+            .transaction(
+                nautilus_client::TransactionOptions::default(),
+                |tx| async move {
+                    let changed = tx
+                        .execute_raw(
+                            "UPDATE app_users SET display_name = ?",
+                            vec![Value::from("inside")],
+                        )
+                        .await?;
+                    assert_eq!(changed, 1);
+                    let rows = tx
+                        .query_raw("SELECT display_name FROM app_users", vec![])
+                        .await?;
+                    assert_eq!(rows[0]["display_name"], json!("inside"));
+                    Err::<(), _>(nautilus_connector::ConnectorError::from(
+                        nautilus_core::Error::Other("rollback probe".into()),
+                    ))
+                },
+            )
+            .await;
+        assert!(result.unwrap_err().to_string().contains("rollback probe"));
+        let rows = client
+            .query_raw("SELECT display_name FROM app_users", vec![])
+            .await
+            .unwrap();
+        assert_eq!(rows[0]["display_name"], json!("raw"), "{mode:?}");
+
+        let error = client
+            .execute_raw("UPDATE missing_table SET x = 1", vec![])
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("missing_table"), "{mode:?}: {error}");
+    }
+}

@@ -156,6 +156,23 @@ impl EngineState {
         rows
     }
 
+    /// [`Self::execute_affected_on`] on the direct connection when one is
+    /// configured, as [`Self::execute_direct_query_on`] runs a query.
+    pub async fn execute_direct_affected_on(
+        &self,
+        sql: &Sql,
+        context: &str,
+        tx_id: Option<&str>,
+    ) -> Result<usize, ProtocolError> {
+        let Some(direct) = self.direct_client.as_ref().filter(|_| tx_id.is_none()) else {
+            return self.execute_affected_on(sql, context, tx_id).await;
+        };
+        let timer = self.time_statement(sql, context);
+        let affected = direct.execute_affected(sql, context).await;
+        timer.finish();
+        affected
+    }
+
     /// Execute a mutation SQL and return the affected-row count, optionally
     /// inside a transaction.
     ///

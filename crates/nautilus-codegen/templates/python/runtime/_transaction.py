@@ -7,6 +7,7 @@ and **batch** transactions (send a list of operations atomically).
 from __future__ import annotations
 
 import copy
+import types
 from enum import Enum
 from typing import Any, Callable, Dict, List, Optional, TypeVar
 
@@ -28,7 +29,9 @@ class TransactionClient:
 
     Delegates (e.g. ``tx.user``, ``tx.post``) are clones of the parent
     client's delegates re-bound to this wrapper so that every query they
-    execute participates in the same database transaction.
+    execute participates in the same database transaction. The client's own
+    methods that run statements (``query_raw``, ``execute_raw``) are bound to
+    it in the same way.
     """
 
     def __init__(self, parent: Any, transaction_id: str) -> None:
@@ -40,6 +43,8 @@ class TransactionClient:
             clone = copy.copy(delegate)
             clone._client = self  # re-bind to TX client
             setattr(self, name, clone)
+        for name in getattr(type(parent), "_TRANSACTION_METHODS", ()):
+            setattr(self, name, types.MethodType(getattr(type(parent), name), self))
 
     async def _rpc(self, method: str, params: Dict[str, Any]) -> Any:
         """Async RPC call with transaction ID injected."""

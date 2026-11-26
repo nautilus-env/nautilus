@@ -11,10 +11,12 @@ Do not edit manually.
 from __future__ import annotations
 
 from types import TracebackType
-from typing import Awaitable, Callable, TypeVar, cast, overload
+from typing import Any, Awaitable, Callable, Dict, List, TypeVar, cast, overload
 
 from ._internal.client import NautilusClient as BaseClient, _AsyncTransactionContext, _SyncTransactionContext
 from ._internal.engine import EnginePoolOptions
+from ._internal.protocol import result_rows
+from ._internal.raw import RawQuery, affected_rows, raw_request
 from ._internal.transaction import IsolationLevel
 
 T = TypeVar("T")
@@ -26,6 +28,9 @@ _SCHEMA_PATH = "schema.nautilus"
 
 class Nautilus(BaseClient):
     """Nautilus client with generated model delegates."""
+
+    # Bound to each transaction's client as well, as the delegates are cloned.
+    _TRANSACTION_METHODS = ("query_raw", "execute_raw")
 
     def __init__(
         self,
@@ -54,6 +59,35 @@ class Nautilus(BaseClient):
         self.register_delegate("post", self.post)
         self.user = UserDelegate(self)
         self.register_delegate("user", self.user)
+
+    def query_raw(self, query: RawQuery, *params: Any) -> List[Dict[str, Any]]:
+        """Run raw SQL and return the rows it selects, as dicts keyed by column.
+
+        ``query`` is a string with the database's own placeholders (``$1``,
+        ``$2``, ... on PostgreSQL, ``?`` on MySQL and SQLite) followed by the
+        values to bind, or a t-string (Python 3.14) or :class:`Sql` holding
+        its values where they go, which runs unchanged on every database::
+
+            client.query_raw("SELECT * FROM users WHERE email = $1", email)
+            client.query_raw(t"SELECT * FROM users WHERE email = {email}")
+
+        Values are bound as parameters, never written into the text. A
+        ``datetime``, ``date``, ``time``, ``timedelta``, ``Decimal``, ``UUID``
+        or ``bytes`` value is bound as its own type.
+        """
+        result = self._sync_rpc("query.queryRaw", raw_request(query, params))
+        return result_rows(result)
+
+    def execute_raw(self, query: RawQuery, *params: Any) -> int:
+        """Run raw SQL and return how many rows it affected.
+
+        ``query`` and ``params`` are those of :meth:`query_raw`. The count is
+        the database's: an ``UPDATE`` counts the rows it matched, also on
+        MySQL. SQLite answers a statement other than ``INSERT``, ``UPDATE``
+        and ``DELETE`` with the count of the connection's last write.
+        """
+        result = self._sync_rpc("query.executeRaw", raw_request(query, params))
+        return affected_rows(result)
 
     @overload
     def transaction(

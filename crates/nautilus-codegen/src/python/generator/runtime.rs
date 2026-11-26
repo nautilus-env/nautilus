@@ -69,5 +69,9 @@ pub fn python_runtime_files() -> Vec<GeneratedFile> {
             "_codec.py".to_string(),
             include_str!("../../../templates/python/runtime/_codec.py").to_string(),
         ),
+        (
+            "_raw.py".to_string(),
+            include_str!("../../../templates/python/runtime/_raw.py").to_string(),
+        ),
     ]
 }

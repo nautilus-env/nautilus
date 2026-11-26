@@ -46,8 +46,8 @@ public final class ListFiltersE2e {
         }
 
         try (Nautilus db = new Nautilus(options)) {
-            db.team().rawQuery("CREATE TABLE teams (id INTEGER PRIMARY KEY, name TEXT NOT NULL)");
-            db.player().rawQuery("CREATE TABLE players (id INTEGER PRIMARY KEY, team_id INTEGER REFERENCES teams(id), "
+            db.executeRaw("CREATE TABLE teams (id INTEGER PRIMARY KEY, name TEXT NOT NULL)");
+            db.executeRaw("CREATE TABLE players (id INTEGER PRIMARY KEY, team_id INTEGER REFERENCES teams(id), "
                 + "tags TEXT, roles TEXT, scores TEXT)");
             db.team().createMany(List.of(
                 new TeamDsl.CreateInput().id(1).name("red"),

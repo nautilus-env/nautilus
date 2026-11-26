@@ -41,8 +41,8 @@ public final class RowsE2e {
         }
 
         try (Nautilus db = new Nautilus(options)) {
-            db.author().rawQuery("CREATE TABLE authors (id INTEGER PRIMARY KEY, name TEXT NOT NULL, email TEXT)");
-            db.post().rawQuery("CREATE TABLE posts (id INTEGER PRIMARY KEY, title TEXT NOT NULL, "
+            db.executeRaw("CREATE TABLE authors (id INTEGER PRIMARY KEY, name TEXT NOT NULL, email TEXT)");
+            db.executeRaw("CREATE TABLE posts (id INTEGER PRIMARY KEY, title TEXT NOT NULL, "
                 + "view_count INTEGER NOT NULL, author_id INTEGER REFERENCES authors(id))");
 
             List<Author> authors = db.author().createMany(List.of(
@@ -102,10 +102,10 @@ public final class RowsE2e {
 
             expect(db.post().findMany(f -> f.where(w -> w.viewsGt(1000))), List.of(), "empty result");
 
-            expect(db.post().rawQuery("SELECT title, view_count FROM posts ORDER BY id").stream()
+            expect(db.queryRaw("SELECT title, view_count FROM posts ORDER BY id").stream()
                     .map(JsonNode::toString).toList(),
                 List.of("{\"title\":\"First\",\"view_count\":10}", "{\"title\":\"Second\",\"view_count\":25}",
-                    "{\"title\":\"Third\",\"view_count\":6}"), "rawQuery");
+                    "{\"title\":\"Third\",\"view_count\":6}"), "queryRaw");
 
             List<JsonNode> results = db.transactionBatch(List.of(
                 new TransactionBatchOperation("query.create", params(

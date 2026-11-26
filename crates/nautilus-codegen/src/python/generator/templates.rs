@@ -144,10 +144,6 @@ pub static PYTHON_TEMPLATES: std::sync::LazyLock<Tera> = std::sync::LazyLock::ne
             include_str!("../../../templates/python/delegate/group_by.py.tera"),
         ),
         (
-            "delegate/raw.py.tera",
-            include_str!("../../../templates/python/delegate/raw.py.tera"),
-        ),
-        (
             "delegate/upsert.py.tera",
             include_str!("../../../templates/python/delegate/upsert.py.tera"),
         ),

@@ -11,7 +11,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use uuid::Uuid;
 
 use nautilus_core::{Interval, Value, parse_date, parse_datetime, parse_datetime_tz, parse_time};
-use nautilus_protocol::ProtocolError;
+use nautilus_protocol::{ProtocolError, RawParamType};
 use nautilus_schema::ir::{ResolvedFieldType, ScalarType};
 
 use super::extension::{
@@ -66,6 +66,77 @@ pub fn json_to_value(json: &serde_json::Value) -> Result<Value, ProtocolError> {
             Ok(Value::Array(values?))
         }
         serde_json::Value::Object(_) => Ok(Value::Json(json.clone())),
+    }
+}
+
+/// Convert a parameter of a raw statement: by the shape of its JSON value
+/// when it has no type ([`json_to_value`]), as a value of `param_type`
+/// otherwise, elementwise for an array.
+///
+/// Unlike a field value, a typed parameter that is not spelled as its type
+/// is refused rather than bound as text: the statement names no column whose
+/// type would explain the database's error.
+pub(crate) fn raw_param_value(
+    json: &serde_json::Value,
+    param_type: Option<RawParamType>,
+) -> Result<Value, ProtocolError> {
+    let Some(param_type) = param_type else {
+        return json_to_value(json);
+    };
+    match json {
+        serde_json::Value::Null => Ok(Value::Null),
+        serde_json::Value::Array(items) => items
+            .iter()
+            .map(|item| raw_param_value(item, Some(param_type)))
+            .collect::<Result<_, _>>()
+            .map(Value::Array),
+        _ => raw_param_scalar(json, param_type),
+    }
+}
+
+fn raw_param_scalar(
+    json: &serde_json::Value,
+    param_type: RawParamType,
+) -> Result<Value, ProtocolError> {
+    let invalid = |expected: &str| {
+        ProtocolError::InvalidParams(format!(
+            "{json} is not a valid {param_type:?} parameter; expected {expected}"
+        ))
+    };
+    match (param_type, json) {
+        (RawParamType::BigInt, serde_json::Value::Number(number)) => {
+            integer_field_value(number, &ScalarType::BigInt)
+        }
+        (RawParamType::BigInt, serde_json::Value::String(text)) => text
+            .parse::<i64>()
+            .map(Value::I64)
+            .map_err(|_| invalid("a 64-bit integer")),
+        (RawParamType::BigInt, _) => Err(invalid("a 64-bit integer")),
+        (RawParamType::Decimal, serde_json::Value::Number(number)) => decimal_field_value(number),
+        (RawParamType::Decimal, serde_json::Value::String(text)) => {
+            rust_decimal::Decimal::from_str(text)
+                .or_else(|_| rust_decimal::Decimal::from_scientific(text))
+                .map(Value::Decimal)
+                .map_err(|_| invalid("a decimal number"))
+        }
+        (RawParamType::Decimal, _) => Err(invalid("a decimal number")),
+        (RawParamType::Bytes, serde_json::Value::String(encoded)) => STANDARD
+            .decode(encoded)
+            .map(Value::Bytes)
+            .map_err(|_| invalid("base64")),
+        (RawParamType::Bytes, _) => Err(invalid("a base64 string")),
+        (RawParamType::DateTime, serde_json::Value::String(text)) => parse_datetime(text)
+            .map(Value::DateTime)
+            .ok_or_else(|| invalid("a timestamp such as 2026-01-02T03:04:05")),
+        (RawParamType::DateTime, _) => Err(invalid("a timestamp such as 2026-01-02T03:04:05")),
+        (RawParamType::Uuid, serde_json::Value::String(text)) => Uuid::parse_str(text)
+            .map(Value::Uuid)
+            .map_err(|_| invalid("a UUID")),
+        (RawParamType::Uuid, _) => Err(invalid("a UUID")),
+        (RawParamType::DateTimeTz, _) => temporal_or_network_scalar(json, ScalarType::DateTimeTz),
+        (RawParamType::Date, _) => temporal_or_network_scalar(json, ScalarType::Date),
+        (RawParamType::Time, _) => temporal_or_network_scalar(json, ScalarType::Time),
+        (RawParamType::Interval, _) => temporal_or_network_scalar(json, ScalarType::Interval),
     }
 }
 

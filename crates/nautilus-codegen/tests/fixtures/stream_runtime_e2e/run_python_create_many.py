@@ -10,7 +10,7 @@ async def main() -> None:
     db = Nautilus()
     await db.connect()
     try:
-        await db.account.raw_query(
+        await db.execute_raw(
             "CREATE TABLE accounts (id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT NOT NULL UNIQUE, "
             "nickname TEXT, score INTEGER NOT NULL DEFAULT 7)"
         )

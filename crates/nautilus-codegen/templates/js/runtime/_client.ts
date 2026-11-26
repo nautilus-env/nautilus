@@ -5,6 +5,7 @@ import { PROTOCOL_VERSION, keyedRows } from './_protocol.js';
 import { EngineProcess } from './_engine.js';
 import { IsolationLevel, TransactionClient } from './_transaction.js';
 import { errorFromCode, HandshakeError, ProtocolError } from './_errors.js';
+import { Sql, executeRaw, queryRaw, rawRequest } from './_raw.js';
 
 export interface TransactionBatchOperation {
   method: string;
@@ -63,6 +64,20 @@ interface PendingStreamRequest {
 
 const RPC_TIMEOUT_MS = 30000;
 const STREAM_END = Symbol('nautilus.stream.end');
+
+/**
+ * Write a `Buffer` (any `Uint8Array`) as base64, the spelling of a `Bytes` value.
+ *
+ * `JSON.stringify` hands a replacer what `toJSON` returned, which for a `Buffer`
+ * is `{ type: 'Buffer', data: [...] }`, so the value is read from its holder.
+ */
+function jsonReplacer(this: unknown, key: string, value: unknown): unknown {
+  const original = (this as Record<string, unknown>)[key];
+  if (original instanceof Uint8Array) {
+    return Buffer.from(original.buffer, original.byteOffset, original.byteLength).toString('base64');
+  }
+  return value;
+}
 
 export class NautilusClient {
   declare protected readonly engine: EngineProcess;
@@ -185,20 +200,13 @@ export class NautilusClient {
   }
 
   /** @internal */
-  private _jsonReplacer(_key: string, value: unknown): unknown {
-    if (value instanceof Date)   return value.toISOString();
-    if (value instanceof Buffer) return value.toString('base64');
-    return value;
-  }
-
-  /** @internal */
   private async _writeRequest(request: JsonRpcRequest): Promise<void> {
     const stdin = this.engine.stdin;
     if (!stdin) {
       throw new ProtocolError('Engine is not running. Call connect() first.');
     }
 
-    const payload = JSON.stringify(request, this._jsonReplacer) + '\n';
+    const payload = JSON.stringify(request, jsonReplacer) + '\n';
 
     await new Promise<void>((resolve, reject) => {
       stdin.write(payload, (err) => {
@@ -462,6 +470,45 @@ export class NautilusClient {
     const params: Record<string, unknown> = { protocolVersion: PROTOCOL_VERSION };
     if (options?.reset != null) params['reset'] = options.reset;
     return await this._rpc('engine.metrics', params) as EngineMetrics;
+  }
+
+  /**
+   * Run raw SQL written as a template literal and return the rows it selects,
+   * as objects keyed by column:
+   * `` db.$queryRaw`SELECT * FROM users WHERE email = ${email}` ``.
+   *
+   * Each `${value}` is bound as a parameter, never written into the text, and
+   * the engine puts in its database's placeholders, so the statement runs
+   * unchanged on every provider. A `Date`, `bigint`, `Uint8Array` or
+   * `Interval` is bound as its own type; a `Sql` value is spliced in.
+   */
+  async $queryRaw<T = Record<string, unknown>>(query: TemplateStringsArray | Sql, ...values: unknown[]): Promise<T[]> {
+    return queryRaw<T>(this, rawRequest('$queryRaw', query, values, false));
+  }
+
+  /**
+   * Run raw SQL written as a template literal, as `$queryRaw` does, and return
+   * how many rows it affected. An `UPDATE` counts the rows it matched, also on
+   * MySQL; SQLite answers a statement other than `INSERT`, `UPDATE` and
+   * `DELETE` with the count of the connection's last write.
+   */
+  async $executeRaw(query: TemplateStringsArray | Sql, ...values: unknown[]): Promise<number> {
+    return executeRaw(this, rawRequest('$executeRaw', query, values, false));
+  }
+
+  /**
+   * Run raw SQL written as a string and return the rows it selects. The string
+   * carries the database's own placeholders (`$1`, `$2`, … on PostgreSQL, `?`
+   * on MySQL and SQLite), bound to `values` in order. Never build it from user
+   * input: only `values` are parameters.
+   */
+  async $queryRawUnsafe<T = Record<string, unknown>>(query: string, ...values: unknown[]): Promise<T[]> {
+    return queryRaw<T>(this, rawRequest('$queryRawUnsafe', query, values, true));
+  }
+
+  /** Run raw SQL written as a string, as `$queryRawUnsafe` does, and return how many rows it affected. */
+  async $executeRawUnsafe(query: string, ...values: unknown[]): Promise<number> {
+    return executeRaw(this, rawRequest('$executeRawUnsafe', query, values, true));
   }
 
   protected async _runTransactionCallback<T>(

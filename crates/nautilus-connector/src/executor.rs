@@ -70,6 +70,14 @@ pub trait Executor: Send + Sync {
     /// the lifetime of the stream.
     fn execute_owned(&self, sql: Sql) -> RowStream<'static>;
 
+    /// Execute a statement and return how many rows it affected, reading none
+    /// of the rows it may return.
+    ///
+    /// The count is the database's own. On MySQL a row an `UPDATE` matches
+    /// counts even when it already held the new values, as on PostgreSQL and
+    /// SQLite: SQLx connects with `CLIENT_FOUND_ROWS`.
+    fn execute_affected<'conn>(&'conn self, sql: &'conn Sql) -> BoxFuture<'conn, Result<usize>>;
+
     /// Execute a SQL query and materialize all rows into a vector.
     ///
     /// Implementors may override this to bypass the boxed stream path when the
@@ -228,6 +236,13 @@ mod tests {
             RowStream::new_from_stream(Box::pin(inner))
         }
 
+        fn execute_affected<'conn>(
+            &'conn self,
+            _sql: &'conn Sql,
+        ) -> BoxFuture<'conn, Result<usize>> {
+            Box::pin(async { Ok(0) })
+        }
+
         fn execute_collect<'conn>(
             &'conn self,
             _sql: &'conn Sql,
@@ -289,6 +304,13 @@ mod tests {
                 })
                 .collect();
             RowStream::new_from_stream(Box::pin(stream::iter(rows)))
+        }
+
+        fn execute_affected<'conn>(
+            &'conn self,
+            _sql: &'conn Sql,
+        ) -> BoxFuture<'conn, Result<usize>> {
+            Box::pin(async { Ok(0) })
         }
     }
 

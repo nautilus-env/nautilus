@@ -1917,6 +1917,19 @@ model Post {
 
 /// A directory holding `schema_source`, an empty SQLite database and the
 /// `.env` that names it.
+/// [`rows_fixture`], or the same with `.env` naming the PostgreSQL database
+/// `postgres` when given one.
+fn database_fixture(schema_source: &str, postgres: Option<&str>) -> (TempDir, PathBuf) {
+    let Some(url) = postgres else {
+        return rows_fixture(schema_source);
+    };
+    let dir = tempfile::tempdir_in(workspace_root()).unwrap();
+    let schema_path = dir.path().join("schema.nautilus");
+    fs::write(&schema_path, schema_source).unwrap();
+    fs::write(dir.path().join(".env"), format!("DATABASE_URL={url}\n")).unwrap();
+    (dir, schema_path)
+}
+
 fn rows_fixture(schema_source: &str) -> (TempDir, PathBuf) {
     let dir = tempfile::tempdir_in(workspace_root()).unwrap();
     let schema_path = dir.path().join("schema.nautilus");
@@ -2073,12 +2086,28 @@ fn run_generated_js(
     runner: (&str, &str),
     context: &str,
 ) -> Option<BTreeMap<String, String>> {
+    run_generated_js_on(None, models, runner, context)
+}
+
+/// [`run_generated_js`] on the PostgreSQL database `postgres` when given one.
+fn run_generated_js_on(
+    postgres: Option<&str>,
+    models: &str,
+    runner: (&str, &str),
+    context: &str,
+) -> Option<BTreeMap<String, String>> {
     if !commands_available(&["node"]) {
         return None;
     }
-    let schema_source =
-        format!("datasource db {{ provider = \"sqlite\" url = env(\"DATABASE_URL\") }}\n{models}");
-    let (dir, schema_path) = rows_fixture(&schema_source);
+    let provider = if postgres.is_some() {
+        "postgresql"
+    } else {
+        "sqlite"
+    };
+    let schema_source = format!(
+        "datasource db {{ provider = \"{provider}\" url = env(\"DATABASE_URL\") }}\n{models}"
+    );
+    let (dir, schema_path) = database_fixture(&schema_source, postgres);
     let root = dir.path();
     fs::write(root.join("package.json"), JS_PACKAGE_JSON).unwrap();
     write_js_client(
@@ -2109,6 +2138,16 @@ fn run_generated_java(
     runner: (&str, &str),
     context: &str,
 ) -> Option<BTreeMap<String, String>> {
+    run_generated_java_on(None, models, runner, context)
+}
+
+/// [`run_generated_java`] on the PostgreSQL database `postgres` when given one.
+fn run_generated_java_on(
+    postgres: Option<&str>,
+    models: &str,
+    runner: (&str, &str),
+    context: &str,
+) -> Option<BTreeMap<String, String>> {
     if !commands_available(&["javac", "java"]) {
         return None;
     }
@@ -2118,9 +2157,14 @@ fn run_generated_java(
         ));
         return None;
     };
+    let provider = if postgres.is_some() {
+        "postgresql"
+    } else {
+        "sqlite"
+    };
     let schema_source = format!(
         r#"
-datasource db {{ provider = "sqlite" url = env("DATABASE_URL") }}
+datasource db {{ provider = "{provider}" url = env("DATABASE_URL") }}
 generator client {{
   provider    = "nautilus-client-java"
   output      = "./javaclient"
@@ -2131,7 +2175,7 @@ generator client {{
 }}
 {models}"#
     );
-    let (dir, schema_path) = rows_fixture(&schema_source);
+    let (dir, schema_path) = database_fixture(&schema_source, postgres);
     let root = dir.path();
     let output_dir = root.join("javaclient");
     let files = generate_java_client(
@@ -2656,4 +2700,194 @@ fn generated_java_create_many() {
         return;
     };
     assert_eq!(values.get("create_many").map(String::as_str), Some("ok"));
+}
+
+/// The model of the raw SQL runners, which create its table themselves.
+const RAW_SQL_MODELS: &str = r#"
+model Event {
+  id      Int            @id
+  name    String         @unique
+  at      DateTime
+  day     Date
+  amount  Decimal(10, 2)
+  payload Bytes
+  ref     Uuid
+  big     BigInt
+  @@map("__TABLE__")
+}
+"#;
+
+/// A table name no earlier run of a PostgreSQL test left behind.
+fn fresh_table(prefix: &str) -> String {
+    format!(
+        "{prefix}_{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    )
+}
+
+/// A raw SQL runner for `provider`, on the table `table`.
+fn raw_sql_runner(source: &str, provider: &str, table: &str) -> String {
+    source
+        .replace("__PROVIDER__", provider)
+        .replace("__TABLE__", table)
+}
+
+fn python_raw_sql_schema(provider: &str, table: &str) -> String {
+    format!(
+        r#"
+datasource db {{ provider = "{provider}" url = env("DATABASE_URL") }}
+generator client {{ provider = "nautilus-client-py" interface = "async" output = "./pyclient" }}
+{}"#,
+        RAW_SQL_MODELS.replace("__TABLE__", table)
+    )
+}
+
+/// `query_raw` and `execute_raw` of the Python client: the database's own
+/// placeholders with each value bound as its type, `Sql` pieces with `join`
+/// and `raw`, matching what the client wrote, a transaction that rolls back,
+/// t-strings on Python 3.14, and the calls it refuses.
+#[test]
+fn generated_python_raw_sql() {
+    let runner = raw_sql_runner(
+        include_str!("fixtures/stream_runtime_e2e/run_python_raw_sql.py"),
+        "sqlite",
+        "events",
+    );
+    let Some(values) = run_generated_python(
+        &python_raw_sql_schema("sqlite", "events"),
+        "raw_sql.sqlite",
+        ("run_python_raw_sql.py", &runner),
+        "Python raw SQL",
+    ) else {
+        return;
+    };
+    assert_eq!(values.get("raw_sql").map(String::as_str), Some("ok"));
+}
+
+/// [`generated_python_raw_sql`] on PostgreSQL, where a parameter bound as text
+/// would not compare with a timestamp, date, numeric, bytea or uuid column.
+#[test]
+#[ignore = "requires PostgreSQL and Pydantic; set NAUTILUS_TEST_POSTGRES_URL"]
+fn generated_python_postgres_raw_sql() {
+    let database = env::var("NAUTILUS_TEST_POSTGRES_URL").expect("PostgreSQL test URL");
+    let table = fresh_table("raw_py");
+    let runner = raw_sql_runner(
+        include_str!("fixtures/stream_runtime_e2e/run_python_raw_sql.py"),
+        "postgresql",
+        &table,
+    );
+    let values = run_generated_python(
+        &python_raw_sql_schema("postgresql", &table),
+        &database,
+        ("run_python_raw_sql.py", &runner),
+        "Python PostgreSQL raw SQL",
+    )
+    .expect("Python prerequisites");
+    assert_eq!(values.get("raw_sql").map(String::as_str), Some("ok"));
+}
+
+/// The raw SQL of the JavaScript client: `$queryRaw` and `$executeRaw` as
+/// tagged templates with `sql`, `join` and `raw`, the `Unsafe` forms with the
+/// database's placeholders, a transaction, and the calls they refuse.
+#[test]
+fn generated_js_raw_sql() {
+    let runner = raw_sql_runner(
+        include_str!("fixtures/stream_runtime_e2e/run_js_raw_sql.mjs"),
+        "sqlite",
+        "events",
+    );
+    let Some(values) = run_generated_js(
+        &RAW_SQL_MODELS.replace("__TABLE__", "events"),
+        ("run_js_raw_sql.mjs", &runner),
+        "JavaScript raw SQL",
+    ) else {
+        return;
+    };
+    assert_eq!(values.get("raw_sql").map(String::as_str), Some("ok"));
+}
+
+/// The TypeScript types of the raw SQL methods: tagged templates and `Sql`
+/// for the safe forms, a string for the `Unsafe` ones, a typed row, a count,
+/// and the same methods on a transaction's client.
+#[test]
+fn generated_js_raw_sql_compiles() {
+    let Some(dependencies) = typescript_dependencies() else {
+        return;
+    };
+    let schema = format!(
+        "datasource db {{ provider = \"sqlite\" url = env(\"DATABASE_URL\") }}\n{}",
+        RAW_SQL_MODELS.replace("__TABLE__", "events")
+    );
+    check_typescript_consumer(
+        &dependencies,
+        &validate(&schema),
+        include_str!("fixtures/stream_runtime_e2e/js_raw_sql_consumer.ts"),
+        "generated TypeScript raw SQL",
+    );
+}
+
+/// [`generated_js_raw_sql`] on PostgreSQL.
+#[test]
+#[ignore = "requires PostgreSQL; set NAUTILUS_TEST_POSTGRES_URL"]
+fn generated_js_postgres_raw_sql() {
+    let database = env::var("NAUTILUS_TEST_POSTGRES_URL").expect("PostgreSQL test URL");
+    let table = fresh_table("raw_js");
+    let runner = raw_sql_runner(
+        include_str!("fixtures/stream_runtime_e2e/run_js_raw_sql.mjs"),
+        "postgresql",
+        &table,
+    );
+    let Some(values) = run_generated_js_on(
+        Some(&database),
+        &RAW_SQL_MODELS.replace("__TABLE__", &table),
+        ("run_js_raw_sql.mjs", &runner),
+        "JavaScript PostgreSQL raw SQL",
+    ) else {
+        return;
+    };
+    assert_eq!(values.get("raw_sql").map(String::as_str), Some("ok"));
+}
+
+/// `queryRaw` and `executeRaw` of the Java client, on the client and on a
+/// transaction, with `java.time`, `BigDecimal`, `UUID` and `byte[]` values.
+#[test]
+fn generated_java_raw_sql() {
+    let runner = raw_sql_runner(
+        include_str!("fixtures/stream_runtime_e2e/RawSqlE2e.java.tpl"),
+        "sqlite",
+        "events",
+    );
+    let Some(values) = run_generated_java(
+        &RAW_SQL_MODELS.replace("__TABLE__", "events"),
+        ("RawSqlE2e", &runner),
+        "java raw SQL e2e",
+    ) else {
+        return;
+    };
+    assert_eq!(values.get("raw_sql").map(String::as_str), Some("ok"));
+}
+
+/// [`generated_java_raw_sql`] on PostgreSQL.
+#[test]
+#[ignore = "requires PostgreSQL; set NAUTILUS_TEST_POSTGRES_URL"]
+fn generated_java_postgres_raw_sql() {
+    let database = env::var("NAUTILUS_TEST_POSTGRES_URL").expect("PostgreSQL test URL");
+    let table = fresh_table("raw_java");
+    let runner = raw_sql_runner(
+        include_str!("fixtures/stream_runtime_e2e/RawSqlE2e.java.tpl"),
+        "postgresql",
+        &table,
+    );
+    let Some(values) = run_generated_java_on(
+        Some(&database),
+        &RAW_SQL_MODELS.replace("__TABLE__", &table),
+        ("RawSqlE2e", &runner),
+        "java PostgreSQL raw SQL e2e",
+    ) else {
+        return;
+    };
+    assert_eq!(values.get("raw_sql").map(String::as_str), Some("ok"));
 }

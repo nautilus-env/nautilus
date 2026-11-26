@@ -2,7 +2,7 @@ mod common;
 
 use common::{call_rpc_json, sqlite_state};
 use nautilus_engine::EngineState;
-use nautilus_protocol::{PROTOCOL_VERSION, QUERY_COUNT, QUERY_CREATE, QUERY_RAW_STMT};
+use nautilus_protocol::{PROTOCOL_VERSION, QUERY_COUNT, QUERY_CREATE, QUERY_RAW};
 use serde_json::json;
 
 fn schema_source() -> &'static str {
@@ -76,13 +76,13 @@ async fn count_uses_logical_field_names_and_pagination_window() {
 }
 
 #[tokio::test]
-async fn raw_stmt_query_binds_params_and_returns_row_objects() {
+async fn query_raw_binds_params_and_returns_row_objects() {
     let (state, temp_dir) = sqlite_state("aggregation-and-raw-sql-tests", schema_source()).await;
     seed_entries(&state).await;
 
     let rows = call_rpc_json(
         &state,
-        QUERY_RAW_STMT,
+        QUERY_RAW,
         json!({
             "protocolVersion": PROTOCOL_VERSION,
             "sql": r#"SELECT "entry_slug" AS slug, "priority_value" AS priority FROM "entries" WHERE "priority_value" > ? ORDER BY "entry_id" ASC"#,
@@ -93,7 +93,7 @@ async fn raw_stmt_query_binds_params_and_returns_row_objects() {
 
     let data = rows["data"]
         .as_array()
-        .expect("rawStmtQuery should return a data array");
+        .expect("queryRaw should return a data array");
     assert_eq!(data.len(), 2);
     assert_eq!(data[0]["slug"], json!("entry-3"));
     assert_eq!(data[0]["priority"], json!(30));

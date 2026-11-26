@@ -1,4 +1,4 @@
-"""{{ model_name }} aggregates, query plans, and raw SQL."""
+"""{{ model_name }} aggregates and query plans."""
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Union, cast
@@ -33,5 +33,4 @@ class _{{ model_name }}Aggregate:
 {% include "delegate/aggregate.py.tera" %}
 {% include "delegate/explain.py.tera" %}
 {% include "delegate/count.py.tera" %}
-{% include "delegate/group_by.py.tera" %}
-{% include "delegate/raw.py.tera" %}
+{% include "delegate/group_by.py.tera" -%}

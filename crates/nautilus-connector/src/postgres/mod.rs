@@ -261,8 +261,6 @@ impl PgExecutor {
             crate::postgres::decode_rows(&pg_rows)
         })
     }
-
-    impl_execute_affected!();
 }
 
 /// [`Executor`] implementation backed by a PostgreSQL connection pool.
@@ -385,4 +383,6 @@ impl Executor for PgExecutor {
             Ok(row)
         })
     }
+
+    impl_execute_affected!();
 }

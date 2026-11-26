@@ -3,7 +3,6 @@
 {%- if not is_view %}
 use crate::Row;
 {%- endif %}
-use futures::stream::StreamExt;
 {%- if has_enums %}
 {%- for enum_name in enum_imports %}
 use super::enums::{{ enum_name }};

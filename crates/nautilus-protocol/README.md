@@ -23,7 +23,7 @@ Each family has its own module under `src/methods/` and its own test file; `meth
 | Reads | `read` | `query.findMany`, `query.findFirst`, `query.findUnique`, `query.findFirstOrThrow`, `query.findUniqueOrThrow`, `query.explain` |
 | Writes | `write` | `query.create`, `query.createMany`, `query.update`, `query.updateMany`, `query.upsert`, `query.delete`, `query.deleteMany` |
 | Aggregation | `aggregate` | `query.count`, `query.groupBy`, `query.aggregate` |
-| Raw SQL | `raw` | `query.rawQuery`, `query.rawStmtQuery` |
+| Raw SQL | `raw` | `query.queryRaw`, `query.executeRaw` |
 | Transactions | `transaction` | `transaction.start`, `transaction.commit`, `transaction.rollback`, `transaction.batch` |
 | Schema | `schema` | `schema.validate` |
 
@@ -133,10 +133,37 @@ A field left out is missing from the row (in version 2, from its `columns`).
 or of an unknown field, and a value other than `true` / `false` are refused
 with `InvalidParams`; a mutation checks its `omit` before it writes.
 
+## Raw SQL
+
+`query.queryRaw` answers with the rows a statement returns and `query.executeRaw` with
+`{"count": N}`, the rows it affected (for an `UPDATE`, the rows it matched, also on MySQL).
+Both take `sql`, optional `params` and `paramTypes`, and `transactionId`.
+
+`sql` is the whole statement, with the database's own placeholders (`$1`, `$2`, … on
+PostgreSQL, `?` on MySQL and SQLite) bound to `params` in order, or the pieces of text
+around each parameter, one more than there are parameters, which the engine joins with
+its own placeholders, so the request runs on every provider:
+
+```json
+{"protocolVersion": 2, "sql": ["SELECT id FROM posts WHERE created_at > ", " AND author_id = ", ""],
+ "params": ["2026-01-02T03:04:05Z", 7], "paramTypes": ["DateTimeTz", null]}
+```
+
+A parameter without a type is bound by its JSON shape: a number as an integer or a float, a
+string as text (as a UUID when it is spelled like one), an array as an array and an object
+as JSON, sent as text. `paramTypes` names the type of the values JSON has none of, spelled
+as a field of that type is: `BigInt`, `Bytes` (base64), `Date`, `DateTime`, `DateTimeTz`,
+`Decimal`, `Interval`, `Time`, `Uuid`, or `null`; on an array it is the type of the elements.
+It is as long as `params`, or left out. A typed value that is not spelled as its type, pieces
+that do not match the parameters, and an unknown field are refused with `InvalidParams`.
+
+Raw statements are not kept prepared, and outside a transaction they run on the direct
+connection when the engine has one.
+
 ## Rows
 
 Every method that answers with rows (`query.find*`, the row-returning mutations, `query.groupBy`,
-`query.aggregate`, `query.rawQuery` and `query.rawStmtQuery`) writes them in the format of the
+`query.aggregate` and `query.queryRaw`) writes them in the format of the
 request's version (`RowFormat` in `src/rows.rs`).
 
 Version 2 names the columns once and sends each row as an array in that order (`RowSet`):

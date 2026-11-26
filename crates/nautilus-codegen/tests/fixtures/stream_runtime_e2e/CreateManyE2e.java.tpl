@@ -30,7 +30,7 @@ public final class CreateManyE2e {
         }
 
         try (Nautilus db = new Nautilus(options)) {
-            db.account().rawQuery("CREATE TABLE accounts (id INTEGER PRIMARY KEY AUTOINCREMENT, "
+            db.executeRaw("CREATE TABLE accounts (id INTEGER PRIMARY KEY AUTOINCREMENT, "
                 + "email TEXT NOT NULL UNIQUE, nickname TEXT, score INTEGER NOT NULL DEFAULT 7)");
 
             List<Account> made = db.account().createMany(List.of(

@@ -33,6 +33,17 @@ impl Sql {
             persistent: true,
         }
     }
+
+    /// A statement its caller wrote, which the connector does not keep
+    /// prepared: its text is not one the ORM renders again, and a pooler such
+    /// as PgBouncer in transaction mode may sit between the connections.
+    pub fn raw(text: impl Into<String>, params: Vec<Value>) -> Self {
+        Self {
+            text: text.into(),
+            params,
+            persistent: false,
+        }
+    }
 }
 
 /// Rendered SQL with the original names of shortened result aliases.
@@ -129,6 +140,42 @@ pub trait Dialect {
     /// single parameter toward the backend's bind limit, however long it is.
     fn binds_list_as_array(&self, _values: &[Value]) -> bool {
         false
+    }
+
+    /// Whether a placeholder names its parameter by position (`$1`, `$2`,
+    /// …) rather than standing for the next one (`?`).
+    fn numbers_placeholders(&self) -> bool {
+        false
+    }
+
+    /// Join the pieces of a raw statement with this dialect's placeholders:
+    /// the first piece, the first parameter, the second piece, and so on.
+    ///
+    /// The pieces are written as they are; only the parameters are bound.
+    /// There must be one piece more than there are parameters.
+    fn render_raw(&self, pieces: &[String], params: Vec<Value>) -> Result<Sql> {
+        if pieces.len() != params.len() + 1 {
+            return Err(nautilus_core::Error::InvalidQuery(format!(
+                "a raw statement in {} pieces takes {} parameters, not {}",
+                pieces.len(),
+                pieces.len().saturating_sub(1),
+                params.len()
+            )));
+        }
+        let numbered = self.numbers_placeholders();
+        let mut text = String::with_capacity(pieces.iter().map(|piece| piece.len() + 4).sum());
+        for (position, piece) in pieces.iter().enumerate() {
+            if position > 0 {
+                if numbered {
+                    text.push('$');
+                    crate::ident::push_usize(&mut text, position);
+                } else {
+                    text.push('?');
+                }
+            }
+            text.push_str(piece);
+        }
+        Ok(Sql::raw(text, params))
     }
 
     /// Render an owned SELECT query into SQL, moving bound values out of the AST

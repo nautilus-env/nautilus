@@ -13,7 +13,7 @@ pub(super) use aggregation::{
     handle_aggregate, handle_aggregate_typed, handle_group_by, handle_group_by_embedded,
     handle_group_by_typed,
 };
-pub(super) use raw::{handle_raw_query, handle_raw_stmt_query};
+pub(super) use raw::{handle_execute_raw, handle_query_raw};
 pub(super) use read::{
     execute_explain_typed as handle_explain_typed,
     execute_find_many_typed as handle_find_many_typed,

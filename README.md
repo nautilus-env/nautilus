@@ -1168,6 +1168,79 @@ include or the `distinct` emulation of SQLite and MySQL needs as a key is still
 read, and dropped before the result is written. Raw queries return what their
 SQL selects.
 
+### Raw SQL
+
+`queryRaw` returns the rows a statement selects and `executeRaw` how many rows
+it affected. Both are methods of the client and of a transaction's client, and
+a value is always bound as a parameter, never written into the text.
+
+A JavaScript template literal, a Python 3.14 t-string and a `Sql` send the text
+around each value apart from the values. The engine puts in its database's
+placeholders, so the statement runs unchanged on every provider:
+
+```typescript
+import { join, raw, sql } from './generated';
+
+const users = await client.$queryRaw<{ id: number }>`SELECT id FROM users WHERE email = ${email}`;
+const changed = await client.$executeRaw`UPDATE users SET active = ${false} WHERE id IN (${join(ids)})`;
+const active = sql`active = ${true}`;
+await client.$queryRaw`SELECT count(*) AS n FROM ${raw('users')} WHERE ${active}`;
+```
+
+```python
+from generated import Sql, join
+
+users = await client.query_raw(t"SELECT id FROM users WHERE email = {email}")  # Python 3.14
+changed = await client.execute_raw(
+    Sql(["UPDATE users SET active = ", " WHERE id IN (", ")"], [False, join(ids)])
+)
+```
+
+A string carries the database's own placeholders, `$1`, `$2`, … on PostgreSQL
+and `?` on MySQL and SQLite, with the values after it. In TypeScript a string
+only goes to `$queryRawUnsafe` and `$executeRawUnsafe`, so one built by
+concatenation never reaches the methods that take a template:
+
+```python
+users = await client.query_raw("SELECT id FROM users WHERE email = $1", email)
+```
+
+```typescript
+const users = await client.$queryRawUnsafe('SELECT id FROM users WHERE email = ?', email);
+```
+
+```java
+List<JsonNode> users = client.queryRaw("SELECT id FROM users WHERE email = ?", email).join();
+long removed = client.executeRaw("DELETE FROM sessions WHERE expires_at < ?", OffsetDateTime.now()).join();
+```
+
+```rust
+let users = client.query_raw("SELECT id FROM users WHERE email = $1", vec![email.into()]).await?;
+let removed = client.execute_raw("DELETE FROM sessions WHERE id = $1", vec![Value::I64(id)]).await?;
+```
+
+`join(values)` binds a list separated by commas, and a `Sql` (a `sql` fragment
+in TypeScript) inside another is spliced in. `raw("…")` writes its text into
+the statement as it is, for a table name say: never pass it a value that comes
+from a user.
+
+A date, time, datetime, decimal, UUID, bytes or interval value, and a
+JavaScript `bigint`, is bound as its own type, so `WHERE created_at > ${since}`
+compares a timestamp on PostgreSQL, which refuses `timestamp > text`. A
+JavaScript `Date` is an instant; a naive Python `datetime` and a Java
+`LocalDateTime` are a `DateTime`. Any other string stays text, which
+PostgreSQL does not compare with a date or a numeric column without a cast
+(`${day}::date`), except that one spelled like a UUID binds as a UUID; a JSON
+value is sent as text (`::jsonb`).
+
+The count is the database's: an `UPDATE` counts the rows it matched, also on
+MySQL, and SQLite answers DDL with the count of the connection's last write.
+Raw statements are not kept prepared, so they pass through PgBouncer in
+transaction mode. Outside a transaction the engine runs them on the
+datasource's `direct_url` when it has one; the Rust client runs them on its own
+connection. Their rows are what the database returns, with no `@map` or
+`@omit` applied.
+
 ### Streaming Reads
 
 Use `findMany` / `find_many` when you want the final collection in memory and

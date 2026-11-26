@@ -467,6 +467,28 @@ existing code:
   `Dialect::supports_default_in_values`; `CreateManyParams` has a
   `skip_duplicates` field, which struct literals have to set.
 
+### ⚠️ Breaking — raw SQL
+
+The raw SQL methods move from each model's delegate to the client (see Added):
+
+- `raw_query` and `raw_stmt_query` of a Python delegate, `rawQuery` and
+  `rawStmtQuery` of a TypeScript or Java delegate, and `raw_query` and
+  `raw_stmt_query` of a Rust delegate are gone. A statement that returns rows
+  becomes `client.query_raw(sql, *params)` (Python),
+  ``client.$queryRaw`…` `` or `client.$queryRawUnsafe(sql, ...params)`
+  (TypeScript), `client.queryRaw(sql, params...)` (Java) or
+  `client.query_raw(sql, params)` (Rust); one that does not, such as DDL, is
+  better run with `execute_raw` / `$executeRaw` / `executeRaw`, which answer
+  with the count.
+- The protocol's `query.rawQuery` and `query.rawStmtQuery` are replaced by
+  `query.queryRaw` and `query.executeRaw`, which take the statement whole or in
+  pieces, optional `params` and `paramTypes`, and refuse an unknown field.
+  `RawQueryParams` and `RawStmtQueryParams` become `RawSqlParams`.
+- For crates that depend on Nautilus directly: `execute_affected` is a method
+  of the `Executor` trait instead of each executor's own, so an implementor of
+  the trait writes it; `Dialect::numbers_placeholders`, `Dialect::render_raw`
+  and `Sql::raw` are new.
+
 ### Added
 
 - **`nautilus update`.** The CLI only said that a newer version existed and
@@ -610,6 +632,22 @@ existing code:
   TypeScript, `createManySkipDuplicates(...)` in Java (also with an `omit`),
   `create_many_skip_duplicates(...)` in Rust, which on MySQL runs on the
   embedded engine and fails with `EngineMode::Never`.
+- **Raw SQL with bound values, and `executeRaw`.** `query_raw` and
+  `execute_raw` (Python), `$queryRaw`, `$executeRaw`, `$queryRawUnsafe` and
+  `$executeRawUnsafe` (TypeScript), `queryRaw` and `executeRaw` (Java) and
+  `query_raw` and `execute_raw` (Rust) are methods of the client and of a
+  transaction's client; `executeRaw` answers with how many rows the statement
+  affected, and an `UPDATE` counts the rows it matched, also on MySQL. A
+  JavaScript template literal, a Python 3.14 t-string and a `Sql` (composed
+  with `sql`, `join` and `raw`) send the text around each value apart from the
+  values, and the engine joins the pieces with its database's placeholders, so
+  one statement runs on every provider. A string carries the database's own
+  placeholders (`$1` on PostgreSQL, `?` on MySQL and SQLite); in TypeScript only
+  the `Unsafe` methods take one. A date, time, datetime, decimal, UUID, bytes,
+  interval or JavaScript `bigint` value is bound as its own type (`paramTypes`
+  on the wire), so on PostgreSQL it compares with a column of that type, which
+  a text parameter does not. Raw statements are not kept prepared, on any
+  database.
 
 ### Security
 
@@ -685,6 +723,11 @@ existing code:
 
 ### Fixed
 
+- **`Bytes` fields written from JavaScript.** The client sent a `Buffer` as
+  `{"type":"Buffer","data":[…]}`: `JSON.stringify` hands a replacer what
+  `Buffer.toJSON` returned, so the conversion to base64 never ran, and every
+  write of a `Bytes` field failed with `Bytes value must be a base64 string or
+  null`. It now sends base64. This was already the case in 1.4.2.
 - **`createMany` returned no rows on MySQL.** With `returnData`, the default in
   Python and TypeScript and what Java and Rust always ask, a `createMany` on
   MySQL answered with no rows and `count: 0` although it wrote them: MySQL has

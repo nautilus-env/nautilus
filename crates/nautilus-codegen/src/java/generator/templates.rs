@@ -123,6 +123,10 @@ static JAVA_TEMPLATES: std::sync::LazyLock<Tera> = std::sync::LazyLock::new(|| {
             include_str!("../../../templates/java/transaction_client.java.tera"),
         ),
         (
+            "raw_methods.java.tera",
+            include_str!("../../../templates/java/raw_methods.java.tera"),
+        ),
+        (
             "java_nautilus.tera",
             include_str!("../../../templates/java/nautilus.java.tera"),
         ),
@@ -241,6 +245,10 @@ static JAVA_TEMPLATES: std::sync::LazyLock<Tera> = std::sync::LazyLock::new(|| {
         (
             "java_rt_abstract_delegate.tera",
             include_str!("../../../templates/java/runtime/AbstractDelegate.java.tera"),
+        ),
+        (
+            "java_rt_raw_sql.tera",
+            include_str!("../../../templates/java/runtime/RawSql.java.tera"),
         ),
         (
             "java_rt_event_registry.tera",

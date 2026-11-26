@@ -7,8 +7,8 @@ from pyclient.errors import QueryError
 async def main():
     async with Nautilus() as db:
         for extension in ('citext', 'ltree', 'hstore'):
-            await db.order.raw_query(f'CREATE EXTENSION IF NOT EXISTS {extension}')
-        await db.order.raw_query(
+            await db.execute_raw(f'CREATE EXTENSION IF NOT EXISTS {extension}')
+        await db.execute_raw(
             'CREATE TABLE "__TABLE__" (id INTEGER PRIMARY KEY, email_value CITEXT, '
             'route_value LTREE, attribute_value HSTORE)'
         )
@@ -49,7 +49,7 @@ async def main():
             async with db.transaction() as tx:
                 assert await tx.order.count(where={'routePath': {'is_not_null': True}}) == 1
         finally:
-            await db.order.raw_query('DROP TABLE "__TABLE__"')
+            await db.execute_raw('DROP TABLE "__TABLE__"')
     print('extension_null_filters=ok')
 
 

@@ -12,7 +12,7 @@ It loads a validated schema, connects to a database, and serves requests on stdi
 | Reads | `query.findMany`, `query.findFirst`, `query.findUnique`, `query.findFirstOrThrow`, `query.findUniqueOrThrow`, `query.explain` |
 | Writes | `query.create`, `query.createMany`, `query.update`, `query.updateMany`, `query.upsert`, `query.delete`, `query.deleteMany` |
 | Aggregation | `query.count`, `query.groupBy`, `query.aggregate` |
-| Raw SQL | `query.rawQuery`, `query.rawStmtQuery` |
+| Raw SQL | `query.queryRaw`, `query.executeRaw` |
 | Transactions | `transaction.start`, `transaction.commit`, `transaction.rollback`, `transaction.batch` |
 | Schema | `schema.validate` |
 

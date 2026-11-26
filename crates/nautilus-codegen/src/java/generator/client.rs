@@ -36,6 +36,7 @@ struct TransactionClientTemplateContext {
     package_name: String,
     imports: Vec<String>,
     models: Vec<ClientModelContext>,
+    is_async: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -71,6 +72,7 @@ pub(super) fn generate_transaction_client(
         "{}.internal.BaseTransactionClient",
         config.root_package
     ));
+    insert_raw_sql_imports(&mut imports, config);
     for model in models {
         imports.insert(format!(
             "{}.client.{}",
@@ -88,9 +90,20 @@ pub(super) fn generate_transaction_client(
                 delegate_name: model.delegate_name.clone(),
             })
             .collect(),
+        is_async: config.is_async,
     })
     .expect("Java transaction client context should serialize");
     render("java_transaction_client.tera", &context)
+}
+
+/// The imports of the raw SQL methods both clients carry.
+fn insert_raw_sql_imports(imports: &mut BTreeSet<String>, config: &JavaConfig) {
+    imports.insert(format!("{}.internal.RawSql", config.root_package));
+    imports.insert("com.fasterxml.jackson.databind.JsonNode".to_string());
+    imports.insert("java.util.List".to_string());
+    if config.is_async {
+        imports.insert("java.util.concurrent.CompletableFuture".to_string());
+    }
 }
 
 pub(super) fn generate_nautilus_client(
@@ -106,10 +119,8 @@ pub(super) fn generate_nautilus_client(
         "{}.internal.GlobalNautilusRegistry",
         config.root_package
     ));
-    imports.insert("com.fasterxml.jackson.databind.JsonNode".to_string());
-    imports.insert("java.util.List".to_string());
+    insert_raw_sql_imports(&mut imports, config);
     if config.is_async {
-        imports.insert("java.util.concurrent.CompletableFuture".to_string());
         imports.insert("java.util.concurrent.CompletionException".to_string());
     }
     imports.insert("java.util.function.Function".to_string());

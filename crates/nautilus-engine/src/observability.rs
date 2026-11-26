@@ -86,7 +86,7 @@ pub(crate) struct StatementTimer<'a> {
 
 impl<'a> StatementTimer<'a> {
     /// Begin timing a statement. `context` is the operation tag already
-    /// carried by the execution paths (`Query`, `Count`, `rawQuery`, ...).
+    /// carried by the execution paths (`Query`, `Count`, `queryRaw`, ...).
     pub(crate) fn start(threshold: Option<Duration>, context: &'a str, sql: &'a str) -> Self {
         Self {
             started: threshold.map(|threshold| (Instant::now(), threshold)),

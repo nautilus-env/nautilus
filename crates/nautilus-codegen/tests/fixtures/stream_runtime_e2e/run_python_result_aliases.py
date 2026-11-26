@@ -5,8 +5,8 @@ from pyclient import Nautilus
 
 async def main() -> None:
     async with Nautilus() as db:
-        await db.order.raw_query("CREATE EXTENSION IF NOT EXISTS citext")
-        await db.order.raw_query(
+        await db.execute_raw("CREATE EXTENSION IF NOT EXISTS citext")
+        await db.execute_raw(
             'CREATE TABLE "__TABLE__" (order_identifier INTEGER PRIMARY KEY, '
             "contact_names CITEXT[] NOT NULL, contact_namex CITEXT[] NOT NULL, contact_notes TEXT)"
         )
@@ -88,10 +88,10 @@ async def main() -> None:
             check(deleted, 4, full)
             # Raw queries retain the aliases the caller supplied, including an
             # alias that resembles a generated projection name.
-            raw = await db.order.raw_query('SELECT 7 AS "__nautilus_col_0"')
+            raw = await db.query_raw('SELECT 7 AS "__nautilus_col_0"')
             assert raw == [{"__nautilus_col_0": 7}]
         finally:
-            await db.order.raw_query('DROP TABLE "__TABLE__"')
+            await db.execute_raw('DROP TABLE "__TABLE__"')
     print("result_aliases=ok")
 
 

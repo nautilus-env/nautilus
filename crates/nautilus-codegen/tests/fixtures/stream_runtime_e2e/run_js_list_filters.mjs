@@ -5,8 +5,8 @@ import { Role } from './jsclient/enums.js';
 const db = new Nautilus();
 await db.connect();
 try {
-  await db.team.rawQuery('CREATE TABLE teams (id INTEGER PRIMARY KEY, name TEXT NOT NULL)');
-  await db.player.rawQuery(
+  await db.$executeRawUnsafe('CREATE TABLE teams (id INTEGER PRIMARY KEY, name TEXT NOT NULL)');
+  await db.$executeRawUnsafe(
     'CREATE TABLE players (id INTEGER PRIMARY KEY, team_id INTEGER REFERENCES teams(id), '
       + 'tags TEXT, roles TEXT, scores TEXT)',
   );

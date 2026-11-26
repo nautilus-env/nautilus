@@ -1,0 +1,40 @@
+
+    /**
+     * Runs raw SQL and returns the rows it selects, one object per row keyed by column.
+     *
+     * <p>{@code sql} carries the database's own placeholders ({@code $1}, {@code $2}, ... on
+     * PostgreSQL, {@code ?} on MySQL and SQLite), bound to {@code params} in order: a value is never
+     * written into the text. A {@code java.time} value, {@code BigDecimal}, {@code BigInteger},
+     * {@code UUID} or {@code byte[]} is bound as its own type.
+     */
+{%- if is_async %}
+    public CompletableFuture<List<JsonNode>> queryRaw(String sql, Object... params) {
+        return CompletableFuture.supplyAsync(
+            () -> RawSql.rows(rpc("query.queryRaw", RawSql.request(sql, params))),
+            executor()
+        );
+    }
+{%- else %}
+    public List<JsonNode> queryRaw(String sql, Object... params) {
+        return RawSql.rows(rpc("query.queryRaw", RawSql.request(sql, params)));
+    }
+{%- endif %}
+
+    /**
+     * Runs raw SQL, as {@link #queryRaw} does, and returns how many rows it affected. An
+     * {@code UPDATE} counts the rows it matched, also on MySQL; SQLite answers a statement other
+     * than {@code INSERT}, {@code UPDATE} and {@code DELETE} with the count of the connection's
+     * last write.
+     */
+{%- if is_async %}
+    public CompletableFuture<Long> executeRaw(String sql, Object... params) {
+        return CompletableFuture.supplyAsync(
+            () -> RawSql.count(rpc("query.executeRaw", RawSql.request(sql, params))),
+            executor()
+        );
+    }
+{%- else %}
+    public long executeRaw(String sql, Object... params) {
+        return RawSql.count(rpc("query.executeRaw", RawSql.request(sql, params)));
+    }
+{%- endif %}

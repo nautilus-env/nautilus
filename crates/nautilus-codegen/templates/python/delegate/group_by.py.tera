@@ -79,4 +79,3 @@
             _{{ snake_name }}_aggregate_from_wire(row, requested)
             for row in _result_rows(result)
         ]
-

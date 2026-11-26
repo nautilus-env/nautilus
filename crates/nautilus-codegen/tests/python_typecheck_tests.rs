@@ -110,7 +110,7 @@ async def subclass_context() -> None:
     }
     if source == SCHEMA {
         consumer.push_str(&format!(
-            "\n\nimport datetime as _dt\nimport ipaddress as _ip\nfrom generated import Interval\nfrom generated.enums import OrderStatus\n\n{async_def}def lists(client: Nautilus) -> None:\n"
+            "\n\nimport datetime as _dt\nimport ipaddress as _ip\nfrom generated import Interval, Sql, join, raw\nfrom generated.enums import OrderStatus\n\n{async_def}def lists(client: Nautilus) -> None:\n"
         ));
         for field in LIST_FIELDS {
             consumer.push_str(&format!(
@@ -142,6 +142,20 @@ async def subclass_context() -> None:
     {await_call}client.customer.create(data={{\"id\": 1, \"name\": \"a\", \"secret\": \"s\"}}, omit={{\"secret\": False}})
     {await_call}client.customer.find_unique(where={{\"id\": 1}}, omit={{\"secret\": False}})
     {await_call}client.customer.update(where={{\"id\": 1}}, data={{\"secret\": \"t\"}}, omit={{\"name\": True}})
+"
+        ));
+        let transaction = if interface == "async" {
+            "transaction"
+        } else {
+            "sync_transaction"
+        };
+        consumer.push_str(&format!(
+            "    raw_rows = {await_call}client.query_raw(\"SELECT 1 AS one WHERE 1 = $1\", 1)
+    one: object = raw_rows[0][\"one\"]
+    changed: int = {await_call}client.execute_raw(Sql([\"UPDATE t SET d = \", \"\"], [_dt.date(2026, 1, 2)]))
+    {await_call}client.query_raw(Sql([\"SELECT * FROM \", \" WHERE id IN (\", \")\"], [raw(\"t\"), join([1, 2])]))
+    {async_def}with client.{transaction}() as raw_tx:
+        removed: int = {await_call}raw_tx.execute_raw(\"DELETE FROM t WHERE id = ?\", 1)
 "
         ));
         for field in [
@@ -345,9 +359,12 @@ async def subclass_context() -> None:
             "    {await_call}client.customer.find_many(include={{\"orders\": {{\"omit\": {{\"nope\": True}}}}}})
     hidden = {await_call}client.customer.find_first_or_throw()
     leaked: str = hidden.secret
+    {await_call}client.query_raw(1)
+    raw_count: str = {await_call}client.execute_raw(\"DELETE FROM t\")
+    join(1)
 "
         ));
-        expected_errors += 2;
+        expected_errors += 5;
         for field in [
             "email",
             "path",

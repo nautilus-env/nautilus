@@ -527,7 +527,7 @@ async fn slow_statement_records_name_the_request_that_ran_them() {
     let _subscriber = tracing::subscriber::set_default(subscriber);
 
     let request = serde_json::from_str(
-        r#"{"jsonrpc":"2.0","id":7,"method":"query.rawQuery","params":{"protocolVersion":1,"sql":"SELECT 1 AS one"}}"#,
+        r#"{"jsonrpc":"2.0","id":7,"method":"query.queryRaw","params":{"protocolVersion":1,"sql":"SELECT 1 AS one"}}"#,
     )
     .expect("valid request");
     let (tx, _rx) = tokio::sync::mpsc::channel(1);
@@ -537,7 +537,7 @@ async fn slow_statement_records_name_the_request_that_ran_them() {
     let log = logs.contents();
     assert!(
         log.contains(
-            "request{id=7 method=query.rawQuery}: nautilus_engine::slow_query: slow statement"
+            "request{id=7 method=query.queryRaw}: nautilus_engine::slow_query: slow statement"
         ),
         "{log}"
     );

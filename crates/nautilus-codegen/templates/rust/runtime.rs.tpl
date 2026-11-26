@@ -526,6 +526,62 @@ where
     }
 }
 
+impl<E> Client<E>
+where
+    E: Executor,
+    for<'a> E::Row<'a>: Into<crate::Row>,
+{
+    /// Run raw SQL and return the rows it selects, each a map from column
+    /// name to value.
+    ///
+    /// `sql` carries the database's own placeholders (`$1`, `$2`, … on
+    /// PostgreSQL, `?` on MySQL and SQLite), bound to `params` in order: a
+    /// value is never written into the text. The statement runs on this
+    /// client's connection, so inside [`Client::transaction`] it is part of
+    /// the transaction, and it is not kept prepared.
+    pub async fn query_raw(
+        &self,
+        sql: impl Into<String>,
+        params: Vec<Value>,
+    ) -> nautilus_core::Result<Vec<std::collections::HashMap<String, JsonValue>>> {
+        let sql = nautilus_dialect::Sql::raw(sql, params);
+        let rows = self
+            .executor()
+            .execute_collect(&sql)
+            .await
+            .map_err(|e| Error::Other(e.to_string()))?;
+        Ok(rows
+            .into_iter()
+            .map(|row| {
+                let row: crate::Row = row.into();
+                row.iter()
+                    .map(|(name, value)| (name.to_string(), value.to_json_plain()))
+                    .collect()
+            })
+            .collect())
+    }
+
+    /// Run raw SQL, as [`Self::query_raw`] does, and return how many rows it
+    /// affected.
+    ///
+    /// An `UPDATE` counts the rows it matched, also on MySQL. SQLite answers a
+    /// statement other than `INSERT`, `UPDATE` and `DELETE` with the count of
+    /// the connection's last write.
+    pub async fn execute_raw(
+        &self,
+        sql: impl Into<String>,
+        params: Vec<Value>,
+    ) -> nautilus_core::Result<u64> {
+        let sql = nautilus_dialect::Sql::raw(sql, params);
+        let affected = self
+            .executor()
+            .execute_affected(&sql)
+            .await
+            .map_err(|e| Error::Other(e.to_string()))?;
+        Ok(affected as u64)
+    }
+}
+
 impl Client<PgExecutor> {
     pub async fn postgres(url: &str) -> nautilus_connector::ConnectorResult<Self> {
         Self::postgres_with_options(url, ConnectorPoolOptions::default()).await

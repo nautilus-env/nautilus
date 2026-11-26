@@ -22,4 +22,4 @@ public final class TransactionClient extends BaseTransactionClient {
     }
 
 {%- endfor %}
-}
+{% include "raw_methods.java.tera" %}}

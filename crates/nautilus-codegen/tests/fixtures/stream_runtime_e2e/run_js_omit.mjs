@@ -4,11 +4,11 @@ import { Nautilus } from './jsclient/index.js';
 const db = new Nautilus();
 await db.connect();
 try {
-  await db.member.rawQuery(
+  await db.$executeRawUnsafe(
     'CREATE TABLE members (id INTEGER PRIMARY KEY, email TEXT NOT NULL, display_name TEXT NOT NULL, '
       + 'password_hash TEXT NOT NULL, api_token TEXT, tags TEXT)',
   );
-  await db.article.rawQuery(
+  await db.$executeRawUnsafe(
     'CREATE TABLE articles (id INTEGER PRIMARY KEY, title TEXT NOT NULL, body TEXT NOT NULL, '
       + 'member_id INTEGER NOT NULL REFERENCES members(id))',
   );

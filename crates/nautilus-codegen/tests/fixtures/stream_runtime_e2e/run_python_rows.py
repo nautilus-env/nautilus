@@ -11,10 +11,10 @@ async def main() -> None:
     db = Nautilus()
     await db.connect()
     try:
-        await db.author.raw_query(
+        await db.execute_raw(
             "CREATE TABLE authors (id INTEGER PRIMARY KEY, name TEXT NOT NULL, email TEXT)"
         )
-        await db.post.raw_query(
+        await db.execute_raw(
             "CREATE TABLE posts (id INTEGER PRIMARY KEY, title TEXT NOT NULL, "
             "view_count INTEGER NOT NULL, author_id INTEGER REFERENCES authors(id))"
         )
@@ -89,7 +89,7 @@ async def main() -> None:
         empty = await db.post.find_many(where={"views": {"gt": 1000}})
         assert empty == [], empty
 
-        raw = await db.post.raw_query("SELECT title, view_count FROM posts ORDER BY id")
+        raw = await db.query_raw("SELECT title, view_count FROM posts ORDER BY id")
         assert raw == [
             {"title": "First", "view_count": 10},
             {"title": "Second", "view_count": 25},

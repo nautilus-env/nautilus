@@ -22,6 +22,5 @@
 {% include "delegate/explain.py.tera" -%}
 {% include "delegate/count.py.tera" -%}
 {% include "delegate/group_by.py.tera" -%}
-{% include "delegate/raw.py.tera" -%}
 {% include "delegate/upsert.py.tera" -%}
 {% include "model/exports.py.tera" -%}

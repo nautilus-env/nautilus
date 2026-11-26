@@ -30,6 +30,10 @@ impl Dialect for PostgresDialect {
         true
     }
 
+    fn numbers_placeholders(&self) -> bool {
+        true
+    }
+
     /// Binds an offset up to 1,000 and writes a deeper one into the text.
     ///
     /// After five executions PostgreSQL may switch a prepared statement to a

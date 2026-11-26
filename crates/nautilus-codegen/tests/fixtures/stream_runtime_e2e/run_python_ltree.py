@@ -5,9 +5,9 @@ from pyclient import Nautilus
 
 async def main() -> None:
     async with Nautilus() as db:
-        await db.order.raw_query("CREATE EXTENSION IF NOT EXISTS ltree")
-        await db.order.raw_query("CREATE EXTENSION IF NOT EXISTS citext")
-        await db.order.raw_query(
+        await db.execute_raw("CREATE EXTENSION IF NOT EXISTS ltree")
+        await db.execute_raw("CREATE EXTENSION IF NOT EXISTS citext")
+        await db.execute_raw(
             'CREATE TABLE "__TABLE__" (id INTEGER PRIMARY KEY, route_path LTREE, '
             "route_paths LTREE[] NOT NULL, contact_names CITEXT[] NOT NULL DEFAULT '{}')"
         )
@@ -43,7 +43,7 @@ async def main() -> None:
                 assert len(rows) == 1 and rows[0].route_path.value == "top.updated"
                 assert [path.value for path in rows[0].route_paths] == ["top.tx"]
                 assert [name.value for name in rows[0].contact_names] == ["Bob"]
-            await db.order.raw_query(
+            await db.execute_raw(
                 'INSERT INTO "__TABLE__" (id, route_path, route_paths) '
                 "VALUES (2, 'top.sql', ARRAY['top.sql']::ltree[])"
             )
@@ -96,7 +96,7 @@ async def main() -> None:
             row = await db.order.find_unique(where={"id": 1})
             assert row is not None and row.route_path is None and row.route_paths == []
         finally:
-            await db.order.raw_query('DROP TABLE "__TABLE__"')
+            await db.execute_raw('DROP TABLE "__TABLE__"')
     print("ltree=ok")
 
 

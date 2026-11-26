@@ -6,6 +6,7 @@ package com.acme.db.client;
 import com.acme.db.client.UserDelegate;
 import com.acme.db.internal.BaseNautilusClient;
 import com.acme.db.internal.GlobalNautilusRegistry;
+import com.acme.db.internal.RawSql;
 import com.fasterxml.jackson.databind.JsonNode;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
@@ -70,6 +71,34 @@ public final class Nautilus extends BaseNautilusClient {
         TransactionOptions options
     ) {
         return CompletableFuture.supplyAsync(() -> runTransactionBatch(operations, options), executor());
+    }
+
+    /**
+     * Runs raw SQL and returns the rows it selects, one object per row keyed by column.
+     *
+     * <p>{@code sql} carries the database's own placeholders ({@code $1}, {@code $2}, ... on
+     * PostgreSQL, {@code ?} on MySQL and SQLite), bound to {@code params} in order: a value is never
+     * written into the text. A {@code java.time} value, {@code BigDecimal}, {@code BigInteger},
+     * {@code UUID} or {@code byte[]} is bound as its own type.
+     */
+    public CompletableFuture<List<JsonNode>> queryRaw(String sql, Object... params) {
+        return CompletableFuture.supplyAsync(
+            () -> RawSql.rows(rpc("query.queryRaw", RawSql.request(sql, params))),
+            executor()
+        );
+    }
+
+    /**
+     * Runs raw SQL, as {@link #queryRaw} does, and returns how many rows it affected. An
+     * {@code UPDATE} counts the rows it matched, also on MySQL; SQLite answers a statement other
+     * than {@code INSERT}, {@code UPDATE} and {@code DELETE} with the count of the connection's
+     * last write.
+     */
+    public CompletableFuture<Long> executeRaw(String sql, Object... params) {
+        return CompletableFuture.supplyAsync(
+            () -> RawSql.count(rpc("query.executeRaw", RawSql.request(sql, params))),
+            executor()
+        );
     }
 
     public void disconnect() {

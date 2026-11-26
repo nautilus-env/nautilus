@@ -4,15 +4,15 @@ import { Nautilus } from './jsclient/index.js';
 const db = new Nautilus();
 await db.connect();
 try {
-  await db.author.rawQuery(
+  await db.$executeRawUnsafe(
     'CREATE TABLE authors (id INTEGER PRIMARY KEY, name TEXT NOT NULL, '
       + 'invited_by_id INTEGER REFERENCES authors(id))',
   );
-  await db.post.rawQuery(
+  await db.$executeRawUnsafe(
     'CREATE TABLE posts (id INTEGER PRIMARY KEY, title TEXT NOT NULL, '
       + 'author_id INTEGER NOT NULL REFERENCES authors(id))',
   );
-  await db.comment.rawQuery(
+  await db.$executeRawUnsafe(
     'CREATE TABLE comments (id INTEGER PRIMARY KEY, body TEXT NOT NULL, '
       + 'post_id INTEGER NOT NULL REFERENCES posts(id))',
   );

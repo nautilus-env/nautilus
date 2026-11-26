@@ -74,12 +74,4 @@
         });
     }
 
-    public CompletableFuture<List<JsonNode>> rawQuery(String sql) {
-        return async(() -> rawQueryInternal(sql));
-    }
-
-    public CompletableFuture<List<JsonNode>> rawStmtQuery(String sql, List<?> params) {
-        return async(() -> rawStmtQueryInternal(sql, params));
-    }
-
 

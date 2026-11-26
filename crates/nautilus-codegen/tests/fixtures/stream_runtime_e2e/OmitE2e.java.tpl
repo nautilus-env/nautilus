@@ -28,9 +28,9 @@ public final class OmitE2e {
         }
 
         try (Nautilus db = new Nautilus(options)) {
-            db.member().rawQuery("CREATE TABLE members (id INTEGER PRIMARY KEY, email TEXT NOT NULL, "
+            db.executeRaw("CREATE TABLE members (id INTEGER PRIMARY KEY, email TEXT NOT NULL, "
                 + "display_name TEXT NOT NULL, password_hash TEXT NOT NULL, api_token TEXT, tags TEXT)");
-            db.article().rawQuery("CREATE TABLE articles (id INTEGER PRIMARY KEY, title TEXT NOT NULL, "
+            db.executeRaw("CREATE TABLE articles (id INTEGER PRIMARY KEY, title TEXT NOT NULL, "
                 + "body TEXT NOT NULL, member_id INTEGER NOT NULL REFERENCES members(id))");
 
             Member ada = db.member().create(c -> c.id(1).email("ada@x.io").displayName("Ada")

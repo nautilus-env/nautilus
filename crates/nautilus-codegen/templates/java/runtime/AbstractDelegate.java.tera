@@ -83,14 +83,6 @@ public abstract class AbstractDelegate<T> {
         return request;
     }
 
-    /** The envelope of the two raw statements, which carry SQL instead of a model. */
-    protected final ObjectNode rawRequest(String sql) {
-        ObjectNode request = JsonSupport.object();
-        request.put("protocolVersion", JsonSupport.PROTOCOL_VERSION);
-        request.put("sql", sql);
-        return request;
-    }
-
     /** A read request over {@code args}, carrying the chunk size when one was set. */
     protected final ObjectNode readRequest(ObjectNode args, Integer chunkSize) {
         ObjectNode request = request();

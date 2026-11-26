@@ -4,7 +4,7 @@ import { Nautilus } from './jsclient/index.js';
 const db = new Nautilus();
 await db.connect();
 try {
-  await db.account.rawQuery(
+  await db.$executeRawUnsafe(
     'CREATE TABLE accounts (id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT NOT NULL UNIQUE, '
       + 'nickname TEXT, score INTEGER NOT NULL DEFAULT 7)',
   );

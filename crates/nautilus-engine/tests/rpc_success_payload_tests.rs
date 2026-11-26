@@ -21,12 +21,12 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use nautilus_protocol::{
-    ENGINE_HANDSHAKE, ENGINE_METRICS, MIN_PROTOCOL_VERSION, PROTOCOL_VERSION, QUERY_AGGREGATE,
-    QUERY_COUNT, QUERY_CREATE, QUERY_CREATE_MANY, QUERY_DELETE, QUERY_DELETE_MANY, QUERY_EXPLAIN,
-    QUERY_FIND_FIRST, QUERY_FIND_FIRST_OR_THROW, QUERY_FIND_MANY, QUERY_FIND_UNIQUE,
-    QUERY_FIND_UNIQUE_OR_THROW, QUERY_GROUP_BY, QUERY_RAW, QUERY_RAW_STMT, QUERY_UPDATE,
-    QUERY_UPDATE_MANY, QUERY_UPSERT, REQUEST_CANCEL, SCHEMA_VALIDATE, TRANSACTION_BATCH,
-    TRANSACTION_COMMIT, TRANSACTION_ROLLBACK, TRANSACTION_START,
+    ENGINE_HANDSHAKE, ENGINE_METRICS, EXECUTE_RAW, MIN_PROTOCOL_VERSION, PROTOCOL_VERSION,
+    QUERY_AGGREGATE, QUERY_COUNT, QUERY_CREATE, QUERY_CREATE_MANY, QUERY_DELETE, QUERY_DELETE_MANY,
+    QUERY_EXPLAIN, QUERY_FIND_FIRST, QUERY_FIND_FIRST_OR_THROW, QUERY_FIND_MANY, QUERY_FIND_UNIQUE,
+    QUERY_FIND_UNIQUE_OR_THROW, QUERY_GROUP_BY, QUERY_RAW, QUERY_UPDATE, QUERY_UPDATE_MANY,
+    QUERY_UPSERT, REQUEST_CANCEL, SCHEMA_VALIDATE, TRANSACTION_BATCH, TRANSACTION_COMMIT,
+    TRANSACTION_ROLLBACK, TRANSACTION_START,
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -670,12 +670,28 @@ fn reads_answer_with_their_rows_counts_and_plans() {
         &[r#"{"columns":["one","label","missing","half"],"rows":[[1,"x",null,2.5]]}"#],
     );
     engine.expect(
-        QUERY_RAW_STMT,
+        QUERY_RAW,
         json!({
             "sql": "SELECT title, view_count FROM posts WHERE view_count > ? ORDER BY id",
             "params": [20]
         }),
         &[r#"{"columns":["title","view_count"],"rows":[["Second",25],["Fourth",40]]}"#],
+    );
+    engine.expect(
+        QUERY_RAW,
+        json!({
+            "sql": ["SELECT title FROM posts WHERE view_count > ", " AND title <> ", " ORDER BY id"],
+            "params": [20, "Fourth"]
+        }),
+        &[r#"{"columns":["title"],"rows":[["Second"]]}"#],
+    );
+    engine.expect(
+        EXECUTE_RAW,
+        json!({
+            "sql": ["UPDATE posts SET view_count = view_count + 1 WHERE view_count > ", ""],
+            "params": [20]
+        }),
+        &[r#"{"count":2}"#],
     );
 
     engine.finish();

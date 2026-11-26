@@ -5,7 +5,6 @@ expression: layout
 Post
 //! Post model and associated builders.
 use crate::Row;
-use futures::stream::StreamExt;
 
 include!("post/model.rs");
 include!("post/decode.rs");
@@ -30,7 +29,6 @@ include!("post/upsert.rs");
 User
 //! User model and associated builders.
 use crate::Row;
-use futures::stream::StreamExt;
 
 include!("user/model.rs");
 include!("user/decode.rs");

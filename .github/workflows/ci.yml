@@ -469,6 +469,12 @@ jobs:
           NAUTILUS_TEST_MYSQL_URL: mysql://nautilus:nautilus@localhost:3306/nautilus_test
         run: cargo test --locked -p nautilus-orm-engine --test create_many_e2e_tests -- --ignored --test-threads=1 --nocapture
 
+      - name: Run raw SQL tests
+        env:
+          NAUTILUS_TEST_POSTGRES_URL: postgres://nautilus:nautilus@localhost:5432/nautilus_test
+          NAUTILUS_TEST_MYSQL_URL: mysql://nautilus:nautilus@localhost:3306/nautilus_test
+        run: cargo test --locked -p nautilus-orm-engine --test raw_sql_e2e_tests -- --ignored --test-threads=1 --nocapture
+
       - name: Run date, time, interval and network scalar tests
         env:
           NAUTILUS_TEST_POSTGRES_URL: postgres://nautilus:nautilus@localhost:5432/nautilus_test
@@ -508,4 +514,6 @@ jobs:
           cargo test --locked -p nautilus-orm-codegen --test stream_runtime_e2e_tests generated_python_postgres_extension_null_filters -- --exact --ignored --nocapture
           cargo test --locked -p nautilus-orm-codegen --test stream_runtime_e2e_tests generated_python_postgres_interval_and_network_types -- --exact --ignored --nocapture
           cargo test --locked -p nautilus-orm-codegen --test stream_runtime_e2e_tests generated_js_postgres_interval_and_network_types -- --exact --ignored --nocapture
+          cargo test --locked -p nautilus-orm-codegen --test stream_runtime_e2e_tests generated_python_postgres_raw_sql -- --exact --ignored --nocapture
+          cargo test --locked -p nautilus-orm-codegen --test stream_runtime_e2e_tests generated_js_postgres_raw_sql -- --exact --ignored --nocapture
           cargo test --locked -p nautilus-orm-codegen --test scalar_types_e2e_tests -- --ignored --nocapture

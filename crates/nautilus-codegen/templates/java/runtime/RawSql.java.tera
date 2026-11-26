@@ -1,0 +1,159 @@
+package {{ package_name }}.internal;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.JsonNodeFactory;
+import com.fasterxml.jackson.databind.node.NullNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.math.BigDecimal;
+import java.math.BigInteger;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.LocalTime;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Base64;
+import java.util.Collection;
+import java.util.List;
+import java.util.Objects;
+import java.util.TreeSet;
+import java.util.UUID;
+
+/**
+ * The requests of the raw SQL methods, {@code query.queryRaw} and {@code query.executeRaw}.
+ *
+ * <p>The statement carries the database's own placeholders ({@code $1}, {@code $2}, ... on
+ * PostgreSQL, {@code ?} on MySQL and SQLite), bound to the parameters in order. A
+ * {@link LocalDateTime}, {@link OffsetDateTime}, {@link ZonedDateTime}, {@link Instant},
+ * {@link LocalDate}, {@link LocalTime}, {@link Duration}, {@link JsonSupport.Interval},
+ * {@link BigDecimal}, {@link BigInteger}, {@link UUID} or {@code byte[]} parameter is bound as
+ * its own type.
+ */
+public final class RawSql {
+    private record Param(JsonNode value, String type) {
+    }
+
+    private RawSql() {
+    }
+
+    /** The parameters of a raw statement. */
+    public static ObjectNode request(String sql, Object[] params) {
+        Objects.requireNonNull(sql, "sql");
+        ObjectNode request = JsonSupport.object();
+        request.put("protocolVersion", JsonSupport.PROTOCOL_VERSION);
+        request.put("sql", sql);
+        ArrayNode values = request.putArray("params");
+        ArrayNode types = JsonSupport.array();
+        boolean typed = false;
+        for (Object param : params == null ? new Object[] {null} : params) {
+            Param encoded = encode(param);
+            values.add(encoded.value());
+            if (encoded.type() == null) {
+                types.addNull();
+            } else {
+                types.add(encoded.type());
+                typed = true;
+            }
+        }
+        if (typed) {
+            request.set("paramTypes", types);
+        }
+        return request;
+    }
+
+    /** The rows a {@code query.queryRaw} result holds, one object per row keyed by column. */
+    public static List<JsonNode> rows(JsonNode result) {
+        return JsonSupport.dataList(result, JsonNode::deepCopy);
+    }
+
+    /** The count of a {@code query.executeRaw} result. */
+    public static long count(JsonNode result) {
+        return JsonSupport.count(result);
+    }
+
+    private static Param text(String value, String type) {
+        return new Param(JsonNodeFactory.instance.textNode(value), type);
+    }
+
+    private static Param encode(Object value) {
+        if (value == null) {
+            return new Param(NullNode.instance, null);
+        }
+        if (value instanceof LocalDateTime time) {
+            return text(DateTimeFormatter.ISO_LOCAL_DATE_TIME.format(time), "DateTime");
+        }
+        if (value instanceof OffsetDateTime time) {
+            return text(DateTimeFormatter.ISO_OFFSET_DATE_TIME.format(time), "DateTimeTz");
+        }
+        if (value instanceof ZonedDateTime time) {
+            return text(DateTimeFormatter.ISO_OFFSET_DATE_TIME.format(time), "DateTimeTz");
+        }
+        if (value instanceof Instant instant) {
+            return text(
+                DateTimeFormatter.ISO_OFFSET_DATE_TIME.format(instant.atOffset(ZoneOffset.UTC)),
+                "DateTimeTz"
+            );
+        }
+        if (value instanceof LocalDate date) {
+            return text(DateTimeFormatter.ISO_LOCAL_DATE.format(date), "Date");
+        }
+        if (value instanceof LocalTime time) {
+            return text(DateTimeFormatter.ISO_LOCAL_TIME.format(time), "Time");
+        }
+        if (value instanceof Duration duration) {
+            return new Param(JsonSupport.Interval.of(duration).toJsonNode(), "Interval");
+        }
+        if (value instanceof JsonSupport.Interval interval) {
+            return new Param(interval.toJsonNode(), "Interval");
+        }
+        if (value instanceof BigDecimal decimal) {
+            return text(decimal.toPlainString(), "Decimal");
+        }
+        if (value instanceof BigInteger integer) {
+            if (integer.bitLength() < Long.SIZE) {
+                return new Param(JsonNodeFactory.instance.numberNode(integer.longValueExact()), null);
+            }
+            return text(integer.toString(), "Decimal");
+        }
+        if (value instanceof UUID uuid) {
+            return text(uuid.toString(), "Uuid");
+        }
+        if (value instanceof byte[] bytes) {
+            return text(Base64.getEncoder().encodeToString(bytes), "Bytes");
+        }
+        if (value instanceof Object[] items) {
+            return list(Arrays.asList(items));
+        }
+        if (value instanceof Collection<?> items) {
+            return list(items);
+        }
+        return new Param(JsonSupport.toJsonNode(value), null);
+    }
+
+    private static Param list(Collection<?> items) {
+        ArrayNode values = JsonSupport.array();
+        TreeSet<String> types = new TreeSet<>();
+        List<Param> encoded = new ArrayList<>(items.size());
+        for (Object item : items) {
+            encoded.add(encode(item));
+        }
+        for (Param param : encoded) {
+            values.add(param.value());
+            if (param.type() != null) {
+                types.add(param.type());
+            }
+        }
+        if (types.size() > 1) {
+            throw new IllegalArgumentException(
+                "a list parameter holds values of more than one type (" + String.join(", ", types) + ")"
+            );
+        }
+        return new Param(values, types.isEmpty() ? null : types.first());
+    }
+}

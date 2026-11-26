@@ -152,8 +152,6 @@ impl SqliteExecutor {
             crate::sqlite_stream::decode_rows(&sqlite_rows)
         })
     }
-
-    impl_execute_affected!();
 }
 
 /// [`Executor`] implementation backed by a SQLite connection pool.
@@ -276,6 +274,8 @@ impl Executor for SqliteExecutor {
             Ok(row)
         })
     }
+
+    impl_execute_affected!();
 }
 
 /// Binds a [`Value`] to a SQLite sqlx query as a typed parameter.

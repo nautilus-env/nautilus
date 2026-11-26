@@ -18,6 +18,7 @@ import type { {{ model.delegate_name }} } from './models/{{ model.snake_name }}.
 {%- endfor %}
 export { EventPhase, StopPropagation } from './_internal/_events.js';
 export { Interval } from './_internal/_interval.js';
+export { Sql, join, raw, sql } from './_internal/_raw.js';
 export * from './models/index.js';
 
 export declare class Nautilus extends NautilusClient {

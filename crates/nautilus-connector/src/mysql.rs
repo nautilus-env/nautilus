@@ -210,8 +210,6 @@ impl MysqlExecutor {
             crate::mysql_stream::decode_rows(&mysql_rows)
         })
     }
-
-    impl_execute_affected!();
 }
 
 /// [`Executor`] implementation backed by a MySQL connection pool.
@@ -334,6 +332,8 @@ impl Executor for MysqlExecutor {
             Ok(row)
         })
     }
+
+    impl_execute_affected!();
 }
 
 /// Binds a [`Value`] to a MySQL sqlx query as a typed parameter.

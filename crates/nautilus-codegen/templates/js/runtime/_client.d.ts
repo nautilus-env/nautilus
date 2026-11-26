@@ -2,6 +2,7 @@
 import type { EnginePoolOptions } from './_engine.js';
 import { EngineProcess } from './_engine.js';
 import { IsolationLevel, TransactionClient } from './_transaction.js';
+import { Sql } from './_raw.js';
 export interface TransactionBatchOperation {
     method: string;
     params: Record<string, unknown>;
@@ -56,6 +57,33 @@ export declare class NautilusClient {
     $metrics(options?: {
         reset?: boolean;
     } | undefined): Promise<EngineMetrics>;
+    /**
+     * Run raw SQL written as a template literal and return the rows it selects,
+     * as objects keyed by column:
+     * `` db.$queryRaw`SELECT * FROM users WHERE email = ${email}` ``.
+     *
+     * Each `${value}` is bound as a parameter, never written into the text, and
+     * the engine puts in its database's placeholders, so the statement runs
+     * unchanged on every provider. A `Date`, `bigint`, `Uint8Array` or
+     * `Interval` is bound as its own type; a `Sql` value is spliced in.
+     */
+    $queryRaw<T = Record<string, unknown>>(query: TemplateStringsArray | Sql, ...values: unknown[]): Promise<T[]>;
+    /**
+     * Run raw SQL written as a template literal, as `$queryRaw` does, and return
+     * how many rows it affected. An `UPDATE` counts the rows it matched, also on
+     * MySQL; SQLite answers a statement other than `INSERT`, `UPDATE` and
+     * `DELETE` with the count of the connection's last write.
+     */
+    $executeRaw(query: TemplateStringsArray | Sql, ...values: unknown[]): Promise<number>;
+    /**
+     * Run raw SQL written as a string and return the rows it selects. The string
+     * carries the database's own placeholders (`$1`, `$2`, … on PostgreSQL, `?`
+     * on MySQL and SQLite), bound to `values` in order. Never build it from user
+     * input: only `values` are parameters.
+     */
+    $queryRawUnsafe<T = Record<string, unknown>>(query: string, ...values: unknown[]): Promise<T[]>;
+    /** Run raw SQL written as a string, as `$queryRawUnsafe` does, and return how many rows it affected. */
+    $executeRawUnsafe(query: string, ...values: unknown[]): Promise<number>;
     protected _runTransactionCallback<T>(fn: (tx: TransactionClient) => Promise<T>, options?: {
         timeout?: number;
         isolationLevel?: IsolationLevel;

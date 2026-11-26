@@ -225,21 +225,6 @@ impl TransactionExecutor {
         self.inner.is_open().await
     }
 
-    /// Execute a mutation SQL inside this transaction and return the number of
-    /// affected rows.
-    ///
-    /// Used when `return_data = false` so no RETURNING clause is emitted and
-    /// the affected-row count comes from the database execution result.
-    pub async fn execute_affected(&self, sql: &Sql) -> Result<usize> {
-        tx_affected!(
-            &self.inner,
-            sql.text.clone(),
-            sql.params.clone(),
-            sql.persistent
-        )
-        .await
-    }
-
     /// Run a statement without parameters over the text protocol, as MySQL
     /// needs for the ones it cannot prepare: `SAVEPOINT`, `ROLLBACK TO
     /// SAVEPOINT`, `RELEASE SAVEPOINT`.
@@ -334,6 +319,18 @@ impl Executor for TransactionExecutor {
         fetch: &'conn Sql,
     ) -> Self::RowStream<'conn> {
         RowStream::from_rows_future(tx_and_fetch!(&self.inner, mutation, fetch))
+    }
+
+    fn execute_affected<'conn>(&'conn self, sql: &'conn Sql) -> BoxFuture<'conn, Result<usize>> {
+        Box::pin(async move {
+            tx_affected!(
+                &self.inner,
+                sql.text.clone(),
+                sql.params.clone(),
+                sql.persistent
+            )
+            .await
+        })
     }
 
     fn execute_collect<'conn>(

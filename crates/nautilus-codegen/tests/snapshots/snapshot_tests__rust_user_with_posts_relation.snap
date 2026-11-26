@@ -4,7 +4,6 @@ expression: snapshot_value
 ---
 //! User model and associated builders.
 use crate::Row;
-use futures::stream::StreamExt;
 use super::Post;
 use super::PostCreateInput;
 use super::PostUpdateInput;
@@ -2076,70 +2075,6 @@ where
             decoded.push(UserGroupByOutput::from_row(row)?);
         }
         Ok(decoded)
-        }))
-    }
-
-    /// Execute a raw SQL string and return the result rows as generic maps.
-    ///
-    /// The SQL is sent to the database as-is with no parameter binding.
-    /// Prefer `raw_stmt_query` when user-supplied values are involved to avoid
-    /// SQL injection.
-    pub fn raw_query(
-        &self,
-        sql: impl Into<String>,
-    ) -> nautilus_core::Result<Vec<std::collections::HashMap<String, serde_json::Value>>> {
-        let _c = self.client.clone();
-        tokio::task::block_in_place(|| tokio::runtime::Handle::current().block_on(async move {
-        let sql_obj = nautilus_dialect::Sql::new(sql, vec![]);
-        let stream = _c.executor().execute(&sql_obj);
-        futures::pin_mut!(stream);
-        let mut results: Vec<std::collections::HashMap<String, serde_json::Value>> = Vec::new();
-        while let Some(result) = stream.next().await {
-            let row: crate::Row = result
-                .map_err(|e| nautilus_core::Error::Other(e.to_string()))?
-                .into();
-            let map = row
-                .iter()
-                .map(|(name, val)| {
-                    let json_val = val.to_json_plain();
-                    (name.to_string(), json_val)
-                })
-                .collect();
-            results.push(map);
-        }
-        Ok(results)
-        }))
-    }
-
-    /// Execute a raw prepared-statement query with bound parameters.
-    ///
-    /// Use `$1`, `$2`, … (PostgreSQL) or `?` (MySQL / SQLite) as placeholders.
-    /// Parameters are bound in the order they appear in the `params` slice.
-    pub fn raw_stmt_query(
-        &self,
-        sql: impl Into<String>,
-        params: Vec<nautilus_core::Value>,
-    ) -> nautilus_core::Result<Vec<std::collections::HashMap<String, serde_json::Value>>> {
-        let _c = self.client.clone();
-        tokio::task::block_in_place(|| tokio::runtime::Handle::current().block_on(async move {
-        let sql_obj = nautilus_dialect::Sql::new(sql, params);
-        let stream = _c.executor().execute(&sql_obj);
-        futures::pin_mut!(stream);
-        let mut results: Vec<std::collections::HashMap<String, serde_json::Value>> = Vec::new();
-        while let Some(result) = stream.next().await {
-            let row: crate::Row = result
-                .map_err(|e| nautilus_core::Error::Other(e.to_string()))?
-                .into();
-            let map = row
-                .iter()
-                .map(|(name, val)| {
-                    let json_val = val.to_json_plain();
-                    (name.to_string(), json_val)
-                })
-                .collect();
-            results.push(map);
-        }
-        Ok(results)
         }))
     }
     /// Create or update a User record.

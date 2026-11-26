@@ -720,25 +720,6 @@ export class UserDelegate {
     });
     return result['count'] ?? 0;
   }
-
-  /** Execute a raw SQL string and return result rows as generic objects. */
-  async rawQuery(sql) {
-    const result = await this.client._rpc('query.rawQuery', {
-      protocolVersion: PROTOCOL_VERSION,
-      sql,
-    });
-    return result['data'] ?? [];
-  }
-
-  /** Execute a raw prepared-statement query with bound parameters. */
-  async rawStmtQuery(sql, params) {
-    const result = await this.client._rpc('query.rawStmtQuery', {
-      protocolVersion: PROTOCOL_VERSION,
-      sql,
-      params: params ?? [],
-    });
-    return result['data'] ?? [];
-  }
   async upsert(args) {
     const returnData = args.returnData ?? true;
     const result = await this.client._rpc('query.upsert', {

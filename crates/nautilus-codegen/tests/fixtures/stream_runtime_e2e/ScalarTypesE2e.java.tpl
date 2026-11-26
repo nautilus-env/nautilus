@@ -30,7 +30,7 @@ public final class ScalarTypesE2e {
         }
 
         try (Nautilus db = new Nautilus(options)) {
-            db.host().rawQuery(
+            db.executeRaw(
                 "CREATE TABLE \"__TABLE__\" (id INTEGER PRIMARY KEY, day DATE NOT NULL, clock TIME, "
                     + "at TIMESTAMPTZ NOT NULL, address INET NOT NULL, network CIDR, uptime INTERVAL NOT NULL, "
                     + "windows INTERVAL[] NOT NULL, seats SMALLINT NOT NULL, ratio REAL NOT NULL)");
@@ -73,7 +73,7 @@ public final class ScalarTypesE2e {
                 check(updated.get(0).uptime().toString().equals("P-1D"), "updated " + updated);
                 check(updated.get(0).uptime().timePart().isZero(), "time part " + updated.get(0).uptime().timePart());
             } finally {
-                db.host().rawQuery("DROP TABLE \"__TABLE__\"");
+                db.executeRaw("DROP TABLE \"__TABLE__\"");
             }
             System.out.println("postgres_scalars=ok");
         }

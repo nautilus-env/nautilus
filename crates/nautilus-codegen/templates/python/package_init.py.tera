@@ -9,6 +9,7 @@ from __future__ import annotations
 from .client import Nautilus
 from .events import CrudEventContext, CrudEventHandler, EventPhase, StopPropagation
 from ._internal.codec import Interval
+from ._internal.raw import Sql, join, raw
 from ._internal.transaction import IsolationLevel, TransactionClient
 from . import events
 from . import transaction
@@ -29,7 +30,10 @@ __all__ = [
     "StopPropagation",
     "Interval",
     "IsolationLevel",
+    "Sql",
     "TransactionClient",
+    "join",
+    "raw",
     "events",
     "transaction",
     "models",

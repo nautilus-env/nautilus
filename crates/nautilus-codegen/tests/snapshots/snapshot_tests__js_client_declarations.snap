@@ -20,6 +20,7 @@ import type { TransactionClient } from './_internal/_transaction.js';
 import type { UserDelegate } from './models/user.js';
 export { EventPhase, StopPropagation } from './_internal/_events.js';
 export { Interval } from './_internal/_interval.js';
+export { Sql, join, raw, sql } from './_internal/_raw.js';
 export * from './models/index.js';
 
 export declare class Nautilus extends NautilusClient {

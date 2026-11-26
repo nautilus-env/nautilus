@@ -4,7 +4,7 @@ import { Interval, Nautilus } from './jsclient/index.js';
 const db = new Nautilus();
 await db.connect();
 try {
-  await db.host.rawQuery(
+  await db.$executeRawUnsafe(
     'CREATE TABLE "__TABLE__" (id INTEGER PRIMARY KEY, day DATE NOT NULL, clock TIME, '
       + 'at TIMESTAMPTZ NOT NULL, address INET NOT NULL, network CIDR, uptime INTERVAL NOT NULL, '
       + 'windows INTERVAL[] NOT NULL, seats SMALLINT NOT NULL, ratio REAL NOT NULL)',
@@ -59,7 +59,7 @@ try {
     assert.equal(updated[0].seats, 8);
     assert.equal(updated[0].uptime.toString(), 'P-1D');
   } finally {
-    await db.host.rawQuery('DROP TABLE "__TABLE__"');
+    await db.$executeRawUnsafe('DROP TABLE "__TABLE__"');
   }
   console.log('postgres_scalars=ok');
 } finally {

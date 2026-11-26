@@ -65,5 +65,13 @@ pub fn js_runtime_files() -> Vec<GeneratedFile> {
             "_interval.d.ts".to_string(),
             include_str!("../../../templates/js/runtime/_interval.d.ts").to_string(),
         ),
+        (
+            "_raw.js".to_string(),
+            include_str!("../../../templates/js/runtime/_raw.js").to_string(),
+        ),
+        (
+            "_raw.d.ts".to_string(),
+            include_str!("../../../templates/js/runtime/_raw.d.ts").to_string(),
+        ),
     ]
 }
