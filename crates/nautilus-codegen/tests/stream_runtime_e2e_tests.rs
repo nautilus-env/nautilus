@@ -2148,6 +2148,37 @@ fn run_generated_java_on(
     runner: (&str, &str),
     context: &str,
 ) -> Option<BTreeMap<String, String>> {
+    run_generated_java_with(
+        postgres,
+        models,
+        runner,
+        context,
+        &JavaRun {
+            interface: "sync",
+            sources: &[],
+            env: &[],
+        },
+    )
+}
+
+/// How [`run_generated_java_with`] builds and runs the client.
+struct JavaRun<'a> {
+    /// The generator's `interface`.
+    interface: &'a str,
+    /// More sources compiled with the client, as paths under `src/main/java`.
+    sources: &'a [(&'a str, &'a str)],
+    /// Variables set for the runner, and the engine it starts.
+    env: &'a [(&'a str, String)],
+}
+
+/// [`run_generated_java_on`] with the client and the process set up by `run`.
+fn run_generated_java_with(
+    postgres: Option<&str>,
+    models: &str,
+    runner: (&str, &str),
+    context: &str,
+    run: &JavaRun<'_>,
+) -> Option<BTreeMap<String, String>> {
     if !commands_available(&["javac", "java"]) {
         return None;
     }
@@ -2171,9 +2202,10 @@ generator client {{
   package     = "com.acme.db"
   group_id    = "com.acme"
   artifact_id = "db-client"
-  interface   = "sync"
+  interface   = "{interface}"
 }}
-{models}"#
+{models}"#,
+        interface = run.interface
     );
     let (dir, schema_path) = database_fixture(&schema_source, postgres);
     let root = dir.path();
@@ -2181,7 +2213,7 @@ generator client {{
     let files = generate_java_client(
         &validate(&schema_source),
         &schema_path.to_string_lossy().replace('\\', "/"),
-        false,
+        run.interface == "async",
     )
     .expect("failed to generate Java client");
     write_java_code(output_dir.to_str().unwrap(), &files)
@@ -2190,6 +2222,11 @@ generator client {{
     let runner_path = output_dir.join(format!("src/main/java/com/acme/db/e2e/{class_name}.java"));
     fs::create_dir_all(runner_path.parent().unwrap()).unwrap();
     fs::write(&runner_path, runner_source).unwrap();
+    for (path, source) in run.sources {
+        let source_path = output_dir.join("src/main/java").join(path);
+        fs::create_dir_all(source_path.parent().unwrap()).unwrap();
+        fs::write(source_path, source).unwrap();
+    }
 
     let classes_dir = root.join("javaclient-classes");
     fs::create_dir_all(&classes_dir).unwrap();
@@ -2208,15 +2245,16 @@ generator client {{
         env::join_paths(std::iter::once(classes_dir.clone()).chain(env::split_paths(&classpath)))
             .unwrap();
     let binary = ensure_nautilus_binary();
-    let stdout = run_checked(
-        Command::new("java")
-            .arg("-cp")
-            .arg(runtime_classpath)
-            .arg(format!("com.acme.db.e2e.{class_name}"))
-            .current_dir(root)
-            .env("NAUTILUS_BIN", &binary),
-        context,
-    );
+    let mut java = Command::new("java");
+    java.arg("-cp")
+        .arg(runtime_classpath)
+        .arg(format!("com.acme.db.e2e.{class_name}"))
+        .current_dir(root)
+        .env("NAUTILUS_BIN", &binary);
+    for (key, value) in run.env {
+        java.env(key, value);
+    }
+    let stdout = run_checked(&mut java, context);
     Some(parse_key_values(&stdout))
 }
 
@@ -2890,4 +2928,270 @@ fn generated_java_postgres_raw_sql() {
         return;
     };
     assert_eq!(values.get("raw_sql").map(String::as_str), Some("ok"));
+}
+
+const QUERY_EVENT_MODELS: &str = r#"
+model Account {
+  id    Int    @id @default(autoincrement())
+  email String @unique
+  score Int    @default(7)
+  @@map("accounts")
+}
+"#;
+
+fn python_query_events_schema(interface: &str) -> String {
+    format!(
+        r#"
+datasource db {{ provider = "sqlite" url = env("DATABASE_URL") }}
+generator client {{ provider = "nautilus-client-py" interface = "{interface}" output = "./pyclient" }}
+{QUERY_EVENT_MODELS}"#
+    )
+}
+
+/// `on_query` of the async Python client: a listener registered before
+/// connecting, a coroutine one and one that raises, failed statements and a
+/// transaction's, the switch turned off and on while connected, and the
+/// `traceparent` of the active span reaching the spans the engine exports to a
+/// local collector.
+#[test]
+fn generated_python_query_events() {
+    let Some(values) = run_generated_python(
+        &python_query_events_schema("async"),
+        "query_events.sqlite",
+        (
+            "run_python_query_events.py",
+            include_str!("fixtures/stream_runtime_e2e/run_python_query_events.py"),
+        ),
+        "Python query events",
+    ) else {
+        return;
+    };
+    assert_eq!(values.get("query_events").map(String::as_str), Some("ok"));
+}
+
+/// [`generated_python_query_events`] with the sync interface, whose listeners
+/// run on the background loop's thread.
+#[test]
+fn generated_python_sync_query_events() {
+    let Some(python) = env::var("NAUTILUS_PYTHON")
+        .ok()
+        .or_else(|| python_executable().map(str::to_string))
+    else {
+        return;
+    };
+    let runs = run_generated_python_with(
+        &python,
+        &python_query_events_schema("sync"),
+        "query_events.sqlite",
+        (
+            "run_python_query_events.py",
+            include_str!("fixtures/stream_runtime_e2e/run_python_query_events.py"),
+        ),
+        "Python sync query events",
+        true,
+        &[&["sync"]],
+    );
+    assert_eq!(runs[0].get("query_events").map(String::as_str), Some("ok"));
+}
+
+/// [`generated_python_query_events`] through `$on('query', ...)` of the
+/// JavaScript client, with `@opentelemetry/api` standing in for the trace
+/// context.
+#[test]
+fn generated_js_query_events() {
+    let Some(values) = run_generated_js(
+        QUERY_EVENT_MODELS,
+        (
+            "run_js_query_events.mjs",
+            include_str!("fixtures/stream_runtime_e2e/run_js_query_events.mjs"),
+        ),
+        "JavaScript query events",
+    ) else {
+        return;
+    };
+    assert_eq!(values.get("query_events").map(String::as_str), Some("ok"));
+}
+
+/// The TypeScript types of `$on('query', ...)`: the event's fields, the
+/// function that removes a listener, and the calls they refuse.
+#[test]
+fn generated_js_query_events_compile() {
+    let Some(dependencies) = typescript_dependencies() else {
+        return;
+    };
+    let schema = format!(
+        "datasource db {{ provider = \"sqlite\" url = env(\"DATABASE_URL\") }}\n{QUERY_EVENT_MODELS}"
+    );
+    check_typescript_consumer(
+        &dependencies,
+        &validate(&schema),
+        include_str!("fixtures/stream_runtime_e2e/js_query_events_consumer.ts"),
+        "generated TypeScript query events",
+    );
+}
+
+/// A stand-in for `io.opentelemetry.api.trace`: the members the Java client
+/// reads through reflection, with the active span in a thread local.
+const FAKE_OPENTELEMETRY_API: &[(&str, &str)] = &[
+    (
+        "io/opentelemetry/api/trace/Span.java",
+        r#"package io.opentelemetry.api.trace;
+
+public interface Span {
+    ThreadLocal<Span> ACTIVE = new ThreadLocal<>();
+
+    static Span current() {
+        Span span = ACTIVE.get();
+        return span != null ? span : () -> SpanContext.INVALID;
+    }
+
+    SpanContext getSpanContext();
+}
+"#,
+    ),
+    (
+        "io/opentelemetry/api/trace/SpanContext.java",
+        r#"package io.opentelemetry.api.trace;
+
+public interface SpanContext {
+    SpanContext INVALID = of("00000000000000000000000000000000", "0000000000000000", "");
+
+    static SpanContext of(String traceId, String spanId, String state) {
+        return new SpanContext() {
+            public boolean isValid() { return !traceId.startsWith("0000"); }
+            public String getTraceId() { return traceId; }
+            public String getSpanId() { return spanId; }
+            public TraceFlags getTraceFlags() { return () -> "01"; }
+            public TraceState getTraceState() {
+                return action -> {
+                    if (!state.isEmpty()) {
+                        String[] member = state.split("=");
+                        action.accept(member[0], member[1]);
+                    }
+                };
+            }
+        };
+    }
+
+    boolean isValid();
+    String getTraceId();
+    String getSpanId();
+    TraceFlags getTraceFlags();
+    TraceState getTraceState();
+}
+"#,
+    ),
+    (
+        "io/opentelemetry/api/trace/TraceFlags.java",
+        "package io.opentelemetry.api.trace;\n\npublic interface TraceFlags {\n    String asHex();\n}\n",
+    ),
+    (
+        "io/opentelemetry/api/trace/TraceState.java",
+        "package io.opentelemetry.api.trace;\n\npublic interface TraceState {\n    void forEach(java.util.function.BiConsumer<String, String> consumer);\n}\n",
+    ),
+];
+
+/// An OTLP collector on a local port that keeps the body of every request.
+type CollectedBodies = std::sync::Arc<std::sync::Mutex<Vec<Vec<u8>>>>;
+
+fn start_collector() -> (u16, CollectedBodies) {
+    use std::io::{BufRead, BufReader, Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let bodies = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let sink = std::sync::Arc::clone(&bodies);
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { break };
+            let sink = std::sync::Arc::clone(&sink);
+            std::thread::spawn(move || {
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                loop {
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).unwrap_or(0) == 0 {
+                        return;
+                    }
+                    let mut length = 0;
+                    loop {
+                        let mut header = String::new();
+                        reader.read_line(&mut header).unwrap();
+                        let header = header.trim_end();
+                        if header.is_empty() {
+                            break;
+                        }
+                        if let Some((name, value)) = header.split_once(':')
+                            && name.eq_ignore_ascii_case("content-length")
+                        {
+                            length = value.trim().parse().unwrap();
+                        }
+                    }
+                    let mut body = vec![0; length];
+                    reader.read_exact(&mut body).unwrap();
+                    sink.lock().unwrap().push(body);
+                    stream
+                        .write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n")
+                        .unwrap();
+                }
+            });
+        }
+    });
+    (port, bodies)
+}
+
+fn hex_bytes(hex: &str) -> Vec<u8> {
+    (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+        .collect()
+}
+
+/// [`generated_python_query_events`] through `onQuery` of the async Java
+/// client, whose executor carries the caller's span to the request: an async
+/// call and a sync one each continue their own trace.
+#[test]
+fn generated_java_query_events() {
+    const ASYNC_TRACE: &str = "4bf92f3577b34da6a3ce929d0e0e4736";
+    const SYNC_TRACE: &str = "5bf92f3577b34da6a3ce929d0e0e4737";
+    let (port, bodies) = start_collector();
+    let env = [
+        (
+            "OTEL_EXPORTER_OTLP_ENDPOINT",
+            format!("http://127.0.0.1:{port}"),
+        ),
+        ("OTEL_SDK_DISABLED", "false".to_string()),
+        ("OTEL_TRACES_EXPORTER", "otlp".to_string()),
+        ("OTEL_EXPORTER_OTLP_PROTOCOL", "http/protobuf".to_string()),
+        ("ASYNC_TRACE_ID", ASYNC_TRACE.to_string()),
+        ("SYNC_TRACE_ID", SYNC_TRACE.to_string()),
+    ];
+    let Some(values) = run_generated_java_with(
+        None,
+        QUERY_EVENT_MODELS,
+        (
+            "QueryEventsE2e",
+            include_str!("fixtures/stream_runtime_e2e/QueryEventsE2e.java.tpl"),
+        ),
+        "java query events e2e",
+        &JavaRun {
+            interface: "async",
+            sources: FAKE_OPENTELEMETRY_API,
+            env: &env,
+        },
+    ) else {
+        return;
+    };
+    assert_eq!(values.get("query_events").map(String::as_str), Some("ok"));
+
+    let bodies = bodies.lock().unwrap();
+    let parent = hex_bytes("00f067aa0ba902b7");
+    let contains = |body: &[u8], part: &[u8]| body.windows(part.len()).any(|window| window == part);
+    for trace in [ASYNC_TRACE, SYNC_TRACE] {
+        assert!(
+            bodies
+                .iter()
+                .any(|body| contains(body, &hex_bytes(trace)) && contains(body, &parent)),
+            "no exported span continues trace {trace}"
+        );
+    }
+    assert!(bodies.iter().any(|body| contains(body, b"vendor=1")));
 }

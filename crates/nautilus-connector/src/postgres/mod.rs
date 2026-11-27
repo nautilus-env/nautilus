@@ -274,6 +274,10 @@ impl Executor for PgExecutor {
     where
         Self: 'conn;
 
+    fn db_system_name(&self) -> &'static str {
+        "postgresql"
+    }
+
     fn execute<'conn>(&'conn self, sql: &'conn Sql) -> Self::RowStream<'conn> {
         crate::streaming::spawn_streaming_query(crate::streaming::StreamingQuery::<
             sqlx::Postgres,

@@ -19,7 +19,9 @@ use nautilus_protocol::{
 use tokio::sync::mpsc;
 use tracing::Instrument;
 
+use crate::observability;
 use crate::state::EngineState;
+use crate::transport::Outgoing;
 
 pub(crate) mod crud;
 mod embedded;
@@ -43,32 +45,60 @@ pub(super) use request::build_field_type_map;
 
 /// Dispatch RPC request to the appropriate handler.
 ///
-/// `tx` is the response channel — forwarded to `handle_find_many` so that it can
-/// emit partial (chunked) responses before returning the final chunk.
+/// `tx` is the transport's outgoing channel — forwarded to `handle_find_many`
+/// so that it can emit partial (chunked) responses before returning the final
+/// chunk.
 ///
-/// While slow-statement logging is on, the request runs in a `request` span
-/// carrying its JSON-RPC id and method. The transport answers requests
-/// concurrently and many of them render the same statement text, so the span
-/// is what ties a slow-statement record to the request that ran it. With the
-/// logging off there is nothing to attribute and no span is built, which keeps
-/// its cost off the default path.
+/// While slow-statement logging is on or spans are exported, the request runs
+/// in a `request` span carrying its JSON-RPC id and method. The transport
+/// answers requests concurrently and many of them render the same statement
+/// text, so the span is what ties a slow-statement record, or an exported
+/// statement span, to the request that ran it; an exported one continues the
+/// trace the client sent in `traceContext`. With neither on there is nothing
+/// to attribute and no span is built, which keeps its cost off the default
+/// path.
 pub async fn handle_request(
     state: &EngineState,
     request: RpcRequest,
-    tx: mpsc::Sender<RpcResponse>,
+    tx: mpsc::Sender<Outgoing>,
 ) -> RpcResponse {
-    let span = if state.logs_slow_statements() {
+    let span = if observability::exports_traces() {
+        let span = tracing::info_span!(
+            "request",
+            id = %WireId(&request.id),
+            method = %request.method,
+            otel.name = %request.method,
+            otel.kind = "server",
+            otel.status_code = tracing::field::Empty,
+            otel.status_description = tracing::field::Empty,
+            rpc.system = "jsonrpc",
+            rpc.method = %request.method,
+            rpc.jsonrpc.error_code = tracing::field::Empty,
+        );
+        observability::continue_trace(&span, request.trace_context.as_ref());
+        span
+    } else if state.logs_slow_statements() {
         tracing::info_span!("request", id = %WireId(&request.id), method = %request.method)
     } else {
         tracing::Span::none()
     };
-    answer_request(state, request, tx).instrument(span).await
+    let id = request.id.clone();
+    let response = observability::with_request_id(
+        id,
+        answer_request(state, request, tx).instrument(span.clone()),
+    )
+    .await;
+    if let Some(error) = &response.error {
+        span.record("rpc.jsonrpc.error_code", error.code);
+        observability::record_span_error(&span, &error.message);
+    }
+    response
 }
 
 async fn answer_request(
     state: &EngineState,
     request: RpcRequest,
-    tx: mpsc::Sender<RpcResponse>,
+    tx: mpsc::Sender<Outgoing>,
 ) -> RpcResponse {
     let id = request.id.clone();
 

@@ -29,11 +29,14 @@ pedantic = "allow"
 nursery = "allow"
 
 [features]
-default = ["tls-rustls"]
+default = ["tls-rustls", "otel"]
 ## TLS through rustls with the Mozilla root certificates.
 tls-rustls = ["nautilus-engine/tls-rustls", "nautilus-migrate/tls-rustls"]
 ## TLS through the platform library (OpenSSL, Secure Transport, SChannel).
 tls-native-tls = ["nautilus-engine/tls-native-tls", "nautilus-migrate/tls-native-tls"]
+## Let `nautilus engine serve` export its spans over OTLP/HTTP when
+## `OTEL_EXPORTER_OTLP_ENDPOINT` is set.
+otel = ["nautilus-engine/otel"]
 
 [dependencies]
 nautilus-schema  = { workspace = true }

@@ -28,6 +28,7 @@
 //!         client_name: Some("nautilus-js".to_string()),
 //!         client_version: Some("0.1.0".to_string()),
 //!     }).unwrap(),
+//!     trace_context: None,
 //! };
 //! let json = serde_json::to_string(&request).unwrap();
 //! ```
@@ -44,20 +45,21 @@ pub mod wire;
 pub use error::{BatchOperationErrorData, ProtocolError, ProtocolErrorCause, Result};
 pub use methods::{
     AggregateParams, BatchOperation, CountParams, CreateManyParams, CreateParams, DeleteManyParams,
-    DeleteParams, ENGINE_HANDSHAKE, ENGINE_METRICS, EXECUTE_RAW, EngineMetricsParams,
-    EngineMetricsResult, ExplainParams, ExplainResult, FindFirstOrThrowParams, FindFirstParams,
-    FindManyParams, FindUniqueOrThrowParams, FindUniqueParams, GroupByParams, HandshakeParams,
-    HandshakeResult, IsolationLevel, MethodMetrics, MutationResult, PlanCacheMetrics,
-    PlanCacheSectionMetrics, PoolMetrics, QUERY_AGGREGATE, QUERY_COUNT, QUERY_CREATE,
-    QUERY_CREATE_MANY, QUERY_DELETE, QUERY_DELETE_MANY, QUERY_EXPLAIN, QUERY_FIND_FIRST,
-    QUERY_FIND_FIRST_OR_THROW, QUERY_FIND_MANY, QUERY_FIND_UNIQUE, QUERY_FIND_UNIQUE_OR_THROW,
-    QUERY_GROUP_BY, QUERY_RAW, QUERY_UPDATE, QUERY_UPDATE_MANY, QUERY_UPSERT, QueryResult,
-    REQUEST_CANCEL, RawParamType, RawSql, RawSqlParams, RequestCancelParams, RequestCancelResult,
-    SCHEMA_VALIDATE, SchemaValidateParams, SchemaValidateResult, TRANSACTION_BATCH,
-    TRANSACTION_COMMIT, TRANSACTION_ROLLBACK, TRANSACTION_START, TransactionBatchParams,
-    TransactionBatchResult, TransactionCommitParams, TransactionCommitResult,
-    TransactionRollbackParams, TransactionRollbackResult, TransactionStartParams,
-    TransactionStartResult, UpdateManyParams, UpdateParams, UpsertParams,
+    DeleteParams, ENGINE_HANDSHAKE, ENGINE_METRICS, ENGINE_QUERY_EVENTS, EXECUTE_RAW,
+    EngineMetricsParams, EngineMetricsResult, ExplainParams, ExplainResult, FindFirstOrThrowParams,
+    FindFirstParams, FindManyParams, FindUniqueOrThrowParams, FindUniqueParams, GroupByParams,
+    HandshakeParams, HandshakeResult, IsolationLevel, MethodMetrics, MutationResult,
+    PlanCacheMetrics, PlanCacheSectionMetrics, PoolMetrics, QUERY_AGGREGATE, QUERY_COUNT,
+    QUERY_CREATE, QUERY_CREATE_MANY, QUERY_DELETE, QUERY_DELETE_MANY, QUERY_EVENT, QUERY_EXPLAIN,
+    QUERY_FIND_FIRST, QUERY_FIND_FIRST_OR_THROW, QUERY_FIND_MANY, QUERY_FIND_UNIQUE,
+    QUERY_FIND_UNIQUE_OR_THROW, QUERY_GROUP_BY, QUERY_RAW, QUERY_UPDATE, QUERY_UPDATE_MANY,
+    QUERY_UPSERT, QueryEvent, QueryEventsParams, QueryEventsResult, QueryResult, REQUEST_CANCEL,
+    RawParamType, RawSql, RawSqlParams, RequestCancelParams, RequestCancelResult, SCHEMA_VALIDATE,
+    SchemaValidateParams, SchemaValidateResult, TRANSACTION_BATCH, TRANSACTION_COMMIT,
+    TRANSACTION_ROLLBACK, TRANSACTION_START, TransactionBatchParams, TransactionBatchResult,
+    TransactionCommitParams, TransactionCommitResult, TransactionRollbackParams,
+    TransactionRollbackResult, TransactionStartParams, TransactionStartResult, UpdateManyParams,
+    UpdateParams, UpsertParams,
 };
 pub use rows::{IncludeColumn, RowColumn, RowFormat, RowSet};
 pub use version::{

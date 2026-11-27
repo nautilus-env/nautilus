@@ -61,7 +61,7 @@ where
         let insert = builder.build()?;
         let sql = self.client.dialect().render_insert_output_owned(insert)?;
 
-        let row: Row = crate::execute_one(self.client.executor(), &sql)
+        let row: Row = crate::runtime::observed(self.client.executor(), &sql, "Insert", crate::execute_one(self.client.executor(), &sql))
             .await
             .map_err(|e| Error::Other(e.to_string()))?
             .into();

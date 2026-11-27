@@ -67,6 +67,7 @@ async fn transaction_commit_rpc_preserves_timeout_error_code() {
                 "id": tx_id
             }))
             .expect("params should serialize"),
+            trace_context: None,
         },
     )
     .await;

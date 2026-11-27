@@ -8,9 +8,10 @@ mod transactions;
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, mpsc};
 
 use nautilus_connector::ConnectorPoolOptions;
 use nautilus_dialect::Dialect;
@@ -23,6 +24,7 @@ use crate::metadata::ModelMetadata;
 use crate::metrics::EngineMetrics;
 use crate::plan_cache::PlanCache;
 use crate::pool_options::EnginePoolOptions;
+use crate::transport::Outgoing;
 use crate::{EngineError, datasource_provider, resolve_datasource_url};
 
 use database::build_client;
@@ -30,6 +32,14 @@ use database::build_client;
 pub use database::DatabaseClient;
 pub(crate) use database::connector_to_protocol;
 pub use transactions::{ActiveTransaction, TransactionClient};
+
+/// The session's query-event switch and the transport channel the events go
+/// to. Without a channel, as in an embedding process, nothing is reported.
+#[derive(Default)]
+struct QueryEvents {
+    enabled: AtomicBool,
+    sink: Option<mpsc::WeakSender<Outgoing>>,
+}
 
 /// Engine state holding parsed schema and database connection.
 pub struct EngineState {
@@ -55,6 +65,8 @@ pub struct EngineState {
     max_concurrent_requests: usize,
     /// Duration past which an executed statement is logged, when configured.
     slow_query_threshold: Option<Duration>,
+    /// The query events the client asked for, and where they go.
+    query_events: QueryEvents,
     /// Backend this state is connected to.
     provider: DatabaseProvider,
     /// Runtime counters served by `engine.metrics`.
@@ -151,6 +163,7 @@ impl EngineState {
             plan_cache: PlanCache::default(),
             max_concurrent_requests: pool_options.resolved_max_concurrent_requests(),
             slow_query_threshold: crate::observability::slow_query_threshold(),
+            query_events: QueryEvents::default(),
             provider,
             metrics: EngineMetrics::default(),
         };
@@ -220,6 +233,35 @@ impl EngineState {
     /// threshold, set through `NAUTILUS_SLOW_QUERY_MS`.
     pub(crate) fn logs_slow_statements(&self) -> bool {
         self.slow_query_threshold.is_some()
+    }
+
+    /// Send query events to `sink`, the transport's outgoing lines, while a
+    /// client has them on. Weak, so the transport still sees its channel close.
+    pub(crate) fn attach_query_events(&mut self, sink: mpsc::WeakSender<Outgoing>) {
+        self.query_events.sink = Some(sink);
+    }
+
+    /// Turn the query events on or off for the requests read from now on.
+    pub(crate) fn set_query_events(&self, enabled: bool) {
+        self.query_events.enabled.store(enabled, Ordering::Relaxed);
+    }
+
+    /// Whether the statements run now are reported to the client.
+    pub(crate) fn reports_queries(&self) -> bool {
+        self.query_events.sink.is_some() && self.query_events.enabled.load(Ordering::Relaxed)
+    }
+
+    /// Hand one query event line to the transport, which writes it before the
+    /// reply of the request that ran the statement.
+    pub(crate) async fn send_query_event(&self, line: Vec<u8>) {
+        if let Some(sink) = self
+            .query_events
+            .sink
+            .as_ref()
+            .and_then(mpsc::WeakSender::upgrade)
+        {
+            let _ = sink.send(Outgoing::Notification(line)).await;
+        }
     }
 
     /// Upper bound on requests the transport handles concurrently.

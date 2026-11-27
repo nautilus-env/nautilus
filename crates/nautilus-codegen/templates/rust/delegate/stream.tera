@@ -40,6 +40,11 @@
                     .to_string(),
             ));
         }
+        let span = nautilus_engine::observability::statement_span(
+            nautilus_connector::Executor::db_system_name(client.executor()),
+            &sql.sql.text,
+            "Query",
+        );
         Ok(async_stream::stream! {
             use futures::stream::StreamExt;
             let mut rows = client.executor().execute_owned(sql.sql);
@@ -51,6 +56,7 @@
                         yield decode_model_row_with_hints(row, &decode_slots, &row_hints);
                     }
                     Err(e) => {
+                        nautilus_engine::observability::record_span_error(&span, &e);
                         yield Err(nautilus_core::Error::Other(e.to_string()));
                         break;
                     }

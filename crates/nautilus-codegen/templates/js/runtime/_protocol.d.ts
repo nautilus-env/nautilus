@@ -4,6 +4,8 @@ export interface JsonRpcRequest {
     id?: number;
     method: string;
     params?: Record<string, unknown>;
+    /** The caller's trace context, as an OpenTelemetry propagator writes it. */
+    traceContext?: Record<string, string>;
 }
 export interface JsonRpcError {
     code: number;

@@ -542,3 +542,206 @@ async fn slow_statement_records_name_the_request_that_ran_them() {
         "{log}"
     );
 }
+
+/// A state that sends its query events into the returned channel, as the
+/// transport's writer would receive them.
+async fn reporting_state() -> (
+    EngineState,
+    tokio::sync::mpsc::Sender<crate::transport::Outgoing>,
+    tokio::sync::mpsc::Receiver<crate::transport::Outgoing>,
+    TempDir,
+) {
+    let (mut state, dir) = sqlite_state(schema_source()).await;
+    let (tx, rx) = tokio::sync::mpsc::channel(64);
+    state.attach_query_events(tx.downgrade());
+    (state, tx, rx, dir)
+}
+
+fn request(id: i64, method: &str, params: serde_json::Value) -> nautilus_protocol::RpcRequest {
+    nautilus_protocol::RpcRequest {
+        jsonrpc: "2.0".to_string(),
+        id: Some(nautilus_protocol::RpcId::Number(id)),
+        method: method.to_string(),
+        params: serde_json::value::to_raw_value(&params).expect("params"),
+        trace_context: None,
+    }
+}
+
+/// The query events waiting in the channel, as their `params`, and the replies
+/// that came with them.
+fn drain_events(
+    rx: &mut tokio::sync::mpsc::Receiver<crate::transport::Outgoing>,
+) -> (Vec<serde_json::Value>, usize) {
+    let mut events = Vec::new();
+    let mut replies = 0;
+    while let Ok(outgoing) = rx.try_recv() {
+        match outgoing {
+            crate::transport::Outgoing::Notification(line) => {
+                assert_eq!(line.last(), Some(&b'\n'));
+                let message: serde_json::Value = serde_json::from_slice(&line).expect("json line");
+                assert_eq!(message["method"], "engine.queryEvent");
+                assert!(message.get("id").is_none());
+                events.push(message["params"].clone());
+            }
+            crate::transport::Outgoing::Response(_) => replies += 1,
+        }
+    }
+    (events, replies)
+}
+
+#[tokio::test]
+async fn query_events_report_each_statement_of_a_request_before_its_reply() {
+    let (state, tx, mut rx, _dir) = reporting_state().await;
+    state.set_query_events(true);
+
+    let created = crate::handlers::handle_request(
+        &state,
+        request(
+            11,
+            "query.create",
+            serde_json::json!({"protocolVersion": 2, "model": "User", "data": {"name": "Ann"}}),
+        ),
+        tx.clone(),
+    )
+    .await;
+    assert!(created.error.is_none(), "{:?}", created.error);
+
+    let (events, replies) = drain_events(&mut rx);
+    assert_eq!(replies, 0);
+    assert_eq!(events.len(), 1, "{events:?}");
+    let event = &events[0];
+    assert_eq!(event["requestId"], 11);
+    assert_eq!(event["operation"], "Insert");
+    assert!(
+        event["sql"]
+            .as_str()
+            .unwrap()
+            .starts_with("INSERT INTO \"User\""),
+        "{event}"
+    );
+    assert_eq!(event["params"], serde_json::json!(["Ann"]));
+    assert_eq!(event["success"], true);
+    assert!(event.get("transactionId").is_none());
+    assert!(event["durationMs"].as_f64().unwrap() >= 0.0);
+    let started_at = event["startedAt"].as_str().unwrap();
+    assert!(
+        started_at.len() == 27 && started_at.ends_with('Z'),
+        "{started_at}"
+    );
+
+    let failed = crate::handlers::handle_request(
+        &state,
+        request(
+            12,
+            "query.queryRaw",
+            serde_json::json!({"protocolVersion": 2, "sql": "SELECT * FROM missing_table WHERE id = ?", "params": [5]}),
+        ),
+        tx.clone(),
+    )
+    .await;
+    assert!(failed.error.is_some());
+    let (events, _) = drain_events(&mut rx);
+    assert_eq!(events.len(), 1, "{events:?}");
+    assert_eq!(events[0]["requestId"], 12);
+    assert_eq!(events[0]["operation"], "queryRaw");
+    assert_eq!(events[0]["params"], serde_json::json!([5]));
+    assert_eq!(events[0]["success"], false);
+}
+
+#[tokio::test]
+async fn query_events_are_sent_only_while_they_are_on() {
+    let (state, tx, mut rx, _dir) = reporting_state().await;
+    let count = || {
+        request(
+            1,
+            "query.count",
+            serde_json::json!({"protocolVersion": 2, "model": "User"}),
+        )
+    };
+
+    crate::handlers::handle_request(&state, count(), tx.clone()).await;
+    assert!(drain_events(&mut rx).0.is_empty());
+
+    state.set_query_events(true);
+    crate::handlers::handle_request(&state, count(), tx.clone()).await;
+    let (events, _) = drain_events(&mut rx);
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0]["operation"], "Count");
+
+    state.set_query_events(false);
+    crate::handlers::handle_request(&state, count(), tx.clone()).await;
+    assert!(drain_events(&mut rx).0.is_empty());
+}
+
+#[tokio::test]
+async fn query_events_name_the_transaction_a_statement_ran_in() {
+    let (state, _tx, mut rx, _dir) = reporting_state().await;
+    state.set_query_events(true);
+    state
+        .begin_transaction("tx-events".to_string(), Duration::from_secs(5), None)
+        .await
+        .expect("transaction should start");
+
+    state
+        .execute_affected_on(&insert_user_sql("Bea"), "Insert", Some("tx-events"))
+        .await
+        .expect("insert inside the transaction");
+    state.commit_transaction("tx-events").await.expect("commit");
+
+    let (events, _) = drain_events(&mut rx);
+    assert_eq!(events.len(), 1, "{events:?}");
+    assert_eq!(events[0]["transactionId"], "tx-events");
+    assert_eq!(events[0]["requestId"], serde_json::Value::Null);
+    assert_eq!(events[0]["params"], serde_json::json!(["Bea"]));
+}
+
+#[tokio::test]
+async fn a_streamed_find_many_reports_its_statement_after_the_partials() {
+    let (state, tx, mut rx, _dir) = reporting_state().await;
+    for name in ["a", "b", "c", "d", "e"] {
+        state
+            .execute_affected_on(&insert_user_sql(name), "Insert", None)
+            .await
+            .expect("insert");
+    }
+    state.set_query_events(true);
+
+    let response = crate::handlers::handle_request(
+        &state,
+        request(
+            21,
+            "query.findMany",
+            serde_json::json!({"protocolVersion": 2, "model": "User", "args": {}, "chunkSize": 2}),
+        ),
+        tx.clone(),
+    )
+    .await;
+    assert!(response.error.is_none(), "{:?}", response.error);
+
+    let mut lines = Vec::new();
+    while let Ok(outgoing) = rx.try_recv() {
+        lines.push(match outgoing {
+            crate::transport::Outgoing::Response(reply) => {
+                assert_eq!(reply.partial, Some(true));
+                "partial".to_string()
+            }
+            crate::transport::Outgoing::Notification(line) => {
+                let message: serde_json::Value = serde_json::from_slice(&line).unwrap();
+                assert_eq!(message["params"]["requestId"], 21);
+                assert_eq!(message["params"]["operation"], "Query");
+                assert_eq!(message["params"]["success"], true);
+                "event".to_string()
+            }
+        });
+    }
+    assert_eq!(lines, ["partial", "partial", "event"]);
+}
+
+#[tokio::test]
+async fn without_a_transport_no_query_event_is_built() {
+    let (state, _dir) = sqlite_state(schema_source()).await;
+    state.set_query_events(true);
+    assert!(!state.reports_queries());
+    let observation = state.observe_statement(&insert_user_sql("x"), "Insert");
+    assert!(!observation.is_timed());
+}

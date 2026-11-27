@@ -108,6 +108,10 @@ pub(crate) fn generate_java_client_with_registry(
         render_pkg("java_transaction_options.tera", &config.root_package)?,
     ));
     files.push((
+        java_source_path(&config.root_package, "client", "QueryEvent.java"),
+        render_pkg("java_query_event.tera", &config.root_package)?,
+    ));
+    files.push((
         java_source_path(
             &config.root_package,
             "client",

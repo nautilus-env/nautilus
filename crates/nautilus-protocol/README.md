@@ -19,7 +19,7 @@ Each family has its own module under `src/methods/` and its own test file; `meth
 
 | Category | Module | Methods |
 | --- | --- | --- |
-| Engine | `engine` | `engine.handshake`, `engine.metrics`, `request.cancel` |
+| Engine | `engine` | `engine.handshake`, `engine.metrics`, `engine.queryEvents`, `request.cancel`; notification `engine.queryEvent` |
 | Reads | `read` | `query.findMany`, `query.findFirst`, `query.findUnique`, `query.findFirstOrThrow`, `query.findUniqueOrThrow`, `query.explain` |
 | Writes | `write` | `query.create`, `query.createMany`, `query.update`, `query.updateMany`, `query.upsert`, `query.delete`, `query.deleteMany` |
 | Aggregation | `aggregate` | `query.count`, `query.groupBy`, `query.aggregate` |
@@ -30,6 +30,7 @@ Each family has its own module under `src/methods/` and its own test file; `meth
 ## Important cross-method fields
 
 - `protocolVersion`: required on all public requests
+- `traceContext`: optional member of the request envelope, next to `params` (see [Query events and trace context](#query-events-and-trace-context))
 - `transactionId`: optional on supported read/write methods
 - `returnData`: optional on the row-returning mutations, defaults to `true`; `query.updateMany` and `query.deleteMany` accept it and ignore it, since they always answer with a count
 - `chunkSize`: optional on `query.findMany`; lets the engine emit partial responses
@@ -159,6 +160,34 @@ that do not match the parameters, and an unknown field are refused with `Invalid
 
 Raw statements are not kept prepared, and outside a transaction they run on the direct
 connection when the engine has one.
+
+## Query events and trace context
+
+`engine.queryEvents` with `{"protocolVersion": 2, "enabled": true}` turns the session's query
+events on, `false` turns them off. The engine applies it before it reads the next line, so a
+request written after it runs under the new setting; sent as a notification, without an `id`,
+it gets no reply, and with an `id` the reply is `{"enabled": …}`. An unknown field is refused.
+
+While the events are on, every statement the engine runs for a request comes as a notification
+written before that request's final reply (after its `partial` chunks):
+
+```json
+{"jsonrpc": "2.0", "method": "engine.queryEvent", "params": {
+  "requestId": 7, "transactionId": "…", "operation": "Insert",
+  "sql": "INSERT INTO \"User\" (\"email\") VALUES (?) RETURNING …", "params": ["a@b.c"],
+  "startedAt": "2026-11-27T10:00:00.123456Z", "durationMs": 0.42, "success": true}}
+```
+
+`requestId` is the `id` of the request (`null` without one), `transactionId` is left out
+outside an interactive or batch transaction, `operation` says what the engine was doing
+(`Query`, `Count`, `Insert`, `Update`, `Delete`, `queryRaw`, …), `params` are the bound values
+in the JSON shape of results, `startedAt` is an RFC 3339 instant in UTC to the microsecond and
+`durationMs` runs from sending the statement to having read its result. Transaction control
+statements are not reported. `QueryEvent` is the type of these `params`.
+
+`traceContext` carries the caller's trace context as an OpenTelemetry propagator writes it
+into a carrier, `{"traceparent": "00-…-…-01", "tracestate": "…"}`. An engine that exports
+spans makes the request's span a child of that context; any other engine ignores it.
 
 ## Rows
 

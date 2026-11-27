@@ -112,6 +112,7 @@ class JsonRpcRequest:
     id: Optional[Union[int, str]] = None
     method: str = ""
     params: Optional[Dict[str, Any]] = None
+    trace_context: Optional[Dict[str, str]] = None
 
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for JSON serialization."""
@@ -123,6 +124,8 @@ class JsonRpcRequest:
             result["id"] = self.id
         if self.params is not None:
             result["params"] = self.params
+        if self.trace_context is not None:
+            result["traceContext"] = self.trace_context
         return result
 
 

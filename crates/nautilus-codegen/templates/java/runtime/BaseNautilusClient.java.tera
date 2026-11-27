@@ -1,6 +1,7 @@
 package {{ package_name }}.internal;
 
 import {{ package_name }}.client.NautilusOptions;
+import {{ package_name }}.client.QueryEvent;
 import {{ package_name }}.client.TransactionBatchOperation;
 import {{ package_name }}.client.TransactionOptions;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -12,14 +13,18 @@ import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.OutputStreamWriter;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Spliterator;
 import java.util.Spliterators;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -28,6 +33,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
 import java.util.stream.Stream;
 import java.util.stream.StreamSupport;
 
@@ -49,6 +55,12 @@ public abstract class BaseNautilusClient implements RpcCaller, AutoCloseable {
         thread.setDaemon(true);
         return thread;
     });
+    /** Runs a task with the trace context of the thread that submitted it. */
+    private final Executor tracingExecutor = command -> {
+        ObjectNode carrier = TraceContext.current();
+        this.executor.execute(carrier == null ? command : () -> TraceContext.runWith(carrier, command));
+    };
+    private final List<Consumer<QueryEvent>> queryListeners = new CopyOnWriteArrayList<>();
 
     private volatile BufferedWriter writer;
     private volatile Thread readerThread;
@@ -72,6 +84,9 @@ public abstract class BaseNautilusClient implements RpcCaller, AutoCloseable {
             startReader();
             this.connected = true;
             handshake();
+            if (!this.queryListeners.isEmpty()) {
+                rpc("engine.queryEvents", queryEventsParams(true));
+            }
         } catch (IOException e) {
             this.connected = false;
             throw new ProtocolException("Failed to start Nautilus engine", e);
@@ -98,6 +113,10 @@ public abstract class BaseNautilusClient implements RpcCaller, AutoCloseable {
         request.put("id", requestId);
         request.put("method", method);
         request.set("params", params == null ? JsonSupport.object() : params);
+        ObjectNode traceContext = TraceContext.current();
+        if (traceContext != null) {
+            request.set("traceContext", traceContext);
+        }
 
         CompletableFuture<JsonNode> future = new CompletableFuture<>();
         this.pending.put(requestId, future);
@@ -138,6 +157,10 @@ public abstract class BaseNautilusClient implements RpcCaller, AutoCloseable {
         request.put("id", requestId);
         request.put("method", method);
         request.set("params", params == null ? JsonSupport.object() : params);
+        ObjectNode traceContext = TraceContext.current();
+        if (traceContext != null) {
+            request.set("traceContext", traceContext);
+        }
 
         StreamState state = new StreamState();
         this.streams.put(requestId, state);
@@ -170,7 +193,93 @@ public abstract class BaseNautilusClient implements RpcCaller, AutoCloseable {
 
     @Override
     public final Executor executor() {
-        return this.executor;
+        return this.tracingExecutor;
+    }
+
+    /**
+     * Call {@code listener} with each statement the engine runs.
+     *
+     * <p>The engine reports its statements while a listener is registered: the
+     * first one turns the reports on, removing the last one with
+     * {@link #offQuery} turns them off, so without listeners they cost
+     * nothing. A statement is reported before the reply of the call that ran
+     * it, so a listener has seen it by the time the call returns.
+     *
+     * <p>Listeners run on the thread that reads the engine's replies and must
+     * not block it. An exception a listener throws is logged and the others
+     * still run.
+     */
+    public final void onQuery(Consumer<QueryEvent> listener) {
+        Objects.requireNonNull(listener, "listener");
+        synchronized (this.queryListeners) {
+            this.queryListeners.add(listener);
+            if (this.queryListeners.size() == 1) {
+                sendQueryEvents(true);
+            }
+        }
+    }
+
+    /** Stop calling a listener {@link #onQuery} registered. */
+    public final void offQuery(Consumer<QueryEvent> listener) {
+        synchronized (this.queryListeners) {
+            if (this.queryListeners.remove(listener) && this.queryListeners.isEmpty()) {
+                sendQueryEvents(false);
+            }
+        }
+    }
+
+    private static ObjectNode queryEventsParams(boolean enabled) {
+        ObjectNode params = JsonSupport.object();
+        params.put("protocolVersion", JsonSupport.PROTOCOL_VERSION);
+        params.put("enabled", enabled);
+        return params;
+    }
+
+    /**
+     * Write the switch of the query events without waiting for a reply: the
+     * engine applies it before it reads the next line, so a call made after
+     * this one runs under the new setting. Before the client connects there is
+     * nothing to write: connecting turns the events on for the listeners.
+     */
+    private void sendQueryEvents(boolean enabled) {
+        if (!this.connected || this.writer == null) {
+            return;
+        }
+        ObjectNode message = JsonSupport.object();
+        message.put("jsonrpc", "2.0");
+        message.put("method", "engine.queryEvents");
+        message.set("params", queryEventsParams(enabled));
+        try {
+            writeRequest(message);
+        } catch (IOException ignored) {
+        }
+    }
+
+    private void onNotification(String method, JsonNode params) {
+        if (!"engine.queryEvent".equals(method) || this.queryListeners.isEmpty() || params == null) {
+            return;
+        }
+        List<JsonNode> values = new ArrayList<>();
+        params.path("params").forEach(values::add);
+        JsonNode requestId = params.path("requestId");
+        JsonNode transactionId = params.path("transactionId");
+        QueryEvent event = new QueryEvent(
+            params.path("sql").asText(),
+            values,
+            params.path("durationMs").asDouble(),
+            Instant.parse(params.path("startedAt").asText()),
+            params.path("success").asBoolean(),
+            params.path("operation").asText(),
+            requestId.isIntegralNumber() ? requestId.asLong() : null,
+            transactionId.isTextual() ? transactionId.asText() : null
+        );
+        for (Consumer<QueryEvent> listener : this.queryListeners) {
+            try {
+                listener.accept(event);
+            } catch (RuntimeException e) {
+                System.getLogger("nautilus").log(System.Logger.Level.WARNING, "A query listener failed", e);
+            }
+        }
     }
 
     @Override
@@ -309,6 +418,11 @@ public abstract class BaseNautilusClient implements RpcCaller, AutoCloseable {
                     continue;
                 }
                 JsonNode response = JsonSupport.mapper().readTree(trimmed);
+                JsonNode notification = response.get("method");
+                if (notification != null && notification.isTextual()) {
+                    onNotification(notification.asText(), response.get("params"));
+                    continue;
+                }
                 if (response instanceof ObjectNode responseObject && responseObject.has("result")) {
                     responseObject.set("result", JsonSupport.keyedRows(responseObject.get("result")));
                 }

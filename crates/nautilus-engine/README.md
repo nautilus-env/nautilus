@@ -8,7 +8,7 @@ It loads a validated schema, connects to a database, and serves requests on stdi
 
 | Category | Methods |
 | --- | --- |
-| Engine | `engine.handshake`, `engine.metrics`, `request.cancel` |
+| Engine | `engine.handshake`, `engine.metrics`, `engine.queryEvents`, `request.cancel` |
 | Reads | `query.findMany`, `query.findFirst`, `query.findUnique`, `query.findFirstOrThrow`, `query.findUniqueOrThrow`, `query.explain` |
 | Writes | `query.create`, `query.createMany`, `query.update`, `query.updateMany`, `query.upsert`, `query.delete`, `query.deleteMany` |
 | Aggregation | `query.count`, `query.groupBy`, `query.aggregate` |
@@ -63,7 +63,12 @@ The generated Rust client runs the engine in-process through this surface:
   `handle_request_embedded` answer a JSON-RPC request, with the result as the
   JSON text the engine would write (`ResultJson::as_bytes`); the
   `handlers::*_typed` functions take typed parameters and return rows without a
-  JSON round trip.
+  JSON round trip. `handle_request` sends the partial chunks of a streamed
+  `findMany` to a `Sender<transport::Outgoing>`, the lines the transport
+  writes, notifications included.
+- `observability::statement_span` and `observability::run_statement` give a
+  statement the caller runs itself the span the engine gives its own; the Rust
+  client's direct path uses them.
 - `begin_transaction`, `commit_transaction` and `rollback_transaction` manage
   an interactive transaction; `register_external_transaction` and
   `unregister_external_transaction` lend the engine one the caller opened.
@@ -159,6 +164,40 @@ Per-request transaction lifecycle events are logged at `debug`, so
 `NAUTILUS_LOG=nautilus_engine=debug` traces transaction start, commit and
 rollback.
 
+### Query events
+
+While a client has them on (`engine.queryEvents`), every statement a request
+runs is written to stdout as an `engine.queryEvent` notification before the
+request's reply. The transport applies the switch inline, before it reads the
+next line, the way it answers `request.cancel`. The execution entry points in
+`state/execution.rs` read the clock only while the events or the slow-statement
+log need it; the request id comes from a task-local set by `handle_request`. An
+engine embedded in-process has no transport, and reports nothing.
+
+### Spans and OpenTelemetry
+
+Every statement runs in a `db.query` span on target `nautilus::query` at
+`info`, with `db.system.name`, `db.query.text`, `db.operation.name` (which
+names the span) and `nautilus.operation`; a failed one carries
+`otel.status_code = "error"`. The target is outside the default log filter, so
+the engine does not build these spans unless something reads them: an
+application that embeds the engine and admits the target, or the exporter.
+
+With the `otel` feature (on in the `nautilus` CLI, off by default in this
+crate), `observability::init` also installs an OTLP/HTTP protobuf exporter when
+`OTEL_EXPORTER_OTLP_ENDPOINT` or `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` is set,
+unless `OTEL_SDK_DISABLED=true` or `OTEL_TRACES_EXPORTER` names another
+exporter. Each request then runs in a `request` span named after its method,
+`otel.kind = server` and `rpc.*` attributes, continuing the trace of the
+request's `traceContext`; statement spans are its children. A request answered
+with an error has an error status and `rpc.jsonrpc.error_code`. The exporter's own
+filter takes the `nautilus_engine` and `nautilus::query` targets at `info`,
+whatever `NAUTILUS_LOG` says. Spans go out in batches through the workspace's
+blocking reqwest client; `run_engine` exports the ones still buffered before it
+returns. Endpoint, headers, timeout, sampler and resource attributes come from
+the standard `OTEL_*` variables, and `service.name` defaults to
+`nautilus-engine`.
+
 ## Main modules
 
 Paths below are relative to `src/`.
@@ -176,8 +215,8 @@ Paths below are relative to `src/`.
 | `metadata/` | Cached field hints, logical/physical names and relation maps |
 | `conversion/` | Request values, row normalization/serialization, include children kept with their rows, extensions and composite literals |
 | `state/` | State construction, database clients, statement execution and transaction lifetime |
-| `plan_cache.rs`, `metrics.rs`, `observability.rs` | Cached read plans, measurements and tracing configuration |
-| `transport.rs` | Stdin/stdout concurrency, response delivery and request cancellation |
+| `plan_cache.rs`, `metrics.rs`, `observability.rs` | Cached read plans, measurements, log and span setup, statement spans, query events and the OTLP exporter |
+| `transport.rs` | Stdin/stdout concurrency, response and notification delivery, request cancellation and the query-event switch |
 
 The [query-operation route](../../CONTRIBUTING.md#add-a-query-operation) connects
 these owners to protocol types, SQL rendering and generated client APIs. Shared

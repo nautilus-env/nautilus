@@ -110,7 +110,7 @@ async def subclass_context() -> None:
     }
     if source == SCHEMA {
         consumer.push_str(&format!(
-            "\n\nimport datetime as _dt\nimport ipaddress as _ip\nfrom generated import Interval, Sql, join, raw\nfrom generated.enums import OrderStatus\n\n{async_def}def lists(client: Nautilus) -> None:\n"
+            "\n\nimport datetime as _dt\nimport ipaddress as _ip\nfrom generated import Interval, QueryEvent, Sql, join, raw\nfrom generated.enums import OrderStatus\n\n{async_def}def lists(client: Nautilus) -> None:\n"
         ));
         for field in LIST_FIELDS {
             consumer.push_str(&format!(
@@ -158,6 +158,26 @@ async def subclass_context() -> None:
         removed: int = {await_call}raw_tx.execute_raw(\"DELETE FROM t WHERE id = ?\", 1)
 "
         ));
+        consumer.push_str(
+            "    def log_query(event: QueryEvent) -> None:
+        took: float = event.duration_ms
+        text: str = event.sql
+        values: list[object] = event.params
+        started: _dt.datetime = event.started_at
+        failed: bool = not event.success
+        request: int | str | None = event.request_id
+        transaction: str | None = event.transaction_id
+    async def log_later(event: QueryEvent) -> None:
+        operation: str = event.operation
+    client.on_query(log_query)
+    client.on_query(log_later)
+    client.on_query(print)
+    client.off_query(log_query)
+    @client.on_query
+    def decorated(event: QueryEvent) -> None:
+        pass
+",
+        );
         for field in [
             "email",
             "path",
@@ -362,9 +382,11 @@ async def subclass_context() -> None:
     {await_call}client.query_raw(1)
     raw_count: str = {await_call}client.execute_raw(\"DELETE FROM t\")
     join(1)
+    client.on_query(1)
+    client.on_query(lambda event: event.nope)
 "
         ));
-        expected_errors += 5;
+        expected_errors += 7;
         for field in [
             "email",
             "path",

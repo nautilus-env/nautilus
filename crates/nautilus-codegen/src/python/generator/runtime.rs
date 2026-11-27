@@ -73,5 +73,9 @@ pub fn python_runtime_files() -> Vec<GeneratedFile> {
             "_raw.py".to_string(),
             include_str!("../../../templates/python/runtime/_raw.py").to_string(),
         ),
+        (
+            "_observability.py".to_string(),
+            include_str!("../../../templates/python/runtime/_observability.py").to_string(),
+        ),
     ]
 }

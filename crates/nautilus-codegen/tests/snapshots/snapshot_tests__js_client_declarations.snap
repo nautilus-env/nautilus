@@ -15,6 +15,7 @@ import type {
   ModelEventContexts,
   ModelEventToken,
 } from './_internal/_events.js';
+import type { QueryEvent, QueryListener } from './_internal/_observability.js';
 import { IsolationLevel } from './_internal/_transaction.js';
 import type { TransactionClient } from './_internal/_transaction.js';
 import type { UserDelegate } from './models/user.js';
@@ -51,6 +52,8 @@ export type {
   ModelEventContexts,
   ModelEventToken,
   NautilusClientOptions,
+  QueryEvent,
+  QueryListener,
   TransactionBatchOperation,
   TransactionClient,
 };

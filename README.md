@@ -1241,6 +1241,75 @@ datasource's `direct_url` when it has one; the Rust client runs them on its own
 connection. Their rows are what the database returns, with no `@map` or
 `@omit` applied.
 
+### Query events and tracing
+
+A query listener gets every statement the engine runs: its SQL with the
+placeholders, the bound values, how long it took, when it started, whether it
+succeeded, what the engine was doing (`Query`, `Insert`, `Count`, `queryRaw`, …),
+the id of the call that ran it and its transaction, if any:
+
+```typescript
+const off = client.$on('query', (event) => {
+  console.log(`${event.durationMs.toFixed(2)} ms  ${event.sql}`, event.params);
+});
+off(); // removes the listener
+```
+
+```python
+@client.on_query
+def log_query(event: QueryEvent) -> None:
+    print(f"{event.duration_ms:.2f} ms  {event.sql}", event.params)
+
+client.off_query(log_query)
+```
+
+```java
+Consumer<QueryEvent> log = event -> System.out.printf("%.2f ms  %s%n", event.durationMs(), event.sql());
+client.onQuery(log);
+client.offQuery(log);
+```
+
+The engine reports statements only while a listener is registered, so without
+one they cost nothing. A statement is reported before the reply of the call
+that ran it: when `await client.user.create(…)` returns, the listener has seen
+its `INSERT`. Listeners run on the client's reader (the event loop in
+JavaScript and Python, a background thread with Python's sync interface and in
+Java) and must not block it; a Python coroutine function runs as a task. A
+listener that throws is logged and the others still run. The values are in the
+JSON shape results use: a `Decimal` as a string, bytes as base64, dates and
+instants as ISO 8601 text. Transaction control (`BEGIN`, `COMMIT`) is not
+reported.
+
+**OpenTelemetry.** The released `nautilus` binaries export spans over OTLP/HTTP
+(protobuf) when `OTEL_EXPORTER_OTLP_ENDPOINT` (or
+`OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`) is set in the application's environment,
+which the engine inherits. Each call is a span named after its method
+(`query.findMany`), with a child span per statement following the database
+conventions: `db.system.name`, `db.query.text` (never the values) and
+`db.operation.name`, which names the span (`SELECT`); a call or statement that
+fails has an error status. The headers, timeout,
+sampler and resource attributes come from the usual `OTEL_*` variables;
+`service.name` is `nautilus-engine` unless `OTEL_SERVICE_NAME` says otherwise,
+and `OTEL_SDK_DISABLED=true` turns the export off. Only `http/protobuf` is
+spoken: with `grpc` or `http/json` the engine logs a warning and exports
+nothing.
+
+The engine's spans continue the application's trace. The Python client sends
+the context of the active span when `opentelemetry-api` is installed, the
+JavaScript client when `@opentelemetry/api` is, and the Java client when
+`io.opentelemetry.api` is on the classpath (read through reflection, so the
+client adds no dependency); the Java client's async methods take the span of
+the thread that called them. Spans the engine still holds when the client
+disconnects are sent before it exits; the client waits up to five seconds for
+that.
+
+**Rust.** The Rust client runs each statement, on its own connection or through
+the in-process engine, in a `tracing` span with the same fields, on target
+`nautilus::query` at `info`, as a child of the caller's current span. A
+subscriber that admits that target sees them, and `tracing-opentelemetry` in
+the application exports them; the client itself has no OpenTelemetry
+dependency.
+
 ### Streaming Reads
 
 Use `findMany` / `find_many` when you want the final collection in memory and

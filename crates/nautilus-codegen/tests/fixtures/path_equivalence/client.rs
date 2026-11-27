@@ -430,3 +430,91 @@ async fn raw_sql_runs_on_the_clients_connection_in_every_mode() {
         assert!(error.to_string().contains("missing_table"), "{mode:?}: {error}");
     }
 }
+
+/// Keeps what a `tracing` subscriber writes, to read it back.
+#[derive(Clone, Default)]
+struct CapturedLog(Arc<Mutex<Vec<u8>>>);
+
+impl std::io::Write for CapturedLog {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for CapturedLog {
+    type Writer = Self;
+
+    fn make_writer(&'a self) -> Self::Writer {
+        self.clone()
+    }
+}
+
+/// Every statement runs in a `nautilus::query` span in every mode, whether the
+/// client sends it itself or through the in-process engine, with the fields
+/// of the database conventions and a failure marked on the span.
+#[tokio::test]
+async fn every_statement_runs_in_a_statement_span_in_every_mode() {
+    use futures::StreamExt;
+
+    for mode in [EngineMode::Auto, EngineMode::Always, EngineMode::Never] {
+        let (_state, client, _dir) = fixture().await;
+        let client = client.with_engine_mode(mode);
+        let logs = CapturedLog::default();
+        let subscriber = tracing_subscriber::fmt()
+            .with_writer(logs.clone())
+            .with_ansi(false)
+            .with_max_level(tracing::Level::INFO)
+            .with_span_events(tracing_subscriber::fmt::format::FmtSpan::CLOSE)
+            .finish();
+        let guard = tracing::subscriber::set_default(subscriber);
+
+        User::nautilus(&client).create(input()).await.unwrap();
+        User::nautilus(&client)
+            .find_many(FindManyArgs::default())
+            .await
+            .unwrap();
+        let streamed: Vec<_> = User::nautilus(&client)
+            .stream_many(FindManyArgs::default())
+            .unwrap()
+            .collect()
+            .await;
+        assert_eq!(streamed.len(), 1, "{mode:?}");
+        client.query_raw("SELECT 1 AS one", vec![]).await.unwrap();
+        assert!(client.query_raw("SELECT * FROM missing", vec![]).await.is_err());
+        drop(guard);
+
+        let log = String::from_utf8(logs.0.lock().unwrap().clone()).unwrap();
+        let closed: Vec<&str> = log
+            .lines()
+            .filter(|line| line.contains("nautilus::query: close"))
+            .collect();
+        assert_eq!(closed.len(), 5, "{mode:?}:\n{log}");
+        for line in &closed {
+            assert!(line.contains("db.system.name=\"sqlite\""), "{mode:?}: {line}");
+        }
+        for (index, (keyword, operation)) in [
+            ("INSERT", "Insert"),
+            ("SELECT", "Query"),
+            ("SELECT", "Query"),
+            ("SELECT", "queryRaw"),
+            ("SELECT", "queryRaw"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert!(
+                closed[index].contains(&format!("db.operation.name=\"{keyword}\""))
+                    && closed[index].contains(&format!("nautilus.operation=\"{operation}\"")),
+                "{mode:?}, statement {index}: {}",
+                closed[index]
+            );
+        }
+        assert!(closed[4].contains("otel.status_code=\"error\""), "{mode:?}: {}", closed[4]);
+        assert!(!closed[3].contains("otel.status_code"), "{mode:?}: {}", closed[3]);
+    }
+}

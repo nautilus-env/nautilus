@@ -287,6 +287,14 @@ impl Executor for TransactionExecutor {
     where
         Self: 'conn;
 
+    fn db_system_name(&self) -> &'static str {
+        match self.inner {
+            TransactionInner::Postgres(_) => "postgresql",
+            TransactionInner::Mysql(_) => "mysql",
+            TransactionInner::Sqlite(_) => "sqlite",
+        }
+    }
+
     fn execute<'conn>(&'conn self, sql: &'conn Sql) -> Self::RowStream<'conn> {
         RowStream::from_rows_future(tx_collect!(
             &self.inner,

@@ -24,6 +24,15 @@ default = ["tls-rustls"]
 tls-rustls = ["nautilus-connector/tls-rustls", "nautilus-migrate/tls-rustls"]
 ## TLS through the platform library (OpenSSL, Secure Transport, SChannel).
 tls-native-tls = ["nautilus-connector/tls-native-tls", "nautilus-migrate/tls-native-tls"]
+## Export the engine's spans over OTLP/HTTP when `OTEL_EXPORTER_OTLP_ENDPOINT` is set.
+otel = [
+    "dep:opentelemetry",
+    "dep:opentelemetry_sdk",
+    "dep:opentelemetry-otlp",
+    "dep:opentelemetry-http",
+    "dep:tracing-opentelemetry",
+    "dep:reqwest",
+]
 
 [dependencies]
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "time", "io-std", "io-util"] }
@@ -45,6 +54,12 @@ base64 = "0.22"
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 thiserror = { workspace = true }
+opentelemetry = { workspace = true, optional = true }
+opentelemetry_sdk = { workspace = true, optional = true }
+opentelemetry-otlp = { workspace = true, optional = true }
+opentelemetry-http = { workspace = true, optional = true }
+tracing-opentelemetry = { workspace = true, optional = true }
+reqwest = { workspace = true, optional = true }
 
 [lints]
 workspace = true
@@ -54,6 +69,9 @@ time = { workspace = true, features = ["macros"] }
 sqlx = { workspace = true }
 tempfile = { workspace = true }
 criterion = { workspace = true }
+# Decodes what the `otel` engine sends a test collector.
+opentelemetry-proto = { version = "0.33.1", default-features = false, features = ["gen-tonic-messages", "trace"] }
+prost = { version = "0.14", default-features = false, features = ["std"] }
 
 [[bench]]
 name = "rows_json"

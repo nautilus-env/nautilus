@@ -78,6 +78,13 @@ pub trait Executor: Send + Sync {
     /// SQLite: SQLx connects with `CLIENT_FOUND_ROWS`.
     fn execute_affected<'conn>(&'conn self, sql: &'conn Sql) -> BoxFuture<'conn, Result<usize>>;
 
+    /// The database this executor talks to, as the OpenTelemetry
+    /// `db.system.name` attribute spells it: `postgresql`, `mysql`, `sqlite`.
+    /// An executor for another database keeps the default, `other_sql`.
+    fn db_system_name(&self) -> &'static str {
+        "other_sql"
+    }
+
     /// Execute a SQL query and materialize all rows into a vector.
     ///
     /// Implementors may override this to bypass the boxed stream path when the

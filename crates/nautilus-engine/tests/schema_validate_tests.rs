@@ -54,6 +54,7 @@ async fn call_schema_validate(state: &EngineState, schema: &str) -> nautilus_pro
                 "schema": schema,
             }))
             .expect("params should serialize"),
+            trace_context: None,
         },
     )
     .await

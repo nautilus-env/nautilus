@@ -6,6 +6,8 @@ const BINARY_NAME = process.platform === 'win32' ? 'nautilus.exe' : 'nautilus';
 const ENGINE_PATH_ENV = 'NAUTILUS_ENGINE_PATH';
 const DEV_ENGINE_ENV = 'NAUTILUS_DEV_ENGINE';
 const STDERR_BUFFER_LIMIT = 64 * 1024;
+/** How long the engine gets after stdin closes to answer and export its spans. */
+const EXIT_GRACE_MS = 5000;
 export class EngineProcess {
     constructor(enginePath, migrate = false, poolOptions = {}) {
         this.enginePath = enginePath;
@@ -113,9 +115,9 @@ export class EngineProcess {
                         proc.kill('SIGKILL');
                     }
                     catch { /* ignore */ }
-                }, 5000);
+                }, EXIT_GRACE_MS);
                 proc.once('exit', () => clearTimeout(forceTimer));
-            }, 100);
+            }, EXIT_GRACE_MS);
         });
     }
     /** @internal */

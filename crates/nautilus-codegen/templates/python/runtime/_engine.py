@@ -15,6 +15,7 @@ _BINARY_NAME = "nautilus.exe" if platform.system() == "Windows" else "nautilus"
 _ENGINE_PATH_ENV = "NAUTILUS_ENGINE_PATH"
 _DEV_ENGINE_ENV = "NAUTILUS_DEV_ENGINE"
 _STDERR_BUFFER_LIMIT = 64 * 1024
+_EXIT_GRACE_S = 5.0
 
 
 @dataclass(frozen=True)
@@ -169,21 +170,23 @@ class EngineProcess:
             except Exception:
                 pass
 
-        # 2. Ask the process to exit.
+        # 2. Give the engine time to answer what is in flight and export the
+        #    spans it still holds, then ask it to exit and, last, kill it.
         try:
-            process.terminate()
-        except ProcessLookupError:
-            pass  # already dead
-
-        # 3. Wait for the process to actually exit (with a fallback kill).
-        try:
-            await asyncio.wait_for(process.wait(), timeout=5.0)
+            await asyncio.wait_for(process.wait(), timeout=_EXIT_GRACE_S)
         except asyncio.TimeoutError:
             try:
-                process.kill()
+                process.terminate()
             except ProcessLookupError:
-                pass
-            await process.wait()
+                pass  # already dead
+            try:
+                await asyncio.wait_for(process.wait(), timeout=_EXIT_GRACE_S)
+            except asyncio.TimeoutError:
+                try:
+                    process.kill()
+                except ProcessLookupError:
+                    pass
+                await process.wait()
 
         # 4. Explicitly close stdout and stderr read-pipe transports.
         #    These are _ProactorReadPipeTransport objects bound to the original

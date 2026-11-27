@@ -66,7 +66,7 @@ where
         let delete = builder.build()?;
         let sql = self.client.dialect().render_delete_output_owned(delete)?;
 
-        let rows = crate::execute_all(self.client.executor(), &sql)
+        let rows = crate::runtime::observed(self.client.executor(), &sql, "Delete", crate::execute_all(self.client.executor(), &sql))
             .await
             .map_err(|e| Error::Other(e.to_string()))?;
 

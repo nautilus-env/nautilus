@@ -21,12 +21,12 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use nautilus_protocol::{
-    ENGINE_HANDSHAKE, ENGINE_METRICS, EXECUTE_RAW, MIN_PROTOCOL_VERSION, PROTOCOL_VERSION,
-    QUERY_AGGREGATE, QUERY_COUNT, QUERY_CREATE, QUERY_CREATE_MANY, QUERY_DELETE, QUERY_DELETE_MANY,
-    QUERY_EXPLAIN, QUERY_FIND_FIRST, QUERY_FIND_FIRST_OR_THROW, QUERY_FIND_MANY, QUERY_FIND_UNIQUE,
-    QUERY_FIND_UNIQUE_OR_THROW, QUERY_GROUP_BY, QUERY_RAW, QUERY_UPDATE, QUERY_UPDATE_MANY,
-    QUERY_UPSERT, REQUEST_CANCEL, SCHEMA_VALIDATE, TRANSACTION_BATCH, TRANSACTION_COMMIT,
-    TRANSACTION_ROLLBACK, TRANSACTION_START,
+    ENGINE_HANDSHAKE, ENGINE_METRICS, ENGINE_QUERY_EVENTS, EXECUTE_RAW, MIN_PROTOCOL_VERSION,
+    PROTOCOL_VERSION, QUERY_AGGREGATE, QUERY_COUNT, QUERY_CREATE, QUERY_CREATE_MANY, QUERY_DELETE,
+    QUERY_DELETE_MANY, QUERY_EXPLAIN, QUERY_FIND_FIRST, QUERY_FIND_FIRST_OR_THROW, QUERY_FIND_MANY,
+    QUERY_FIND_UNIQUE, QUERY_FIND_UNIQUE_OR_THROW, QUERY_GROUP_BY, QUERY_RAW, QUERY_UPDATE,
+    QUERY_UPDATE_MANY, QUERY_UPSERT, REQUEST_CANCEL, SCHEMA_VALIDATE, TRANSACTION_BATCH,
+    TRANSACTION_COMMIT, TRANSACTION_ROLLBACK, TRANSACTION_START,
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -182,6 +182,18 @@ impl Engine {
         self.last_id
     }
 
+    /// Write a notification: a request without an id, which gets no reply.
+    fn notify(&mut self, method: &str, mut params: Value) {
+        if params.get("protocolVersion").is_none() {
+            params["protocolVersion"] = json!(self.protocol_version);
+        }
+        let request = json!({ "jsonrpc": "2.0", "method": method, "params": params });
+        let stdin = self.stdin.as_mut().expect("stdin is open");
+        writeln!(stdin, "{request}")
+            .and_then(|()| stdin.flush())
+            .expect("failed to write the notification");
+    }
+
     fn reply(&self) -> String {
         self.replies
             .recv_timeout(REPLY_TIMEOUT)
@@ -288,6 +300,22 @@ fn masked(line: &str, keys: &[&str]) -> String {
         }
         out.push(next);
         rest = &rest[next.len_utf8()..];
+    }
+    out
+}
+
+/// A query event line with its timing masked (`_`): the instant the statement
+/// started and how long it took.
+fn masked_event(line: &str) -> String {
+    let mut out = line.to_string();
+    for (key, closed_by) in [(r#""startedAt":""#, '"'), (r#""durationMs":"#, ',')] {
+        let start = out.find(key).expect("a query event") + key.len();
+        let end = start + out[start..].find(closed_by).expect("a closed value");
+        let key_start = start - key.len();
+        out.replace_range(
+            key_start..end + usize::from(closed_by == '"'),
+            &format!("{}_", key.trim_end_matches('"')),
+        );
     }
     out
 }
@@ -1025,6 +1053,72 @@ fn version_1_requests_get_rows_as_keyed_objects() {
             r#"{{"columns":{USER_COLUMNS},"rows":[[2,"bob@example.com",null]]}}"#
         )],
     );
+
+    engine.finish();
+}
+
+/// While a client has the query events on, each statement a request runs comes
+/// as an `engine.queryEvent` notification, before that request's reply. The
+/// switch applies before the next line is read: sent as a notification it gets
+/// no reply and is already in force for the request written right after it.
+#[test]
+fn query_events_come_before_the_reply_of_the_request_that_ran_them() {
+    let mut engine = Engine::start(&[]);
+    seed_users_and_posts(&mut engine);
+
+    engine.notify(ENGINE_QUERY_EVENTS, json!({ "enabled": true }));
+    let id = engine.send(
+        QUERY_COUNT,
+        json!({ "model": "Post", "args": { "where": { "views": { "gt": 5 } } } }),
+    );
+    assert_eq!(
+        masked_event(&engine.reply()),
+        format!(
+            concat!(
+                r#"{{"jsonrpc":"2.0","method":"engine.queryEvent","params":{{"#,
+                r#""requestId":{id},"operation":"Count","#,
+                r#""sql":"SELECT (COUNT(*)) AS \"count\" FROM \"posts\" WHERE (\"posts\".\"view_count\" > ?)","#,
+                r#""params":[5],"startedAt":_,"durationMs":_,"success":true}}}}"#,
+            ),
+            id = id
+        )
+    );
+    assert_eq!(
+        engine.reply(),
+        format!(r#"{{"jsonrpc":"2.0","id":{id},"result":{{"count":3}}}}"#)
+    );
+
+    let id = engine.send(QUERY_RAW, json!({ "sql": "SELECT * FROM missing" }));
+    assert_eq!(
+        masked_event(&engine.reply()),
+        format!(
+            concat!(
+                r#"{{"jsonrpc":"2.0","method":"engine.queryEvent","params":{{"#,
+                r#""requestId":{id},"operation":"queryRaw","sql":"SELECT * FROM missing","#,
+                r#""params":[],"startedAt":_,"durationMs":_,"success":false}}}}"#,
+            ),
+            id = id
+        )
+    );
+    assert!(engine.reply().contains(r#""error":"#));
+
+    engine.expect(
+        ENGINE_QUERY_EVENTS,
+        json!({ "enabled": false }),
+        &[r#"{"enabled":false}"#],
+    );
+    engine.expect(QUERY_COUNT, json!({ "model": "User" }), &[r#"{"count":2}"#]);
+
+    let id = engine.send(ENGINE_QUERY_EVENTS, json!({ "enabled": "yes" }));
+    let reply = engine.reply();
+    assert!(
+        reply.starts_with(&format!(
+            r#"{{"jsonrpc":"2.0","id":{id},"error":{{"code":-32602,"message":"Invalid params: "#
+        )),
+        "{reply}"
+    );
+    engine.notify(ENGINE_QUERY_EVENTS, json!({ "enabled": true, "level": 1 }));
+    engine.expect(QUERY_COUNT, json!({ "model": "User" }), &[r#"{"count":2}"#]);
 
     engine.finish();
 }

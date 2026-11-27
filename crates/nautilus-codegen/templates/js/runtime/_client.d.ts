@@ -3,6 +3,7 @@ import type { EnginePoolOptions } from './_engine.js';
 import { EngineProcess } from './_engine.js';
 import { IsolationLevel, TransactionClient } from './_transaction.js';
 import { Sql } from './_raw.js';
+import type { QueryListener } from './_observability.js';
 export interface TransactionBatchOperation {
     method: string;
     params: Record<string, unknown>;
@@ -47,6 +48,18 @@ export declare class NautilusClient {
     disconnect(): Promise<void>;
     _rpc(method: string, params: Record<string, unknown>): Promise<unknown>;
     _streamRpc(method: string, params: Record<string, unknown>, timeoutMs?: number | null): AsyncIterable<unknown>;
+    /**
+     * Call `listener` with each statement the engine runs, as a `QueryEvent`;
+     * returns the function that removes it.
+     *
+     * The engine reports its statements while a listener is registered: the
+     * first one turns the reports on, removing the last one turns them off, so
+     * without listeners they cost nothing. A statement is reported before the
+     * reply of the call that ran it, so a listener has seen it by the time the
+     * call's promise settles. A listener that throws, or returns a promise that
+     * rejects, is logged and the others still run.
+     */
+    $on(event: 'query', listener: QueryListener): () => void;
     protected _startTransaction(timeoutMs?: number, isolationLevel?: IsolationLevel): Promise<string>;
     protected _commitTransaction(txId: string): Promise<void>;
     protected _rollbackTransaction(txId: string): Promise<void>;

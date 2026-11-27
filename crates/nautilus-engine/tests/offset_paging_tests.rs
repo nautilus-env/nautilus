@@ -7,6 +7,7 @@ mod common;
 
 use common::{call_rpc_json, keyed_result, parse_ir, sqlite_state};
 
+use nautilus_engine::transport::Outgoing;
 use nautilus_engine::{EngineState, handlers};
 use nautilus_migrate::{DatabaseProvider, DdlGenerator};
 use nautilus_protocol::{
@@ -270,11 +271,16 @@ async fn pages_streamed_and_in_a_transaction(state: &EngineState) {
                 "chunkSize": 2
             }))
             .unwrap(),
+            trace_context: None,
         },
         sender,
     )
     .await;
-    let first = partials.recv().await.expect("missing partial chunk");
+    let first = partials
+        .recv()
+        .await
+        .and_then(Outgoing::into_response)
+        .expect("missing partial chunk");
     assert_eq!(first.partial, Some(true));
     assert_eq!(author_ids(&result_of(first)), [8, 9]);
     assert_eq!(author_ids(&result_of(last)), [10]);

@@ -6,6 +6,8 @@ import { EngineProcess } from './_engine.js';
 import { IsolationLevel, TransactionClient } from './_transaction.js';
 import { errorFromCode, HandshakeError, ProtocolError } from './_errors.js';
 import { Sql, executeRaw, queryRaw, rawRequest } from './_raw.js';
+import type { QueryListener } from './_observability.js';
+import { queryEventFromWire, traceContext } from './_observability.js';
 
 export interface TransactionBatchOperation {
   method: string;
@@ -96,6 +98,8 @@ export class NautilusClient {
   declare private schemaPath: string;
   /** @internal */
   declare private rpcTimeoutMs: number | null;
+  /** @internal */
+  declare private queryListeners: QueryListener[];
 
   constructor(schemaPath: string, options?: NautilusClientOptions) {
     this.schemaPath = schemaPath;
@@ -111,6 +115,7 @@ export class NautilusClient {
     this.streams = new Map();
     this.rl = null;
     this._delegates = {};
+    this.queryListeners = [];
   }
 
   async connect(): Promise<void> {
@@ -119,6 +124,9 @@ export class NautilusClient {
     this.engine.spawn(this.schemaPath);
     this._startReading();
     await this._handshake();
+    if (this.queryListeners.length > 0) {
+      await this._rpc('engine.queryEvents', { protocolVersion: PROTOCOL_VERSION, enabled: true });
+    }
 
     process.once('exit', () => { this.engine.terminate().catch(() => {}); });
   }
@@ -157,7 +165,7 @@ export class NautilusClient {
         reject: (error) => { clearTimeout(timer); reject(error); },
       });
 
-      this._writeRequest({ jsonrpc: '2.0', id, method, params }).catch((err) => {
+      this._writeRequest({ jsonrpc: '2.0', id, method, params, traceContext: traceContext() }).catch((err) => {
         this.pending.delete(id);
         reject(err);
       });
@@ -179,7 +187,7 @@ export class NautilusClient {
     let completed = false;
 
     try {
-      await this._writeRequest({ jsonrpc: '2.0', id, method, params });
+      await this._writeRequest({ jsonrpc: '2.0', id, method, params, traceContext: traceContext() });
 
       while (true) {
         const item = await this._readStreamItem(id, timeoutMs);
@@ -339,6 +347,11 @@ export class NautilusClient {
         return;
       }
 
+      if (typeof response.method === 'string') {
+        this._onNotification(response);
+        return;
+      }
+
       const id = response.id;
       if (id == null) return;
       if (response.error == null) response.result = keyedRows(response.result);
@@ -409,6 +422,67 @@ export class NautilusClient {
       this.partialData.clear();
       this._failStreams(err);
     });
+  }
+
+  /**
+   * Call `listener` with each statement the engine runs, as a `QueryEvent`;
+   * returns the function that removes it.
+   *
+   * The engine reports its statements while a listener is registered: the
+   * first one turns the reports on, removing the last one turns them off, so
+   * without listeners they cost nothing. A statement is reported before the
+   * reply of the call that ran it, so a listener has seen it by the time the
+   * call's promise settles. A listener that throws, or returns a promise that
+   * rejects, is logged and the others still run.
+   */
+  $on(event: 'query', listener: QueryListener): () => void {
+    if (event !== 'query') {
+      throw new TypeError(`Unknown client event ${JSON.stringify(event)}: only 'query' is emitted`);
+    }
+    this.queryListeners.push(listener);
+    if (this.queryListeners.length === 1) this._sendQueryEvents(true);
+
+    let registered = true;
+    return () => {
+      if (!registered) return;
+      registered = false;
+      const index = this.queryListeners.indexOf(listener);
+      if (index >= 0) this.queryListeners.splice(index, 1);
+      if (this.queryListeners.length === 0) this._sendQueryEvents(false);
+    };
+  }
+
+  /**
+   * Write the switch of the query events now, without waiting for a reply:
+   * the engine applies it before it reads the next line, so a call made after
+   * this one runs under the new setting. Before `connect()` there is nothing
+   * to write: connecting turns the events on when a listener is registered.
+   *
+   * @internal
+   */
+  private _sendQueryEvents(enabled: boolean): void {
+    if (!this.engine.isRunning()) return;
+    this._writeRequest({
+      jsonrpc: '2.0',
+      method: 'engine.queryEvents',
+      params: { protocolVersion: PROTOCOL_VERSION, enabled },
+    }).catch(() => { /* the engine is gone; connecting again resends it */ });
+  }
+
+  /** @internal */
+  private _onNotification(message: { method: string; params?: Record<string, unknown> }): void {
+    if (message.method !== 'engine.queryEvent' || this.queryListeners.length === 0) return;
+    const event = queryEventFromWire(message.params ?? {});
+    for (const listener of [...this.queryListeners]) {
+      try {
+        const outcome = listener(event);
+        if (outcome instanceof Promise) {
+          outcome.catch((error: unknown) => console.error('[nautilus-js] A query listener failed:', error));
+        }
+      } catch (error) {
+        console.error('[nautilus-js] A query listener failed:', error);
+      }
+    }
   }
 
   /** @internal */

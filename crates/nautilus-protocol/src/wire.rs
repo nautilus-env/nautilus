@@ -2,6 +2,8 @@
 //!
 //! This module defines the base JSON-RPC 2.0 protocol structures.
 
+use std::collections::HashMap;
+
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use serde_json::value::RawValue;
@@ -41,6 +43,15 @@ pub struct RpcRequest {
     pub id: Option<RpcId>,
     pub method: String,
     pub params: Box<RawValue>,
+    /// The caller's trace context, as an OpenTelemetry propagator writes it
+    /// into a carrier (`traceparent`, `tracestate`, ...), so the spans the
+    /// engine records for this request continue the caller's trace.
+    #[serde(
+        rename = "traceContext",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub trace_context: Option<HashMap<String, String>>,
 }
 
 /// The JSON text of a successful `result`.
@@ -204,6 +215,21 @@ pub fn err(id: Option<RpcId>, code: i32, message: String, data: Option<Value>) -
     }
 }
 
+/// Write a JSON-RPC 2.0 notification, a message without an `id`, as one line,
+/// newline included.
+pub fn write_notification<P: Serialize>(
+    out: &mut Vec<u8>,
+    method: &str,
+    params: &P,
+) -> serde_json::Result<()> {
+    out.extend_from_slice(b"{\"jsonrpc\":\"2.0\",\"method\":");
+    serde_json::to_writer(&mut *out, method)?;
+    out.extend_from_slice(b",\"params\":");
+    serde_json::to_writer(&mut *out, params)?;
+    out.extend_from_slice(b"}\n");
+    Ok(())
+}
+
 /// Create a partial (chunked) JSON-RPC response. Used for streaming large result sets.
 pub fn ok_partial(id: Option<RpcId>, result: ResultJson) -> RpcResponse {
     RpcResponse {
@@ -248,6 +274,7 @@ mod tests {
             id: Some(RpcId::Number(1)),
             method: "test.method".to_string(),
             params: serde_json::value::to_raw_value(&json!({"key": "value"})).unwrap(),
+            trace_context: None,
         };
 
         let serialized = serde_json::to_string(&request).unwrap();
@@ -377,9 +404,96 @@ mod tests {
             id: None,
             method: "notification".to_string(),
             params: serde_json::value::to_raw_value(&json!(null)).unwrap(),
+            trace_context: None,
         };
 
         let json = serde_json::to_value(&request).unwrap();
         assert!(json["id"].is_null() || !json.as_object().unwrap().contains_key("id"));
+    }
+
+    #[test]
+    fn a_notification_line_has_no_id() {
+        let mut out = Vec::new();
+        write_notification(&mut out, "engine.queryEvent", &json!({"sql": "SELECT 1"})).unwrap();
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            "{\"jsonrpc\":\"2.0\",\"method\":\"engine.queryEvent\",\"params\":{\"sql\":\"SELECT 1\"}}\n"
+        );
+    }
+
+    #[test]
+    fn a_request_reads_its_trace_context_and_leaves_it_out_when_absent() {
+        let request: RpcRequest = serde_json::from_str(
+            r#"{"jsonrpc":"2.0","id":1,"method":"query.count","params":{},"traceContext":{"traceparent":"00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01","tracestate":"a=1"}}"#,
+        )
+        .unwrap();
+        let carrier = request.trace_context.as_ref().unwrap();
+        assert_eq!(
+            carrier["traceparent"],
+            "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"
+        );
+        assert_eq!(carrier["tracestate"], "a=1");
+
+        let plain: RpcRequest =
+            serde_json::from_str(r#"{"jsonrpc":"2.0","id":1,"method":"query.count","params":{}}"#)
+                .unwrap();
+        assert!(plain.trace_context.is_none());
+        assert!(
+            !serde_json::to_string(&plain)
+                .unwrap()
+                .contains("traceContext")
+        );
+    }
+
+    #[test]
+    fn a_query_event_reads_back_from_its_notification() {
+        use crate::methods::QueryEvent;
+        use std::borrow::Cow;
+
+        let event = QueryEvent {
+            request_id: Some(RpcId::Number(3)),
+            transaction_id: Some(Cow::Borrowed("tx-1")),
+            operation: Cow::Borrowed("Query"),
+            sql: Cow::Borrowed("SELECT \"id\" FROM \"User\" WHERE \"email\" = $1"),
+            params: vec![json!("a@b.c")],
+            started_at: Cow::Borrowed("2026-11-26T10:00:00.000001Z"),
+            duration_ms: 0.25,
+            success: true,
+        };
+        let mut out = Vec::new();
+        write_notification(&mut out, "engine.queryEvent", &event).unwrap();
+
+        let line: serde_json::Value = serde_json::from_slice(&out).unwrap();
+        assert!(line.get("id").is_none());
+        assert_eq!(line["params"]["requestId"], 3);
+        assert_eq!(line["params"]["transactionId"], "tx-1");
+        assert_eq!(line["params"]["durationMs"], 0.25);
+        let params_text = line["params"].to_string();
+        let read: QueryEvent<'_> = serde_json::from_str(&params_text).unwrap();
+        assert_eq!(read, event);
+
+        let outside = QueryEvent {
+            request_id: None,
+            transaction_id: None,
+            ..event
+        };
+        let text = serde_json::to_string(&outside).unwrap();
+        assert!(text.contains("\"requestId\":null"), "{text}");
+        assert!(!text.contains("transactionId"), "{text}");
+    }
+
+    #[test]
+    fn query_events_params_reject_unknown_fields() {
+        use crate::methods::QueryEventsParams;
+
+        let params: QueryEventsParams =
+            serde_json::from_str(r#"{"protocolVersion":2,"enabled":true}"#).unwrap();
+        assert!(params.enabled);
+        assert!(
+            serde_json::from_str::<QueryEventsParams>(
+                r#"{"protocolVersion":2,"enabled":true,"level":"debug"}"#
+            )
+            .is_err()
+        );
     }
 }

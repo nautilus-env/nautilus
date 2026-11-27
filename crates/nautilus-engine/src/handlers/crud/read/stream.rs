@@ -4,16 +4,20 @@
 //! same way: every chunk but the last leaves as a `partial: true` reply, and
 //! the last one is handed back so the dispatcher emits it as the final answer.
 
+use std::sync::Arc;
+
 use futures::stream::StreamExt;
-use nautilus_connector::Row;
+use nautilus_connector::{Row, RowStream};
 use nautilus_protocol::wire::ok_partial;
-use nautilus_protocol::{ProtocolError, ResultJson, RowFormat, RpcId, RpcResponse};
+use nautilus_protocol::{ProtocolError, ResultJson, RowFormat, RpcId};
 use tokio::sync::mpsc;
+use tracing::Instrument;
 
 use super::plan::FindManyPlan;
-use crate::conversion::{ResultRows, data_result, normalize_row_with_hints};
+use crate::conversion::{ResultRows, ValueHint, data_result, normalize_row_with_hints};
 use crate::filter::QueryArgs;
 use crate::state::{EngineState, connector_to_protocol};
+use crate::transport::Outgoing;
 
 /// Whether a parsed request can be answered as rows arrive.
 ///
@@ -29,12 +33,12 @@ pub(super) fn is_streamable(state: &EngineState, query_args: &QueryArgs) -> bool
 }
 
 async fn send_partial(
-    sender: &mpsc::Sender<RpcResponse>,
+    sender: &mpsc::Sender<Outgoing>,
     request_id: &Option<RpcId>,
     chunk_json: ResultJson,
 ) -> Result<(), ProtocolError> {
     sender
-        .send(ok_partial(request_id.clone(), chunk_json))
+        .send(ok_partial(request_id.clone(), chunk_json).into())
         .await
         .map_err(|_| ProtocolError::Internal("Channel closed during chunked response".to_string()))
 }
@@ -48,7 +52,7 @@ pub(super) async fn emit_buffered_chunks(
     rows: ResultRows<'_>,
     chunk_size: usize,
     request_id: Option<RpcId>,
-    sender: mpsc::Sender<RpcResponse>,
+    sender: mpsc::Sender<Outgoing>,
     format: RowFormat,
 ) -> Result<Option<ResultJson>, ProtocolError> {
     let mut chunks = rows.chunks(chunk_size).peekable();
@@ -78,17 +82,50 @@ pub(super) async fn stream_find_many_chunked(
     tx_id: Option<&str>,
     chunk_size: usize,
     request_id: Option<RpcId>,
-    sender: mpsc::Sender<RpcResponse>,
+    sender: mpsc::Sender<Outgoing>,
     format: RowFormat,
 ) -> Result<ResultJson, ProtocolError> {
-    let result_aliases = plan.sql.aliases;
-    let mut row_stream = state
-        .execute_query_stream_on(plan.sql.sql, tx_id)
-        .await
-        .map_err(|e| match e {
-            ProtocolError::ConnectionFailed(msg) => ProtocolError::ConnectionFailed(msg),
-            other => other,
-        })?;
+    let observation = state.observe_statement(&plan.sql.sql, "Query");
+    let observed_sql = observation.is_timed().then(|| plan.sql.sql.clone());
+    let outcome = async {
+        let row_stream = state.execute_query_stream_on(plan.sql.sql, tx_id).await?;
+        let rows = ChunkedRows {
+            aliases: plan.sql.aliases,
+            row_hints: plan.row_hints,
+            hidden: plan.hidden,
+        };
+        drain_chunked(row_stream, rows, chunk_size, &request_id, &sender, format).await
+    }
+    .instrument(observation.span().clone())
+    .await;
+    state
+        .finish_statement(
+            observation,
+            observed_sql.as_ref(),
+            "Query",
+            tx_id,
+            outcome.as_ref().err(),
+        )
+        .await;
+    outcome
+}
+
+/// What turns a streamed database row into a result row.
+struct ChunkedRows {
+    aliases: Vec<(String, Arc<str>)>,
+    row_hints: Vec<Option<ValueHint>>,
+    hidden: Vec<String>,
+}
+
+async fn drain_chunked(
+    mut row_stream: RowStream<'static>,
+    plan: ChunkedRows,
+    chunk_size: usize,
+    request_id: &Option<RpcId>,
+    sender: &mpsc::Sender<Outgoing>,
+    format: RowFormat,
+) -> Result<ResultJson, ProtocolError> {
+    let result_aliases = plan.aliases;
 
     // `pending` holds the most recently *filled* chunk: it is held back until
     // we know whether another full chunk follows. If yes, `pending` becomes a
@@ -110,7 +147,7 @@ pub(super) async fn stream_find_many_chunked(
             if !pending.is_empty() {
                 let chunk_json = data_result(&pending, format)?;
                 pending.clear();
-                send_partial(&sender, &request_id, chunk_json).await?;
+                send_partial(sender, request_id, chunk_json).await?;
             }
             std::mem::swap(&mut pending, &mut accum);
         }
@@ -125,7 +162,7 @@ pub(super) async fn stream_find_many_chunked(
     } else {
         if !pending.is_empty() {
             let chunk_json = data_result(&pending, format)?;
-            send_partial(&sender, &request_id, chunk_json).await?;
+            send_partial(sender, request_id, chunk_json).await?;
         }
         accum
     };

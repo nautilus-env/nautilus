@@ -6,6 +6,7 @@ mod common;
 
 use common::{call_rpc_json, call_rpc_response, keyed_result, parse_ir, sqlite_state};
 
+use nautilus_engine::transport::Outgoing;
 use nautilus_engine::{EngineState, handlers};
 use nautilus_migrate::{DatabaseProvider, DdlGenerator};
 use nautilus_protocol::{
@@ -378,11 +379,16 @@ async fn streamed_chunks_leave_out_omit_fields(state: &EngineState) {
                     "chunkSize": 1
                 }))
                 .unwrap(),
+                trace_context: None,
             },
             tx,
         )
         .await;
-        let first = rx.recv().await.expect("a partial chunk");
+        let first = rx
+            .recv()
+            .await
+            .and_then(Outgoing::into_response)
+            .expect("a partial chunk");
         for response in [first, last] {
             let result = keyed_result(
                 serde_json::from_slice(response.result.expect("a result").as_bytes()).unwrap(),

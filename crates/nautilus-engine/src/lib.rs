@@ -77,9 +77,13 @@ pub async fn run_engine_with_schema_resolution(
     migrate: bool,
     pool_options: EnginePoolOptions,
 ) -> Result<(), EngineError> {
-    observability::init();
-    let schema_path = resolve_schema_path_arg(schema_path)?;
-    run_engine(schema_path, database_url, migrate, pool_options).await
+    let telemetry = observability::init();
+    let served = match resolve_schema_path_arg(schema_path) {
+        Ok(schema_path) => serve(schema_path, database_url, migrate, pool_options).await,
+        Err(error) => Err(error),
+    };
+    telemetry.shutdown().await;
+    served
 }
 
 /// Run the engine with explicit parameters.
@@ -92,8 +96,18 @@ pub async fn run_engine(
     migrate: bool,
     pool_options: EnginePoolOptions,
 ) -> Result<(), EngineError> {
-    observability::init();
+    let telemetry = observability::init();
+    let served = serve(schema_path, database_url, migrate, pool_options).await;
+    telemetry.shutdown().await;
+    served
+}
 
+async fn serve(
+    schema_path: String,
+    database_url: Option<String>,
+    migrate: bool,
+    pool_options: EnginePoolOptions,
+) -> Result<(), EngineError> {
     let env_database_url = std::env::var("DATABASE_URL").ok();
     let validated_ir = load_schema(Path::new(&schema_path))?;
     // Migrations read the full schema so `@@ignore`d tables are left alone

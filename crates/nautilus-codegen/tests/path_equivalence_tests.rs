@@ -36,7 +36,9 @@ fn generated_rust_client_and_engine_paths_agree() {
     manifest.push_str(
         "\n[dev-dependencies]\n\
          nautilus-migrate = { path = \"../crates/nautilus-migrate\", package = \"nautilus-orm-migrate\" }\n\
-         tempfile = \"3\"\n",
+         tempfile = \"3\"\n\
+         tracing = \"0.1\"\n\
+         tracing-subscriber = { version = \"0.3\", default-features = false, features = [\"fmt\", \"std\"] }\n",
     );
     manifest.push_str(&common::local_nautilus_patch(root));
     fs::write(&manifest_path, manifest).unwrap();

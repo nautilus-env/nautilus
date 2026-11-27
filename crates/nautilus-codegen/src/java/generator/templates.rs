@@ -155,6 +155,10 @@ static JAVA_TEMPLATES: std::sync::LazyLock<Tera> = std::sync::LazyLock::new(|| {
             include_str!("../../../templates/java/TransactionOptions.java.tera"),
         ),
         (
+            "java_query_event.tera",
+            include_str!("../../../templates/java/QueryEvent.java.tera"),
+        ),
+        (
             "java_transaction_batch_op.tera",
             include_str!("../../../templates/java/TransactionBatchOperation.java.tera"),
         ),
@@ -249,6 +253,10 @@ static JAVA_TEMPLATES: std::sync::LazyLock<Tera> = std::sync::LazyLock::new(|| {
         (
             "java_rt_raw_sql.tera",
             include_str!("../../../templates/java/runtime/RawSql.java.tera"),
+        ),
+        (
+            "java_rt_trace_context.tera",
+            include_str!("../../../templates/java/runtime/TraceContext.java.tera"),
         ),
         (
             "java_rt_event_registry.tera",

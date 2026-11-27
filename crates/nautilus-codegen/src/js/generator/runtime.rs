@@ -50,6 +50,14 @@ pub fn js_runtime_files() -> Vec<GeneratedFile> {
             include_str!("../../../templates/js/runtime/_transaction.d.ts").to_string(),
         ),
         (
+            "_observability.js".to_string(),
+            include_str!("../../../templates/js/runtime/_observability.js").to_string(),
+        ),
+        (
+            "_observability.d.ts".to_string(),
+            include_str!("../../../templates/js/runtime/_observability.d.ts").to_string(),
+        ),
+        (
             "_events.js".to_string(),
             include_str!("../../../templates/js/runtime/_events.js").to_string(),
         ),

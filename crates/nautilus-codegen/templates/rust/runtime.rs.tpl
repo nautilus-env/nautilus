@@ -545,9 +545,7 @@ where
         params: Vec<Value>,
     ) -> nautilus_core::Result<Vec<std::collections::HashMap<String, JsonValue>>> {
         let sql = nautilus_dialect::Sql::raw(sql, params);
-        let rows = self
-            .executor()
-            .execute_collect(&sql)
+        let rows = observed(self.executor(), &sql, "queryRaw", self.executor().execute_collect(&sql))
             .await
             .map_err(|e| Error::Other(e.to_string()))?;
         Ok(rows
@@ -573,9 +571,7 @@ where
         params: Vec<Value>,
     ) -> nautilus_core::Result<u64> {
         let sql = nautilus_dialect::Sql::raw(sql, params);
-        let affected = self
-            .executor()
-            .execute_affected(&sql)
+        let affected = observed(self.executor(), &sql, "executeRaw", self.executor().execute_affected(&sql))
             .await
             .map_err(|e| Error::Other(e.to_string()))?;
         Ok(affected as u64)
@@ -817,6 +813,28 @@ impl Client<SqliteExecutor> {
 
         result
     }
+}
+
+/// Run a statement the client sends itself, without the engine, in the span
+/// the engine gives its own statements (see
+/// [`nautilus_engine::observability::statement_span`]), so a subscriber sees
+/// every statement the same way whichever path ran it.
+pub(crate) async fn observed<E, T>(
+    executor: &E,
+    sql: &nautilus_dialect::Sql,
+    operation: &str,
+    statement: impl Future<Output = nautilus_connector::ConnectorResult<T>>,
+) -> nautilus_connector::ConnectorResult<T>
+where
+    E: Executor,
+{
+    nautilus_engine::observability::run_statement(
+        executor.db_system_name(),
+        &sql.text,
+        operation,
+        statement,
+    )
+    .await
 }
 
 pub(crate) async fn try_find_many_via_engine<E, M>(

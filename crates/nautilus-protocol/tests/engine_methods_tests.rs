@@ -8,6 +8,8 @@ fn test_engine_method_names() {
     assert_eq!(ENGINE_HANDSHAKE, "engine.handshake");
     assert_eq!(ENGINE_METRICS, "engine.metrics");
     assert_eq!(REQUEST_CANCEL, "request.cancel");
+    assert_eq!(ENGINE_QUERY_EVENTS, "engine.queryEvents");
+    assert_eq!(QUERY_EVENT, "engine.queryEvent");
 }
 
 #[test]

@@ -1,16 +1,43 @@
 //! Statement execution: every read and write reaches the database through one
 //! of these entry points, which pick the pooled, direct or transaction-scoped
-//! connection and time what they run.
+//! connection and observe what they run.
+
+use std::future::Future;
+use std::time::{Instant, SystemTime};
 
 use nautilus_connector::{
     ConnectorError, Executor, MysqlWarnings, Row, RowStream, SqlxErrorKind, execute_all,
 };
 use nautilus_dialect::Sql;
 use nautilus_protocol::ProtocolError;
+use tracing::Instrument;
 
-use crate::observability::StatementTimer;
+use crate::observability;
 use crate::state::EngineState;
 use crate::state::database::connector_to_protocol;
+
+/// What the engine records about one statement while it runs: its span, and
+/// the clock the slow-statement log and the query event read. The clock is
+/// left unread when neither of them is on, so the default configuration costs
+/// the hot path a disabled span and nothing else.
+pub(crate) struct StatementObservation {
+    span: tracing::Span,
+    started: Option<Instant>,
+    started_at: Option<SystemTime>,
+}
+
+impl StatementObservation {
+    /// The span the statement runs in.
+    pub(crate) fn span(&self) -> &tracing::Span {
+        &self.span
+    }
+
+    /// Whether finishing it needs the statement: to log it when slow or
+    /// report it to the client.
+    pub(crate) fn is_timed(&self) -> bool {
+        self.started.is_some()
+    }
+}
 
 impl EngineState {
     /// Execute modeled SQL and restore its full protocol field names.
@@ -66,13 +93,83 @@ impl EngineState {
         Ok(())
     }
 
-    /// Start timing a statement for the slow-statement log.
-    ///
-    /// Only the paths that materialise their result set are timed: the
-    /// streaming path hands the connection to the consumer, so its duration
-    /// belongs to the caller draining the rows rather than to the statement.
-    fn time_statement<'a>(&self, sql: &'a Sql, context: &'a str) -> StatementTimer<'a> {
-        StatementTimer::start(self.slow_query_threshold, context, &sql.text)
+    /// Start observing a statement: open its span and, when the slow-statement
+    /// log or the query events need it, read the clock.
+    pub(crate) fn observe_statement(&self, sql: &Sql, context: &str) -> StatementObservation {
+        let reports = self.reports_queries();
+        let timed = reports || self.logs_slow_statements();
+        StatementObservation {
+            span: observability::statement_span(
+                observability::db_system_name(self.provider()),
+                &sql.text,
+                context,
+            ),
+            started: timed.then(Instant::now),
+            started_at: reports.then(SystemTime::now),
+        }
+    }
+
+    /// Close the observation of a statement that ended with `error`, or
+    /// succeeded: mark its span, log it when slow, report it when the client
+    /// asked for query events. `sql` may be left out of an observation that
+    /// [`StatementObservation::is_timed`] says is not timed.
+    pub(crate) async fn finish_statement(
+        &self,
+        observation: StatementObservation,
+        sql: Option<&Sql>,
+        context: &str,
+        tx_id: Option<&str>,
+        error: Option<&ProtocolError>,
+    ) {
+        if let Some(error) = error {
+            observability::record_span_error(&observation.span, error);
+        }
+        let (Some(started), Some(sql)) = (observation.started, sql) else {
+            return;
+        };
+        let elapsed = started.elapsed();
+        observability::report_slow_statement(
+            self.slow_query_threshold,
+            elapsed,
+            context,
+            &sql.text,
+        );
+        let Some(started_at) = observation.started_at else {
+            return;
+        };
+        match observability::query_event_line(
+            tx_id,
+            context,
+            &sql.text,
+            &sql.params,
+            started_at,
+            elapsed,
+            error.is_none(),
+        ) {
+            Ok(line) => self.send_query_event(line).await,
+            Err(e) => tracing::warn!(error = %e, "failed to serialize a query event"),
+        }
+    }
+
+    /// Run one statement under observation.
+    async fn observed<T>(
+        &self,
+        sql: &Sql,
+        context: &str,
+        tx_id: Option<&str>,
+        run: impl Future<Output = Result<T, ProtocolError>>,
+    ) -> Result<T, ProtocolError> {
+        let observation = self.observe_statement(sql, context);
+        let outcome = run.instrument(observation.span.clone()).await;
+        self.finish_statement(
+            observation,
+            Some(sql),
+            context,
+            tx_id,
+            outcome.as_ref().err(),
+        )
+        .await;
+        outcome
     }
 
     /// Execute a SQL query, optionally inside a transaction.
@@ -85,18 +182,18 @@ impl EngineState {
         context: &str,
         tx_id: Option<&str>,
     ) -> Result<Vec<Row>, ProtocolError> {
-        let timer = self.time_statement(sql, context);
-        let rows = match tx_id {
-            None => self.client().execute_query(sql, context).await,
-            Some(id) => {
-                let tx_client = self.transaction_client_for_request(id).await?;
-                execute_all(tx_client.executor(), sql)
-                    .await
-                    .map_err(|e| connector_to_protocol(e, context))
+        self.observed(sql, context, tx_id, async {
+            match tx_id {
+                None => self.client().execute_query(sql, context).await,
+                Some(id) => {
+                    let tx_client = self.transaction_client_for_request(id).await?;
+                    execute_all(tx_client.executor(), sql)
+                        .await
+                        .map_err(|e| connector_to_protocol(e, context))
+                }
             }
-        };
-        timer.finish();
-        rows
+        })
+        .await
     }
 
     /// Execute a SQL query and return a row-by-row stream, optionally inside a
@@ -108,9 +205,9 @@ impl EngineState {
     /// so the caller can move it between tasks; dropping the stream
     /// mid-iteration releases the connection cleanly.
     ///
-    /// Used by the chunked `findMany` IPC path so partial responses can be
-    /// emitted as rows arrive from the database, without first materialising
-    /// the whole `Vec<Row>`.
+    /// The statement is not observed here, unlike the other entry points: it
+    /// runs while the caller drains the stream, so its span, slow-statement
+    /// record and query event are the caller's to emit.
     pub async fn execute_query_stream_on(
         &self,
         sql: Sql,
@@ -137,23 +234,23 @@ impl EngineState {
         context: &str,
         tx_id: Option<&str>,
     ) -> Result<Vec<Row>, ProtocolError> {
-        let timer = self.time_statement(sql, context);
-        let rows = match tx_id {
-            Some(tx_id) => {
-                let tx_client = self.transaction_client_for_request(tx_id).await?;
-                tx_client
-                    .executor()
-                    .execute_collect_unprepared(sql)
-                    .await
-                    .map_err(|e| connector_to_protocol(e, context))
+        self.observed(sql, context, tx_id, async {
+            match tx_id {
+                Some(tx_id) => {
+                    let tx_client = self.transaction_client_for_request(tx_id).await?;
+                    tx_client
+                        .executor()
+                        .execute_collect_unprepared(sql)
+                        .await
+                        .map_err(|e| connector_to_protocol(e, context))
+                }
+                None => match &self.direct_client {
+                    Some(direct) => direct.execute_query_unprepared(sql, context).await,
+                    None => self.client().execute_query_unprepared(sql, context).await,
+                },
             }
-            None => match &self.direct_client {
-                Some(direct) => direct.execute_query_unprepared(sql, context).await,
-                None => self.client().execute_query_unprepared(sql, context).await,
-            },
-        };
-        timer.finish();
-        rows
+        })
+        .await
     }
 
     /// [`Self::execute_affected_on`] on the direct connection when one is
@@ -167,10 +264,8 @@ impl EngineState {
         let Some(direct) = self.direct_client.as_ref().filter(|_| tx_id.is_none()) else {
             return self.execute_affected_on(sql, context, tx_id).await;
         };
-        let timer = self.time_statement(sql, context);
-        let affected = direct.execute_affected(sql, context).await;
-        timer.finish();
-        affected
+        self.observed(sql, context, tx_id, direct.execute_affected(sql, context))
+            .await
     }
 
     /// Execute a mutation SQL and return the affected-row count, optionally
@@ -183,20 +278,20 @@ impl EngineState {
         context: &str,
         tx_id: Option<&str>,
     ) -> Result<usize, ProtocolError> {
-        let timer = self.time_statement(sql, context);
-        let affected = match tx_id {
-            None => self.client().execute_affected(sql, context).await,
-            Some(id) => {
-                let tx_client = self.transaction_client_for_request(id).await?;
-                tx_client
-                    .executor()
-                    .execute_affected(sql)
-                    .await
-                    .map_err(|e| connector_to_protocol(e, context))
+        self.observed(sql, context, tx_id, async {
+            match tx_id {
+                None => self.client().execute_affected(sql, context).await,
+                Some(id) => {
+                    let tx_client = self.transaction_client_for_request(id).await?;
+                    tx_client
+                        .executor()
+                        .execute_affected(sql)
+                        .await
+                        .map_err(|e| connector_to_protocol(e, context))
+                }
             }
-        };
-        timer.finish();
-        affected
+        })
+        .await
     }
 
     /// [`Self::execute_affected_on`] inside the transaction `tx_id`, which also
@@ -208,14 +303,14 @@ impl EngineState {
         context: &str,
         tx_id: &str,
     ) -> Result<(usize, Option<MysqlWarnings>), ProtocolError> {
-        let timer = self.time_statement(sql, context);
-        let tx_client = self.transaction_client_for_request(tx_id).await?;
-        let outcome = tx_client
-            .executor()
-            .execute_affected_with_warnings(sql)
-            .await
-            .map_err(|e| connector_to_protocol(e, context));
-        timer.finish();
-        outcome
+        self.observed(sql, context, Some(tx_id), async {
+            let tx_client = self.transaction_client_for_request(tx_id).await?;
+            tx_client
+                .executor()
+                .execute_affected_with_warnings(sql)
+                .await
+                .map_err(|e| connector_to_protocol(e, context))
+        })
+        .await
     }
 }

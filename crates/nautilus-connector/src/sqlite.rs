@@ -165,6 +165,10 @@ impl Executor for SqliteExecutor {
     where
         Self: 'conn;
 
+    fn db_system_name(&self) -> &'static str {
+        "sqlite"
+    }
+
     fn execute<'conn>(&'conn self, sql: &'conn Sql) -> Self::RowStream<'conn> {
         crate::streaming::spawn_streaming_query(crate::streaming::StreamingQuery::<
             sqlx::Sqlite,

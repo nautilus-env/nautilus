@@ -2,6 +2,7 @@ mod common;
 
 use common::{call_rpc_json, keyed_result, sqlite_state};
 use nautilus_engine::handlers;
+use nautilus_engine::transport::Outgoing;
 use nautilus_protocol::{
     PROTOCOL_VERSION, QUERY_CREATE, QUERY_FIND_MANY, RpcId, RpcRequest, RpcResponse,
 };
@@ -98,13 +99,22 @@ async fn find_many_chunk_size_emits_partial_responses_in_order() {
                 },
                 "chunkSize": 1
             })),
+            trace_context: None,
         },
         tx,
     )
     .await;
 
-    let first_partial = rx.recv().await.expect("missing first partial response");
-    let second_partial = rx.recv().await.expect("missing second partial response");
+    let first_partial = rx
+        .recv()
+        .await
+        .and_then(Outgoing::into_response)
+        .expect("missing first partial response");
+    let second_partial = rx
+        .recv()
+        .await
+        .and_then(Outgoing::into_response)
+        .expect("missing second partial response");
     let final_json = parse_result(final_response);
     let first_json = parse_result(first_partial.clone());
     let second_json = parse_result(second_partial.clone());
@@ -185,12 +195,17 @@ async fn find_many_chunk_size_aligned_to_row_count_ends_with_full_final_chunk() 
                 "args": { "orderBy": [{ "id": "asc" }] },
                 "chunkSize": 2,
             })),
+            trace_context: None,
         },
         tx,
     )
     .await;
 
-    let partial = rx.recv().await.expect("missing partial response");
+    let partial = rx
+        .recv()
+        .await
+        .and_then(Outgoing::into_response)
+        .expect("missing partial response");
     assert_eq!(partial.partial, Some(true));
     let partial_json = parse_result(partial);
     let final_json = parse_result(final_response);
@@ -246,6 +261,7 @@ async fn find_many_with_backward_pagination_falls_back_to_buffered_chunking() {
                 },
                 "chunkSize": 1,
             })),
+            trace_context: None,
         },
         tx,
     )
@@ -253,7 +269,7 @@ async fn find_many_with_backward_pagination_falls_back_to_buffered_chunking() {
 
     let mut partials = Vec::new();
     while let Ok(msg) = rx.try_recv() {
-        partials.push(msg);
+        partials.extend(msg.into_response());
     }
 
     let final_json = parse_result(final_response);
@@ -310,6 +326,7 @@ async fn find_many_streaming_propagates_consumer_disconnect_as_error() {
                 "args": { "orderBy": [{ "id": "asc" }] },
                 "chunkSize": 1,
             })),
+            trace_context: None,
         },
         tx,
     )
@@ -392,12 +409,17 @@ async fn find_many_with_include_falls_back_to_buffered_chunking() {
                 },
                 "chunkSize": 1,
             })),
+            trace_context: None,
         },
         tx,
     )
     .await;
 
-    let partial = rx.recv().await.expect("missing partial response");
+    let partial = rx
+        .recv()
+        .await
+        .and_then(Outgoing::into_response)
+        .expect("missing partial response");
     assert_eq!(partial.partial, Some(true));
     let partial_json = parse_result(partial);
     let final_json = parse_result(final_response);
@@ -464,11 +486,16 @@ async fn find_many_streaming_early_break_releases_connection() {
             "args": { "orderBy": [{ "id": "asc" }] },
             "chunkSize": 10,
         })),
+        trace_context: None,
     };
 
     let engine_fut = handlers::handle_request(&state, request, tx);
     let consumer_fut = async {
-        let first = rx.recv().await.expect("missing first partial");
+        let first = rx
+            .recv()
+            .await
+            .and_then(Outgoing::into_response)
+            .expect("missing first partial");
         drop(rx);
         first
     };

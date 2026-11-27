@@ -54,6 +54,7 @@ async fn transaction_batch_response(
                 "operations": operations,
             }))
             .expect("params should serialize"),
+            trace_context: None,
         },
         tx,
     )
@@ -257,6 +258,7 @@ async fn transaction_methods_check_the_protocol_version() {
                 id: Some(RpcId::Number(1)),
                 method: method.to_string(),
                 params: serde_json::value::to_raw_value(&params).expect("params should serialize"),
+                trace_context: None,
             },
             tx,
         )

@@ -107,7 +107,7 @@ where
         let update = builder.build()?;
         let sql = self.client.dialect().render_update_output_owned(update)?;
 
-        let rows = crate::execute_all(self.client.executor(), &sql)
+        let rows = crate::runtime::observed(self.client.executor(), &sql, "Update", crate::execute_all(self.client.executor(), &sql))
             .await
             .map_err(|e| Error::Other(e.to_string()))?;
 

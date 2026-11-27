@@ -130,6 +130,7 @@ pub(super) async fn handle_transaction_batch(
             params: serde_json::value::to_raw_value(&params).map_err(|e| {
                 ProtocolError::Internal(format!("Failed to serialize batch op params: {}", e))
             })?,
+            trace_context: None,
         };
 
         match Box::pin(dispatch(state, sub_request)).await {

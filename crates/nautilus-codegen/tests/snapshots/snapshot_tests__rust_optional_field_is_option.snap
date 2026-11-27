@@ -2390,7 +2390,7 @@ where
 
         let (client, sql, row_hints, decode_slots, backward) = self.into_execution_parts()?;
 
-        let rows = crate::execute_all(client.executor(), &sql)
+        let rows = crate::runtime::observed(client.executor(), &sql, "Query", crate::execute_all(client.executor(), &sql))
             .await
             .map_err(|e| Error::Other(e.to_string()))?;
 
@@ -2416,7 +2416,7 @@ where
         use std::convert::Into;
 
         let (client, sql, row_hints, decode_slots, _backward) = self.into_execution_parts()?;
-        let row = crate::execute_optional(client.executor(), &sql)
+        let row = crate::runtime::observed(client.executor(), &sql, "Query", crate::execute_optional(client.executor(), &sql))
             .await
             .map_err(|e| Error::Other(e.to_string()))?;
 
@@ -2442,7 +2442,7 @@ where
         let (client, sql, row_hints, backward) =
             self.into_selection_execution_parts(&selection)?;
 
-        let rows = crate::execute_all(client.executor(), &sql)
+        let rows = crate::runtime::observed(client.executor(), &sql, "Query", crate::execute_all(client.executor(), &sql))
             .await
             .map_err(|e| Error::Other(e.to_string()))?;
 
@@ -2473,7 +2473,7 @@ where
 
         let (client, sql, row_hints, _backward) =
             self.into_selection_execution_parts(&selection)?;
-        let row = crate::execute_optional(client.executor(), &sql)
+        let row = crate::runtime::observed(client.executor(), &sql, "Query", crate::execute_optional(client.executor(), &sql))
             .await
             .map_err(|e| Error::Other(e.to_string()))?;
 
@@ -2551,7 +2551,7 @@ where
         let insert = builder.build()?;
         let sql = self.client.dialect().render_insert_output_owned(insert)?;
 
-        let row: Row = crate::execute_one(self.client.executor(), &sql)
+        let row: Row = crate::runtime::observed(self.client.executor(), &sql, "Insert", crate::execute_one(self.client.executor(), &sql))
             .await
             .map_err(|e| Error::Other(e.to_string()))?
             .into();
@@ -2682,7 +2682,7 @@ where
         let insert = builder.build()?;
         let sql = self.client.dialect().render_insert_output_owned(insert)?;
 
-        let rows = crate::execute_all(self.client.executor(), &sql)
+        let rows = crate::runtime::observed(self.client.executor(), &sql, "Insert", crate::execute_all(self.client.executor(), &sql))
             .await
             .map_err(|e| Error::Other(e.to_string()))?;
 
@@ -2808,7 +2808,7 @@ where
         let update = builder.build()?;
         let sql = self.client.dialect().render_update_output_owned(update)?;
 
-        let rows = crate::execute_all(self.client.executor(), &sql)
+        let rows = crate::runtime::observed(self.client.executor(), &sql, "Update", crate::execute_all(self.client.executor(), &sql))
             .await
             .map_err(|e| Error::Other(e.to_string()))?;
 
@@ -2895,7 +2895,7 @@ where
         let delete = builder.build()?;
         let sql = self.client.dialect().render_delete_output_owned(delete)?;
 
-        let rows = crate::execute_all(self.client.executor(), &sql)
+        let rows = crate::runtime::observed(self.client.executor(), &sql, "Delete", crate::execute_all(self.client.executor(), &sql))
             .await
             .map_err(|e| Error::Other(e.to_string()))?;
 

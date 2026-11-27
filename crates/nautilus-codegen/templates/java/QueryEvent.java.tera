@@ -1,0 +1,37 @@
+package {{ package_name }}.client;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import java.time.Instant;
+import java.util.List;
+
+/**
+ * One statement the engine ran, as {@code onQuery} listeners get it.
+ *
+ * @param sql the statement as the database got it, placeholders included
+ * @param params the values bound to the placeholders, in order, in the JSON
+ *     shape results use: a {@code Decimal} as a string, bytes as base64, a
+ *     date or an instant as ISO 8601 text
+ * @param durationMs milliseconds from sending the statement to having read its
+ *     result
+ * @param startedAt when the statement started
+ * @param success whether the statement succeeded
+ * @param operation what the engine was doing: {@code Query}, {@code Count},
+ *     {@code Insert}, {@code queryRaw}, ...
+ * @param requestId id of the client request that ran the statement
+ * @param transactionId the transaction the statement ran in, {@code null}
+ *     outside one
+ */
+public record QueryEvent(
+    String sql,
+    List<JsonNode> params,
+    double durationMs,
+    Instant startedAt,
+    boolean success,
+    String operation,
+    Long requestId,
+    String transactionId
+) {
+    public QueryEvent {
+        params = List.copyOf(params);
+    }
+}

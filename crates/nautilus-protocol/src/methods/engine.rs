@@ -1,10 +1,26 @@
 //! Engine-level methods: the handshake that opens a session, the runtime
-//! counters it exposes, and the cancellation of an in-flight request.
+//! counters it exposes, the cancellation of an in-flight request and the
+//! query events a client can ask for.
+
+use std::borrow::Cow;
 
 use crate::wire::RpcId;
 use serde::{Deserialize, Serialize};
 
 pub const ENGINE_HANDSHAKE: &str = "engine.handshake";
+
+/// Turn the session's query events on or off.
+///
+/// The engine applies it before it reads the next line, so a request written
+/// after it runs under the new setting. It may come as a notification, without
+/// an `id`, and then gets no reply. While the events are on, every statement
+/// the engine runs for a request is reported with a [`QUERY_EVENT`]
+/// notification, written before that request's reply.
+pub const ENGINE_QUERY_EVENTS: &str = "engine.queryEvents";
+
+/// Notification the engine sends for each statement while query events are
+/// on: [`QueryEvent`] is its `params`.
+pub const QUERY_EVENT: &str = "engine.queryEvent";
 
 /// Snapshot of the engine's runtime counters.
 pub const ENGINE_METRICS: &str = "engine.metrics";
@@ -69,6 +85,56 @@ pub struct RequestCancelResult {
     ///
     /// Says nothing about the database: see [`REQUEST_CANCEL`].
     pub cancelled: bool,
+}
+
+/// Parameters of [`ENGINE_QUERY_EVENTS`].
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct QueryEventsParams {
+    pub protocol_version: u32,
+    /// Whether the engine reports the statements it runs from now on.
+    pub enabled: bool,
+}
+
+/// Reply to [`ENGINE_QUERY_EVENTS`] sent with an `id`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QueryEventsResult {
+    /// The setting now in force.
+    pub enabled: bool,
+}
+
+/// One statement the engine ran, the `params` of a [`QUERY_EVENT`]
+/// notification.
+///
+/// `P` is the statement's parameters: the engine writes them from its own
+/// values, a reader gets them back as JSON values in the shape the results
+/// use (a `Bytes` value as base64, a `Decimal` as a string, and so on).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QueryEvent<'a, P = Vec<serde_json::Value>> {
+    /// `id` of the request that ran the statement; `None` for a request sent
+    /// without one.
+    pub request_id: Option<RpcId>,
+    /// Interactive transaction the statement ran in.
+    #[serde(borrow, default, skip_serializing_if = "Option::is_none")]
+    pub transaction_id: Option<Cow<'a, str>>,
+    /// What the engine was doing: `Query`, `Count`, `Insert`, `queryRaw`, ...
+    #[serde(borrow)]
+    pub operation: Cow<'a, str>,
+    /// Statement text as sent to the database, placeholders included.
+    #[serde(borrow)]
+    pub sql: Cow<'a, str>,
+    /// Values bound to the placeholders, in order.
+    pub params: P,
+    /// When the statement started, as an RFC 3339 instant in UTC.
+    #[serde(borrow)]
+    pub started_at: Cow<'a, str>,
+    /// Milliseconds, with a fractional part, from sending the statement to
+    /// having read its result.
+    pub duration_ms: f64,
+    /// Whether the statement succeeded.
+    pub success: bool,
 }
 
 /// Engine metrics request parameters.

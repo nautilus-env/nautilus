@@ -489,6 +489,21 @@ The raw SQL methods move from each model's delegate to the client (see Added):
   the trait writes it; `Dialect::numbers_placeholders`, `Dialect::render_raw`
   and `Sql::raw` are new.
 
+### ⚠️ Breaking — query events and spans, for crates that use the engine
+
+Only code that depends on the Nautilus crates directly is affected by the query
+events and spans (see Added):
+
+- `handlers::handle_request` takes a `Sender<transport::Outgoing>`, the lines
+  the transport writes, instead of a `Sender<RpcResponse>`: the partial chunks
+  of a streamed `findMany` arrive as `Outgoing::Response`
+  (`Outgoing::into_response`), and query events as `Outgoing::Notification`.
+- `RpcRequest` has a `trace_context` field (`traceContext` on the wire), which
+  struct literals have to set.
+- `observability::init` returns a `Telemetry`, whose `shutdown` sends the spans
+  not exported yet; `run_engine` and `run_engine_with_schema_resolution` call it
+  themselves. `observability::StatementTimer` is gone.
+
 ### Added
 
 - **`nautilus update`.** The CLI only said that a newer version existed and
@@ -648,6 +663,34 @@ The raw SQL methods move from each model's delegate to the client (see Added):
   on the wire), so on PostgreSQL it compares with a column of that type, which
   a text parameter does not. Raw statements are not kept prepared, on any
   database.
+- **Query events.** `$on('query', listener)` (TypeScript, which returns the
+  function that removes it), `on_query` / `off_query` (Python, also as a
+  decorator) and `onQuery` / `offQuery` (Java) call a listener with every
+  statement the engine runs: the SQL with its placeholders, the bound values,
+  the duration, the start, whether it succeeded, what the engine was doing, and
+  the ids of the call and of its transaction. The first listener turns the
+  reports on and the last one removed turns them off, so a client without
+  listeners pays nothing, and a statement is reported before the reply of the
+  call that ran it. On the wire: `engine.queryEvents` switches them, applied
+  before the next request line is read, and each statement is an
+  `engine.queryEvent` notification.
+- **OpenTelemetry spans.** With `OTEL_EXPORTER_OTLP_ENDPOINT` set, the engine
+  of the released `nautilus` binaries exports a span per call, named after its
+  method, and a child span per statement with the database conventions'
+  attributes (`db.system.name`, `db.query.text` without the values,
+  `db.operation.name`), over OTLP/HTTP protobuf; the standard `OTEL_*`
+  variables configure headers, timeout, sampler and resource. The spans
+  continue the application's trace: the Python, JavaScript and Java clients
+  send the `traceparent` and `tracestate` of the active span when the
+  OpenTelemetry API is installed (`opentelemetry-api`, `@opentelemetry/api`,
+  `io.opentelemetry.api`), with no new dependency, and the Java async methods
+  take the span of the calling thread. The Rust client runs every statement,
+  directly or through the in-process engine, in a `tracing` span with the same
+  fields on target `nautilus::query`, for the application's own subscriber.
+  The exporter is the `otel` feature of `nautilus-orm-engine`, on by default in
+  `nautilus-orm` (the CLI) and off in the engine crate, so a Rust client builds
+  no OpenTelemetry code. `Executor::db_system_name` names a connector's
+  database.
 
 ### Security
 
@@ -693,6 +736,11 @@ The raw SQL methods move from each model's delegate to the client (see Added):
 
 ### Changed
 
+- **Disconnecting waits for the engine.** The Python client stopped the engine
+  as soon as it closed its input, and the JavaScript client 100 ms later, before
+  it could answer what was in flight or send its last spans. Both now give it up
+  to five seconds to exit, as the Java client already did, then stop it; an
+  engine with nothing left to do exits at once.
 - **Includes are written from their child rows.** The engine turned every child
   row of an include into a JSON object, with its own copy of each field name and
   value, copied that object again for every parent that shared it (posts with

@@ -16,9 +16,10 @@ pub use aggregate::{
     AggregateParams, CountParams, GroupByParams, QUERY_AGGREGATE, QUERY_COUNT, QUERY_GROUP_BY,
 };
 pub use engine::{
-    ENGINE_HANDSHAKE, ENGINE_METRICS, EngineMetricsParams, EngineMetricsResult, HandshakeParams,
-    HandshakeResult, MethodMetrics, PlanCacheMetrics, PlanCacheSectionMetrics, PoolMetrics,
-    REQUEST_CANCEL, RequestCancelParams, RequestCancelResult,
+    ENGINE_HANDSHAKE, ENGINE_METRICS, ENGINE_QUERY_EVENTS, EngineMetricsParams,
+    EngineMetricsResult, HandshakeParams, HandshakeResult, MethodMetrics, PlanCacheMetrics,
+    PlanCacheSectionMetrics, PoolMetrics, QUERY_EVENT, QueryEvent, QueryEventsParams,
+    QueryEventsResult, REQUEST_CANCEL, RequestCancelParams, RequestCancelResult,
 };
 pub use raw::{EXECUTE_RAW, QUERY_RAW, RawParamType, RawSql, RawSqlParams};
 pub use read::{

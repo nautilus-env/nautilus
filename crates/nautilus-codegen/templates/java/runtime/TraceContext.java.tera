@@ -1,0 +1,113 @@
+package {{ package_name }}.internal;
+
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.lang.reflect.Method;
+import java.util.function.BiConsumer;
+
+/**
+ * The W3C trace context of the caller's active OpenTelemetry span, sent with
+ * each request so the engine's spans continue the caller's trace.
+ *
+ * The span is read through reflection, so the client needs no OpenTelemetry
+ * dependency: without {@code io.opentelemetry.api} on the classpath, or
+ * without an active span, there is no context to send.
+ */
+final class TraceContext {
+    private static final ThreadLocal<ObjectNode> CAPTURED = new ThreadLocal<>();
+    private static final Api API = Api.load();
+
+    private TraceContext() {
+    }
+
+    /**
+     * The carrier of the current span ({@code traceparent} and, when the span
+     * has one, {@code tracestate}), or {@code null}. Inside a task of the
+     * client's executor, the span of the thread that submitted it.
+     */
+    static ObjectNode current() {
+        ObjectNode captured = CAPTURED.get();
+        if (captured != null) {
+            return captured;
+        }
+        return API == null ? null : API.current();
+    }
+
+    /** Run {@code task} with {@code carrier} as the current context. */
+    static void runWith(ObjectNode carrier, Runnable task) {
+        ObjectNode previous = CAPTURED.get();
+        CAPTURED.set(carrier);
+        try {
+            task.run();
+        } finally {
+            if (previous == null) {
+                CAPTURED.remove();
+            } else {
+                CAPTURED.set(previous);
+            }
+        }
+    }
+
+    private record Api(
+        Method spanCurrent,
+        Method spanContext,
+        Method isValid,
+        Method traceId,
+        Method spanId,
+        Method traceFlags,
+        Method flagsHex,
+        Method traceState,
+        Method stateForEach
+    ) {
+        static Api load() {
+            try {
+                ClassLoader loader = TraceContext.class.getClassLoader();
+                Class<?> span = Class.forName("io.opentelemetry.api.trace.Span", false, loader);
+                Class<?> context = Class.forName("io.opentelemetry.api.trace.SpanContext", false, loader);
+                Class<?> flags = Class.forName("io.opentelemetry.api.trace.TraceFlags", false, loader);
+                Class<?> state = Class.forName("io.opentelemetry.api.trace.TraceState", false, loader);
+                return new Api(
+                    span.getMethod("current"),
+                    span.getMethod("getSpanContext"),
+                    context.getMethod("isValid"),
+                    context.getMethod("getTraceId"),
+                    context.getMethod("getSpanId"),
+                    context.getMethod("getTraceFlags"),
+                    flags.getMethod("asHex"),
+                    context.getMethod("getTraceState"),
+                    state.getMethod("forEach", BiConsumer.class)
+                );
+            } catch (ReflectiveOperationException | LinkageError e) {
+                return null;
+            }
+        }
+
+        ObjectNode current() {
+            try {
+                Object context = this.spanContext.invoke(this.spanCurrent.invoke(null));
+                if (!Boolean.TRUE.equals(this.isValid.invoke(context))) {
+                    return null;
+                }
+                ObjectNode carrier = JsonSupport.object();
+                carrier.put(
+                    "traceparent",
+                    "00-" + this.traceId.invoke(context) + "-" + this.spanId.invoke(context) + "-"
+                        + this.flagsHex.invoke(this.traceFlags.invoke(context))
+                );
+                StringBuilder state = new StringBuilder();
+                BiConsumer<String, String> member = (key, value) -> {
+                    if (state.length() > 0) {
+                        state.append(',');
+                    }
+                    state.append(key).append('=').append(value);
+                };
+                this.stateForEach.invoke(this.traceState.invoke(context), member);
+                if (state.length() > 0) {
+                    carrier.put("tracestate", state.toString());
+                }
+                return carrier;
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+                return null;
+            }
+        }
+    }
+}

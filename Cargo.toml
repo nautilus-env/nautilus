@@ -59,6 +59,13 @@ thiserror = "2.0.18"
 tokio = "1.42"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["std", "fmt", "ansi", "env-filter"] }
+# The engine's `otel` feature. Only `trace` and the OTLP/HTTP protobuf encoding:
+# the HTTP client is the workspace's reqwest, so no second HTTP stack is built.
+opentelemetry = { version = "0.33.1", default-features = false, features = ["trace"] }
+opentelemetry_sdk = { version = "0.33.1", default-features = false, features = ["trace"] }
+opentelemetry-otlp = { version = "0.33.1", default-features = false, features = ["http-proto", "trace"] }
+opentelemetry-http = { version = "0.33.1", default-features = false }
+tracing-opentelemetry = { version = "0.34.0", default-features = false }
 uuid = "1.0"
 
 # Shared dev-dependencies

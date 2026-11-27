@@ -19,8 +19,8 @@ use tokio::time::MissedTickBehavior;
 
 use nautilus_protocol::wire::{err, ok};
 use nautilus_protocol::{
-    REQUEST_CANCEL, RequestCancelParams, RequestCancelResult, RpcId, RpcRequest, RpcResponse,
-    check_protocol_version,
+    ENGINE_QUERY_EVENTS, QueryEventsParams, QueryEventsResult, REQUEST_CANCEL, RequestCancelParams,
+    RequestCancelResult, RpcId, RpcRequest, RpcResponse, check_protocol_version,
 };
 
 use crate::EngineError;
@@ -41,6 +41,31 @@ const TRANSACTION_REAPER_INTERVAL: Duration = Duration::from_millis(250);
 const MAX_REQUEST_LINE_BYTES: usize = 64 * 1024 * 1024;
 
 type ActiveRequests = Arc<Mutex<HashMap<RpcId, JoinHandle<()>>>>;
+
+/// One line the writer task puts on stdout.
+#[derive(Debug)]
+pub enum Outgoing {
+    /// A reply, partial or final, to a request.
+    Response(RpcResponse),
+    /// A notification already written as one line, newline included.
+    Notification(Vec<u8>),
+}
+
+impl From<RpcResponse> for Outgoing {
+    fn from(response: RpcResponse) -> Self {
+        Self::Response(response)
+    }
+}
+
+impl Outgoing {
+    /// The reply this line carries, or `None` for a notification.
+    pub fn into_response(self) -> Option<RpcResponse> {
+        match self {
+            Self::Response(response) => Some(response),
+            Self::Notification(_) => None,
+        }
+    }
+}
 
 /// Outcome of reading one newline-delimited request from stdin.
 enum RequestLine {
@@ -183,6 +208,51 @@ async fn handle_cancel_request(
     })
 }
 
+/// Turn the query events on or off before the next line is read, so every
+/// request written after this one runs under the new setting. A notification
+/// gets no reply, not even for invalid parameters.
+fn handle_query_events_request(state: &EngineState, request: RpcRequest) -> Option<RpcResponse> {
+    let response_id = request.id;
+    let params: QueryEventsParams = match serde_json::from_str(request.params.get()) {
+        Ok(params) => params,
+        Err(e) => {
+            tracing::warn!(error = %e, "invalid engine.queryEvents params");
+            return response_id
+                .map(|id| err(Some(id), -32602, format!("Invalid params: {}", e), None));
+        }
+    };
+    if let Err(e) = check_protocol_version(params.protocol_version) {
+        return response_id.map(|id| err(Some(id), e.code(), e.to_string(), None));
+    }
+
+    state.set_query_events(params.enabled);
+
+    let id = response_id?;
+    Some(
+        match result_json(&QueryEventsResult {
+            enabled: params.enabled,
+        }) {
+            Ok(result) => ok(Some(id), result),
+            Err(e) => err(Some(id), e.code(), e.to_string(), None),
+        },
+    )
+}
+
+/// Write one outgoing line.
+async fn write_outgoing<W>(
+    out: &mut W,
+    outgoing: &Outgoing,
+    scratch: &mut Vec<u8>,
+) -> std::io::Result<()>
+where
+    W: tokio::io::AsyncWrite + Unpin,
+{
+    match outgoing {
+        Outgoing::Response(response) => write_response(out, response, scratch).await,
+        Outgoing::Notification(line) => out.write_all(line).await,
+    }
+}
+
 /// Write one response, sending its result straight from the handler's buffer.
 ///
 /// Only the envelope around the result goes through `scratch`; a large result
@@ -229,21 +299,22 @@ where
 ///
 /// Returns once stdin reaches EOF and every in-flight response is written, or
 /// with [`EngineError::Io`] when reading stdin fails.
-pub async fn run_request_loop(state: EngineState) -> Result<(), EngineError> {
+pub async fn run_request_loop(mut state: EngineState) -> Result<(), EngineError> {
+    let (tx, mut rx) = mpsc::channel::<Outgoing>(100);
+    state.attach_query_events(tx.downgrade());
     let state = Arc::new(state);
     let reaper_task = spawn_transaction_reaper(Arc::clone(&state));
     let stdin = tokio_io::stdin();
     let mut reader = tokio_io::BufReader::new(stdin);
     let stdout = tokio_io::stdout();
 
-    let (tx, mut rx) = mpsc::channel::<RpcResponse>(100);
     let active_requests: ActiveRequests = Arc::new(Mutex::new(HashMap::new()));
 
     let writer_task = tokio::spawn(async move {
         // Buffered writer amortizes syscalls; we flush after each drained batch
         // so chunked findMany partials still reach the client promptly.
         let mut stdout = tokio_io::BufWriter::with_capacity(64 * 1024, stdout);
-        let mut batch: Vec<RpcResponse> = Vec::with_capacity(32);
+        let mut batch: Vec<Outgoing> = Vec::with_capacity(32);
         let mut scratch: Vec<u8> = Vec::with_capacity(1024);
 
         loop {
@@ -253,8 +324,8 @@ pub async fn run_request_loop(state: EngineState) -> Result<(), EngineError> {
             }
 
             let mut write_failed = false;
-            for response in batch.drain(..) {
-                if let Err(e) = write_response(&mut stdout, &response, &mut scratch).await {
+            for outgoing in batch.drain(..) {
+                if let Err(e) = write_outgoing(&mut stdout, &outgoing, &mut scratch).await {
                     tracing::error!(error = %e, "failed to write response");
                     write_failed = true;
                     break;
@@ -295,7 +366,7 @@ pub async fn run_request_loop(state: EngineState) -> Result<(), EngineError> {
                     limit_bytes = MAX_REQUEST_LINE_BYTES,
                     "discarded oversized request line"
                 );
-                let _ = tx.send(err(None, -32600, message, None)).await;
+                let _ = tx.send(err(None, -32600, message, None).into()).await;
                 continue;
             }
             Ok(RequestLine::Read) => {
@@ -309,7 +380,7 @@ pub async fn run_request_loop(state: EngineState) -> Result<(), EngineError> {
                     Err(e) => {
                         tracing::warn!(error = %e, "JSON parse error");
                         let response = err(None, -32700, "Parse error".to_string(), None);
-                        let _ = tx.send(response).await;
+                        let _ = tx.send(response.into()).await;
                         continue;
                     }
                 }
@@ -327,13 +398,20 @@ pub async fn run_request_loop(state: EngineState) -> Result<(), EngineError> {
                 "Invalid Request: jsonrpc must be '2.0'".to_string(),
                 None,
             );
-            let _ = tx.send(response).await;
+            let _ = tx.send(response.into()).await;
             continue;
         }
 
         if request.method == REQUEST_CANCEL {
             if let Some(response) = handle_cancel_request(request, &active_requests).await {
-                let _ = tx.send(response).await;
+                let _ = tx.send(response.into()).await;
+            }
+            continue;
+        }
+
+        if request.method == ENGINE_QUERY_EVENTS {
+            if let Some(response) = handle_query_events_request(&state, request) {
+                let _ = tx.send(response.into()).await;
             }
             continue;
         }
@@ -348,7 +426,7 @@ pub async fn run_request_loop(state: EngineState) -> Result<(), EngineError> {
                     .to_string(),
                 None,
             );
-            let _ = tx.send(response).await;
+            let _ = tx.send(response.into()).await;
             continue;
         }
 
@@ -388,7 +466,7 @@ pub async fn run_request_loop(state: EngineState) -> Result<(), EngineError> {
                 tracing::error!(panic = %msg, "handler panicked");
                 err(request_id, -32603, msg, None)
             });
-            let _ = tx_clone.send(response).await;
+            let _ = tx_clone.send(response.into()).await;
 
             if let Some(request_id) = cleanup_request_id {
                 active_requests_ref.lock().await.remove(&request_id);

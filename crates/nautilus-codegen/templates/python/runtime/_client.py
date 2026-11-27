@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import atexit
 import concurrent.futures
+import inspect
 import json
 import logging
 import os
@@ -13,7 +14,7 @@ from datetime import datetime
 from decimal import Decimal
 from enum import Enum
 from types import TracebackType
-from typing import Any, AsyncIterator, Awaitable, Callable, Dict, Generic, Optional, TypeVar, cast, overload
+from typing import Any, AsyncIterator, Awaitable, Callable, Dict, Generic, List, Optional, Set, TypeVar, cast, overload
 from uuid import UUID
 
 C = TypeVar("C")
@@ -28,6 +29,7 @@ _STREAM_END = object()
 _logger = logging.getLogger("nautilus")
 
 from .engine import EnginePoolOptions, EngineProcess
+from .observability import QueryEvent, QueryListener, trace_context
 from .codec import Interval, serialize_wire_value
 from ..errors.errors import HandshakeError, ProtocolError, TransactionError, TransactionTimeoutError
 from .protocol import (
@@ -161,6 +163,8 @@ class NautilusClient:
         self._writer_lock = asyncio.Lock()
         self._handshake_done = False
         self._delegates: Dict[str, Any] = {}
+        self._query_listeners: List[QueryListener] = []
+        self._listener_tasks: Set[asyncio.Future[Any]] = set()
         self._auto_registered = False
         self._atexit_handler: Optional[Callable[[], None]] = None
         self._loop: Optional[asyncio.AbstractEventLoop] = None
@@ -193,6 +197,8 @@ class NautilusClient:
         await self.engine.spawn(self.schema_path)
         self._reader_task = asyncio.create_task(self._read_responses())
         await self._handshake()
+        if self._query_listeners:
+            await self._rpc("engine.queryEvents", {"protocolVersion": PROTOCOL_VERSION, "enabled": True})
 
 
 
@@ -311,6 +317,7 @@ class NautilusClient:
             id=request_id,
             method=method,
             params=params,
+            trace_context=trace_context(),
         )
 
         future: asyncio.Future[Any] = asyncio.Future()
@@ -365,6 +372,7 @@ class NautilusClient:
             id=request_id,
             method=method,
             params=params,
+            trace_context=trace_context(),
         )
         queue: asyncio.Queue[Any] = asyncio.Queue()
         self._stream_queues[request_id] = queue
@@ -435,6 +443,9 @@ class NautilusClient:
 
                 try:
                     response_dict = parse_message(line_bytes)
+                    if "method" in response_dict:
+                        self._on_notification(response_dict)
+                        continue
                     response = JsonRpcResponse.from_dict(response_dict)
 
                     if isinstance(response.id, int):
@@ -483,6 +494,84 @@ class NautilusClient:
                 if not future.done():
                     future.set_exception(ProtocolError(f"Reader task failed: {e}"))
             self._fail_streams(ProtocolError(f"Reader task failed: {e}"))
+
+    def on_query(self, listener: QueryListener) -> QueryListener:
+        """Call ``listener`` with a :class:`QueryEvent` for each statement the engine runs.
+
+        The engine reports its statements while a listener is registered: the
+        first one turns the reports on, removing the last one with
+        :meth:`off_query` turns them off, so without listeners they cost
+        nothing. A statement is reported before the reply of the call that ran
+        it, so a listener has seen it by the time the call returns.
+
+        Listeners run on the loop that reads the engine's replies (with the
+        sync interface, its background thread) and must not block it; a
+        coroutine function is scheduled there as a task. An exception a
+        listener raises is logged and the others still run. Returns
+        ``listener``, so the method also works as a decorator.
+        """
+        first = not self._query_listeners
+        self._query_listeners.append(listener)
+        if first:
+            self._send_query_events(True)
+        return listener
+
+    def off_query(self, listener: QueryListener) -> None:
+        """Stop calling a listener :meth:`on_query` registered."""
+        try:
+            self._query_listeners.remove(listener)
+        except ValueError:
+            return
+        if not self._query_listeners:
+            self._send_query_events(False)
+
+    def _send_query_events(self, enabled: bool) -> None:
+        """Write the switch of the query events now, without waiting.
+
+        The engine applies it before it reads the next line, so a call made
+        after this one runs under the new setting. The write happens on the
+        loop that owns the pipe, before anything that loop is asked to do
+        later. Before :meth:`connect` there is nothing to write: connecting
+        turns the events on when a listener is registered.
+        """
+        stdin = self.engine.stdin
+        loop = self._loop
+        if stdin is None or loop is None or not self.engine.is_running():
+            return
+        message = JsonRpcRequest(
+            method="engine.queryEvents",
+            params={"protocolVersion": PROTOCOL_VERSION, "enabled": enabled},
+        )
+        line = (json.dumps(message.to_dict()) + "\n").encode("utf-8")
+        try:
+            running: Optional[asyncio.AbstractEventLoop] = asyncio.get_running_loop()
+        except RuntimeError:
+            running = None
+        if running is loop:
+            stdin.write(line)
+        else:
+            loop.call_soon_threadsafe(stdin.write, line)
+
+    def _on_notification(self, message: Dict[str, Any]) -> None:
+        """Hand a query event to the listeners."""
+        if message.get("method") != "engine.queryEvent" or not self._query_listeners:
+            return
+        event = QueryEvent.from_wire(message["params"])
+        for listener in tuple(self._query_listeners):
+            try:
+                outcome = listener(event)
+            except Exception:
+                _logger.exception("A query listener raised")
+                continue
+            if inspect.isawaitable(outcome):
+                task = asyncio.ensure_future(outcome)
+                self._listener_tasks.add(task)
+                task.add_done_callback(self._listener_finished)
+
+    def _listener_finished(self, task: asyncio.Future[Any]) -> None:
+        self._listener_tasks.discard(task)
+        if not task.cancelled() and task.exception() is not None:
+            _logger.error("A query listener raised", exc_info=task.exception())
 
     @overload
     def transaction(

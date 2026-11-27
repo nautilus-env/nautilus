@@ -22,6 +22,7 @@ fn request(method: &str, params: &Value) -> RpcRequest {
         id: Some(nautilus_protocol::RpcId::Number(17)),
         method: method.into(),
         params: serde_json::value::to_raw_value(params).unwrap(),
+        trace_context: None,
     }
 }
 

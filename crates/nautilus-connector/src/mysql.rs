@@ -223,6 +223,10 @@ impl Executor for MysqlExecutor {
     where
         Self: 'conn;
 
+    fn db_system_name(&self) -> &'static str {
+        "mysql"
+    }
+
     fn execute<'conn>(&'conn self, sql: &'conn Sql) -> Self::RowStream<'conn> {
         crate::streaming::spawn_streaming_query(crate::streaming::StreamingQuery::<
             sqlx::MySql,

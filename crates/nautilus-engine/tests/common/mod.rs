@@ -53,6 +53,7 @@ pub async fn call_rpc_response(
             id: None,
             method: method.to_string(),
             params: serde_json::value::to_raw_value(&params).expect("params should serialize"),
+            trace_context: None,
         },
     )
     .await
@@ -71,6 +72,7 @@ pub async fn call_embedded(
             id: None,
             method: method.to_string(),
             params: serde_json::value::to_raw_value(&params).expect("params should serialize"),
+            trace_context: None,
         },
     )
     .await

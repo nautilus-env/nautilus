@@ -9,7 +9,7 @@ use std::sync::Arc;
 use nautilus_connector::Row;
 use nautilus_dialect::{Sql, SqlOutput};
 use nautilus_protocol::{
-    FindFirstParams, FindManyParams, ProtocolError, ResultJson, RowFormat, RpcRequest, RpcResponse,
+    FindFirstParams, FindManyParams, ProtocolError, ResultJson, RowFormat, RpcRequest,
     check_protocol_version,
 };
 use nautilus_schema::ir::ModelIr;
@@ -24,6 +24,7 @@ use crate::handlers::crud::include::hydrate_rows_with_includes;
 use crate::handlers::{get_model_or_error, parse_params};
 use crate::plan_cache::CachedReadPlan;
 use crate::state::EngineState;
+use crate::transport::Outgoing;
 
 /// Run a parsed `findMany`, from either the plan cache or a freshly built
 /// plan, and apply the transformations the plan could not push into the SQL,
@@ -146,7 +147,7 @@ pub(in crate::handlers) async fn execute_find_many_typed(
 pub(in crate::handlers) async fn handle_find_many(
     state: &EngineState,
     request: RpcRequest,
-    sender: Option<mpsc::Sender<RpcResponse>>,
+    sender: Option<mpsc::Sender<Outgoing>>,
 ) -> Result<ResultJson, ProtocolError> {
     let params: FindManyParams = parse_params(&request, "findMany")?;
     let request_id = request.id;
