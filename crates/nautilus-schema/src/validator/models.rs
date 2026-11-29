@@ -459,11 +459,30 @@ impl SchemaValidator<'_> {
     /// too, which is exactly what `db pull` emits for such a table.
     fn require_ignored_model_for_unwritable_fields(&mut self, model: &ModelDecl) {
         for field in model.fields.iter().filter(|f| f.is_ignored()) {
-            let has_default = field
-                .attributes
-                .iter()
-                .any(|attr| matches!(attr, FieldAttribute::Default(_, _)));
-            if field.is_optional() || field.is_array() || has_default {
+            let default = field.attributes.iter().find_map(|attr| match attr {
+                FieldAttribute::Default(expr, _) => Some(expr),
+                _ => None,
+            });
+            if field.is_optional() || field.is_array() {
+                continue;
+            }
+            // The engine generates these, and it never sees an ignored field.
+            if let Some(Expr::FunctionCall { name, .. }) = default
+                && matches!(name.value.as_str(), "cuid" | "nanoid" | "ulid")
+            {
+                self.errors.push_back(SchemaError::Validation(
+                    format!(
+                        "Field '{}' in model '{}' is @ignore'd but required, and Nautilus never \
+                         writes an ignored field, so its @default({}()) is never generated. Make \
+                         it optional, give it a default the database computes, or add @@ignore \
+                         to the model.",
+                        field.name.value, model.name.value, name.value
+                    ),
+                    field.span,
+                ));
+                continue;
+            }
+            if default.is_some() {
                 continue;
             }
 

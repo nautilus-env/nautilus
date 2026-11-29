@@ -38,10 +38,17 @@ where
         let mut values = Vec::with_capacity({{ create_fields | length }});
 
 {%- for field in create_fields %}
+{%- if field.generated_id %}
+        columns.push(ColumnMarker::from_static("{{ table_name }}", "{{ field.db_name }}"));
+        values.push(Value::from(
+            self.{{ field.name }}{% if field.is_optional %}.flatten(){% endif %}.unwrap_or_else({{ field.generated_id }}),
+        ));
+{%- else %}
         if let Some(value) = self.{{ field.name }} {
             columns.push(ColumnMarker::from_static("{{ table_name }}", "{{ field.db_name }}"));
             values.push(Value::{{ field.value_ctor }}(value));
         }
+{%- endif %}
 {%- endfor %}
 
         let mut builder = Insert::into_table("{{ table_name }}")

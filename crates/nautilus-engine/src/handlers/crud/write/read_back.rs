@@ -82,7 +82,8 @@ impl InsertedKey<'_> {
 /// The key the read-back of an inserted row looks for, for a backend that
 /// cannot return the row inline.
 ///
-/// A key the caller supplied is known outright. The only generated key that can
+/// A key the caller supplied, or a `cuid()`-style one the engine generated
+/// into the data, is known outright. The only database-generated key that can
 /// be recovered afterwards is MySQL's single `AUTO_INCREMENT` column, whose
 /// value the server reports as `LAST_INSERT_ID()` — on the same connection,
 /// which is why the read-back runs inside a transaction.

@@ -17,6 +17,7 @@ use nautilus_protocol::{
 };
 use nautilus_schema::ir::ModelIr;
 
+use super::input::rows_with_generated_ids;
 use crate::conversion::{count_result, mutation_result};
 use crate::handlers::crud::common::{
     MutationResultData, execute_mutation_result, left_out_columns,
@@ -38,7 +39,8 @@ async fn execute_create_many(
         ));
     }
 
-    let rows = read_rows(state, model, &params.data)?;
+    let data = rows_with_generated_ids(model, &params.data);
+    let rows = read_rows(state, model, &data)?;
     let tx_id = params.transaction_id.as_deref();
     let return_data = params.return_data;
 
@@ -46,7 +48,7 @@ async fn execute_create_many(
         return mysql::create_many(
             state,
             model,
-            &params.data,
+            &data,
             rows,
             return_data,
             params.skip_duplicates,

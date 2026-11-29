@@ -1,8 +1,75 @@
 use super::{DatabaseProvider, DdlGenerator};
 use crate::error::{MigrationError, Result};
-use nautilus_schema::ir::{DefaultValue, FieldIr, ResolvedFieldType, ScalarType};
+use crate::utils::strip_outer_parens;
+use nautilus_schema::ir::{DefaultValue, FieldIr, FunctionCall, ResolvedFieldType, ScalarType};
+
+/// Whether a default function is written as a `DEFAULT` clause. Not
+/// `autoincrement()`, which belongs to the column definition; not the
+/// identifiers the engine generates, which have no SQL form; and not a bare
+/// `dbgenerated()`, which leaves the column's default to the database.
+fn writes_sql_default(function: &FunctionCall) -> bool {
+    function.name != "autoincrement"
+        && function.id_generator().is_none()
+        && (function.name != "dbgenerated" || function.db_generated_sql().is_some())
+}
+
+/// Whether `sql` is a number or a keyword constant, which MySQL and SQLite
+/// take as a `DEFAULT` without parentheses. MySQL rewrites these when they
+/// come in parentheses (`(-1)` reads back as `-(1)`, `(CURRENT_TIMESTAMP)` as
+/// `now()`), which the diff would see as a change on every run.
+fn is_bare_default_literal(sql: &str) -> bool {
+    if [
+        "NULL",
+        "TRUE",
+        "FALSE",
+        "CURRENT_TIMESTAMP",
+        "CURRENT_DATE",
+        "CURRENT_TIME",
+    ]
+    .iter()
+    .any(|keyword| sql.eq_ignore_ascii_case(keyword))
+    {
+        return true;
+    }
+    let unsigned = sql.strip_prefix(['-', '+']).unwrap_or(sql);
+    unsigned.bytes().any(|byte| byte.is_ascii_digit())
+        && unsigned
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || byte == b'.')
+        && unsigned.bytes().filter(|&byte| byte == b'.').count() <= 1
+}
 
 impl DdlGenerator {
+    /// The `DEFAULT` expression of a `dbgenerated("…")`: as written on
+    /// PostgreSQL, which takes any expression there; on MySQL and SQLite, in
+    /// parentheses unless it is a number or a keyword constant, because they
+    /// take nothing else bare (and MySQL takes only an expression on a `TEXT`
+    /// or `JSON` column, so a string goes in parentheses too).
+    fn db_generated_default_sql(&self, sql: &str) -> String {
+        let sql = sql.trim();
+        match self.provider {
+            DatabaseProvider::Postgres => sql.to_string(),
+            DatabaseProvider::Mysql | DatabaseProvider::Sqlite
+                if is_bare_default_literal(sql) || strip_outer_parens(sql) != sql =>
+            {
+                sql.to_string()
+            }
+            DatabaseProvider::Mysql | DatabaseProvider::Sqlite => format!("({sql})"),
+        }
+    }
+
+    /// The `DEFAULT` the schema gives a column, if it gives one in SQL (see
+    /// [`writes_sql_default`]).
+    pub(crate) fn declared_default_sql(&self, field: &FieldIr) -> Result<Option<String>> {
+        match &field.default_value {
+            Some(DefaultValue::Function(function)) if !writes_sql_default(function) => Ok(None),
+            Some(default) => self
+                .generate_default_value(default, &field.field_type)
+                .map(Some),
+            None => Ok(None),
+        }
+    }
+
     /// Render a default while preserving literal case and escaping.
     ///
     /// Boolean literals follow introspection: TRUE/FALSE on PostgreSQL, 1/0 on
@@ -43,6 +110,13 @@ impl DdlGenerator {
                     }
                     DatabaseProvider::Mysql => Ok(self.mysql_current_timestamp(field_type)),
                 },
+                _ if !writes_sql_default(func) => Err(MigrationError::ValidationError(format!(
+                    "{}() has no SQL DEFAULT to write",
+                    func.name
+                ))),
+                "dbgenerated" => Ok(self.db_generated_default_sql(
+                    func.db_generated_sql().unwrap_or_default(),
+                )),
                 _ => Ok(format!("{}()", func.name)),
             },
             DefaultValue::Array(values) => self.generate_array_default_value(values, field_type),
@@ -123,16 +197,16 @@ impl DdlGenerator {
     }
 
     /// Return the default used by the diff, preserving literal case because
-    /// changes can emit it verbatim. Exclude autoincrement, which belongs to the
-    /// column definition, and include the implicit default supplied by
+    /// changes can emit it verbatim. Exclude the defaults that have no
+    /// `DEFAULT` clause — `autoincrement()`, which belongs to the column
+    /// definition, the identifiers the engine generates and a bare
+    /// `dbgenerated()` — and include the implicit default supplied by
     /// `@updatedAt` so a later push does not propose dropping it.
     pub fn column_default_sql(&self, field: &FieldIr) -> Result<Option<String>> {
-        match &field.default_value {
-            Some(DefaultValue::Function(f)) if f.name == "autoincrement" => Ok(None),
-            Some(d) => self.generate_default_value(d, &field.field_type).map(Some),
-            None if field.is_updated_at => Ok(Some(self.updated_at_default_sql(&field.field_type))),
-            None => Ok(None),
+        if field.default_value.is_none() && field.is_updated_at {
+            return Ok(Some(self.updated_at_default_sql(&field.field_type)));
         }
+        self.declared_default_sql(field)
     }
 
     /// The `DEFAULT` expression an `@updatedAt` column is created with.

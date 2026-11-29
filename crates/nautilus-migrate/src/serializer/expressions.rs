@@ -15,10 +15,13 @@ use nautilus_schema::{
 
 use super::escape_schema_string;
 use super::types::{can_infer_autoincrement, matching_named_type, parse_inline_enum_variants};
+use crate::utils::is_one_string_literal;
 
 /// Try to produce a `@default(...)` attribute from a raw DEFAULT expression
-/// string as returned by the database. Returns `None` when the default is too
-/// complex to round-trip safely.
+/// string as returned by the database: a literal or a function the schema
+/// names, `dbgenerated("…")` for any other expression. Returns `None` for a
+/// `NULL` default and for a sequence on a column `autoincrement()` cannot
+/// describe.
 pub(super) fn infer_default_attr(
     raw: &str,
     col_type: &str,
@@ -52,7 +55,10 @@ pub(super) fn infer_default_attr(
         return Some(format!("@default({})", t));
     }
 
-    if t.starts_with('\'') && t.ends_with('\'') && t.len() >= 2 {
+    // A JSON document has no literal in the schema, so its default is the
+    // SQL text the database holds.
+    let is_json = matches!(col_type.trim().to_lowercase().as_str(), "json" | "jsonb");
+    if is_one_string_literal(raw.trim()) && !is_json {
         let inner = &raw.trim()[1..raw.trim().len() - 1];
         let base_type = col_type.trim().to_lowercase();
         let base_type = base_type.strip_suffix("[]").unwrap_or(&base_type);
@@ -82,7 +88,15 @@ pub(super) fn infer_default_attr(
         return Some("@default(uuid())".to_string());
     }
 
-    None
+    // Any other expression is kept as the database reports it, so a later
+    // push writes the same default back instead of dropping it.
+    if t.is_empty() || t == "null" {
+        return None;
+    }
+    Some(format!(
+        "@default(dbgenerated(\"{}\"))",
+        escape_schema_string(raw.trim())
+    ))
 }
 
 /// Undo SQL's doubling of the quote that delimits a string literal.
@@ -397,6 +411,30 @@ mod tests {
         assert_eq!(
             infer_default_attr("'DRAFT'", "status", &enums),
             Some("@default(DRAFT)".into())
+        );
+    }
+
+    #[test]
+    fn other_expressions_come_back_as_dbgenerated() {
+        let no_enums: HashMap<String, Vec<String>> = HashMap::new();
+        assert_eq!(
+            infer_default_attr(" random() ", "double precision", &no_enums),
+            Some(r#"@default(dbgenerated("random()"))"#.into())
+        );
+        assert_eq!(
+            infer_default_attr("concat('a', \"b\\c\")", "text", &no_enums),
+            Some(r#"@default(dbgenerated("concat('a', \"b\\c\")"))"#.into())
+        );
+        assert_eq!(
+            infer_default_attr("CURRENT_DATE", "date", &no_enums),
+            Some(r#"@default(dbgenerated("CURRENT_DATE"))"#.into())
+        );
+        for no_default in ["NULL", "null", "  "] {
+            assert_eq!(infer_default_attr(no_default, "text", &no_enums), None);
+        }
+        assert_eq!(
+            infer_default_attr("nextval('seq')", "numeric", &no_enums),
+            None
         );
     }
 

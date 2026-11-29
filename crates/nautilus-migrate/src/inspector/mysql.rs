@@ -3,8 +3,11 @@ use std::collections::HashMap;
 use super::{SchemaInspector, group_mysql_foreign_keys};
 use crate::error::{MigrationError, Result};
 use crate::live::{ComputedKind, LiveColumn, LiveIndex, LiveIndexKind, LiveSchema, LiveTable};
-use crate::normalize::predicates::{normalize_check_expr, normalize_mysql_check_expr};
+use crate::normalize::predicates::{
+    normalize_check_expr, normalize_mysql_check_expr, unescape_mysql_expression,
+};
 use crate::normalize::types::normalize_mysql_type;
+use crate::utils::is_one_string_literal;
 use nautilus_core::TableName;
 use nautilus_schema::ir::BasicIndexType;
 
@@ -354,7 +357,10 @@ fn split_mysql_rows_by_table(
 /// `information_schema` reports the *value* of a literal default, so a string
 /// or enum default arrives unquoted (`basic`, not `'basic'`) and would compare
 /// unequal to the generated DDL forever. An expression default is flagged in
-/// `extra` as `DEFAULT_GENERATED` and is passed through untouched.
+/// `extra` as `DEFAULT_GENERATED` and is read back as the SQL it is
+/// ([`unescape_mysql_expression`]); one that is only a string keeps its
+/// parentheses, because `('x')` is the form a `TEXT` or `JSON` column takes
+/// and `'x'` would be pulled as a literal the DDL writes bare.
 fn mysql_default_literal(
     column_type: &str,
     extra: &str,
@@ -363,7 +369,12 @@ fn mysql_default_literal(
     let default_value = default_value?;
 
     if extra.to_ascii_uppercase().contains("DEFAULT_GENERATED") {
-        return Some(default_value);
+        let expression = unescape_mysql_expression(&default_value);
+        return Some(if is_one_string_literal(&expression) {
+            format!("({expression})")
+        } else {
+            expression
+        });
     }
 
     let base_type = column_type
@@ -389,5 +400,54 @@ fn mysql_default_literal(
         Some(format!("'{}'", default_value.replace('\'', "''")))
     } else {
         Some(default_value)
+    }
+}
+
+#[cfg(test)]
+mod default_tests {
+    use super::*;
+
+    fn generated(reported: &str) -> String {
+        mysql_default_literal(
+            "varchar(40)",
+            "DEFAULT_GENERATED",
+            Some(reported.to_string()),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn expression_defaults_read_back_as_sql() {
+        assert_eq!(generated("uuid()"), "uuid()");
+        assert_eq!(generated("now()"), "now()");
+        assert_eq!(
+            generated(r"concat(_utf8mb4\'it\\\'s\',_latin1\'x\')"),
+            r"concat('it\'s','x')"
+        );
+        assert_eq!(generated(r"_utf8mb4\'[1]\'"), "('[1]')");
+        assert_eq!(generated(r"_utf8mb4\'a\' || _utf8mb4\'b\'"), "'a' || 'b'");
+    }
+
+    #[test]
+    fn literal_defaults_are_quoted_by_column_type() {
+        assert_eq!(
+            mysql_default_literal("varchar(40)", "", Some("it's".to_string())),
+            Some("'it''s'".to_string())
+        );
+        assert_eq!(
+            mysql_default_literal("int", "", Some("-1".to_string())),
+            Some("-1".to_string())
+        );
+    }
+
+    #[test]
+    fn a_string_literal_is_told_from_an_expression() {
+        assert!(is_one_string_literal("'x'"));
+        assert!(is_one_string_literal("'it''s'"));
+        assert!(is_one_string_literal(r"'it\'s'"));
+        assert!(is_one_string_literal("''"));
+        assert!(!is_one_string_literal("'a' || 'b'"));
+        assert!(!is_one_string_literal("concat('a')"));
+        assert!(!is_one_string_literal("'"));
     }
 }

@@ -106,8 +106,8 @@ impl FieldView<'_> {
         self.field.has_min_and_max()
     }
 
-    pub(crate) fn is_database_generated(&self) -> bool {
-        is_database_generated(self.field)
+    pub(crate) fn is_generated_on_insert(&self) -> bool {
+        is_generated_on_insert(self.field)
     }
 
     pub(crate) fn requires_create_value(&self) -> bool {
@@ -123,13 +123,14 @@ impl FieldView<'_> {
     }
 }
 
-/// A computed column or a default function supplied by the database.
+/// A computed column, or a default function that fills the field on insert:
+/// one the database evaluates, or an identifier the engine generates.
 /// Backends decide whether their input API still exposes an override.
-pub(crate) fn is_database_generated(field: &FieldIr) -> bool {
+pub(crate) fn is_generated_on_insert(field: &FieldIr) -> bool {
     field.computed.is_some()
         || matches!(
             &field.default_value,
-            Some(DefaultValue::Function(call)) if call.is_database_generated_default()
+            Some(DefaultValue::Function(call)) if call.is_generated_default()
         )
 }
 

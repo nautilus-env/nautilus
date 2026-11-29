@@ -66,14 +66,16 @@ pub trait LanguageBackend {
     /// Python: `"is_null"` — TypeScript: `"isNull"`
     fn null_suffix(&self) -> &'static str;
 
-    /// Returns `true` for fields whose values are supplied automatically by the
-    /// database: `autoincrement()`, `uuid()`, `uuidv7()`, or `now()`.
+    /// Returns `true` for fields whose values are supplied automatically on
+    /// insert: by the database (`autoincrement()`, `uuid()`, `uuidv7()`,
+    /// `now()`, `dbgenerated()`) or by the engine (`cuid()`, `nanoid()`,
+    /// `ulid()`).
     ///
     /// This implementation is identical for Python and TypeScript.  The Rust
     /// backend intentionally differs (it exposes `now()` fields as writable),
     /// which is why it lives in `type_helpers.rs` and does not use this trait.
     fn is_auto_generated(&self, field: &FieldIr) -> bool {
-        crate::model_view::is_database_generated(field)
+        crate::model_view::is_generated_on_insert(field)
     }
 
     /// Returns the standard string operators (`contains`, `startswith`/`startsWith`,
@@ -283,7 +285,7 @@ pub trait LanguageBackend {
     /// Format an explicit schema default value as a target-language literal.
     fn default_value_literal(&self, default: &DefaultValue) -> Option<String> {
         match default {
-            DefaultValue::Function(function) if function.is_database_generated_default() => {
+            DefaultValue::Function(function) if function.is_generated_default() => {
                 Some(self.null_literal().to_string())
             }
             DefaultValue::Function(_) => None,

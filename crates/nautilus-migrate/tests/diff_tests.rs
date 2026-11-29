@@ -552,6 +552,106 @@ fn uuidv7_default_diff_detects_change_from_uuid_v4_default() {
     )));
 }
 
+fn token_table(col_type: &str, default_value: Option<&str>) -> LiveSchema {
+    common::make_live_schema(vec![LiveTable {
+        name: TableName::new("Token".to_string()),
+        columns: vec![LiveColumn {
+            name: "id".to_string(),
+            col_type: col_type.to_string(),
+            nullable: false,
+            default_value: default_value.map(str::to_string),
+            generated_expr: None,
+            computed_kind: None,
+            check_expr: None,
+            auto_increment: false,
+            self_updating: false,
+        }],
+        primary_key: vec!["id".to_string()],
+        indexes: vec![],
+        check_constraints: vec![],
+        foreign_keys: vec![],
+    }])
+}
+
+fn default_changes(changes: &[Change]) -> Vec<(Option<String>, Option<String>)> {
+    changes
+        .iter()
+        .filter_map(|change| match change {
+            Change::DefaultChanged { from, to, .. } => Some((from.clone(), to.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn dbgenerated_defaults_match_the_live_expression() {
+    for (provider, col_type, schema_sql, live_sql) in [
+        (
+            DatabaseProvider::Postgres,
+            "uuid",
+            "gen_random_uuid()",
+            "gen_random_uuid()",
+        ),
+        (DatabaseProvider::Mysql, "varchar(36)", "uuid()", "uuid()"),
+        (DatabaseProvider::Mysql, "varchar(36)", "(uuid())", "uuid()"),
+        (
+            DatabaseProvider::Sqlite,
+            "TEXT",
+            "lower(hex(randomblob(8)))",
+            "lower(hex(randomblob(8)))",
+        ),
+    ] {
+        let id_type = if col_type == "uuid" { "Uuid" } else { "String" };
+        let target = common::parse(&format!(
+            "model Token {{ id {id_type} @id @default(dbgenerated(\"{schema_sql}\")) }}"
+        ))
+        .unwrap();
+        let live = token_table(col_type, Some(live_sql));
+        let changes = SchemaDiff::compute(&live, &target, provider);
+        assert!(
+            default_changes(&changes).is_empty(),
+            "{provider:?} {schema_sql}: {changes:?}"
+        );
+
+        let changed = token_table(col_type, Some("'other'"));
+        let changes = SchemaDiff::compute(&changed, &target, provider);
+        assert_eq!(
+            default_changes(&changes).len(),
+            1,
+            "{provider:?} {schema_sql}: {changes:?}"
+        );
+    }
+}
+
+#[test]
+fn generated_id_columns_want_no_live_default() {
+    let target = common::parse("model Token { id String @id @default(cuid()) }").unwrap();
+    let changes = SchemaDiff::compute(
+        &token_table("text", None),
+        &target,
+        DatabaseProvider::Postgres,
+    );
+    assert!(default_changes(&changes).is_empty(), "{changes:?}");
+
+    let changes = SchemaDiff::compute(
+        &token_table("text", Some("'fixed'")),
+        &target,
+        DatabaseProvider::Postgres,
+    );
+    assert_eq!(
+        default_changes(&changes),
+        [(Some("'fixed'".to_string()), None)]
+    );
+
+    let bare = common::parse("model Token { id String @id @default(dbgenerated()) }").unwrap();
+    let changes = SchemaDiff::compute(
+        &token_table("text", None),
+        &bare,
+        DatabaseProvider::Postgres,
+    );
+    assert!(default_changes(&changes).is_empty(), "{changes:?}");
+}
+
 fn base_user_table(indexes: Vec<LiveIndex>) -> LiveTable {
     LiveTable {
         name: TableName::new("User".to_string()),

@@ -697,6 +697,38 @@ events and spans (see Added):
   `nautilus-orm` (the CLI) and off in the engine crate, so a Rust client builds
   no OpenTelemetry code. `Executor::db_system_name` names a connector's
   database.
+- **`cuid()`, `nanoid()`, `ulid()` and `dbgenerated()` defaults.** A `String`,
+  `Char(n)` or `VarChar(n)` field can default to `cuid()` (25 characters
+  starting with `c`), `cuid(2)` (a CUID2, 24 characters), `nanoid()` (21
+  URL-safe characters, or `nanoid(n)` with `n` from 2 to 255) or `ulid()` (26
+  characters, ordered by the millisecond they were made), as in Prisma. No
+  database computes these, so the engine generates the value for a `create`, a
+  `createMany` row, the create half of an upsert and a nested create that leave
+  the field out or write it `null`, and the column gets no `DEFAULT`; the
+  generated Rust client does the same when it writes without the engine. A key
+  generated that way is known before the insert, so MySQL reads the row back
+  by it. The validator rejects a `Char` or `VarChar` shorter than the value,
+  and an `@ignore`d required field with one of these defaults, which nothing
+  would fill.
+  `dbgenerated("…")` takes any SQL expression for the column's `DEFAULT`, on
+  any scalar or list field: written as given on PostgreSQL, in parentheses on
+  MySQL and SQLite unless it is a number or a keyword constant
+  (`CURRENT_TIMESTAMP`, `NULL`, …). Write it the way the database reports it
+  back, which is how `db pull` writes it, or the diff sees a change on every
+  push (PostgreSQL adds casts and spaces, MySQL drops spaces). A bare
+  `dbgenerated()` declares that the database fills the column some other way,
+  a trigger for instance, without a `DEFAULT`. Fields with any of these
+  defaults are optional in the create inputs of every client.
+  `db pull` writes a default it has no schema spelling for as `dbgenerated`
+  with the expression the database holds, and a literal default of a `json` or
+  `jsonb` column too; it used to leave them out, so the next `db push` dropped
+  them. The language server completes and describes the new functions, and the
+  VS Code extension highlights them and has snippets for them.
+  For crates that depend on Nautilus directly: `IdGenerator`,
+  `FunctionCall::id_generator`, `is_generated_default` and `db_generated_sql` in
+  the schema crate, where `FunctionCall::args` now keeps number arguments as
+  well as strings and `is_database_generated_default` includes `dbgenerated`;
+  the generators are `nautilus_engine::ids`.
 
 ### Security
 
@@ -777,6 +809,16 @@ events and spans (see Added):
 
 ### Fixed
 
+- **MySQL expression defaults in `db pull` and the diff.** `information_schema`
+  reports an expression default escaped once more and with a character set
+  before each string, `concat(_utf8mb4\'a\',_utf8mb4\'b\')` for
+  `concat('a','b')`. The inspector kept that text, which is not SQL and never
+  equalled the schema's, so such a default changed on every push. It now reads
+  the expression back as written, and keeps the parentheses of one that is just
+  a string, which a `TEXT` or `JSON` column needs.
+- **A default of two joined strings in `db pull`.** A default such as `'a' ||
+  'b'` starts and ends with a quote, and was pulled as the string `"a' || 'b"`.
+  It now comes back as `dbgenerated("'a' || 'b'")`.
 - **`Bytes` fields written from JavaScript.** The client sent a `Buffer` as
   `{"type":"Buffer","data":[…]}`: `JSON.stringify` hands a replacer what
   `Buffer.toJSON` returned, so the conversion to base64 never ran, and every

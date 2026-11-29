@@ -44,12 +44,19 @@ pub(crate) fn normalize_pg_check_expr(constraint_def: &str) -> String {
 /// quoting, removes outer parentheses, collapses whitespace, and converts SQL
 /// `IN (...)` syntax to the Nautilus bracket form `IN [...]`.
 pub(crate) fn normalize_mysql_check_expr(expr: &str) -> String {
-    let s = unescape_mysql_check_clause(expr.trim());
-    let s = strip_mysql_charset_introducers(&s);
+    let s = unescape_mysql_expression(expr.trim());
     let s = strip_mysql_backtick_quotes(&s);
     let s = strip_all_outer_parens(&s);
     let s = collapse_whitespace(&s);
     convert_in_parens_to_brackets(&s)
+}
+
+/// An expression as `information_schema` reports it on MySQL — a
+/// `CHECK_CLAUSE`, or a `COLUMN_DEFAULT` flagged `DEFAULT_GENERATED` — read
+/// back as SQL: without the extra layer of escaping and the charset
+/// introducers (`concat(_utf8mb4\'a\',…)` -> `concat('a',…)`).
+pub(crate) fn unescape_mysql_expression(s: &str) -> String {
+    strip_mysql_charset_introducers(&unescape_mysql_check_clause(s))
 }
 
 /// Undo the extra layer of backslash escaping MySQL applies to a stored

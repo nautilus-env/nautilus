@@ -426,22 +426,35 @@ fn completion_inside_multiline_extensions_array_suggests_known_extensions() {
 }
 
 #[test]
-fn completion_inside_default_args_excludes_unsupported_functions() {
+fn completion_inside_default_args_lists_the_default_functions() {
     let src = "model User {\n  id Uuid @default()\n}";
     let offset = src.find("@default(").unwrap() + "@default(".len();
     let items = completion(src, offset);
     let labels: Vec<&str> = items.iter().map(|i| i.label.as_str()).collect();
 
-    assert!(labels.contains(&"autoincrement()"), "missing autoincrement");
-    assert!(labels.contains(&"now()"), "missing now");
-    assert!(labels.contains(&"uuid()"), "missing uuid");
-    assert!(labels.contains(&"uuidv7()"), "missing uuidv7");
-    assert!(!labels.contains(&"cuid()"), "unexpected cuid: {:?}", labels);
-    assert!(
-        !labels.contains(&"dbgenerated(\"expr\")"),
-        "unexpected dbgenerated: {:?}",
-        labels
+    for label in [
+        "autoincrement()",
+        "now()",
+        "uuid()",
+        "uuidv7()",
+        "cuid()",
+        "cuid(2)",
+        "nanoid()",
+        "ulid()",
+        "dbgenerated(\"…\")",
+    ] {
+        assert!(labels.contains(&label), "missing {label}: {labels:?}");
+    }
+    let dbgenerated = items
+        .iter()
+        .find(|item| item.label.starts_with("dbgenerated"))
+        .unwrap();
+    assert!(dbgenerated.is_snippet);
+    assert_eq!(
+        dbgenerated.insert_text.as_deref(),
+        Some("dbgenerated(\"$1\")")
     );
+    assert!(!labels.contains(&"env()"), "unexpected env: {labels:?}");
 }
 
 #[test]
@@ -758,7 +771,7 @@ datasource db {
 }
 
 #[test]
-fn hover_on_default_attribute_omits_unsupported_functions() {
+fn hover_on_default_attribute_lists_the_default_functions() {
     let src = r#"
 model User {
   id Uuid @default(uuid())
@@ -767,20 +780,23 @@ model User {
     let offset = src.find("@default").unwrap() + 2;
     let h = hover(src, offset).expect("hover returned None");
 
-    assert!(h.content.contains("autoincrement()"));
-    assert!(h.content.contains("now()"));
-    assert!(h.content.contains("uuid()"));
-    assert!(h.content.contains("uuidv7()"));
-    assert!(
-        !h.content.contains("cuid()"),
-        "unexpected hover: {}",
-        h.content
-    );
-    assert!(
-        !h.content.contains("dbgenerated"),
-        "unexpected hover: {}",
-        h.content
-    );
+    for function in [
+        "autoincrement()",
+        "now()",
+        "uuid()",
+        "uuidv7()",
+        "cuid()",
+        "cuid(2)",
+        "nanoid()",
+        "ulid()",
+        "dbgenerated(\"sql\")",
+    ] {
+        assert!(
+            h.content.contains(function),
+            "missing {function}: {}",
+            h.content
+        );
+    }
 }
 
 #[test]

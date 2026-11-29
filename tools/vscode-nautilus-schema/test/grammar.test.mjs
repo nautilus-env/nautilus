@@ -98,6 +98,26 @@ test("fields, scalar types, modifiers and relation arguments", () => {
   expectScope(tokens, "Cascade", "constant.language.nautilus");
 });
 
+test("default functions", () => {
+  const functions = ["uuid", "uuidv7", "now", "cuid", "nanoid", "ulid", "dbgenerated"];
+  const tokens = tokenize(
+    [
+      "model Sample {",
+      "  a String @default(uuid())",
+      "  b String @default(uuidv7())",
+      "  c DateTime @default(now())",
+      "  d String @default(cuid(2))",
+      "  e String @default(nanoid(10))",
+      "  f String @default(ulid())",
+      '  g String @default(dbgenerated("lower(hex(randomblob(8)))"))',
+      "}",
+    ].join("\n"),
+  );
+  for (const name of functions) {
+    expectScope(tokens, name, "support.function.nautilus");
+  }
+});
+
 test("date, time, network and narrow numeric scalars", () => {
   const types = ["SmallInt", "Float4", "DateTimeTz", "DateTime", "Date", "Time", "Interval", "Inet", "Cidr"];
   const tokens = tokenize(

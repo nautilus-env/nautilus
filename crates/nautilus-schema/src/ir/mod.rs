@@ -17,7 +17,7 @@ use std::collections::HashMap;
 pub use config::{
     DatasourceIr, GeneratorIr, InterfaceKind, JavaGenerationMode, PostgresExtensionIr,
 };
-pub use defaults::{DefaultValue, FunctionCall};
+pub use defaults::{DefaultValue, FunctionCall, IdGenerator};
 pub use index::{
     ALL_INDEX_TYPE_NAMES, BasicIndexType, IndexIr, IndexKind, IndexTypeTag,
     ParseBasicIndexTypeError, PgvectorIndex, PgvectorIndexOptions, PgvectorMethod, PgvectorOpClass,

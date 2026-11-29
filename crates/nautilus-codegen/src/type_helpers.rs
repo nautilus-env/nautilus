@@ -154,13 +154,8 @@ pub fn is_auto_generated(field: &FieldIr) -> bool {
     if field.computed.is_some() {
         return true;
     }
-    if let Some(default) = &field.default_value {
-        matches!(
-            default,
-            DefaultValue::Function(func)
-                if matches!(func.name.as_str(), "autoincrement" | "uuid" | "uuidv7")
-        )
-    } else {
-        false
-    }
+    matches!(
+        &field.default_value,
+        Some(DefaultValue::Function(func)) if func.is_generated_default() && func.name != "now"
+    )
 }

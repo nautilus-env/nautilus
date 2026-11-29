@@ -471,7 +471,22 @@ uuid      Uuid     @default(uuid())
 uuidV7    Uuid     @default(uuidv7()) // PostgreSQL
 role      String   @default("USER")
 active    Boolean  @default(true)
+key       String   @default(cuid())   // cuid(2) for a CUID2
+code      String   @default(nanoid(10))
+traceId   String   @default(ulid())
+weight    Float    @default(dbgenerated("random()"))
 ```
+
+`cuid()`, `cuid(2)`, `nanoid()` / `nanoid(length)` (2 to 255, default 21) and
+`ulid()` take a `String`, `Char(n)` or `VarChar(n)` field long enough for the
+value. No database evaluates them: the engine fills the field in on insert when
+the data leaves it out, and the column gets no `DEFAULT`.
+
+`dbgenerated("sql")` becomes the column's `DEFAULT` as written on PostgreSQL,
+and in parentheses on MySQL and SQLite unless it is a number or a keyword
+constant. It is allowed on any scalar or list field. `dbgenerated()` with no
+argument means the database fills the column itself (a trigger, say) and the
+schema declares no `DEFAULT`.
 
 #### @map("name")
 Maps to physical database column name.
@@ -807,6 +822,8 @@ autoincrement()            // Function call
 uuid()                     // Function call
 uuidv7()                   // Function call (PostgreSQL)
 now()                      // Function call
+cuid(2)                    // Function call with a number argument
+dbgenerated("random()")    // Function call with a string argument
 env("DATABASE_URL")        // Function call with argument
 [userId]                   // Array with single element
 [email, username]          // Array with multiple elements

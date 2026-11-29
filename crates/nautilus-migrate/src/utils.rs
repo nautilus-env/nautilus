@@ -1,5 +1,28 @@
 //! Shared low-level utilities for `nautilus-migrate`.
 
+/// Whether `sql` is exactly one quoted string literal, with its quotes
+/// escaped by doubling or by a backslash: `'it''s'` is one, `'a' || 'b'` is
+/// not.
+pub(crate) fn is_one_string_literal(sql: &str) -> bool {
+    let Some(body) = sql
+        .strip_prefix('\'')
+        .and_then(|rest| rest.strip_suffix('\''))
+    else {
+        return false;
+    };
+    let mut chars = body.chars();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '\\' => {
+                chars.next();
+            }
+            '\'' if chars.next() != Some('\'') => return false,
+            _ => {}
+        }
+    }
+    true
+}
+
 /// Strip a single balanced outer layer of parentheses from `s`, if present.
 ///
 /// Used when comparing DEFAULT expressions: SQLite versions differ on whether

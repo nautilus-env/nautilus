@@ -8,7 +8,7 @@ use crate::type_helpers::{
 };
 use heck::ToPascalCase;
 use nautilus_schema::ast::StorageStrategy;
-use nautilus_schema::ir::{FieldIr, ResolvedFieldType, ScalarType};
+use nautilus_schema::ir::{DefaultValue, FieldIr, IdGenerator, ResolvedFieldType, ScalarType};
 use serde::Serialize;
 
 /// Rust field types, column markers and decoding expressions for the templates.
@@ -54,6 +54,10 @@ pub(super) struct FieldContext {
     /// where it differs from the type its elements bind as; empty otherwise.
     /// See `Column::with_array_element_type`.
     pub(super) array_element_type: &'static str,
+    /// What `unwrap_or_else` calls for the field's `cuid()`, `nanoid()` or
+    /// `ulid()` default when a create leaves it out and no engine runs the
+    /// insert; empty for any other field.
+    pub(super) generated_id: String,
     pub(super) doc_comment: String,
 }
 
@@ -222,6 +226,23 @@ pub(super) fn scalar_field_context(
             ResolvedFieldType::Scalar(ScalarType::Char { .. }) if native_array => "bpchar",
             _ => "",
         },
+        generated_id: generated_id_call(field),
         doc_comment: scalar.doc_comment.clone(),
+    }
+}
+
+/// See [`FieldContext::generated_id`].
+fn generated_id_call(field: &FieldIr) -> String {
+    let Some(DefaultValue::Function(call)) = &field.default_value else {
+        return String::new();
+    };
+    match call.id_generator() {
+        Some(IdGenerator::Cuid) => "nautilus_engine::ids::cuid".to_string(),
+        Some(IdGenerator::Cuid2) => "nautilus_engine::ids::cuid2".to_string(),
+        Some(IdGenerator::Nanoid { length }) => {
+            format!("|| nautilus_engine::ids::nanoid({length})")
+        }
+        Some(IdGenerator::Ulid) => "nautilus_engine::ids::ulid".to_string(),
+        None => String::new(),
     }
 }

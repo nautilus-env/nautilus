@@ -711,6 +711,172 @@ model User {
     }
 }
 
+fn validation_error(source: &str) -> String {
+    match validate_schema(parse(source).unwrap()) {
+        Err(SchemaError::Validation(msg, _)) => msg,
+        other => panic!("expected a validation error for {source}, got {other:?}"),
+    }
+}
+
+#[test]
+fn generated_id_defaults_resolve_to_their_generator() {
+    use nautilus_schema::ir::IdGenerator;
+
+    let source = r#"
+model Token {
+  a String      @id @default(cuid())
+  b String      @default(cuid(2))
+  c String      @default(nanoid())
+  d VarChar(10) @default(nanoid(10))
+  e Char(26)    @default(ulid())
+  f String?     @default(ulid())
+}
+"#;
+    let ir = validate_schema(parse(source).unwrap()).unwrap();
+    let model = &ir.models["Token"];
+    let generator = |name: &str| match model.find_field(name).unwrap().default_value.as_ref() {
+        Some(nautilus_schema::ir::DefaultValue::Function(call)) => {
+            assert!(call.is_generated_default());
+            assert!(!call.is_database_generated_default());
+            call.id_generator()
+        }
+        other => panic!("expected a function default, got {other:?}"),
+    };
+    assert_eq!(generator("a"), Some(IdGenerator::Cuid));
+    assert_eq!(generator("b"), Some(IdGenerator::Cuid2));
+    assert_eq!(
+        generator("c"),
+        Some(IdGenerator::Nanoid {
+            length: IdGenerator::DEFAULT_NANOID_LENGTH
+        })
+    );
+    assert_eq!(generator("d"), Some(IdGenerator::Nanoid { length: 10 }));
+    assert_eq!(generator("e"), Some(IdGenerator::Ulid));
+    assert_eq!(generator("f"), Some(IdGenerator::Ulid));
+}
+
+#[test]
+fn generated_id_defaults_reject_other_types_and_arguments() {
+    for (field, expected) in [
+        (
+            "Int @default(cuid())",
+            "cuid() can only be used with String, Char or VarChar",
+        ),
+        (
+            "Uuid @default(ulid())",
+            "ulid() can only be used with String, Char or VarChar",
+        ),
+        (
+            "Citext @default(nanoid())",
+            "nanoid() can only be used with String",
+        ),
+        ("String @default(cuid(1))", "cuid() takes no argument, or 2"),
+        (
+            "String @default(cuid(\"2\"))",
+            "cuid() takes no argument, or 2",
+        ),
+        (
+            "String @default(nanoid(1))",
+            "nanoid() takes no argument, or a length between 2 and 255",
+        ),
+        ("String @default(nanoid(256))", "between 2 and 255"),
+        ("String @default(nanoid(10.5))", "between 2 and 255"),
+        ("String @default(nanoid(10, 2))", "between 2 and 255"),
+        ("String @default(ulid(26))", "ulid() takes no arguments"),
+        (
+            "VarChar(24) @default(cuid())",
+            "is VarChar(24) but its default generates 25 characters",
+        ),
+        (
+            "Char(20) @default(nanoid())",
+            "is Char(20) but its default generates 21 characters",
+        ),
+    ] {
+        let source = format!("model Token {{\n  id Int @id\n  value {field}\n}}\n");
+        let msg = validation_error(&source);
+        assert!(msg.contains(expected), "{field}: {msg}");
+        assert!(
+            msg.contains("'value'") && msg.contains("'Token'"),
+            "{field}: {msg}"
+        );
+    }
+    let array =
+        validation_error("model Token {\n  id Int @id\n  value String[] @default(cuid())\n}\n");
+    assert!(array.contains("must be an array literal"), "{array}");
+}
+
+#[test]
+fn dbgenerated_defaults_carry_their_sql_on_any_scalar_or_list() {
+    let source = r#"
+enum Role {
+  USER
+  ADMIN
+}
+
+model Item {
+  id    Uuid     @id @default(dbgenerated("gen_random_uuid()"))
+  seq   Int      @default(dbgenerated("nextval('item_seq'::regclass)"))
+  tags  String[] @default(dbgenerated("ARRAY['a']::text[]"))
+  role  Role     @default(dbgenerated("'USER'"))
+  stamp String   @default(dbgenerated())
+}
+"#;
+    let ir = validate_schema(parse(source).unwrap()).unwrap();
+    let model = &ir.models["Item"];
+    let call = |name: &str| match model.find_field(name).unwrap().default_value.clone() {
+        Some(nautilus_schema::ir::DefaultValue::Function(call)) => call,
+        other => panic!("expected a function default, got {other:?}"),
+    };
+    assert_eq!(call("id").db_generated_sql(), Some("gen_random_uuid()"));
+    assert_eq!(
+        call("seq").db_generated_sql(),
+        Some("nextval('item_seq'::regclass)")
+    );
+    assert_eq!(call("tags").db_generated_sql(), Some("ARRAY['a']::text[]"));
+    assert_eq!(call("role").db_generated_sql(), Some("'USER'"));
+    assert_eq!(call("stamp").db_generated_sql(), None);
+    for name in ["id", "seq", "tags", "role", "stamp"] {
+        assert!(call(name).is_database_generated_default(), "{name}");
+        assert_eq!(call(name).id_generator(), None, "{name}");
+    }
+}
+
+#[test]
+fn dbgenerated_defaults_take_one_non_empty_string() {
+    for args in ["\"\"", "\"  \"", "1", "\"a\", \"b\"", "now()"] {
+        let source = format!(
+            "model Item {{\n  id Int @id\n  value String @default(dbgenerated({args}))\n}}\n"
+        );
+        let msg = validation_error(&source);
+        assert!(
+            msg.contains("dbgenerated() takes the SQL expression"),
+            "{args}: {msg}"
+        );
+    }
+    let relation = validation_error(
+        "model User {\n  id Int @id\n  posts Post[] @default(dbgenerated(\"x\"))\n}\n\nmodel Post {\n  id Int @id\n  authorId Int\n  author User @relation(fields: [authorId], references: [id])\n}\n",
+    );
+    assert!(relation.contains("cannot use @default"), "{relation}");
+}
+
+#[test]
+fn an_ignored_required_field_cannot_rely_on_a_generated_id() {
+    let msg = validation_error(
+        "model Token {\n  id Int @id\n  value String @default(cuid()) @ignore\n}\n",
+    );
+    assert!(
+        msg.contains("is @ignore'd but required") && msg.contains("@default(cuid())"),
+        "{msg}"
+    );
+    for field in [
+        "value String? @default(cuid()) @ignore",
+        "value String @default(dbgenerated(\"'x'\")) @ignore",
+    ] {
+        let source = format!("model Token {{\n  id Int @id\n  {field}\n}}\n");
+        validate_schema(parse(&source).unwrap()).expect(field);
+    }
+}
+
 #[test]
 fn test_default_now_on_int() {
     let source = r#"

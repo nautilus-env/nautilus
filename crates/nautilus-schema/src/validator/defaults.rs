@@ -35,6 +35,11 @@ impl SchemaValidator<'_> {
                         field_type, elements, *span, field_name, model_name,
                     );
                 }
+                Expr::FunctionCall { name, args, span } if name.value == "dbgenerated" => {
+                    self.validate_dbgenerated_default(
+                        field_type, args, *span, field_name, model_name,
+                    );
+                }
                 _ => {
                     self.errors.push_back(SchemaError::Validation(
                         format!(
@@ -237,7 +242,7 @@ impl SchemaValidator<'_> {
         &mut self,
         field_type: &FieldType,
         func_name: &str,
-        _args: &[Expr],
+        args: &[Expr],
         span: Span,
         field_name: &str,
         model_name: &str,
@@ -303,12 +308,142 @@ impl SchemaValidator<'_> {
                     ));
                 }
             }
+            "cuid" | "nanoid" | "ulid" => {
+                self.validate_id_generator_default(
+                    field_type, func_name, args, span, field_name, model_name,
+                );
+            }
+            "dbgenerated" => {
+                self.validate_dbgenerated_default(field_type, args, span, field_name, model_name);
+            }
             "env" => {}
             _ => {
                 self.errors.push_back(SchemaError::Validation(
                     format!(
                         "Unknown function '{}' in default value for field '{}' in model '{}'",
                         func_name, field_name, model_name
+                    ),
+                    span,
+                ));
+            }
+        }
+    }
+
+    /// `cuid()`, `cuid(2)`, `nanoid()`, `nanoid(length)` and `ulid()`: text
+    /// the engine generates, so the column has to hold every character of it.
+    fn validate_id_generator_default(
+        &mut self,
+        field_type: &FieldType,
+        func_name: &str,
+        args: &[Expr],
+        span: Span,
+        field_name: &str,
+        model_name: &str,
+    ) {
+        let number_arg = match args {
+            [] => None,
+            [Expr::Literal(Literal::Number(value, _))] => Some(value.as_str()),
+            _ => Some(""),
+        };
+        let generator = match (func_name, number_arg) {
+            ("cuid", None) => Ok(IdGenerator::Cuid),
+            ("cuid", Some("2")) => Ok(IdGenerator::Cuid2),
+            ("cuid", Some(_)) => {
+                Err("cuid() takes no argument, or 2 for a CUID2: cuid(2)".to_string())
+            }
+            ("nanoid", None) => Ok(IdGenerator::Nanoid {
+                length: IdGenerator::DEFAULT_NANOID_LENGTH,
+            }),
+            ("nanoid", Some(length)) => length
+                .parse::<usize>()
+                .ok()
+                .filter(|length| {
+                    (IdGenerator::MIN_NANOID_LENGTH..=IdGenerator::MAX_NANOID_LENGTH)
+                        .contains(length)
+                })
+                .map(|length| IdGenerator::Nanoid { length })
+                .ok_or_else(|| {
+                    format!(
+                        "nanoid() takes no argument, or a length between {} and {}: nanoid(10)",
+                        IdGenerator::MIN_NANOID_LENGTH,
+                        IdGenerator::MAX_NANOID_LENGTH
+                    )
+                }),
+            (_, None) => Ok(IdGenerator::Ulid),
+            (_, Some(_)) => Err("ulid() takes no arguments".to_string()),
+        };
+        let generator = match generator {
+            Ok(generator) => generator,
+            Err(message) => {
+                self.errors.push_back(SchemaError::Validation(
+                    format!("{message} (field '{field_name}' in model '{model_name}')"),
+                    span,
+                ));
+                return;
+            }
+        };
+
+        let column_length = match field_type {
+            FieldType::String => None,
+            FieldType::Char { length } | FieldType::VarChar { length } => Some(*length),
+            _ => {
+                self.errors.push_back(SchemaError::Validation(
+                    format!(
+                        "{}() can only be used with String, Char or VarChar fields, but field '{}' in model '{}' has type {:?}",
+                        func_name, field_name, model_name, field_type
+                    ),
+                    span,
+                ));
+                return;
+            }
+        };
+        if let Some(length) = column_length
+            && (length as usize) < generator.length()
+        {
+            self.errors.push_back(SchemaError::Validation(
+                format!(
+                    "Field '{}' in model '{}' is {} but its default generates {} characters",
+                    field_name,
+                    model_name,
+                    field_type,
+                    generator.length()
+                ),
+                span,
+            ));
+        }
+    }
+
+    /// `dbgenerated("sql")` becomes the column's `DEFAULT` as written, and a
+    /// bare `dbgenerated()` leaves the value to the database (a trigger, say)
+    /// without a `DEFAULT` of the schema's.
+    fn validate_dbgenerated_default(
+        &mut self,
+        field_type: &FieldType,
+        args: &[Expr],
+        span: Span,
+        field_name: &str,
+        model_name: &str,
+    ) {
+        if let FieldType::UserType(type_name) = field_type
+            && self.models.contains_key(type_name)
+        {
+            self.errors.push_back(SchemaError::Validation(
+                format!(
+                    "Relation field '{}' in model '{}' cannot use @default",
+                    field_name, model_name
+                ),
+                span,
+            ));
+            return;
+        }
+        match args {
+            [] => {}
+            [Expr::Literal(Literal::String(sql, _))] if !sql.trim().is_empty() => {}
+            _ => {
+                self.errors.push_back(SchemaError::Validation(
+                    format!(
+                        "dbgenerated() takes the SQL expression of the column's DEFAULT as one string, as in dbgenerated(\"gen_random_uuid()\"), or nothing (field '{}' in model '{}')",
+                        field_name, model_name
                     ),
                     span,
                 ));

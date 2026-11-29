@@ -63,20 +63,7 @@ impl DiffApplier<'_> {
         now_required: bool,
     ) -> Result<Vec<String>> {
         let field = self.find_field(table, column)?;
-        let default_sql = match &field.default_value {
-            Some(default)
-                if !matches!(
-                    default,
-                    DefaultValue::Function(func) if func.name == "autoincrement"
-                ) =>
-            {
-                Some(
-                    self.ddl
-                        .generate_default_value(default, &field.field_type)?,
-                )
-            }
-            _ => None,
-        };
+        let default_sql = self.ddl.declared_default_sql(field)?;
         let col_def = self.mysql_full_col_def(table, field)?;
 
         self.materialize_provider_plan(

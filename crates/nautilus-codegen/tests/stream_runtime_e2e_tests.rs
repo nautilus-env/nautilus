@@ -1129,6 +1129,44 @@ model Blob {
     );
 }
 
+/// A Python create leaves out the fields whose `cuid()`, `nanoid()` and
+/// `ulid()` defaults the engine generates, in `create`, `create_many` and a
+/// nested create alike, and reads the generated values back as `str`.
+#[test]
+fn generated_python_creates_rows_with_generated_ids() {
+    let Some(values) = run_generated_python(
+        r#"
+datasource db { provider = "sqlite" url = env("DATABASE_URL") }
+generator client { provider = "nautilus-client-py" interface = "async" output = "./pyclient" }
+model Ticket {
+  id    String  @id @default(cuid())
+  code  String  @default(nanoid(8))
+  stamp String? @default(ulid())
+  label String  @default(dbgenerated("'draft'"))
+  name  String
+  notes Note[]
+  @@map("tickets")
+}
+model Note {
+  id       String @id @default(nanoid())
+  ticketId String @map("ticket_id")
+  ticket   Ticket @relation(fields: [ticketId], references: [id])
+  body     String
+  @@map("notes")
+}
+"#,
+        "generated_ids.sqlite",
+        (
+            "run_python_generated_ids.py",
+            include_str!("fixtures/stream_runtime_e2e/run_python_generated_ids.py"),
+        ),
+        "Python generated ids",
+    ) else {
+        return;
+    };
+    assert_eq!(values.get("generated_ids").map(String::as_str), Some("ok"));
+}
+
 /// `group_by` and `aggregate` take Python or schema field names. Grouped
 /// fields come back under the Python names the result types declare; a field
 /// inside `_count`, `_min`, … under the spelling the request used, or its

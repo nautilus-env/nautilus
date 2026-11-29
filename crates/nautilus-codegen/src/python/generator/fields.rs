@@ -284,7 +284,7 @@ pub(super) fn build_scalar_fields(
             is_required: scalar.requires_create_value(),
         });
 
-        let is_auto_pk = scalar.is_database_generated() && scalar.is_pk;
+        let is_auto_pk = scalar.is_generated_on_insert() && scalar.is_pk;
         if !is_auto_pk {
             let operator_type = match (&list_types, scalar.numeric_scalar()) {
                 (Some(types), _) => types.update_name.clone(),

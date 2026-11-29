@@ -11,7 +11,10 @@ fn format_default_value(default: &DefaultValue) -> String {
         }
         DefaultValue::EnumVariant(value) => value.clone(),
         DefaultValue::Function(call) if call.args.is_empty() => format!("{}()", call.name),
-        DefaultValue::Function(call) => format!("{}({})", call.name, call.args.join(", ")),
+        DefaultValue::Function(call) => match call.db_generated_sql() {
+            Some(sql) => format!("dbgenerated(\"{}\")", sql.replace('"', "\\\"")),
+            None => format!("{}({})", call.name, call.args.join(", ")),
+        },
     }
 }
 

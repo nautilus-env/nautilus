@@ -132,7 +132,7 @@ pub fn imports_for_scalar(scalar: &ScalarType) -> BTreeSet<String> {
 }
 
 pub fn is_auto_generated(field: &FieldIr) -> bool {
-    field.is_updated_at || crate::model_view::is_database_generated(field)
+    field.is_updated_at || crate::model_view::is_generated_on_insert(field)
 }
 
 pub fn is_writable_on_create(field: &FieldIr) -> bool {

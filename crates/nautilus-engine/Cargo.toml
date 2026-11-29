@@ -47,6 +47,8 @@ nautilus-core = { workspace = true }
 nautilus-dialect = { workspace = true }
 nautilus-migrate = { workspace = true }
 uuid = { workspace = true, features = ["v4"] }
+getrandom = "0.4"
+sha3 = { version = "0.11", default-features = false }
 time = { workspace = true }
 rust_decimal = { workspace = true }
 futures = { workspace = true }

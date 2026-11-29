@@ -1,7 +1,8 @@
 use super::{assert_user, fixture, input, user_value};
 use nautilus_client::{
     Account, AccountCreateEntry, AccountCreateInput, AccountDeleteArgs, AccountUpdateArgs, AccountUpdateInput,
-    AccountUpsertArgs, EngineMode, EventControl, EventPhase, User, UserCountArgs,
+    AccountUpsertArgs, EngineMode, EventControl, EventPhase, Ticket, TicketCreateInput, User,
+    UserCountArgs,
     UserCreateEventContext, UserUpdateArgs, UserUpdateEventContext, UserUpdateInput,
     UserUpsertArgs,
 };
@@ -451,6 +452,56 @@ impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for CapturedLog {
 
     fn make_writer(&'a self) -> Self::Writer {
         self.clone()
+    }
+}
+
+/// The values of `cuid()`, `cuid(2)`, `nanoid()` and `ulid()` defaults come
+/// out of a create in every mode: from the engine, or from the client when it
+/// writes without one.
+#[tokio::test]
+async fn generated_ids_fill_a_create_in_every_mode() {
+    for mode in [EngineMode::Auto, EngineMode::Always, EngineMode::Never] {
+        let (_state, client, _dir) = fixture().await;
+        let client = client.with_engine_mode(mode);
+        let tickets = Ticket::nautilus(&client);
+        let first = tickets
+            .create(TicketCreateInput {
+                name: Some("a".into()),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        let second = tickets
+            .create(TicketCreateInput {
+                name: Some("b".into()),
+                stamp: Some(None),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        for ticket in [&first, &second] {
+            assert!(
+                ticket.id.len() == 25 && ticket.id.starts_with('c'),
+                "{mode:?}: {}",
+                ticket.id
+            );
+            assert_eq!(ticket.ref2.len(), 24, "{mode:?}: {}", ticket.ref2);
+            assert_eq!(ticket.code.len(), 8, "{mode:?}: {}", ticket.code);
+            assert_eq!(ticket.stamp.as_deref().map(str::len), Some(26), "{mode:?}");
+            assert_eq!(ticket.label, "draft", "{mode:?}");
+        }
+        assert_ne!(first.id, second.id, "{mode:?}");
+
+        let kept = tickets
+            .create(TicketCreateInput {
+                id: Some("mine".into()),
+                code: Some("given".into()),
+                name: Some("c".into()),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!((kept.id.as_str(), kept.code.as_str()), ("mine", "given"), "{mode:?}");
     }
 }
 

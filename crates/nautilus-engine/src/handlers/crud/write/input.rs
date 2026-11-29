@@ -3,13 +3,18 @@
 //! Every write path shares them: which keys a model accepts, how an atomic
 //! operator becomes an expression over the column's current value, when an
 //! explicit `null` means the database's own default should fill the column,
-//! and where `updatedAt` takes its value from. Having one owner for them is
+//! which identifiers the engine generates itself, and where `updatedAt` takes
+//! its value from. Having one owner for them is
 //! what keeps a create and the create half of an upsert writing the same row.
+
+use std::borrow::Cow;
 
 use nautilus_core::{Assignment, BinaryOp, ColumnMarker, Expr, Value};
 use nautilus_protocol::ProtocolError;
 use nautilus_schema::ast::StorageStrategy;
-use nautilus_schema::ir::{DefaultValue, FieldIr, ModelIr, ResolvedFieldType, ScalarType};
+use nautilus_schema::ir::{
+    DefaultValue, FieldIr, IdGenerator, ModelIr, ResolvedFieldType, ScalarType,
+};
 use serde_json::{Map as JsonMap, Value as JsonValue};
 
 use crate::conversion::json_to_value_field;
@@ -383,6 +388,67 @@ fn convert_field_input(
             .map(Value::Array);
     }
     json_to_value_field(json_val, &field.field_type)
+}
+
+/// The generator of a field whose `@default` is one the engine fills in.
+fn id_generator(field: &FieldIr) -> Option<IdGenerator> {
+    match &field.default_value {
+        Some(DefaultValue::Function(call)) => call.id_generator(),
+        _ => None,
+    }
+}
+
+/// The data of one inserted row with the identifiers the engine generates:
+/// a `cuid()`, `nanoid()` or `ulid()` field the row leaves out or writes as
+/// `null` gets a fresh value, under its field name.
+///
+/// It runs once per row, before anything reads the data, so the insert and
+/// the read-back of a backend without `RETURNING` agree on the value.
+pub(super) fn with_generated_ids<'a>(
+    model: &ModelIr,
+    data_obj: &'a JsonMap<String, JsonValue>,
+) -> Cow<'a, JsonMap<String, JsonValue>> {
+    let mut data = Cow::Borrowed(data_obj);
+    for field in &model.fields {
+        let Some(generator) = id_generator(field) else {
+            continue;
+        };
+        if row_field_json(&data, field).is_some_and(|value| !value.is_null()) {
+            continue;
+        }
+        let data = data.to_mut();
+        data.remove(&field.db_name);
+        data.insert(
+            field.logical_name.clone(),
+            JsonValue::String(crate::ids::generate(generator)),
+        );
+    }
+    data
+}
+
+/// The rows of a `createMany` with [`with_generated_ids`] applied to each,
+/// borrowed as they are when the model generates none.
+pub(super) fn rows_with_generated_ids<'a>(
+    model: &ModelIr,
+    rows: &'a [JsonValue],
+) -> Cow<'a, [JsonValue]> {
+    if !model
+        .fields
+        .iter()
+        .any(|field| id_generator(field).is_some())
+    {
+        return Cow::Borrowed(rows);
+    }
+    Cow::Owned(
+        rows.iter()
+            .map(|row| match row.as_object() {
+                Some(data_obj) => {
+                    JsonValue::Object(with_generated_ids(model, data_obj).into_owned())
+                }
+                None => row.clone(),
+            })
+            .collect(),
+    )
 }
 
 /// The columns and bound values of one inserted row.

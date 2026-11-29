@@ -1,0 +1,35 @@
+---
+source: crates/nautilus-codegen/tests/snapshot/inputs.rs
+expression: snapshot_value
+---
+    /// Execute the create query.
+    pub(crate) async fn exec(self) -> nautilus_core::Result<Token> {
+        use nautilus_core::*;
+        use std::convert::Into;
+
+        let mut columns = Vec::with_capacity(6);
+        let mut values = Vec::with_capacity(6);
+        columns.push(ColumnMarker::from_static("Token", "id"));
+        values.push(Value::from(
+            self.id.unwrap_or_else(nautilus_engine::ids::cuid),
+        ));
+        columns.push(ColumnMarker::from_static("Token", "ref2"));
+        values.push(Value::from(
+            self.ref2.unwrap_or_else(nautilus_engine::ids::cuid2),
+        ));
+        columns.push(ColumnMarker::from_static("Token", "short"));
+        values.push(Value::from(
+            self.short.unwrap_or_else(|| nautilus_engine::ids::nanoid(8)),
+        ));
+        columns.push(ColumnMarker::from_static("Token", "stamp"));
+        values.push(Value::from(
+            self.stamp.flatten().unwrap_or_else(nautilus_engine::ids::ulid),
+        ));
+        if let Some(value) = self.label {
+            columns.push(ColumnMarker::from_static("Token", "label"));
+            values.push(Value::from(value));
+        }
+        if let Some(value) = self.name {
+            columns.push(ColumnMarker::from_static("Token", "name"));
+            values.push(Value::from(value));
+        }

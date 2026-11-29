@@ -47,3 +47,14 @@ model Account {
 
   @@map("accounts")
 }
+
+model Ticket {
+  id    String  @id @default(cuid())
+  ref2  String  @default(cuid(2))
+  code  String  @default(nanoid(8))
+  stamp String? @default(ulid())
+  label String  @default(dbgenerated("'draft'"))
+  name  String
+
+  @@map("tickets")
+}

@@ -80,6 +80,69 @@ model User {
 }
 
 #[test]
+fn test_generated_id_defaults_are_optional_and_filled_without_the_engine() {
+    let ir = validate(
+        r#"
+model Token {
+  id    String  @id @default(cuid())
+  ref2  String  @default(cuid(2))
+  short String  @default(nanoid(8))
+  stamp String? @default(ulid())
+  label String  @default(dbgenerated("'draft'"))
+  name  String
+}
+"#,
+    );
+
+    let py_models = generate_all_python_models(&ir, false, 0)
+        .expect("generate_all_python_models should succeed");
+    let py_code = generated_python_file(&py_models, "token.py");
+    let py_create_input = section_until(
+        py_code,
+        "class TokenCreateInput",
+        "\n\nclass TokenUpdateInput",
+    );
+    assert!(
+        py_create_input.contains("name: Required[str]"),
+        "{py_create_input}"
+    );
+    for field in ["id", "ref2", "short", "label"] {
+        assert!(
+            py_create_input.contains(&format!("{field}: NotRequired[str]")),
+            "{field} should be optional in the Python create input:\n{py_create_input}"
+        );
+    }
+
+    let (_js_models, dts_models) =
+        generate_all_js_models(&ir).expect("generate_all_js_models should succeed");
+    let js_code = generated_named_file(&dts_models, "token.d.ts");
+    let js_create_input = section_until(
+        js_code,
+        "export interface TokenCreateInput",
+        "\n\nexport interface TokenUpdateInput",
+    );
+    assert!(
+        js_create_input.contains("  name: string;"),
+        "{js_create_input}"
+    );
+    for field in ["id", "ref2", "short", "stamp", "label"] {
+        assert!(
+            !js_create_input.contains(&format!("\n  {field}")),
+            "{field} is generated, so the TypeScript create input leaves it out:\n{js_create_input}"
+        );
+    }
+
+    let models = generate_all_models(&ir, false).expect("generate_all_models should succeed");
+    let code = models.get("Token").expect("Token model missing");
+    let exec = section_until(
+        code,
+        "    /// Execute the create query.",
+        "        let mut builder = Insert::into_table",
+    );
+    assert_codegen_snapshot!("rust_create_fills_generated_ids", exec);
+}
+
+#[test]
 fn test_python_create_many_normalizes_mapped_fields() {
     let ir = validate(
         r#"

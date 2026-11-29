@@ -125,7 +125,7 @@ pub(super) fn build_scalar_fields(
         sets.has_list_filters |= list_element_type.is_some();
         let input_ts_type = exact_input_ts_type(field, input_element_type);
         let raw_base_type = get_base_ts_type(field, &ir.enums);
-        let auto_generated = scalar.is_database_generated();
+        let auto_generated = scalar.is_generated_on_insert();
         let default_val = get_ts_default_value(field);
 
         sets.scalar.push(JsFieldContext {

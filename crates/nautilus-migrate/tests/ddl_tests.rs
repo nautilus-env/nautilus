@@ -121,6 +121,92 @@ model User {
     );
 }
 
+fn create_table_sql(provider: DatabaseProvider, source: &str) -> String {
+    let ir = common::parse(source).unwrap();
+    DdlGenerator::new(provider)
+        .generate_create_tables(&ir)
+        .unwrap()
+        .into_iter()
+        .find(|sql| sql.contains("CREATE TABLE"))
+        .expect("missing create table statement")
+}
+
+#[test]
+fn generated_id_columns_have_no_sql_default() {
+    let source = r#"
+model Token {
+  a String  @id @default(cuid())
+  b String  @default(cuid(2))
+  c String  @default(nanoid(10))
+  d String  @default(ulid())
+  e String? @default(dbgenerated())
+}
+"#;
+    for provider in [
+        DatabaseProvider::Postgres,
+        DatabaseProvider::Mysql,
+        DatabaseProvider::Sqlite,
+    ] {
+        let sql = create_table_sql(provider, source);
+        assert!(!sql.contains("DEFAULT"), "{provider:?}: {sql}");
+        assert!(!sql.contains("cuid") && !sql.contains("ulid"), "{sql}");
+    }
+}
+
+#[test]
+fn dbgenerated_defaults_go_where_each_provider_takes_them() {
+    let source = r#"
+model Item {
+  id    Int    @id
+  token String @default(dbgenerated("lower(hex(randomblob(8)))"))
+  label String @default(dbgenerated("'draft'"))
+  rank  Int    @default(dbgenerated("-1"))
+  stamp String @default(dbgenerated("CURRENT_TIMESTAMP"))
+  code  String @default(dbgenerated("('a' || 'b')"))
+  pair  String @default(dbgenerated("'a' || 'b'"))
+}
+"#;
+    let column = |sql: &str, name: &str, quote: char| -> String {
+        let start = sql
+            .find(&format!("{quote}{name}{quote}"))
+            .unwrap_or_else(|| panic!("no column {name} in {sql}"));
+        let rest = &sql[start..];
+        let end = rest.find(",\n").or_else(|| rest.find("\n")).unwrap();
+        rest[..end].to_string()
+    };
+
+    let postgres = create_table_sql(DatabaseProvider::Postgres, source);
+    for (name, default) in [
+        ("token", "DEFAULT lower(hex(randomblob(8)))"),
+        ("label", "DEFAULT 'draft'"),
+        ("rank", "DEFAULT -1"),
+        ("stamp", "DEFAULT CURRENT_TIMESTAMP"),
+        ("code", "DEFAULT ('a' || 'b')"),
+        ("pair", "DEFAULT 'a' || 'b'"),
+    ] {
+        let column = column(&postgres, name, '"');
+        assert!(column.ends_with(default), "{column}");
+    }
+
+    for (provider, quote) in [
+        (DatabaseProvider::Mysql, '`'),
+        (DatabaseProvider::Sqlite, '"'),
+    ] {
+        let sql = create_table_sql(provider, source);
+        for (name, default) in [
+            ("token", "DEFAULT (lower(hex(randomblob(8))))"),
+            ("label", "DEFAULT ('draft')"),
+            ("rank", "DEFAULT -1"),
+            ("stamp", "DEFAULT CURRENT_TIMESTAMP"),
+            ("code", "DEFAULT ('a' || 'b')"),
+            ("pair", "DEFAULT ('a' || 'b')"),
+        ] {
+            let column = column(&sql, name, quote);
+            assert!(column.ends_with(default), "{provider:?}: {column}");
+        }
+    }
+}
+
 #[test]
 fn test_generate_postgres_ddl_with_extension_backed_scalar_types() {
     let source = r#"

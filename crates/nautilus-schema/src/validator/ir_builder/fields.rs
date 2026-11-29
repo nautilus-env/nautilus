@@ -383,12 +383,11 @@ impl SchemaValidator<'_> {
                 name: name.value.clone(),
                 args: args
                     .iter()
-                    .filter_map(|arg| {
-                        if let Expr::Literal(Literal::String(s, _)) = arg {
+                    .filter_map(|arg| match arg {
+                        Expr::Literal(Literal::String(s, _) | Literal::Number(s, _)) => {
                             Some(s.clone())
-                        } else {
-                            None
                         }
+                        _ => None,
                     })
                     .collect(),
             })),

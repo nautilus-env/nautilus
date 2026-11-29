@@ -13,7 +13,7 @@ use nautilus_protocol::{
 use nautilus_schema::ir::{FieldIr, ModelIr};
 use serde_json::Value as JsonValue;
 
-use super::input::{insert_columns, update_assignments};
+use super::input::{insert_columns, update_assignments, with_generated_ids};
 use super::read_back::read_back_upserted_row;
 use crate::conversion::{count_result, mutation_result};
 use crate::filter::qualify_filter_columns;
@@ -103,7 +103,8 @@ async fn execute_upsert(
 
     let target_fields = unique_conflict_target(model, &params.filter)?;
 
-    let (columns, values) = insert_columns(state, model, create_obj)?;
+    let create_obj = with_generated_ids(model, create_obj);
+    let (columns, values) = insert_columns(state, model, &create_obj)?;
 
     for target in &target_fields {
         if !columns.iter().any(|column| column.name == target.db_name) {

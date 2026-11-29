@@ -83,6 +83,7 @@ pub(super) fn build_relation_fields(
                 takes_list_filters: false,
                 element_rust_type: String::new(),
                 array_element_type: "",
+                generated_id: String::new(),
                 doc_comment: crate::schema_docs::field_modifier_doc(view.model, field),
             }
         })

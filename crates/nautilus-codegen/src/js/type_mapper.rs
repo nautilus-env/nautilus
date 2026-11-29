@@ -33,8 +33,8 @@ pub fn get_base_ts_type(
     JsBackend.get_base_type(field, enums)
 }
 
-/// Returns `true` for fields whose values are supplied automatically by the
-/// database (`autoincrement()`, `uuid()`, `uuidv7()`, `now()`).
+/// Returns `true` for fields whose values are supplied automatically on
+/// insert, by the database or by the engine (`cuid()`, `nanoid()`, `ulid()`).
 pub fn is_auto_generated(field: &FieldIr) -> bool {
     JsBackend.is_auto_generated(field)
 }

@@ -13,7 +13,7 @@ use nautilus_protocol::{
 use nautilus_schema::ir::ModelIr;
 use serde_json::Value as JsonValue;
 
-use super::input::{ensure_known_data_keys, insert_columns};
+use super::input::{ensure_known_data_keys, insert_columns, with_generated_ids};
 use super::read_back::inserted_row_filter;
 use crate::conversion::{count_result, mutation_result};
 use crate::handlers::crud::common::{
@@ -39,6 +39,8 @@ async fn insert_row(
         .as_object()
         .ok_or_else(|| ProtocolError::InvalidParams("data must be an object".to_string()))?;
     ensure_known_data_keys(model, data_obj)?;
+    let data_obj = with_generated_ids(model, data_obj);
+    let data_obj = &*data_obj;
 
     let (columns, values) = insert_columns(state, model, data_obj)?;
 
