@@ -1,4 +1,3 @@
-use crate::applier::DiffApplier;
 use crate::apply::{ApplyFailure, ApplyOutcome};
 use crate::ddl::{DatabaseProvider, DdlGenerator};
 use crate::diff::Change;
@@ -76,7 +75,7 @@ impl MigrationExecutor {
 
     /// Generate a migration from a pre-computed list of [`Change`]s.
     ///
-    /// Up SQL is derived by running each change through [`DiffApplier`].
+    /// Up SQL is derived by running each change through [`crate::DiffApplier`].
     /// Down SQL reverses the change groups in dependency order, reconstructing
     /// dropped objects from the live snapshot where supported. Unsupported
     /// reversals emit comment placeholders for manual completion.
@@ -87,10 +86,7 @@ impl MigrationExecutor {
         schema: &SchemaIr,
         live: &LiveSchema,
     ) -> Result<Migration> {
-        let provider = self.generator.provider();
-        let applier = DiffApplier::new(provider, &self.generator, schema, live);
-
-        Ok(ApplyPlan::for_changes(provider, &applier, live, changes)?.into_migration(name))
+        Migration::from_diff(name, changes, schema, live, self.generator.provider())
     }
 
     /// Apply a migration (run "up" direction).
@@ -188,6 +184,26 @@ impl MigrationSession<'_> {
         self.tracker.is_applied_on(self.conn(), name).await
     }
 
+    /// Record a migration whose changes already exist, or accept its current checksum.
+    /// This only updates migration history. The caller must verify the database state.
+    pub async fn resolve_applied(&mut self, migration: &Migration) -> Result<()> {
+        migration.validate_checksum()?;
+        let tracker = self.tracker;
+        match tracker.checksum_on(self.conn(), &migration.name).await? {
+            None => tracker.record_migration_on(self.conn(), migration, 0).await,
+            Some(checksum) if checksum != migration.checksum => {
+                tracker.update_checksum_on(self.conn(), migration).await
+            }
+            Some(_) => Ok(()),
+        }
+    }
+
+    /// Remove a migration from history after its changes have been manually undone.
+    /// Returns whether a record was removed. No down SQL is executed.
+    pub async fn resolve_rolled_back(&mut self, name: &str) -> Result<bool> {
+        self.tracker.remove_migration_on(self.conn(), name).await
+    }
+
     /// Apply a migration using the existing lock. See [`MigrationExecutor::apply_migration`].
     pub async fn apply_migration(&mut self, migration: &Migration) -> Result<()> {
         let outcome = self.apply_migration_reporting(migration).await?;
@@ -199,11 +215,7 @@ impl MigrationSession<'_> {
             return Err(MigrationError::AlreadyApplied(migration.name.clone()));
         }
 
-        if !migration.verify_checksum() {
-            return Err(MigrationError::InvalidState(
-                "Migration checksum verification failed".to_string(),
-            ));
-        }
+        migration.validate_checksum()?;
 
         let start = Instant::now();
         let outcome = self.run_phases(&migration.up_sql).await;
@@ -224,15 +236,27 @@ impl MigrationSession<'_> {
 
     /// Rollback a migration (run "down" direction).
     ///
+    /// The checksum must match the recorded migration before any SQL runs.
     /// Down statements are phased like up statements, so a failure part-way
     /// leaves the earlier phases committed and the migration still recorded.
-    /// The errors follow [`Self::apply_migration`].
     pub async fn rollback_migration(&mut self, migration: &Migration) -> Result<()> {
-        if !self.is_applied(&migration.name).await? {
+        let Some(expected) = self
+            .tracker
+            .checksum_on(self.conn(), &migration.name)
+            .await?
+        else {
             return Err(MigrationError::NotFound(format!(
                 "Migration '{}' is not applied",
                 migration.name
             )));
+        };
+        migration.validate_checksum()?;
+        if expected != migration.checksum {
+            return Err(MigrationError::ChecksumMismatch {
+                name: migration.name.clone(),
+                expected,
+                found: migration.checksum.clone(),
+            });
         }
 
         let outcome = self.run_phases(&migration.down_sql).await;

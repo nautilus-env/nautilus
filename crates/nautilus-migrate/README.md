@@ -406,6 +406,42 @@ nautilus migrate rollback
 nautilus migrate rollback --steps 3
 ```
 
+### Baseline and repair migration history
+
+To adopt an existing database, first capture its managed schema in a
+`.nautilus` file. Use `db pull` if you need to create the schema file. Generate
+the first migration in an empty migrations directory and review its SQL.
+`--baseline` uses the datasource provider and works offline. Add any database
+objects the schema does not represent to the SQL if new databases need them.
+
+```bash
+nautilus migrate generate --baseline --schema schema.nautilus
+```
+
+Once the existing database matches the reviewed `up.sql`, use the migration
+directory name printed by `generate` to record it as applied. Commit the SQL
+files so `migrate apply` can build the same schema on a new database.
+
+```bash
+nautilus migrate resolve --applied <migration> --schema schema.nautilus
+nautilus migrate status --schema schema.nautilus
+```
+
+`resolve --applied` records the current checksum. For an existing history
+entry it updates the checksum and preserves the original application time.
+After a partial failure, use it once you have completed and verified the
+remaining changes manually. After manually undoing a migration, use
+`migrate resolve --rolled-back <migration>` to clear its history entry and
+make it eligible for `migrate apply` again. Both operations update history
+without executing `up.sql` or `down.sql`.
+
+`migrate apply` and `migrate rollback` stop before running migration SQL if an
+applied migration's checksum changed or its directory is missing. Restore the
+original files, or verify the database state and use `migrate resolve`. This
+also covers checksum differences left by older versions of Nautilus.
+Ordinary `migrate rollback` runs `down.sql` for a baseline too, so review the
+down migration before rolling back across the baseline.
+
 ---
 
 ## Rollback coverage

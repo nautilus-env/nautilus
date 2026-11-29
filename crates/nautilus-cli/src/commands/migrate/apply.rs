@@ -15,12 +15,11 @@ pub async fn run(
     let ctx = MigrateContext::build(schema, database_url, migrations_dir).await?;
     tui::spinner_ok(sp, "Connected");
 
-    let names = ctx
-        .store
-        .list_migration_names()
-        .context("Failed to list migration files")?;
+    let migrations = super::load_migrations(&ctx.store)?;
+    let mut session = ctx.lock().await?;
+    super::ensure_no_drift(&mut session, &migrations).await?;
 
-    if names.is_empty() {
+    if migrations.is_empty() {
         tui::print_summary_ok(
             "No migration files found",
             &format!(
@@ -30,22 +29,6 @@ pub async fn run(
         );
         return Ok(());
     }
-
-    let migrations = names
-        .iter()
-        .map(|name| {
-            ctx.store
-                .load_migration(name)
-                .with_context(|| format!("Failed to load migration {name}"))
-        })
-        .collect::<anyhow::Result<Vec<_>>>()?;
-
-    let mut session = ctx.lock().await?;
-    let drift = session
-        .migration_drift(&migrations)
-        .await
-        .context("Failed to compare applied migrations with their files")?;
-    super::warn_about_drift(&drift);
 
     let mut applied = 0usize;
     let mut skipped = 0usize;

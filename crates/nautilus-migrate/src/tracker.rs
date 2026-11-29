@@ -131,23 +131,38 @@ CREATE TABLE IF NOT EXISTS _nautilus_migrations (
         conn: impl Executor<'e, Database = Any>,
         name: &str,
     ) -> Result<bool> {
+        Ok(self.checksum_on(conn, name).await?.is_some())
+    }
+
+    pub(crate) async fn checksum_on<'e>(
+        &self,
+        conn: impl Executor<'e, Database = Any>,
+        name: &str,
+    ) -> Result<Option<String>> {
         let sql = format!(
-            "SELECT COUNT(*) as count FROM _nautilus_migrations WHERE name = {}",
+            "SELECT checksum FROM _nautilus_migrations WHERE name = {}",
             self.provider.placeholder(1)
         );
-        let row = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
+        Ok(sqlx::query_scalar(sqlx::AssertSqlSafe(sql.as_str()))
             .persistent(false)
             .bind(name)
-            .fetch_one(conn)
-            .await?;
-
-        let count: i64 = row.try_get("count")?;
-        Ok(count > 0)
+            .fetch_optional(conn)
+            .await?)
     }
 
     /// Record that a migration was applied
     pub async fn record_migration(
         &self,
+        migration: &Migration,
+        execution_time_ms: i64,
+    ) -> Result<()> {
+        self.record_migration_on(self.pool.as_ref(), migration, execution_time_ms)
+            .await
+    }
+
+    pub(crate) async fn record_migration_on<'e>(
+        &self,
+        conn: impl Executor<'e, Database = Any>,
         migration: &Migration,
         execution_time_ms: i64,
     ) -> Result<()> {
@@ -163,7 +178,7 @@ CREATE TABLE IF NOT EXISTS _nautilus_migrations (
             .bind(&migration.checksum)
             .bind(&applied_at)
             .bind(execution_time_ms)
-            .execute(self.pool.as_ref())
+            .execute(conn)
             .await?;
 
         Ok(())
@@ -176,19 +191,25 @@ CREATE TABLE IF NOT EXISTS _nautilus_migrations (
         migration: &Migration,
         execution_time_ms: i64,
     ) -> Result<()> {
-        let applied_at = applied_at_now();
+        self.record_migration_on(&mut **tx, migration, execution_time_ms)
+            .await
+    }
 
+    pub(crate) async fn update_checksum_on<'e>(
+        &self,
+        conn: impl Executor<'e, Database = Any>,
+        migration: &Migration,
+    ) -> Result<()> {
         let sql = format!(
-            "INSERT INTO _nautilus_migrations (name, checksum, applied_at, execution_time_ms) VALUES ({})",
-            self.provider.placeholders(4)
+            "UPDATE _nautilus_migrations SET checksum = {} WHERE name = {}",
+            self.provider.placeholder(1),
+            self.provider.placeholder(2),
         );
         sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
             .persistent(false)
-            .bind(&migration.name)
             .bind(&migration.checksum)
-            .bind(&applied_at)
-            .bind(execution_time_ms)
-            .execute(&mut **tx)
+            .bind(&migration.name)
+            .execute(conn)
             .await?;
 
         Ok(())
@@ -196,17 +217,26 @@ CREATE TABLE IF NOT EXISTS _nautilus_migrations (
 
     /// Remove a migration record (for rollback)
     pub async fn remove_migration(&self, name: &str) -> Result<()> {
+        self.remove_migration_on(self.pool.as_ref(), name).await?;
+        Ok(())
+    }
+
+    pub(crate) async fn remove_migration_on<'e>(
+        &self,
+        conn: impl Executor<'e, Database = Any>,
+        name: &str,
+    ) -> Result<bool> {
         let sql = format!(
             "DELETE FROM _nautilus_migrations WHERE name = {}",
             self.provider.placeholder(1)
         );
-        sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
+        let result = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
             .persistent(false)
             .bind(name)
-            .execute(self.pool.as_ref())
+            .execute(conn)
             .await?;
 
-        Ok(())
+        Ok(result.rows_affected() > 0)
     }
 
     /// Remove a migration record (within a transaction)
@@ -215,16 +245,7 @@ CREATE TABLE IF NOT EXISTS _nautilus_migrations (
         tx: &mut sqlx::Transaction<'_, sqlx::Any>,
         name: &str,
     ) -> Result<()> {
-        let sql = format!(
-            "DELETE FROM _nautilus_migrations WHERE name = {}",
-            self.provider.placeholder(1)
-        );
-        sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
-            .persistent(false)
-            .bind(name)
-            .execute(&mut **tx)
-            .await?;
-
+        self.remove_migration_on(&mut **tx, name).await?;
         Ok(())
     }
 

@@ -16,23 +16,15 @@ pub async fn run(
     let ctx = MigrateContext::build(schema, database_url, migrations_dir).await?;
     tui::spinner_ok(sp, "Connected");
 
-    let all_names = ctx
-        .store
-        .list_migration_names()
-        .context("Failed to list migration files")?;
+    let migrations = super::load_migrations(&ctx.store)?;
+    let mut session = ctx.lock().await?;
+    super::ensure_no_drift(&mut session, &migrations).await?;
 
-    if all_names.is_empty() {
+    if migrations.is_empty() {
         tui::print_summary_ok("No migration files", "Nothing to roll back");
         return Ok(());
     }
 
-    let migrations: Vec<_> = all_names
-        .iter()
-        .map(|name| ctx.store.load_migration(name))
-        .collect::<Result<_, _>>()
-        .context("Failed to load migration files")?;
-
-    let mut session = ctx.lock().await?;
     let mut applied = Vec::new();
     for migration in migrations.iter().rev() {
         if session

@@ -1,5 +1,8 @@
+use nautilus_schema::ir::SchemaIr;
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
+
+use crate::{ApplyPlan, Change, DatabaseProvider, DdlGenerator, DiffApplier, LiveSchema, Result};
 
 /// A database migration
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -22,6 +25,19 @@ pub struct Migration {
 }
 
 impl Migration {
+    /// Generate up and down SQL from a pre-computed schema diff.
+    pub fn from_diff(
+        name: String,
+        changes: &[Change],
+        schema: &SchemaIr,
+        live: &LiveSchema,
+        provider: DatabaseProvider,
+    ) -> Result<Self> {
+        let generator = DdlGenerator::new(provider);
+        let applier = DiffApplier::new(provider, &generator, schema, live);
+        Ok(ApplyPlan::for_changes(provider, &applier, live, changes)?.into_migration(name))
+    }
+
     /// Create a new migration
     pub fn new(name: String, up_sql: Vec<String>, down_sql: Vec<String>) -> Self {
         let checksum = Self::calculate_checksum(&up_sql, &down_sql);
@@ -59,6 +75,15 @@ impl Migration {
     /// Verify checksum matches
     pub fn verify_checksum(&self) -> bool {
         self.checksum == Self::calculate_checksum(&self.up_sql, &self.down_sql)
+    }
+
+    pub(crate) fn validate_checksum(&self) -> Result<()> {
+        if !self.verify_checksum() {
+            return Err(crate::MigrationError::InvalidState(
+                "Migration checksum verification failed".to_string(),
+            ));
+        }
+        Ok(())
     }
 }
 

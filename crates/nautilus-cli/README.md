@@ -15,10 +15,11 @@
 | `nautilus db drop [--schema <path>] [--force]` | Drops all live tables without recreating them |
 | `nautilus db reset [--schema <path>] [--force] [--only-data]` | Drops and recreates schema state, or truncates only data when `--only-data` is set |
 | `nautilus db seed <file>` | Executes a SQL seed script |
-| `nautilus migrate generate [label]` | Writes a versioned `<timestamp>_<label>/` directory with `up.sql` and `down.sql` from the current diff |
+| `nautilus migrate generate [label] [--baseline]` | Writes versioned `up.sql` and `down.sql` files from the live diff or an empty schema |
 | `nautilus migrate apply` | Applies pending migrations |
 | `nautilus migrate rollback [--steps N]` | Rolls back the last applied migrations |
-| `nautilus migrate status` | Shows applied vs pending migrations |
+| `nautilus migrate resolve --applied <migration>` or `--rolled-back <migration>` | Reconciles migration history after confirming the database state |
+| `nautilus migrate status` | Shows pending and applied migrations and flags changed or missing migration files |
 | `nautilus engine serve [--schema <path>]` | Starts the JSON-RPC engine on stdin/stdout |
 | `nautilus python install` / `uninstall` | Installs or removes a `.pth` shim so `python -m nautilus` resolves to the CLI binary |
 | `nautilus studio [--update] [--uninstall] [--host <addr>] [--port <port>]` | Downloads the latest built Studio release on first run, optionally refreshes or removes it, installs runtime dependencies, and starts it on `127.0.0.1` unless `--host` says otherwise |
@@ -79,12 +80,15 @@ nautilus migrate apply --schema schema.nautilus
 nautilus migrate status --schema schema.nautilus
 ```
 
-`migrate apply`, `migrate rollback`, and `db push` share a per-database lock.
+`migrate apply`, `migrate rollback`, `migrate resolve`, and `db push` share a per-database lock.
 Each command waits up to 10 seconds for the lock.
 For PostgreSQL and MySQL, use a direct connection or a session-mode pooler.
 Set `direct_url` if application traffic goes through a transaction-mode pooler.
 SQLite uses a `-nautilus.lock` file beside the database. Leave the file in
 place so every process locks the same file.
+
+`migrate apply` and `migrate rollback` stop if an applied migration's checksum
+changed or its directory is missing. See the [baseline and repair workflow](../nautilus-migrate/README.md#baseline-and-repair-migration-history).
 
 ### Local engine debugging
 

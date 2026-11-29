@@ -235,6 +235,7 @@ mod tests {
             &["migrate", "generate"],
             &["migrate", "apply"],
             &["migrate", "rollback"],
+            &["migrate", "resolve", "--applied", "001_init"],
             &["migrate", "status"],
         ] {
             let with_schema = [command, &["--schema", "app/schema.nautilus"]].concat();
@@ -256,6 +257,22 @@ mod tests {
         ] {
             assert_eq!(dotenv_schema(command), None, "{command:?}");
         }
+    }
+
+    #[test]
+    fn migrate_resolve_requires_exactly_one_resolution() {
+        let resolve = |args: &[&str]| {
+            Cli::try_parse_from(
+                ["nautilus", "migrate", "resolve"]
+                    .into_iter()
+                    .chain(args.iter().copied()),
+            )
+        };
+        assert!(resolve(&[]).is_err());
+        assert!(resolve(&["--applied"]).is_err());
+        assert!(resolve(&["--applied", "001_init", "--rolled-back", "001_init"]).is_err());
+        assert!(resolve(&["--applied", "001_init"]).is_ok());
+        assert!(resolve(&["--rolled-back", "001_init"]).is_ok());
     }
 
     #[test]

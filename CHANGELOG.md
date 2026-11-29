@@ -506,6 +506,13 @@ events and spans (see Added):
 
 ### Added
 
+- **Migration baselines and history repair.** `migrate generate --baseline`
+  writes an initial migration from the schema without connecting to the
+  database. `migrate resolve --applied <migration>` records an existing
+  schema or accepts an updated checksum after manual verification.
+  `migrate resolve --rolled-back <migration>` removes a history entry after
+  manual reversal. Both use the migration lock and execute no migration SQL.
+
 - Enum variants support `@map("database label")`. Modeled queries, defaults,
   and generated clients use the schema variant name. `db pull` preserves
   PostgreSQL and MySQL labels that need a schema identifier through `@map`.
@@ -903,9 +910,10 @@ events and spans (see Added):
   microsecond, as PostgreSQL and MySQL store it.
 - **Reused request ids.** A request reusing the id of one still in flight
   replaced it, so the first could no longer be cancelled; it is now refused.
-- **Changed migrations.** `migrate apply` and `migrate status` now point out an
-  applied migration whose `up.sql` or `down.sql` changed afterwards, or whose
-  files are gone. They used to be skipped in silence.
+- **Changed migrations.** `migrate status` reports applied migrations whose
+  checksum changed or whose directory disappeared. `migrate apply` and
+  `migrate rollback` stop before executing migration SQL until the files are
+  restored or the history is reconciled with `migrate resolve`.
 - **Connection errors in the CLI.** A connection that could not be made was
   reported as `pool timed out while waiting for an open connection` after 30
   seconds; the CLI now reports the cause (refused port, unknown host, wrong

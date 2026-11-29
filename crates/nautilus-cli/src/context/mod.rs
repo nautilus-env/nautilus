@@ -146,9 +146,7 @@ impl MigrateContext {
         migrations_dir_arg: Option<String>,
     ) -> anyhow::Result<Self> {
         let env = CommandEnv::from_process();
-        let schema_path = resolve_schema_path(schema_arg, &env)?;
-
-        let schema_ir = parse_and_validate_schema(&schema_path)?;
+        let (schema_ir, store) = Self::load_files(schema_arg, migrations_dir_arg, &env)?;
 
         let database_url = resolve_db_url(db_url_arg, &schema_ir, &env)?;
         let provider = detect_provider(&database_url)?;
@@ -160,14 +158,6 @@ impl MigrateContext {
             .with_context(|| format!("Failed to connect to {}", obfuscate_url(&database_url)))?;
 
         let executor = MigrationExecutor::new(pool, provider);
-        let migrations_dir = migrations_dir_arg.map(PathBuf::from).unwrap_or_else(|| {
-            schema_path
-                .parent()
-                .unwrap_or_else(|| std::path::Path::new("."))
-                .join("migrations")
-        });
-
-        let store = MigrationFileStore::new(migrations_dir);
 
         Ok(MigrateContext {
             schema_ir,
@@ -176,5 +166,22 @@ impl MigrateContext {
             executor,
             store,
         })
+    }
+
+    pub fn load_files(
+        schema_arg: Option<String>,
+        migrations_dir_arg: Option<String>,
+        env: &CommandEnv,
+    ) -> anyhow::Result<(SchemaIr, MigrationFileStore)> {
+        let schema_path = resolve_schema_path(schema_arg, env)?;
+        let schema_ir = parse_and_validate_schema(&schema_path)?;
+        let migrations_dir = migrations_dir_arg.map(PathBuf::from).unwrap_or_else(|| {
+            schema_path
+                .parent()
+                .unwrap_or_else(|| std::path::Path::new("."))
+                .join("migrations")
+        });
+
+        Ok((schema_ir, MigrationFileStore::new(migrations_dir)))
     }
 }

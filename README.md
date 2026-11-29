@@ -1621,7 +1621,7 @@ or package names you import at runtime.
 | --- | --- |
 | `generate`, `validate`, `format` | Schema validation, code generation, canonical formatting |
 | `db push`, `db status`, `db pull`, `db drop`, `db reset`, `db seed` | Live-database workflows, introspection, destructive resets, seed scripts |
-| `migrate generate`, `migrate apply`, `migrate rollback`, `migrate status` | Versioned SQL migration workflow |
+| `migrate generate`, `migrate apply`, `migrate rollback`, `migrate resolve`, `migrate status` | Versioned SQL migrations, baselines, and history repair |
 | `engine serve` | Starts the JSON-RPC engine used by generated clients |
 | `python install`, `python uninstall` | Installs or removes a Python shim so `python -m nautilus` works without pip packaging |
 | `studio` | Downloads the latest platform-specific (`windows` / `linux` / `macos`) Nautilus Studio release, refreshes or uninstalls it, installs runtime deps, and starts the Next.js app |

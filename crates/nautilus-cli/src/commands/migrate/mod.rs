@@ -1,7 +1,10 @@
+use anyhow::{Context, ensure};
 use clap::Subcommand;
+use nautilus_migrate::{Migration, MigrationFileStore, MigrationSession};
 
 pub mod apply;
 pub mod generate;
+mod resolve;
 pub mod rollback;
 pub mod status;
 
@@ -18,6 +21,10 @@ pub enum MigrateCommand {
     Generate {
         /// Human-readable label for this migration (e.g. "add_users").
         label: Option<String>,
+
+        /// Generate an initial migration from an empty schema without connecting to a database.
+        #[arg(long)]
+        baseline: bool,
 
         /// Path to the schema file (auto-detect the first .nautilus file if not specified).
         #[arg(short, long)]
@@ -66,6 +73,30 @@ pub enum MigrateCommand {
         migrations_dir: Option<String>,
     },
 
+    /// Reconcile migration history after a baseline or manual database repair.
+    #[command(group(clap::ArgGroup::new("resolution").required(true).args(["applied", "rolled_back"])))]
+    Resolve {
+        /// Record this migration as applied or accept its current checksum.
+        #[arg(long, value_name = "MIGRATION")]
+        applied: Option<String>,
+
+        /// Remove this migration from history so that it can be applied again.
+        #[arg(long, value_name = "MIGRATION")]
+        rolled_back: Option<String>,
+
+        /// Path to the schema file (auto-detect the first .nautilus file if not specified).
+        #[arg(short, long)]
+        schema: Option<String>,
+
+        /// Database URL (overrides schema datasource direct_url/url and DATABASE_URL).
+        #[arg(long)]
+        database_url: Option<String>,
+
+        /// Directory containing migration files (default: migrations/ next to the schema file or directory).
+        #[arg(long)]
+        migrations_dir: Option<String>,
+    },
+
     /// Show the pending / applied status of every migration file.
     Status {
         /// Path to the schema file (auto-detect the first .nautilus file if not specified).
@@ -89,31 +120,51 @@ impl MigrateCommand {
             MigrateCommand::Generate { schema, .. }
             | MigrateCommand::Apply { schema, .. }
             | MigrateCommand::Rollback { schema, .. }
+            | MigrateCommand::Resolve { schema, .. }
             | MigrateCommand::Status { schema, .. } => schema.as_deref(),
         }
     }
 }
 
-/// Warn about applied migrations whose files changed or were removed.
-fn warn_about_drift(drift: &nautilus_migrate::MigrationDrift) {
-    for name in &drift.modified {
-        crate::tui::print_warning(&format!(
-            "{name} was changed after it was applied; the database still has the old version"
-        ));
-    }
-    for name in &drift.missing {
-        crate::tui::print_warning(&format!("{name} is applied but its files are missing"));
-    }
+fn load_migrations(store: &MigrationFileStore) -> anyhow::Result<Vec<Migration>> {
+    store
+        .list_migration_names()
+        .context("Failed to list migration files")?
+        .iter()
+        .map(|name| {
+            store
+                .load_migration(name)
+                .with_context(|| format!("Failed to load migration {name}"))
+        })
+        .collect()
+}
+
+async fn ensure_no_drift(
+    session: &mut MigrationSession<'_>,
+    migrations: &[Migration],
+) -> anyhow::Result<()> {
+    let drift = session
+        .migration_drift(migrations)
+        .await
+        .context("Failed to compare applied migrations with their files")?;
+    ensure!(
+        drift.is_empty(),
+        "Migration drift detected (changed: [{}], missing: [{}]). Restore the original files or verify the database state and run `nautilus migrate resolve`.",
+        drift.modified.join(", "),
+        drift.missing.join(", "),
+    );
+    Ok(())
 }
 
 pub async fn run(args: MigrateArgs) -> anyhow::Result<()> {
     match args.command {
         MigrateCommand::Generate {
             label,
+            baseline,
             schema,
             database_url,
             migrations_dir,
-        } => generate::run(label, schema, database_url, migrations_dir).await,
+        } => generate::run(label, baseline, schema, database_url, migrations_dir).await,
         MigrateCommand::Apply {
             schema,
             database_url,
@@ -125,6 +176,20 @@ pub async fn run(args: MigrateArgs) -> anyhow::Result<()> {
             database_url,
             migrations_dir,
         } => rollback::run(steps, schema, database_url, migrations_dir).await,
+        MigrateCommand::Resolve {
+            applied,
+            rolled_back,
+            schema,
+            database_url,
+            migrations_dir,
+        } => {
+            let resolution = match (applied, rolled_back) {
+                (Some(name), None) => resolve::Resolution::Applied(name),
+                (None, Some(name)) => resolve::Resolution::RolledBack(name),
+                _ => anyhow::bail!("Specify exactly one of --applied or --rolled-back"),
+            };
+            resolve::run(resolution, schema, database_url, migrations_dir).await
+        }
         MigrateCommand::Status {
             schema,
             database_url,
