@@ -5,10 +5,10 @@
 //! terminal shows.
 
 use nautilus_migrate::{
-    ApplyPlan, Change, ChangeRisk, DatabaseProvider, DiffApplier, GroupStatus, LiveSchema,
+    ApplyOutcome, ApplyPlan, Change, ChangeRisk, DatabaseProvider, DiffApplier, GroupStatus,
+    LiveSchema,
 };
 
-use super::database::Connection;
 use crate::tui;
 
 /// Short human-readable label for a [`Change`] (used in progress lines).
@@ -79,8 +79,8 @@ pub async fn apply_changes(
     classified: &[(Change, ChangeRisk)],
     applier: &DiffApplier<'_>,
     live: &LiveSchema,
-    conn: &Connection,
     provider: DatabaseProvider,
+    apply_plan: impl AsyncFnOnce(&ApplyPlan) -> ApplyOutcome,
 ) -> anyhow::Result<AppliedChanges> {
     let changes: Vec<Change> = classified
         .iter()
@@ -90,7 +90,7 @@ pub async fn apply_changes(
         .map_err(|e| anyhow::anyhow!("SQL generation failed: {}", e))?;
 
     let sp = tui::spinner("Applying…");
-    let outcome = conn.apply_plan(&plan).await;
+    let outcome = apply_plan(&plan).await;
     let statuses = plan.classify_changes(&outcome);
 
     let Some(failure) = &outcome.failure else {

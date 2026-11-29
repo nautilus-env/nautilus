@@ -15,6 +15,10 @@ pub async fn run(
 
     let sp = tui::spinner("Loading schema and connecting…");
     let ctx = MigrateContext::build(schema, database_url, migrations_dir).await?;
+    ctx.executor
+        .init()
+        .await
+        .context("Failed to initialise migration tracking table")?;
     tui::spinner_ok(sp, "Connected");
 
     let sp = tui::spinner("Inspecting live schema…");

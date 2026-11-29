@@ -32,18 +32,17 @@ pub async fn run(
         .collect::<Result<_, _>>()
         .context("Failed to load migration files")?;
 
-    let status = ctx
-        .executor
-        .migration_status(&migrations)
-        .await
-        .context("Failed to query migration status")?;
-
-    let applied: Vec<_> = status
-        .iter()
-        .zip(migrations.iter())
-        .filter(|((_, is_applied), _)| *is_applied)
-        .map(|(_, migration)| migration)
-        .collect();
+    let mut session = ctx.lock().await?;
+    let mut applied = Vec::new();
+    for migration in migrations.iter().rev() {
+        if session
+            .is_applied(&migration.name)
+            .await
+            .context("Failed to query migration status")?
+        {
+            applied.push(migration);
+        }
+    }
 
     if applied.is_empty() {
         tui::print_summary_ok(
@@ -53,12 +52,10 @@ pub async fn run(
         return Ok(());
     }
 
-    let to_rollback: Vec<_> = applied.into_iter().rev().take(steps).collect();
-
     let mut rolled_back = 0usize;
 
-    for migration in to_rollback {
-        ctx.executor
+    for migration in applied.into_iter().take(steps) {
+        session
             .rollback_migration(migration)
             .await
             .with_context(|| format!("Failed to roll back migration {}", migration.name))?;

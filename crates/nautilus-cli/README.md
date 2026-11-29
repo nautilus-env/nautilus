@@ -79,6 +79,13 @@ nautilus migrate apply --schema schema.nautilus
 nautilus migrate status --schema schema.nautilus
 ```
 
+`migrate apply`, `migrate rollback`, and `db push` share a per-database lock.
+Each command waits up to 10 seconds for the lock.
+For PostgreSQL and MySQL, use a direct connection or a session-mode pooler.
+Set `direct_url` if application traffic goes through a transaction-mode pooler.
+SQLite uses a `-nautilus.lock` file beside the database. Leave the file in
+place so every process locks the same file.
+
 ### Local engine debugging
 
 ```bash

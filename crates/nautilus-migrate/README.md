@@ -12,6 +12,10 @@ Nautilus-migrate supports two workflows that share the same underlying engine.
 
 **`nautilus migrate generate` + `nautilus migrate apply`** — same diff, but writes versioned `<timestamp>_<label>/up.sql` and `down.sql` files to disk first. You review and commit the files, then apply them. Good for production.
 
+`MigrationExecutor` serializes migration writes on the same database. If you
+build a plan from the live schema, acquire `MigrationExecutor::lock()` before
+introspection and execute the plan through that `MigrationSession`.
+
 Both paths go through the same four stages:
 
 ```mermaid

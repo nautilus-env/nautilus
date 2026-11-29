@@ -8,7 +8,7 @@
 
 use anyhow::{Context, bail};
 use nautilus_migrate::{
-    ApplyFailure, ApplyOutcome, ApplyPlan, DatabaseProvider, SchemaInspector,
+    ApplyFailure, ApplyOutcome, ApplyPlan, DatabaseProvider, MigrationExecutor, SchemaInspector,
     TransactionRequirement,
 };
 use nautilus_schema::ir::SchemaIr;
@@ -244,6 +244,41 @@ fn postgres_connect_options(url: &str) -> anyhow::Result<sqlx::postgres::PgConne
     sqlx::postgres::PgConnectOptions::from_str(url)
         .map(|options| options.statement_cache_capacity(0))
         .context("Invalid PostgreSQL URL")
+}
+
+pub(super) async fn connect_migration_executor(
+    url: &str,
+    provider: DatabaseProvider,
+) -> anyhow::Result<MigrationExecutor> {
+    sqlx::any::install_default_drivers();
+    let options = migration_connect_options(url, provider, true)?;
+    let pool = connect_pool(options, provider.schema_provider_name()).await?;
+    Ok(MigrationExecutor::new(pool, provider))
+}
+
+pub(super) fn migration_connect_options(
+    url: &str,
+    provider: DatabaseProvider,
+    create_if_missing: bool,
+) -> sqlx::Result<sqlx::any::AnyConnectOptions> {
+    if provider != DatabaseProvider::Sqlite {
+        return url.parse();
+    }
+
+    // SQLite treats the part after its prefix as a filename, even after `sqlite://`.
+    let path = url
+        .trim_start_matches("sqlite://")
+        .trim_start_matches("sqlite:");
+    let mut url = match path.strip_prefix('/') {
+        Some(path) => format!("sqlite:%2F{path}"),
+        None => format!("sqlite:{path}"),
+    };
+    if create_if_missing {
+        let separator = if url.contains('?') { '&' } else { '?' };
+        url.push(separator);
+        url.push_str("mode=rwc");
+    }
+    url.parse()
 }
 
 /// Unwrap `env(VAR)` syntax against the command environment; otherwise return

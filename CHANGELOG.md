@@ -813,6 +813,10 @@ events and spans (see Added):
 
 ### Fixed
 
+- **Concurrent schema changes.** `migrate apply`, `migrate rollback`, and
+  `db push` share a per-database lock. The next command reads migration
+  history or inspects the schema after it acquires the lock, so concurrent
+  deployments can skip work that has already completed.
 - **MySQL expression defaults in `db pull` and the diff.** `information_schema`
   reports an expression default escaped once more and with a character set
   before each string, `concat(_utf8mb4\'a\',_utf8mb4\'b\')` for

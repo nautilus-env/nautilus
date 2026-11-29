@@ -91,7 +91,10 @@ pub async fn run(
 
     let applier = DiffApplier::new(ctx.provider, &generator, &ctx.schema_ir, &live);
 
-    let result = apply_changes(&classified, &applier, &live, &ctx.conn, ctx.provider).await?;
+    let result = apply_changes(&classified, &applier, &live, ctx.provider, async |plan| {
+        ctx.conn.apply_plan(plan).await
+    })
+    .await?;
 
     let elapsed = start.elapsed();
     let (ok, failed) = (result.applied, result.failed);

@@ -40,8 +40,8 @@ pub async fn run(
         })
         .collect::<anyhow::Result<Vec<_>>>()?;
 
-    let drift = ctx
-        .executor
+    let mut session = ctx.lock().await?;
+    let drift = session
         .migration_drift(&migrations)
         .await
         .context("Failed to compare applied migrations with their files")?;
@@ -52,7 +52,7 @@ pub async fn run(
 
     for migration in &migrations {
         let name = &migration.name;
-        match ctx.executor.apply_migration(migration).await {
+        match session.apply_migration(migration).await {
             Ok(()) => {
                 println!("  ✔  Applied   {name}");
                 applied += 1;

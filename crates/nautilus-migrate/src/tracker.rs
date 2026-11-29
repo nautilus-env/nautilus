@@ -1,7 +1,7 @@
 use crate::ddl::DatabaseProvider;
 use crate::error::{MigrationError, Result};
 use crate::migration::{Migration, MigrationRecord};
-use sqlx::{AnyPool, Row};
+use sqlx::{Any, AnyPool, Executor, Row};
 use std::sync::Arc;
 
 /// The current UTC time in the RFC-3339 spelling earlier releases stored, so
@@ -28,11 +28,15 @@ impl MigrationTracker {
 
     /// Initialize the migration tracking table
     pub async fn init(&self) -> Result<()> {
+        self.init_on(self.pool.as_ref()).await
+    }
+
+    pub(crate) async fn init_on<'e>(&self, conn: impl Executor<'e, Database = Any>) -> Result<()> {
         let create_table_sql = self.create_migrations_table_sql();
 
         sqlx::query(sqlx::AssertSqlSafe(create_table_sql.as_str()))
             .persistent(false)
-            .execute(self.pool.as_ref())
+            .execute(conn)
             .await?;
 
         Ok(())
@@ -79,11 +83,18 @@ CREATE TABLE IF NOT EXISTS _nautilus_migrations (
 
     /// Get all applied migrations
     pub async fn get_applied_migrations(&self) -> Result<Vec<MigrationRecord>> {
+        self.get_applied_on(self.pool.as_ref()).await
+    }
+
+    async fn get_applied_on<'e>(
+        &self,
+        conn: impl Executor<'e, Database = Any>,
+    ) -> Result<Vec<MigrationRecord>> {
         let rows = sqlx::query(
             "SELECT name, checksum, applied_at, execution_time_ms FROM _nautilus_migrations ORDER BY id"
         )
         .persistent(false)
-        .fetch_all(self.pool.as_ref())
+        .fetch_all(conn)
         .await?;
 
         let mut records = Vec::new();
@@ -112,6 +123,14 @@ CREATE TABLE IF NOT EXISTS _nautilus_migrations (
 
     /// Check if a migration has been applied
     pub async fn is_applied(&self, name: &str) -> Result<bool> {
+        self.is_applied_on(self.pool.as_ref(), name).await
+    }
+
+    pub(crate) async fn is_applied_on<'e>(
+        &self,
+        conn: impl Executor<'e, Database = Any>,
+        name: &str,
+    ) -> Result<bool> {
         let sql = format!(
             "SELECT COUNT(*) as count FROM _nautilus_migrations WHERE name = {}",
             self.provider.placeholder(1)
@@ -119,7 +138,7 @@ CREATE TABLE IF NOT EXISTS _nautilus_migrations (
         let row = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
             .persistent(false)
             .bind(name)
-            .fetch_one(self.pool.as_ref())
+            .fetch_one(conn)
             .await?;
 
         let count: i64 = row.try_get("count")?;
@@ -211,8 +230,16 @@ CREATE TABLE IF NOT EXISTS _nautilus_migrations (
 
     /// Applied migrations whose files changed since, or no longer exist.
     pub async fn drift(&self, migrations: &[Migration]) -> Result<MigrationDrift> {
+        self.drift_on(self.pool.as_ref(), migrations).await
+    }
+
+    pub(crate) async fn drift_on<'e>(
+        &self,
+        conn: impl Executor<'e, Database = Any>,
+        migrations: &[Migration],
+    ) -> Result<MigrationDrift> {
         let mut drift = MigrationDrift::default();
-        for record in self.get_applied_migrations().await? {
+        for record in self.get_applied_on(conn).await? {
             match migrations.iter().find(|m| m.name == record.name) {
                 Some(migration) if migration.checksum != record.checksum => {
                     drift.modified.push(record.name)

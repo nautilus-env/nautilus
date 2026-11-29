@@ -30,6 +30,7 @@ sqlx = { workspace = true, features = ["any"] }
 serde = { workspace = true }
 time = { workspace = true, features = ["serde-well-known"] }
 thiserror = { workspace = true }
+tokio = { workspace = true, features = ["sync", "time"] }
 sha2 = "0.11.0"
 
 [dev-dependencies]

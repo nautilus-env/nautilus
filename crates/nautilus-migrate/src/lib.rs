@@ -19,6 +19,7 @@ mod ddl;
 mod error;
 mod executor;
 mod file_store;
+mod lock;
 mod migration;
 mod normalize;
 mod plan;
@@ -39,7 +40,7 @@ pub use diff::{
     Change, ChangeDescription, ChangeRisk, SchemaDiff, change_risk, order_changes_for_apply,
 };
 pub use error::{MigrationError, Result};
-pub use executor::MigrationExecutor;
+pub use executor::{MigrationExecutor, MigrationSession};
 pub use file_store::MigrationFileStore;
 pub use inspector::SchemaInspector;
 pub use live::{

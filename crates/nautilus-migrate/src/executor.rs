@@ -4,11 +4,13 @@ use crate::ddl::{DatabaseProvider, DdlGenerator};
 use crate::diff::Change;
 use crate::error::{MigrationError, Result};
 use crate::live::LiveSchema;
+use crate::lock::Lock;
 use crate::migration::Migration;
 use crate::plan::{ApplyPlan, TransactionRequirement};
 use crate::tracker::{MigrationDrift, MigrationTracker};
 use nautilus_schema::ir::SchemaIr;
-use sqlx::AnyPool;
+use sqlx::pool::PoolConnection;
+use sqlx::{Any, AnyConnection, AnyPool, Connection};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -17,6 +19,16 @@ pub struct MigrationExecutor {
     pool: Arc<AnyPool>,
     tracker: MigrationTracker,
     generator: DdlGenerator,
+}
+
+/// Holds the migration lock and pins schema writes to its database session.
+///
+/// Acquire it before inspecting the database if the result will be used to
+/// decide what to write. Dropping the session releases the lock.
+pub struct MigrationSession<'a> {
+    lease: Option<(PoolConnection<Any>, Lock)>,
+    tracker: &'a MigrationTracker,
+    provider: DatabaseProvider,
 }
 
 impl MigrationExecutor {
@@ -32,7 +44,22 @@ impl MigrationExecutor {
 
     /// Initialize migration tracking (create _nautilus_migrations table)
     pub async fn init(&self) -> Result<()> {
-        self.tracker.init().await
+        self.lock().await?.init().await
+    }
+
+    /// Wait for exclusive access to Nautilus migration operations on this database.
+    pub async fn lock(&self) -> Result<MigrationSession<'_>> {
+        let provider = self.generator.provider();
+        let mut conn = self.pool.acquire().await?;
+        if provider != DatabaseProvider::Sqlite {
+            conn.close_on_drop();
+        }
+        let lock = Lock::acquire(&mut conn, provider).await?;
+        Ok(MigrationSession {
+            lease: Some((conn, lock)),
+            tracker: &self.tracker,
+            provider,
+        })
     }
 
     /// Generate a migration from a schema
@@ -89,119 +116,32 @@ impl MigrationExecutor {
     ///
     /// `Err` is reserved for the checks that run before any statement does.
     pub async fn apply_migration_reporting(&self, migration: &Migration) -> Result<ApplyOutcome> {
-        if self.tracker.is_applied(&migration.name).await? {
-            return Err(MigrationError::AlreadyApplied(migration.name.clone()));
-        }
-
-        if !migration.verify_checksum() {
-            return Err(MigrationError::InvalidState(
-                "Migration checksum verification failed".to_string(),
-            ));
-        }
-
-        let start = Instant::now();
-        let outcome = self.run_phases(&migration.up_sql).await?;
-        if !outcome.succeeded() {
-            return Ok(outcome);
-        }
-
-        let execution_time = start.elapsed().as_millis() as i64;
-        let mut tx = self.begin().await?;
-        self.tracker
-            .record_migration_in_tx(&mut tx, migration, execution_time)
-            .await?;
-        commit(tx).await?;
-
-        Ok(outcome)
-    }
-
-    /// Rollback a migration (run "down" direction).
-    ///
-    /// Down statements are phased like up statements, so a failure part-way
-    /// leaves the earlier phases committed and the migration still recorded.
-    /// The errors follow [`Self::apply_migration`].
-    pub async fn rollback_migration(&self, migration: &Migration) -> Result<()> {
-        if !self.tracker.is_applied(&migration.name).await? {
-            return Err(MigrationError::NotFound(format!(
-                "Migration '{}' is not applied",
-                migration.name
-            )));
-        }
-
-        let outcome = self.run_phases(&migration.down_sql).await?;
-        stopped_run_error(&migration.name, migration.down_sql.len(), outcome)?;
-
-        let mut tx = self.begin().await?;
-        self.tracker
-            .remove_migration_in_tx(&mut tx, &migration.name)
-            .await?;
-        commit(tx).await?;
-
-        Ok(())
-    }
-
-    /// Run `statements` phase by phase, stopping at the first failure.
-    async fn run_phases(&self, statements: &[String]) -> Result<ApplyOutcome> {
-        let plan = ApplyPlan::from_sql(self.generator.provider(), statements);
-        self.apply_plan(&plan).await
-    }
-
-    /// Execute a prepared plan without migration tracking. Generated callers
-    /// retain their metadata; SQL-only migrations enter through `from_sql`.
-    pub async fn apply_plan(&self, plan: &ApplyPlan) -> Result<ApplyOutcome> {
-        for phase in plan.phases() {
-            let stmts = &plan.statements()[phase.statement_range()];
-            match phase.transaction() {
-                TransactionRequirement::Standalone => {
-                    let sql = &stmts[0];
-                    if let Err(e) = self.execute_sql(sql).await {
-                        return Ok(plan.stopped(
-                            phase,
-                            0,
-                            ApplyFailure {
-                                statement: sql.clone(),
-                                message: e.to_string(),
-                            },
-                        ));
-                    }
-                }
-                TransactionRequirement::Shared => {
-                    let mut tx = self.begin().await?;
-                    for (attempted, sql) in stmts.iter().enumerate() {
-                        if let Err(e) = self.execute_sql_in_tx(&mut tx, sql).await {
-                            return Ok(plan.stopped(
-                                phase,
-                                attempted,
-                                ApplyFailure {
-                                    statement: sql.clone(),
-                                    message: e.to_string(),
-                                },
-                            ));
-                        }
-                    }
-                    commit(tx).await?;
-                }
-            }
-        }
-
-        Ok(ApplyOutcome::committed_all(plan.statements().len()))
-    }
-
-    async fn begin(&self) -> Result<sqlx::Transaction<'_, sqlx::Any>> {
-        self.pool
-            .begin()
+        self.lock()
+            .await?
+            .apply_migration_reporting(migration)
             .await
-            .map_err(|e| MigrationError::Database(format!("Failed to begin transaction: {}", e)))
     }
 
-    /// Apply all pending migrations
+    /// Roll back a migration with the same lock used for applying migrations.
+    pub async fn rollback_migration(&self, migration: &Migration) -> Result<()> {
+        self.lock().await?.rollback_migration(migration).await
+    }
+
+    /// Execute a prepared plan without migration tracking.
+    pub async fn apply_plan(&self, plan: &ApplyPlan) -> Result<ApplyOutcome> {
+        Ok(self.lock().await?.apply_plan(plan).await)
+    }
+
+    /// Apply all pending migrations while holding the same migration lock.
     pub async fn apply_pending(&self, migrations: &[Migration]) -> Result<usize> {
+        let mut session = self.lock().await?;
         let mut applied_count = 0;
 
         for migration in migrations {
-            if !self.tracker.is_applied(&migration.name).await? {
-                self.apply_migration(migration).await?;
-                applied_count += 1;
+            match session.apply_migration(migration).await {
+                Ok(()) => applied_count += 1,
+                Err(MigrationError::AlreadyApplied(_)) => {}
+                Err(err) => return Err(err),
             }
         }
 
@@ -215,45 +155,199 @@ impl MigrationExecutor {
 
     /// Get the status of all migrations
     pub async fn migration_status(&self, migrations: &[Migration]) -> Result<Vec<(String, bool)>> {
-        let mut status = Vec::new();
-
+        let mut status = Vec::with_capacity(migrations.len());
         for migration in migrations {
             let is_applied = self.tracker.is_applied(&migration.name).await?;
             status.push((migration.name.clone(), is_applied));
         }
-
         Ok(status)
     }
+}
 
-    /// Execute a SQL statement within a transaction.
-    async fn execute_sql_in_tx(
-        &self,
-        tx: &mut sqlx::Transaction<'_, sqlx::Any>,
-        sql: &str,
-    ) -> sqlx::Result<()> {
-        if is_comment_only(sql) {
-            return Ok(());
+impl MigrationSession<'_> {
+    fn conn(&mut self) -> &mut AnyConnection {
+        &mut self
+            .lease
+            .as_mut()
+            .expect("migration session owns a lease")
+            .0
+    }
+
+    /// Create the migration history table while holding the lock.
+    pub async fn init(&mut self) -> Result<()> {
+        self.tracker.init_on(self.conn()).await
+    }
+
+    /// Applied migrations whose files changed since, or no longer exist.
+    pub async fn migration_drift(&mut self, migrations: &[Migration]) -> Result<MigrationDrift> {
+        self.tracker.drift_on(self.conn(), migrations).await
+    }
+
+    /// Check whether a migration is recorded on the locked database.
+    pub async fn is_applied(&mut self, name: &str) -> Result<bool> {
+        self.tracker.is_applied_on(self.conn(), name).await
+    }
+
+    /// Apply a migration using the existing lock. See [`MigrationExecutor::apply_migration`].
+    pub async fn apply_migration(&mut self, migration: &Migration) -> Result<()> {
+        let outcome = self.apply_migration_reporting(migration).await?;
+        stopped_run_error(&migration.name, migration.up_sql.len(), outcome)
+    }
+
+    async fn apply_migration_reporting(&mut self, migration: &Migration) -> Result<ApplyOutcome> {
+        if self.is_applied(&migration.name).await? {
+            return Err(MigrationError::AlreadyApplied(migration.name.clone()));
         }
 
-        sqlx::query(sqlx::AssertSqlSafe(sql))
-            .persistent(false)
-            .execute(&mut **tx)
+        if !migration.verify_checksum() {
+            return Err(MigrationError::InvalidState(
+                "Migration checksum verification failed".to_string(),
+            ));
+        }
+
+        let start = Instant::now();
+        let outcome = self.run_phases(&migration.up_sql).await;
+        if !outcome.succeeded() {
+            return Ok(outcome);
+        }
+
+        let execution_time = start.elapsed().as_millis() as i64;
+        let tracker = self.tracker;
+        let mut tx = self.begin().await?;
+        tracker
+            .record_migration_in_tx(&mut tx, migration, execution_time)
             .await?;
+        commit(tx).await?;
+
+        Ok(outcome)
+    }
+
+    /// Rollback a migration (run "down" direction).
+    ///
+    /// Down statements are phased like up statements, so a failure part-way
+    /// leaves the earlier phases committed and the migration still recorded.
+    /// The errors follow [`Self::apply_migration`].
+    pub async fn rollback_migration(&mut self, migration: &Migration) -> Result<()> {
+        if !self.is_applied(&migration.name).await? {
+            return Err(MigrationError::NotFound(format!(
+                "Migration '{}' is not applied",
+                migration.name
+            )));
+        }
+
+        let outcome = self.run_phases(&migration.down_sql).await;
+        stopped_run_error(&migration.name, migration.down_sql.len(), outcome)?;
+
+        let tracker = self.tracker;
+        let mut tx = self.begin().await?;
+        tracker
+            .remove_migration_in_tx(&mut tx, &migration.name)
+            .await?;
+        commit(tx).await?;
+
         Ok(())
     }
 
-    /// Execute a SQL statement on its own connection, outside any transaction.
-    async fn execute_sql(&self, sql: &str) -> sqlx::Result<()> {
-        if is_comment_only(sql) {
-            return Ok(());
+    /// Run `statements` phase by phase, stopping at the first failure.
+    async fn run_phases(&mut self, statements: &[String]) -> ApplyOutcome {
+        let plan = ApplyPlan::from_sql(self.provider, statements);
+        self.apply_plan(&plan).await
+    }
+
+    /// Execute a prepared plan without migration tracking. Generated callers
+    /// retain their metadata; SQL-only migrations enter through `from_sql`.
+    pub async fn apply_plan(&mut self, plan: &ApplyPlan) -> ApplyOutcome {
+        for phase in plan.phases() {
+            let stmts = &plan.statements()[phase.statement_range()];
+            match phase.transaction() {
+                TransactionRequirement::Standalone => {
+                    let sql = &stmts[0];
+                    if let Err(e) = execute_sql(self.conn(), sql).await {
+                        return plan.stopped(
+                            phase,
+                            0,
+                            ApplyFailure {
+                                statement: sql.clone(),
+                                message: e.to_string(),
+                            },
+                        );
+                    }
+                }
+                TransactionRequirement::Shared => {
+                    let mut tx = match self.conn().begin().await {
+                        Ok(tx) => tx,
+                        Err(e) => {
+                            return plan.stopped(
+                                phase,
+                                0,
+                                ApplyFailure {
+                                    statement: stmts[0].clone(),
+                                    message: format!("begin transaction: {e}"),
+                                },
+                            );
+                        }
+                    };
+                    for (attempted, sql) in stmts.iter().enumerate() {
+                        if let Err(e) = execute_sql(&mut tx, sql).await {
+                            let _ = tx.rollback().await;
+                            return plan.stopped(
+                                phase,
+                                attempted,
+                                ApplyFailure {
+                                    statement: sql.clone(),
+                                    message: e.to_string(),
+                                },
+                            );
+                        }
+                    }
+                    if let Err(e) = tx.commit().await {
+                        return plan.stopped(
+                            phase,
+                            stmts.len(),
+                            ApplyFailure {
+                                statement: stmts[stmts.len() - 1].clone(),
+                                message: format!("commit transaction: {e}"),
+                            },
+                        );
+                    }
+                }
+            }
         }
 
+        ApplyOutcome::committed_all(plan.statements().len())
+    }
+
+    async fn begin(&mut self) -> Result<sqlx::Transaction<'_, Any>> {
+        self.conn()
+            .begin()
+            .await
+            .map_err(|e| MigrationError::Database(format!("Failed to begin transaction: {}", e)))
+    }
+}
+
+impl Drop for MigrationSession<'_> {
+    fn drop(&mut self) {
+        if self.provider == DatabaseProvider::Sqlite
+            && let Ok(runtime) = tokio::runtime::Handle::try_current()
+            && let Some((mut conn, lock)) = self.lease.take()
+        {
+            // A cancelled query can still have work queued on SQLite's worker thread.
+            runtime.spawn(async move {
+                let _ = conn.ping().await;
+                drop(lock);
+            });
+        }
+    }
+}
+
+async fn execute_sql(conn: &mut AnyConnection, sql: &str) -> sqlx::Result<()> {
+    if !is_comment_only(sql) {
         sqlx::query(sqlx::AssertSqlSafe(sql))
             .persistent(false)
-            .execute(self.pool.as_ref())
+            .execute(conn)
             .await?;
-        Ok(())
     }
+    Ok(())
 }
 
 /// The error for a run of `total` statements that stopped, or `Ok` when it

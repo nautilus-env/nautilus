@@ -12,26 +12,49 @@ pub mod report;
 pub mod schema;
 
 use anyhow::Context;
-use nautilus_migrate::{DatabaseProvider, MigrationExecutor, MigrationFileStore, SchemaInspector};
+use nautilus_migrate::{
+    DatabaseProvider, MigrationExecutor, MigrationFileStore, MigrationSession, SchemaInspector,
+};
 use nautilus_schema::ir::SchemaIr;
 use sqlx::AnyPool;
 use std::path::PathBuf;
 
 use crate::tui;
-use database::{Connection, detect_provider, inspector_for, obfuscate_url, resolve_db_url};
+use database::{
+    Connection, connect_migration_executor, detect_provider, inspector_for,
+    migration_connect_options, obfuscate_url, resolve_db_url,
+};
 use environment::CommandEnv;
 use schema::{parse_and_validate_schema, resolve_schema_path};
 
 /// Everything a `nautilus db` subcommand typically needs after loading the
 /// schema, resolving the URL, and connecting to the database.
-pub struct DbContext {
+pub struct DbContext<C = Connection> {
     pub schema_ir: SchemaIr,
     pub database_url: String,
     pub provider: DatabaseProvider,
-    pub conn: Connection,
+    pub conn: C,
 }
 
 impl DbContext {
+    pub async fn build(
+        schema_arg: Option<String>,
+        db_url_arg: Option<String>,
+    ) -> anyhow::Result<Self> {
+        Self::build_with(schema_arg, db_url_arg, Connection::connect).await
+    }
+}
+
+impl DbContext<MigrationExecutor> {
+    pub async fn build_for_push(
+        schema_arg: Option<String>,
+        db_url_arg: Option<String>,
+    ) -> anyhow::Result<Self> {
+        Self::build_with(schema_arg, db_url_arg, connect_migration_executor).await
+    }
+}
+
+impl<C> DbContext<C> {
     /// An inspector scoped to the schemas this datasource declares.
     pub fn inspector(&self) -> SchemaInspector {
         inspector_for(self.provider, &self.database_url, &self.schema_ir)
@@ -39,9 +62,10 @@ impl DbContext {
 
     /// Parse a schema file, resolve the database URL, connect, and inspect the
     /// provider — the shared preamble of `push`, `status`, and `reset`.
-    pub async fn build(
+    async fn build_with(
         schema_arg: Option<String>,
         db_url_arg: Option<String>,
+        connect: impl AsyncFnOnce(&str, DatabaseProvider) -> anyhow::Result<C>,
     ) -> anyhow::Result<Self> {
         let env = CommandEnv::from_process();
         let schema_path = resolve_schema_path(schema_arg, &env)?;
@@ -70,7 +94,7 @@ impl DbContext {
 
         let sp = tui::spinner("Connecting to database…");
         let provider = detect_provider(&database_url)?;
-        let conn = Connection::connect(&database_url, provider)
+        let conn = connect(&database_url, provider)
             .await
             .with_context(|| format!("Failed to connect to {}", obfuscate_url(&database_url)))?;
         tui::spinner_ok(sp, &format!("Connected  {}", obfuscate_url(&database_url)));
@@ -99,6 +123,21 @@ impl MigrateContext {
         inspector_for(self.provider, &self.database_url, &self.schema_ir)
     }
 
+    pub async fn lock(&self) -> anyhow::Result<MigrationSession<'_>> {
+        let sp = tui::spinner("Waiting for migration lock…");
+        let mut session = self
+            .executor
+            .lock()
+            .await
+            .context("Failed to acquire migration lock")?;
+        tui::spinner_ok(sp, "Migration lock acquired");
+        session
+            .init()
+            .await
+            .context("Failed to initialise migration tracking table")?;
+        Ok(session)
+    }
+
     /// Build a [`MigrateContext`] from the raw CLI arguments shared by all
     /// migrate subcommands.
     pub async fn build(
@@ -115,16 +154,12 @@ impl MigrateContext {
         let provider = detect_provider(&database_url)?;
 
         sqlx::any::install_default_drivers();
-        let pool = AnyPool::connect(&database_url)
+        let options = migration_connect_options(&database_url, provider, false)?;
+        let pool = AnyPool::connect_with(options)
             .await
             .with_context(|| format!("Failed to connect to {}", obfuscate_url(&database_url)))?;
 
         let executor = MigrationExecutor::new(pool, provider);
-        executor
-            .init()
-            .await
-            .context("Failed to initialise migration tracking table")?;
-
         let migrations_dir = migrations_dir_arg.map(PathBuf::from).unwrap_or_else(|| {
             schema_path
                 .parent()

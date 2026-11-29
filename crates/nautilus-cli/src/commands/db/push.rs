@@ -25,7 +25,15 @@ pub async fn run(
     tui::print_header("db push");
 
     let schema_arg_for_generate = schema_arg.clone();
-    let ctx = DbContext::build(schema_arg, db_url_arg).await?;
+    let ctx = DbContext::build_for_push(schema_arg, db_url_arg).await?;
+
+    let sp = tui::spinner("Waiting for migration lock…");
+    let mut session = ctx
+        .conn
+        .lock()
+        .await
+        .context("Failed to acquire migration lock")?;
+    tui::spinner_ok(sp, "Migration lock acquired");
 
     let sp = tui::spinner("Inspecting live schema…");
     let live = ctx
@@ -45,6 +53,7 @@ pub async fn run(
     let raw_changes = SchemaDiff::compute(&live, &ctx.schema_ir, ctx.provider);
 
     if raw_changes.is_empty() {
+        drop(session);
         tui::print_summary_ok(
             "No changes detected",
             "Database is already in sync with the schema",
@@ -92,7 +101,11 @@ pub async fn run(
     let generator = DdlGenerator::new(ctx.provider);
     let applier = DiffApplier::new(ctx.provider, &generator, &ctx.schema_ir, &live);
 
-    let result = apply_changes(&classified, &applier, &live, &ctx.conn, ctx.provider).await?;
+    let result = apply_changes(&classified, &applier, &live, ctx.provider, async |plan| {
+        session.apply_plan(plan).await
+    })
+    .await?;
+    drop(session);
 
     let elapsed = start.elapsed();
     let (ok, failed) = (result.applied, result.failed);
@@ -166,7 +179,9 @@ fn finalize_post_generate(
 mod tests {
     use super::{PostGenerateContext, finalize_post_generate, maybe_run_post_generate};
     use crate::test_support::{CurrentDirGuard, lock_working_dir_async, sqlite_url};
+    use nautilus_migrate::{DatabaseProvider, Migration, MigrationExecutor, MigrationFileStore};
     use sqlx::query_scalar;
+    use std::time::Duration;
     use tempfile::TempDir;
 
     #[test]
@@ -260,6 +275,63 @@ generator client {{
         .expect("failed to inspect sqlite tables");
 
         assert_eq!(table_exists, 1);
+    }
+
+    #[tokio::test]
+    async fn apply_and_push_read_database_state_after_the_migration_lock() -> anyhow::Result<()> {
+        let _cwd_lock = lock_working_dir_async().await;
+        let temp_dir = TempDir::new()?;
+        let _dir_guard = CurrentDirGuard::set(temp_dir.path());
+        let database_url = format!(
+            "{}?mode=rwc",
+            sqlite_url(&temp_dir.path().join("shared.db"))
+        );
+        let schema = temp_dir.path().join("schema.nautilus");
+        std::fs::write(
+            &schema,
+            format!(
+                r#"datasource db {{ provider = "sqlite" url = "{database_url}" }}
+model User {{ id Int @id }}
+"#,
+            ),
+        )?;
+
+        let store = MigrationFileStore::new(temp_dir.path().join("migrations"));
+        let migration = Migration::new(
+            "001_user".into(),
+            vec![r#"CREATE TABLE "User" (id INTEGER PRIMARY KEY)"#.to_owned()],
+            vec![],
+        );
+        store.write_migration(&migration.name, &migration.up_sql, &migration.down_sql)?;
+
+        sqlx::any::install_default_drivers();
+        let pool = sqlx::AnyPool::connect(&database_url).await?;
+        let executor = MigrationExecutor::new(pool, DatabaseProvider::Sqlite);
+        let mut session = executor.lock().await?;
+        session.init().await?;
+
+        let schema_path = schema.to_string_lossy().into_owned();
+        let database_url = database_url.replacen("sqlite:", "sqlite://", 1);
+        let push = super::run(
+            Some(schema_path.clone()),
+            Some(database_url.clone()),
+            false,
+            true,
+        );
+        let apply =
+            crate::commands::migrate::apply::run(Some(schema_path), Some(database_url), None);
+        let commands = async { tokio::try_join!(push, apply) };
+        tokio::pin!(commands);
+        assert!(
+            tokio::time::timeout(Duration::from_millis(300), &mut commands)
+                .await
+                .is_err()
+        );
+
+        session.apply_migration(&migration).await?;
+        drop(session);
+        tokio::time::timeout(Duration::from_secs(5), commands).await??;
+        Ok(())
     }
 
     #[tokio::test]
