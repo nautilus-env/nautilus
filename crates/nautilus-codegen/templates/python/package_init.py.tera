@@ -9,7 +9,7 @@ from __future__ import annotations
 from .client import Nautilus
 from .events import CrudEventContext, CrudEventHandler, EventPhase, StopPropagation
 from ._internal.codec import Interval
-from ._internal.observability import QueryEvent
+from ._internal.observability import QueryEvent, off_query, on_query
 from ._internal.raw import Sql, join, raw
 from ._internal.transaction import IsolationLevel, TransactionClient
 from . import events
@@ -35,6 +35,8 @@ __all__ = [
     "Sql",
     "TransactionClient",
     "join",
+    "off_query",
+    "on_query",
     "raw",
     "events",
     "transaction",

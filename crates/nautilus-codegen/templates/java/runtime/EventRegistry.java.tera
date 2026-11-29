@@ -1,11 +1,13 @@
 package {{ package_name }}.internal;
 
+import {{ package_name }}.client.QueryEvent;
 import {{ package_name }}.events.CrudEventContext;
 import {{ package_name }}.events.EventPhase;
 import {{ package_name }}.events.OnCreate;
 import {{ package_name }}.events.OnCreateMany;
 import {{ package_name }}.events.OnDelete;
 import {{ package_name }}.events.OnDeleteMany;
+import {{ package_name }}.events.OnQuery;
 import {{ package_name }}.events.OnUpdate;
 import {{ package_name }}.events.OnUpdateMany;
 import {{ package_name }}.events.StopPropagation;
@@ -21,11 +23,18 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Consumer;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
 
 public final class EventRegistry {
     private final Map<EventKey, List<EventHandler>> handlers = new HashMap<>();
+    private final Consumer<Consumer<QueryEvent>> queryListeners;
+
+    /** @param queryListeners takes each {@code @OnQuery} method a scan finds, as a listener */
+    public EventRegistry(Consumer<Consumer<QueryEvent>> queryListeners) {
+        this.queryListeners = queryListeners;
+    }
 
     public void registerAnnotatedPackages(String... packageNames) {
         if (packageNames == null) {
@@ -65,14 +74,15 @@ public final class EventRegistry {
         Object instance = null;
         for (Method method : candidate.getDeclaredMethods()) {
             HandlerMeta meta = handlerMeta(method);
-            if (meta == null) {
+            boolean query = method.isAnnotationPresent(OnQuery.class);
+            if (meta == null && !query) {
                 continue;
             }
-            if (method.getParameterCount() != 1 || method.getParameterTypes()[0] != CrudEventContext.class) {
-                throw new NautilusException(
-                    "CRUD event handler " + candidate.getName() + "." + method.getName()
-                        + " must accept exactly one CrudEventContext argument"
-                );
+            if (meta != null) {
+                requireArgument(candidate, method, CrudEventContext.class, "CRUD event handler");
+            }
+            if (query) {
+                requireArgument(candidate, method, QueryEvent.class, "Query listener");
             }
             method.setAccessible(true);
             Object target = null;
@@ -82,11 +92,39 @@ public final class EventRegistry {
                 }
                 target = instance;
             }
+            if (query) {
+                this.queryListeners.accept(queryListener(target, method));
+                continue;
+            }
             EventKey key = new EventKey(meta.model().getSimpleName(), meta.operation(), meta.phase());
             List<EventHandler> registered = this.handlers.computeIfAbsent(key, ignored -> new ArrayList<>());
             registered.add(new EventHandler(target, method, meta.priority()));
             registered.sort((left, right) -> Integer.compare(right.priority(), left.priority()));
         }
+    }
+
+    private static void requireArgument(Class<?> candidate, Method method, Class<?> type, String kind) {
+        if (method.getParameterCount() != 1 || method.getParameterTypes()[0] != type) {
+            throw new NautilusException(
+                kind + " " + candidate.getName() + "." + method.getName()
+                    + " must accept exactly one " + type.getSimpleName() + " argument"
+            );
+        }
+    }
+
+    private static Consumer<QueryEvent> queryListener(Object target, Method method) {
+        return event -> {
+            try {
+                method.invoke(target, event);
+            } catch (InvocationTargetException e) {
+                if (e.getCause() instanceof RuntimeException runtime) {
+                    throw runtime;
+                }
+                throw new NautilusException("Query listener failed", e.getCause());
+            } catch (ReflectiveOperationException e) {
+                throw new NautilusException("Query listener failed", e);
+            }
+        };
     }
 
     private Object instantiate(Class<?> candidate) {
@@ -95,7 +133,7 @@ public final class EventRegistry {
             return constructor.newInstance();
         } catch (ReflectiveOperationException e) {
             throw new NautilusException(
-                "CRUD event handler class " + candidate.getName()
+                "Event handler class " + candidate.getName()
                     + " must expose a no-arg constructor for instance handlers",
                 e
             );

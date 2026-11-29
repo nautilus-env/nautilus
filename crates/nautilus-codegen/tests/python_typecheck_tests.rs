@@ -110,7 +110,7 @@ async def subclass_context() -> None:
     }
     if source == SCHEMA {
         consumer.push_str(&format!(
-            "\n\nimport datetime as _dt\nimport ipaddress as _ip\nfrom generated import Interval, QueryEvent, Sql, join, raw\nfrom generated.enums import OrderStatus\n\n{async_def}def lists(client: Nautilus) -> None:\n"
+            "\n\nimport datetime as _dt\nimport ipaddress as _ip\nfrom generated import Interval, QueryEvent, Sql, join, off_query, on_query, raw\nfrom generated.enums import OrderStatus\n\n{async_def}def lists(client: Nautilus) -> None:\n"
         ));
         for field in LIST_FIELDS {
             consumer.push_str(&format!(
@@ -176,6 +176,11 @@ async def subclass_context() -> None:
     @client.on_query
     def decorated(event: QueryEvent) -> None:
         pass
+    @on_query
+    def everywhere(event: QueryEvent) -> None:
+        owner: object = event.client
+    on_query(log_later)
+    off_query(everywhere)
 ",
         );
         for field in [
@@ -387,6 +392,13 @@ async def subclass_context() -> None:
 "
         ));
         expected_errors += 7;
+        invalid.push_str(
+            "    from generated import on_query
+    on_query(1)
+    on_query(lambda event: event.nope)
+",
+        );
+        expected_errors += 2;
         for field in [
             "email",
             "path",

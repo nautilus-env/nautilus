@@ -1269,8 +1269,37 @@ client.onQuery(log);
 client.offQuery(log);
 ```
 
-The engine reports statements only while a listener is registered, so without
-one they cost nothing. A statement is reported before the reply of the call
+A listener can also be declared once for the whole application. In Python,
+`on_query` and `off_query` from the generated package register one for every
+client of the process, connected now or later, and `event.client` is the
+client that ran the statement. In Java, a method with one `QueryEvent`
+argument marked `@OnQuery`, in a package listed in
+`NautilusOptions.eventPackages`, is a listener of each client that scans it,
+like the CRUD event handlers: static, or called on an instance made with the
+class's no-argument constructor. A method with any other argument makes the
+client's constructor throw.
+
+```python
+from db import QueryEvent, on_query
+
+@on_query
+def log_query(event: QueryEvent) -> None:
+    print(f"{event.duration_ms:.2f} ms  {event.sql}")
+```
+
+```java
+public final class QueryLog {
+    @OnQuery
+    static void log(QueryEvent event) {
+        System.out.printf("%.2f ms  %s%n", event.durationMs(), event.sql());
+    }
+}
+
+var client = new Nautilus(new NautilusOptions().eventPackages("com.example.app.listeners"));
+```
+
+A client's engine reports statements only while the client has a listener,
+its own or one of these, so without one they cost nothing. A statement is reported before the reply of the call
 that ran it: when `await client.user.create(…)` returns, the listener has seen
 its `INSERT`. Listeners run on the client's reader (the event loop in
 JavaScript and Python, a background thread with Python's sync interface and in

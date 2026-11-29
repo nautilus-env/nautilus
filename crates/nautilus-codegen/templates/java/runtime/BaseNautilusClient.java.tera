@@ -48,7 +48,7 @@ public abstract class BaseNautilusClient implements RpcCaller, AutoCloseable {
     private final Map<Long, CompletableFuture<JsonNode>> pending = new ConcurrentHashMap<>();
     private final Map<Long, ArrayNode> partialData = new ConcurrentHashMap<>();
     private final Map<Long, StreamState> streams = new ConcurrentHashMap<>();
-    private final EventRegistry eventRegistry = new EventRegistry();
+    private final EventRegistry eventRegistry = new EventRegistry(this::onQuery);
     private final Object writeLock = new Object();
     private final ExecutorService executor = Executors.newCachedThreadPool(runnable -> {
         Thread thread = new Thread(runnable, "nautilus-java-client");
@@ -199,11 +199,12 @@ public abstract class BaseNautilusClient implements RpcCaller, AutoCloseable {
     /**
      * Call {@code listener} with each statement the engine runs.
      *
-     * <p>The engine reports its statements while a listener is registered: the
-     * first one turns the reports on, removing the last one with
-     * {@link #offQuery} turns them off, so without listeners they cost
-     * nothing. A statement is reported before the reply of the call that ran
-     * it, so a listener has seen it by the time the call returns.
+     * <p>The engine reports its statements while a listener is registered,
+     * here or as an {@code @OnQuery} method of the event packages: the first
+     * one turns the reports on, removing the last one with {@link #offQuery}
+     * turns them off, so without listeners they cost nothing. A statement is
+     * reported before the reply of the call that ran it, so a listener has
+     * seen it by the time the call returns.
      *
      * <p>Listeners run on the thread that reads the engine's replies and must
      * not block it. An exception a listener throws is logged and the others

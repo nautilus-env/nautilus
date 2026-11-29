@@ -164,4 +164,12 @@ fn test_generated_java_cud_event_api() {
             && registry.contains("catch (StopPropagation stop)"),
         "expected Java EventRegistry to scan configured packages and invoke static/no-arg instance handlers:\n{registry}"
     );
+    let on_query = generated_java_file(&java_files, "events/OnQuery.java");
+    assert!(
+        on_query.contains("@Retention(RetentionPolicy.RUNTIME)")
+            && on_query.contains("public @interface OnQuery")
+            && registry.contains("method.isAnnotationPresent(OnQuery.class)")
+            && registry.contains("this.queryListeners.accept(queryListener(target, method))"),
+        "expected @OnQuery methods to become query listeners of the scanning client:\n{on_query}\n\n{registry}"
+    );
 }

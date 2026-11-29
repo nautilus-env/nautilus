@@ -2994,6 +2994,40 @@ fn generated_python_sync_query_events() {
     assert_eq!(runs[0].get("query_events").map(String::as_str), Some("ok"));
 }
 
+/// The module-level `on_query` of the Python package: registered before any
+/// client exists, it gets the statements of every client with the client that
+/// ran them; registered or removed later, it switches the events of the
+/// clients already connected, except where a client keeps a listener of its
+/// own; a client that reconnects turns them on again. Then the same from the
+/// sync interface's calling thread.
+#[test]
+fn generated_python_process_query_events() {
+    let Some(python) = env::var("NAUTILUS_PYTHON")
+        .ok()
+        .or_else(|| python_executable().map(str::to_string))
+    else {
+        return;
+    };
+    for interface in ["async", "sync"] {
+        let runs = run_generated_python_with(
+            &python,
+            &python_query_events_schema(interface),
+            "process_query_events.sqlite",
+            (
+                "run_python_process_query_events.py",
+                include_str!("fixtures/stream_runtime_e2e/run_python_process_query_events.py"),
+            ),
+            &format!("Python {interface} process query listeners"),
+            true,
+            &[&[interface]],
+        );
+        assert_eq!(
+            runs[0].get("process_query_events").map(String::as_str),
+            Some("ok")
+        );
+    }
+}
+
 /// [`generated_python_query_events`] through `$on('query', ...)` of the
 /// JavaScript client, with `@opentelemetry/api` standing in for the trace
 /// context.
@@ -3194,4 +3228,81 @@ fn generated_java_query_events() {
         );
     }
     assert!(bodies.iter().any(|body| contains(body, b"vendor=1")));
+}
+
+/// The `@OnQuery` methods [`generated_java_on_query`] scans: a static one, an
+/// instance one and one that throws a checked exception.
+const ON_QUERY_LISTENERS: &[(&str, &str)] = &[
+    (
+        "com/acme/db/e2e/listeners/QueryLog.java",
+        r#"package com.acme.db.e2e.listeners;
+
+import com.acme.db.client.QueryEvent;
+import com.acme.db.events.OnQuery;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicInteger;
+
+public final class QueryLog {
+    public static final List<String> STATIC = new CopyOnWriteArrayList<>();
+    public static final List<String> INSTANCE = new CopyOnWriteArrayList<>();
+    public static final AtomicInteger FAILED = new AtomicInteger();
+
+    @OnQuery
+    static void record(QueryEvent event) {
+        STATIC.add(event.operation());
+    }
+
+    @OnQuery
+    public void recordToo(QueryEvent event) {
+        INSTANCE.add(event.operation());
+    }
+
+    @OnQuery
+    public static void fail(QueryEvent event) throws Exception {
+        if (FAILED.getAndIncrement() == 0) {
+            throw new Exception("a listener that fails");
+        }
+    }
+}
+"#,
+    ),
+    (
+        "com/acme/db/e2e/wrong/WrongListener.java",
+        r#"package com.acme.db.e2e.wrong;
+
+import com.acme.db.events.OnQuery;
+
+public final class WrongListener {
+    @OnQuery
+    public static void log(String sql) {
+    }
+}
+"#,
+    ),
+];
+
+/// `@OnQuery` methods of a package in `eventPackages`: they turn the events on
+/// from the connection, stay registered when the client's own listeners are
+/// removed, and only for the clients that scan them; a method with another
+/// argument fails the client's construction.
+#[test]
+fn generated_java_on_query() {
+    let Some(values) = run_generated_java_with(
+        None,
+        QUERY_EVENT_MODELS,
+        (
+            "OnQueryE2e",
+            include_str!("fixtures/stream_runtime_e2e/OnQueryE2e.java.tpl"),
+        ),
+        "java @OnQuery e2e",
+        &JavaRun {
+            interface: "sync",
+            sources: ON_QUERY_LISTENERS,
+            env: &[],
+        },
+    ) else {
+        return;
+    };
+    assert_eq!(values.get("on_query").map(String::as_str), Some("ok"));
 }

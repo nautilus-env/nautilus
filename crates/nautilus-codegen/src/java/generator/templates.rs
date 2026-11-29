@@ -199,6 +199,10 @@ static JAVA_TEMPLATES: std::sync::LazyLock<Tera> = std::sync::LazyLock::new(|| {
             include_str!("../../../templates/java/events/OnDeleteMany.java.tera"),
         ),
         (
+            "java_on_query.tera",
+            include_str!("../../../templates/java/events/OnQuery.java.tera"),
+        ),
+        (
             "java_rt_wire_serializable.tera",
             include_str!("../../../templates/java/runtime/WireSerializable.java.tera"),
         ),

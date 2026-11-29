@@ -29,7 +29,14 @@ _STREAM_END = object()
 _logger = logging.getLogger("nautilus")
 
 from .engine import EnginePoolOptions, EngineProcess
-from .observability import QueryEvent, QueryListener, trace_context
+from .observability import (
+    QueryEvent,
+    QueryListener,
+    process_listeners,
+    trace_context,
+    track_client,
+    untrack_client,
+)
 from .codec import Interval, serialize_wire_value
 from ..errors.errors import HandshakeError, ProtocolError, TransactionError, TransactionTimeoutError
 from .protocol import (
@@ -164,6 +171,8 @@ class NautilusClient:
         self._handshake_done = False
         self._delegates: Dict[str, Any] = {}
         self._query_listeners: List[QueryListener] = []
+        self._query_events_on = False
+        self._query_events_lock = threading.Lock()
         self._listener_tasks: Set[asyncio.Future[Any]] = set()
         self._auto_registered = False
         self._atexit_handler: Optional[Callable[[], None]] = None
@@ -197,16 +206,12 @@ class NautilusClient:
         await self.engine.spawn(self.schema_path)
         self._reader_task = asyncio.create_task(self._read_responses())
         await self._handshake()
-        if self._query_listeners:
-            await self._rpc("engine.queryEvents", {"protocolVersion": PROTOCOL_VERSION, "enabled": True})
-
-
-
-
-
-
         loop = asyncio.get_running_loop()
         self._loop = loop
+        with self._query_events_lock:
+            self._query_events_on = False
+        track_client(self)
+        self._update_query_events()
         self._loop_close_original = loop.close
 
         def _ensure_disconnected_then_close() -> None:
@@ -267,6 +272,8 @@ class NautilusClient:
         if self._atexit_handler is not None:
             atexit.unregister(self._atexit_handler)
             self._atexit_handler = None
+
+        untrack_client(self)
 
         if self._reader_task:
             self._reader_task.cancel()
@@ -498,11 +505,12 @@ class NautilusClient:
     def on_query(self, listener: QueryListener) -> QueryListener:
         """Call ``listener`` with a :class:`QueryEvent` for each statement the engine runs.
 
-        The engine reports its statements while a listener is registered: the
-        first one turns the reports on, removing the last one with
-        :meth:`off_query` turns them off, so without listeners they cost
-        nothing. A statement is reported before the reply of the call that ran
-        it, so a listener has seen it by the time the call returns.
+        The engine reports its statements while a listener is registered,
+        here or with the module-level :func:`on_query`: the first one turns
+        the reports on, removing the last one with :meth:`off_query` turns
+        them off, so without listeners they cost nothing. A statement is
+        reported before the reply of the call that ran it, so a listener has
+        seen it by the time the call returns.
 
         Listeners run on the loop that reads the engine's replies (with the
         sync interface, its background thread) and must not block it; a
@@ -510,10 +518,8 @@ class NautilusClient:
         listener raises is logged and the others still run. Returns
         ``listener``, so the method also works as a decorator.
         """
-        first = not self._query_listeners
         self._query_listeners.append(listener)
-        if first:
-            self._send_query_events(True)
+        self._update_query_events()
         return listener
 
     def off_query(self, listener: QueryListener) -> None:
@@ -522,22 +528,30 @@ class NautilusClient:
             self._query_listeners.remove(listener)
         except ValueError:
             return
-        if not self._query_listeners:
-            self._send_query_events(False)
+        self._update_query_events()
 
-    def _send_query_events(self, enabled: bool) -> None:
+    def _update_query_events(self) -> None:
+        """Switch the engine's reports on while this client or the process
+        has a query listener, and off otherwise."""
+        with self._query_events_lock:
+            wanted = bool(self._query_listeners) or bool(process_listeners())
+            if wanted != self._query_events_on and self._send_query_events(wanted):
+                self._query_events_on = wanted
+
+    def _send_query_events(self, enabled: bool) -> bool:
         """Write the switch of the query events now, without waiting.
 
         The engine applies it before it reads the next line, so a call made
         after this one runs under the new setting. The write happens on the
         loop that owns the pipe, before anything that loop is asked to do
-        later. Before :meth:`connect` there is nothing to write: connecting
-        turns the events on when a listener is registered.
+        later. Before :meth:`connect` there is nothing to write, and the
+        result is ``False``: connecting turns the events on when a listener
+        is registered.
         """
         stdin = self.engine.stdin
         loop = self._loop
         if stdin is None or loop is None or not self.engine.is_running():
-            return
+            return False
         message = JsonRpcRequest(
             method="engine.queryEvents",
             params={"protocolVersion": PROTOCOL_VERSION, "enabled": enabled},
@@ -551,13 +565,17 @@ class NautilusClient:
             stdin.write(line)
         else:
             loop.call_soon_threadsafe(stdin.write, line)
+        return True
 
     def _on_notification(self, message: Dict[str, Any]) -> None:
-        """Hand a query event to the listeners."""
-        if message.get("method") != "engine.queryEvent" or not self._query_listeners:
+        """Hand a query event to the client's listeners, then the process's."""
+        if message.get("method") != "engine.queryEvent":
             return
-        event = QueryEvent.from_wire(message["params"])
-        for listener in tuple(self._query_listeners):
+        listeners = (*self._query_listeners, *process_listeners())
+        if not listeners:
+            return
+        event = QueryEvent.from_wire(message["params"], self)
+        for listener in listeners:
             try:
                 outcome = listener(event)
             except Exception:

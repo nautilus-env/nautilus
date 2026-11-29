@@ -1,0 +1,17 @@
+package {{ package_name }}.events;
+
+import java.lang.annotation.ElementType;
+import java.lang.annotation.Retention;
+import java.lang.annotation.RetentionPolicy;
+import java.lang.annotation.Target;
+
+/**
+ * Marks a method that takes one {@code QueryEvent} as a query listener of
+ * each client that scans its class through {@code NautilusOptions.eventPackages},
+ * as if passed to {@code onQuery}. A method with another signature fails the
+ * client's construction.
+ */
+@Retention(RetentionPolicy.RUNTIME)
+@Target(ElementType.METHOD)
+public @interface OnQuery {
+}

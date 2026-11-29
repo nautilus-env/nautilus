@@ -671,9 +671,15 @@ events and spans (see Added):
   the ids of the call and of its transaction. The first listener turns the
   reports on and the last one removed turns them off, so a client without
   listeners pays nothing, and a statement is reported before the reply of the
-  call that ran it. On the wire: `engine.queryEvents` switches them, applied
-  before the next request line is read, and each statement is an
-  `engine.queryEvent` notification.
+  call that ran it. Listeners can also be declared for the whole application:
+  the module-level `on_query` / `off_query` of the Python package (also a
+  decorator) serve every client of the process, connected before or after,
+  and the event's `client` names the one that ran the statement; in Java a
+  method marked `@OnQuery` that takes a `QueryEvent`, in a package of
+  `eventPackages`, listens on each client that scans it, and one with another
+  argument fails the client's construction. On the wire: `engine.queryEvents`
+  switches them, applied before the next request line is read, and each
+  statement is an `engine.queryEvent` notification.
 - **OpenTelemetry spans.** With `OTEL_EXPORTER_OTLP_ENDPOINT` set, the engine
   of the released `nautilus` binaries exports a span per call, named after its
   method, and a child span per statement with the database conventions'

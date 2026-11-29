@@ -132,5 +132,9 @@ pub(super) fn java_event_files(package_name: &str) -> Result<Vec<GeneratedFile>>
             java_source_path(pkg, "events", "OnDeleteMany.java"),
             render_pkg("java_on_delete_many.tera", pkg)?,
         ),
+        (
+            java_source_path(pkg, "events", "OnQuery.java"),
+            render_pkg("java_on_query.tera", pkg)?,
+        ),
     ])
 }
