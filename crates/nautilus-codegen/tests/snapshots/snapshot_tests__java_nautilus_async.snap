@@ -27,11 +27,11 @@ public final class Nautilus extends BaseNautilusClient {
         super(SCHEMA_PATH, options == null ? new NautilusOptions() : options);
         this.user = new UserDelegate(this);
         this.autoRegistered = options != null && options.autoRegister();
+        eventRegistry().registerAnnotatedPackages(options().eventPackages().toArray(String[]::new));
+        connect();
         if (this.autoRegistered) {
             GlobalNautilusRegistry.register(this);
         }
-        eventRegistry().registerAnnotatedPackages(options().eventPackages().toArray(String[]::new));
-        connect();
     }
     public UserDelegate user() {
         return this.user;

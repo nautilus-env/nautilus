@@ -43,13 +43,9 @@ public abstract class BaseNautilusClient implements RpcCaller, AutoCloseable {
 
     private final String schemaPath;
     private final NautilusOptions options;
-    private final EngineProcess engine;
     private final AtomicLong nextRequestId = new AtomicLong();
-    private final Map<Long, CompletableFuture<JsonNode>> pending = new ConcurrentHashMap<>();
-    private final Map<Long, ArrayNode> partialData = new ConcurrentHashMap<>();
-    private final Map<Long, StreamState> streams = new ConcurrentHashMap<>();
     private final EventRegistry eventRegistry = new EventRegistry(this::onQuery);
-    private final Object writeLock = new Object();
+    private final Object connectionLock = new Object();
     private final ExecutorService executor = Executors.newCachedThreadPool(runnable -> {
         Thread thread = new Thread(runnable, "nautilus-java-client");
         thread.setDaemon(true);
@@ -62,38 +58,81 @@ public abstract class BaseNautilusClient implements RpcCaller, AutoCloseable {
     };
     private final List<Consumer<QueryEvent>> queryListeners = new CopyOnWriteArrayList<>();
 
-    private volatile BufferedWriter writer;
-    private volatile Thread readerThread;
-    private volatile boolean connected;
+    private volatile Connection connection;
+    private boolean closed;
+
+    private static final class Connection {
+        private final EngineProcess engine;
+        private final BufferedWriter writer;
+        private final Map<Long, CompletableFuture<JsonNode>> pending = new ConcurrentHashMap<>();
+        private final Map<Long, ArrayNode> partialData = new ConcurrentHashMap<>();
+        private final Map<Long, StreamState> streams = new ConcurrentHashMap<>();
+        private volatile ProtocolException failure;
+
+        private Connection(EngineProcess engine) {
+            this.engine = engine;
+            this.writer = new BufferedWriter(
+                new OutputStreamWriter(engine.process().getOutputStream(), StandardCharsets.UTF_8)
+            );
+        }
+
+        private boolean isReady() {
+            return this.failure == null && this.engine.isRunning();
+        }
+
+        private synchronized void fail(ProtocolException error) {
+            if (this.failure != null) return;
+            this.failure = error;
+            for (CompletableFuture<JsonNode> future : this.pending.values()) {
+                future.completeExceptionally(error);
+            }
+            for (StreamState stream : this.streams.values()) {
+                stream.push(error);
+                stream.finish();
+            }
+        }
+    }
 
     protected BaseNautilusClient(String schemaPath, NautilusOptions options) {
         this.schemaPath = schemaPath;
         this.options = options == null ? new NautilusOptions() : options;
-        this.engine = new EngineProcess(this.options);
     }
 
     protected final void connect() {
-        if (this.connected) {
-            return;
-        }
-        try {
-            this.engine.spawn(this.schemaPath);
-            this.writer = new BufferedWriter(
-                new OutputStreamWriter(this.engine.process().getOutputStream(), StandardCharsets.UTF_8)
-            );
-            startReader();
-            this.connected = true;
-            handshake();
-            if (!this.queryListeners.isEmpty()) {
-                rpc("engine.queryEvents", queryEventsParams(true));
+        connectionFor(false);
+    }
+
+    private Connection connectionFor(boolean inTransaction) {
+        Connection current = this.connection;
+        if (current != null && current.isReady()) return current;
+        synchronized (this.connectionLock) {
+            if (this.closed) throw new ProtocolException("Client disconnected");
+            current = this.connection;
+            if (current != null) {
+                if (current.isReady()) return current;
+                if (inTransaction) throw new TransactionException("The engine connection for this transaction was lost");
+                if (!this.options.autoRestart()) throw new ProtocolException("Engine process exited unexpectedly");
+                current.fail(new ProtocolException("Engine process exited unexpectedly"));
+                current.engine.terminate(true);
             }
-        } catch (IOException e) {
-            this.connected = false;
-            throw new ProtocolException("Failed to start Nautilus engine", e);
-        } catch (RuntimeException e) {
-            this.connected = false;
-            close();
-            throw e;
+            EngineProcess engine = new EngineProcess(this.options);
+            try {
+                engine.spawn(this.schemaPath);
+                Connection replacement = new Connection(engine);
+                startReader(replacement);
+                handshake(replacement);
+                synchronized (this.queryListeners) {
+                    if (!this.queryListeners.isEmpty()) sendQueryEvents(replacement, true);
+                    this.connection = replacement;
+                }
+                return replacement;
+            } catch (IOException e) {
+                engine.terminate(true);
+                throw new ProtocolException("Failed to start Nautilus engine", e);
+            } catch (RuntimeException e) {
+                engine.terminate(true);
+                throw e;
+            }
         }
     }
 
@@ -105,8 +144,12 @@ public abstract class BaseNautilusClient implements RpcCaller, AutoCloseable {
 
     @Override
     public final JsonNode rpc(String method, ObjectNode params) {
-        connect();
+        boolean inTransaction = (params != null && params.has("transactionId"))
+            || "transaction.commit".equals(method) || "transaction.rollback".equals(method);
+        return request(connectionFor(inTransaction), method, params, rpcTimeoutMs());
+    }
 
+    private JsonNode request(Connection target, String method, ObjectNode params, long timeoutMs) {
         long requestId = this.nextRequestId.incrementAndGet();
         ObjectNode request = JsonSupport.object();
         request.put("jsonrpc", "2.0");
@@ -119,22 +162,21 @@ public abstract class BaseNautilusClient implements RpcCaller, AutoCloseable {
         }
 
         CompletableFuture<JsonNode> future = new CompletableFuture<>();
-        this.pending.put(requestId, future);
+        target.pending.put(requestId, future);
 
         try {
-            writeRequest(request);
-            long timeoutMs = rpcTimeoutMs();
+            writeRequest(target, request);
             return timeoutMs > 0 ? future.get(timeoutMs, TimeUnit.MILLISECONDS) : future.get();
         } catch (TimeoutException e) {
             future.cancel(true);
-            this.partialData.remove(requestId);
-            cancelRequest(requestId);
+            if (!"engine.handshake".equals(method)) cancelRequest(target, requestId);
             throw new ProtocolException(
-                "Request " + requestId + " timed out after " + rpcTimeoutMs() + "ms", e);
+                "Request " + requestId + " timed out after " + timeoutMs + "ms", e);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new ProtocolException("Interrupted while waiting for engine response", e);
         } catch (Exception e) {
+            if (e instanceof RuntimeException runtime) throw runtime;
             if (e instanceof CompletionException completion && completion.getCause() instanceof RuntimeException runtime) {
                 throw runtime;
             }
@@ -143,13 +185,14 @@ public abstract class BaseNautilusClient implements RpcCaller, AutoCloseable {
             }
             throw new ProtocolException("Request failed", e);
         } finally {
-            this.pending.remove(requestId);
+            target.pending.remove(requestId);
+            target.partialData.remove(requestId);
         }
     }
 
     @Override
     public final Stream<JsonNode> streamRpc(String method, ObjectNode params) {
-        connect();
+        Connection target = connectionFor(params != null && params.has("transactionId"));
 
         long requestId = this.nextRequestId.incrementAndGet();
         ObjectNode request = JsonSupport.object();
@@ -163,16 +206,16 @@ public abstract class BaseNautilusClient implements RpcCaller, AutoCloseable {
         }
 
         StreamState state = new StreamState();
-        this.streams.put(requestId, state);
+        target.streams.put(requestId, state);
 
         try {
-            writeRequest(request);
-        } catch (IOException e) {
-            this.streams.remove(requestId);
+            writeRequest(target, request);
+        } catch (IOException | RuntimeException e) {
+            target.streams.remove(requestId);
             throw new ProtocolException("Request failed", e);
         }
 
-        StreamCursor cursor = new StreamCursor(requestId);
+        StreamCursor cursor = new StreamCursor(target, requestId, state);
         Spliterator<JsonNode> spliterator = new Spliterators.AbstractSpliterator<>(
             Long.MAX_VALUE,
             Spliterator.ORDERED | Spliterator.NONNULL
@@ -215,7 +258,7 @@ public abstract class BaseNautilusClient implements RpcCaller, AutoCloseable {
         synchronized (this.queryListeners) {
             this.queryListeners.add(listener);
             if (this.queryListeners.size() == 1) {
-                sendQueryEvents(true);
+                sendQueryEvents(this.connection, true);
             }
         }
     }
@@ -224,7 +267,7 @@ public abstract class BaseNautilusClient implements RpcCaller, AutoCloseable {
     public final void offQuery(Consumer<QueryEvent> listener) {
         synchronized (this.queryListeners) {
             if (this.queryListeners.remove(listener) && this.queryListeners.isEmpty()) {
-                sendQueryEvents(false);
+                sendQueryEvents(this.connection, false);
             }
         }
     }
@@ -242,8 +285,8 @@ public abstract class BaseNautilusClient implements RpcCaller, AutoCloseable {
      * this one runs under the new setting. Before the client connects there is
      * nothing to write: connecting turns the events on for the listeners.
      */
-    private void sendQueryEvents(boolean enabled) {
-        if (!this.connected || this.writer == null) {
+    private void sendQueryEvents(Connection target, boolean enabled) {
+        if (target == null || !target.isReady()) {
             return;
         }
         ObjectNode message = JsonSupport.object();
@@ -251,8 +294,8 @@ public abstract class BaseNautilusClient implements RpcCaller, AutoCloseable {
         message.put("method", "engine.queryEvents");
         message.set("params", queryEventsParams(enabled));
         try {
-            writeRequest(message);
-        } catch (IOException ignored) {
+            writeRequest(target, message);
+        } catch (IOException | ProtocolException ignored) {
         }
     }
 
@@ -368,30 +411,29 @@ public abstract class BaseNautilusClient implements RpcCaller, AutoCloseable {
 
     @Override
     public void close() {
-        this.connected = false;
-        try {
-            if (this.writer != null) {
-                this.writer.close();
+        synchronized (this.connectionLock) {
+            this.closed = true;
+            Connection current = this.connection;
+            this.connection = null;
+            if (current != null) {
+                current.fail(new ProtocolException("Client disconnected"));
+                current.engine.terminate(false);
             }
-        } catch (IOException ignored) {
         }
-        this.engine.terminate();
-        ProtocolException error = new ProtocolException("Client disconnected");
-        for (CompletableFuture<JsonNode> future : this.pending.values()) {
-            future.completeExceptionally(error);
-        }
-        this.pending.clear();
-        this.partialData.clear();
-        failStreams(error);
         this.executor.shutdownNow();
     }
 
-    private void handshake() {
+    private void handshake(Connection target) {
         ObjectNode params = JsonSupport.object();
         params.put("protocolVersion", JsonSupport.PROTOCOL_VERSION);
         params.put("clientName", "nautilus-java");
         params.put("clientVersion", "{{ version }}");
-        JsonNode response = rpc("engine.handshake", params);
+        JsonNode response;
+        try {
+            response = request(target, "engine.handshake", params, this.options.connectTimeoutMs());
+        } catch (RuntimeException e) {
+            throw new HandshakeException("Handshake failed: " + e.getMessage(), e);
+        }
         Integer protocolVersion = JsonSupport.asInteger(JsonSupport.firstPresent(response, "protocolVersion"));
         if (protocolVersion == null || protocolVersion.intValue() != JsonSupport.PROTOCOL_VERSION) {
             throw new HandshakeException(
@@ -401,19 +443,19 @@ public abstract class BaseNautilusClient implements RpcCaller, AutoCloseable {
         }
     }
 
-    private void startReader() throws IOException {
+    private void startReader(Connection target) {
         BufferedReader reader = new BufferedReader(
-            new InputStreamReader(this.engine.process().getInputStream(), StandardCharsets.UTF_8)
+            new InputStreamReader(target.engine.process().getInputStream(), StandardCharsets.UTF_8)
         );
-        this.readerThread = new Thread(() -> readResponses(reader), "nautilus-java-engine-reader");
-        this.readerThread.setDaemon(true);
-        this.readerThread.start();
+        Thread readerThread = new Thread(() -> readResponses(target, reader), "nautilus-java-engine-reader");
+        readerThread.setDaemon(true);
+        readerThread.start();
     }
 
-    private void readResponses(BufferedReader reader) {
-        try {
+    private void readResponses(Connection target, BufferedReader reader) {
+        try (reader) {
             String line;
-            while ((line = reader.readLine()) != null) {
+            while (target.failure == null && (line = reader.readLine()) != null) {
                 String trimmed = line.trim();
                 if (trimmed.isEmpty()) {
                     continue;
@@ -433,11 +475,12 @@ public abstract class BaseNautilusClient implements RpcCaller, AutoCloseable {
                 }
                 long requestId = idNode.asLong();
                 boolean partial = JsonSupport.asBoolean(JsonSupport.firstPresent(response, "partial")) == Boolean.TRUE;
-                StreamState stream = this.streams.get(requestId);
+                StreamState stream = target.streams.get(requestId);
                 if (stream != null) {
                     JsonNode error = JsonSupport.firstPresent(response, "error");
                     if (error != null && !error.isNull()) {
-                        failStream(requestId, mapError(error));
+                        stream.push(mapError(error));
+                        stream.finish();
                     } else {
                         JsonNode result = JsonSupport.firstPresent(response, "result");
                         stream.push(result == null ? JsonSupport.object() : result);
@@ -448,7 +491,7 @@ public abstract class BaseNautilusClient implements RpcCaller, AutoCloseable {
                     continue;
                 }
 
-                CompletableFuture<JsonNode> future = this.pending.get(requestId);
+                CompletableFuture<JsonNode> future = target.pending.get(requestId);
                 if (future == null) {
                     continue;
                 }
@@ -459,7 +502,7 @@ public abstract class BaseNautilusClient implements RpcCaller, AutoCloseable {
                         "data"
                     );
                     if (chunk != null) {
-                        this.partialData.computeIfAbsent(requestId, key -> JsonSupport.array()).addAll(chunk);
+                        target.partialData.computeIfAbsent(requestId, key -> JsonSupport.array()).addAll(chunk);
                     }
                     continue;
                 }
@@ -467,12 +510,12 @@ public abstract class BaseNautilusClient implements RpcCaller, AutoCloseable {
                 JsonNode error = JsonSupport.firstPresent(response, "error");
                 if (error != null && !error.isNull()) {
                     future.completeExceptionally(mapError(error));
-                    this.partialData.remove(requestId);
+                    target.partialData.remove(requestId);
                     continue;
                 }
 
                 JsonNode result = JsonSupport.firstPresent(response, "result");
-                ArrayNode partialData = this.partialData.remove(requestId);
+                ArrayNode partialData = target.partialData.remove(requestId);
                 if (partialData != null) {
                     ObjectNode resultObject = JsonSupport.objectNode(result);
                     ArrayNode existing = (ArrayNode) JsonSupport.firstPresent(resultObject, "data");
@@ -488,28 +531,24 @@ public abstract class BaseNautilusClient implements RpcCaller, AutoCloseable {
                 }
             }
         } catch (Exception e) {
-            ProtocolException error = new ProtocolException(
-                buildEngineFailureMessage(this.engine.stderrOutput()),
-                e
-            );
-            for (CompletableFuture<JsonNode> future : this.pending.values()) {
-                future.completeExceptionally(error);
-            }
-            failStreams(error);
+            target.fail(new ProtocolException(buildEngineFailureMessage(target.engine.stderrOutput()), e));
+            return;
         }
+        target.fail(new ProtocolException(buildEngineFailureMessage(target.engine.stderrOutput())));
     }
 
-    private void writeRequest(ObjectNode request) throws IOException {
+    private void writeRequest(Connection target, ObjectNode request) throws IOException {
         String payload = JsonSupport.mapper().writeValueAsString(request);
-        synchronized (this.writeLock) {
-            this.writer.write(payload);
-            this.writer.newLine();
-            this.writer.flush();
+        synchronized (target.writer) {
+            if (target.failure != null) throw target.failure;
+            target.writer.write(payload);
+            target.writer.newLine();
+            target.writer.flush();
         }
     }
 
-    private void cancelRequest(long requestId) {
-        if (!this.connected || this.writer == null) {
+    private void cancelRequest(Connection target, long requestId) {
+        if (!target.isReady()) {
             return;
         }
         try {
@@ -520,16 +559,12 @@ public abstract class BaseNautilusClient implements RpcCaller, AutoCloseable {
             params.put("protocolVersion", JsonSupport.PROTOCOL_VERSION);
             params.put("requestId", requestId);
             request.set("params", params);
-            writeRequest(request);
-        } catch (IOException ignored) {
+            writeRequest(target, request);
+        } catch (IOException | ProtocolException ignored) {
         }
     }
 
-    private Object readStreamItem(long requestId) {
-        StreamState stream = this.streams.get(requestId);
-        if (stream == null) {
-            return STREAM_END;
-        }
+    private Object readStreamItem(long requestId, StreamState stream) {
         try {
             long timeoutMs = rpcTimeoutMs();
             Object item = timeoutMs > 0
@@ -542,22 +577,6 @@ public abstract class BaseNautilusClient implements RpcCaller, AutoCloseable {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new ProtocolException("Interrupted while waiting for engine response", e);
-        }
-    }
-
-    private void failStream(long requestId, RuntimeException error) {
-        StreamState stream = this.streams.get(requestId);
-        if (stream == null) {
-            return;
-        }
-        stream.push(error);
-        stream.finish();
-    }
-
-    private void failStreams(RuntimeException error) {
-        for (StreamState stream : this.streams.values()) {
-            stream.push(error);
-            stream.finish();
         }
     }
 
@@ -580,18 +599,22 @@ public abstract class BaseNautilusClient implements RpcCaller, AutoCloseable {
     }
 
     private final class StreamCursor implements AutoCloseable {
+        private final Connection target;
         private final long requestId;
+        private final StreamState state;
         private final AtomicBoolean completed = new AtomicBoolean(false);
         private final AtomicBoolean cleanedUp = new AtomicBoolean(false);
 
-        private StreamCursor(long requestId) {
+        private StreamCursor(Connection target, long requestId, StreamState state) {
+            this.target = target;
             this.requestId = requestId;
+            this.state = state;
         }
 
         private JsonNode nextChunk() {
             Object item;
             try {
-                item = readStreamItem(this.requestId);
+                item = readStreamItem(this.requestId, this.state);
             } catch (RuntimeException error) {
                 cleanup(true);
                 throw error;
@@ -619,10 +642,9 @@ public abstract class BaseNautilusClient implements RpcCaller, AutoCloseable {
             if (!this.cleanedUp.compareAndSet(false, true)) {
                 return;
             }
-            BaseNautilusClient.this.streams.remove(this.requestId);
-            BaseNautilusClient.this.partialData.remove(this.requestId);
+            this.target.streams.remove(this.requestId);
             if (cancel) {
-                BaseNautilusClient.this.cancelRequest(this.requestId);
+                BaseNautilusClient.this.cancelRequest(this.target, this.requestId);
             }
         }
     }

@@ -18,6 +18,8 @@ public final class NautilusOptions {
     private Long statementTimeoutMs;
     private Integer maxConcurrentRequests;
     private Long rpcTimeoutMs;
+    private long connectTimeoutMs = 30_000L;
+    private boolean autoRestart = true;
     private final List<String> eventPackages = new ArrayList<>();
 
     public NautilusOptions migrate(boolean migrate) {
@@ -95,6 +97,18 @@ public final class NautilusOptions {
         return this;
     }
 
+    /** Milliseconds to wait for startup and handshake (default 30000); 0 or less waits indefinitely. */
+    public NautilusOptions connectTimeoutMs(long connectTimeoutMs) {
+        this.connectTimeoutMs = connectTimeoutMs;
+        return this;
+    }
+
+    /** Start a new engine on the next operation after a crash (default true). */
+    public NautilusOptions autoRestart(boolean autoRestart) {
+        this.autoRestart = autoRestart;
+        return this;
+    }
+
     public NautilusOptions eventPackages(String... packageNames) {
         this.eventPackages.clear();
         if (packageNames != null) {
@@ -157,6 +171,14 @@ public final class NautilusOptions {
 
     public Long rpcTimeoutMs() {
         return this.rpcTimeoutMs;
+    }
+
+    public long connectTimeoutMs() {
+        return this.connectTimeoutMs;
+    }
+
+    public boolean autoRestart() {
+        return this.autoRestart;
     }
 
     public List<String> eventPackages() {

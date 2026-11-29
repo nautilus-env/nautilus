@@ -32,9 +32,23 @@ subprocess. They look for the binary in this order and never download one:
 A path given through 1 or 2 is started as `<path> engine serve`, so it has to
 name the `nautilus` CLI, not the standalone `nautilus-engine` binary.
 
-Each client waits 30 seconds for an engine response by default and cancels the
-request when the time runs out: `rpc_timeout` in Python and `rpcTimeoutMs` in
-JavaScript and Java change it, and `None` / `null` / `0` waits indefinitely.
+The startup handshake and the wait for each RPC response or stream chunk have
+independent 30-second defaults. A timed-out RPC is cancelled.
+
+| Client | Startup | RPC response or stream chunk | Wait indefinitely |
+| --- | --- | --- | --- |
+| Python | `connect_timeout` | `rpc_timeout` | `None` |
+| JavaScript | `connectTimeoutMs` | `rpcTimeoutMs` | `null` |
+| Java | `NautilusOptions.connectTimeoutMs(...)` | `NautilusOptions.rpcTimeoutMs(...)` | `0` |
+
+After a subprocess exits unexpectedly, the next operation outside an existing
+transaction starts a new engine, repeats the handshake and restores query
+listeners. Operations interrupted by the exit fail. If a write lost its reply,
+it may already have committed. Open transactions and streams belong to the
+engine that started them. Set `auto_restart=False` in Python or
+`autoRestart` to `false` in JavaScript or Java to disable recovery. After
+explicit disconnection, Python and JavaScript require another `connect()`.
+In Java, create a new client after closing it.
 
 ## Public entry points
 

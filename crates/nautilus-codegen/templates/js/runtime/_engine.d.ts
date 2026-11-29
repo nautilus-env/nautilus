@@ -17,5 +17,6 @@ export declare class EngineProcess {
     get stdout(): Readable | null;
     isRunning(): boolean;
     getStderrOutput(): string;
-    terminate(): Promise<void>;
+    kill(): void;
+    terminate(force?: boolean): Promise<void>;
 }

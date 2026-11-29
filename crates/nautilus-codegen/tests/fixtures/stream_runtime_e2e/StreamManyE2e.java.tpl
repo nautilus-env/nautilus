@@ -48,13 +48,17 @@ public final class StreamManyE2e {
                 .take(1)
             );
 
-            Field partialDataField = BaseNautilusClient.class.getDeclaredField("partialData");
-            partialDataField.setAccessible(true);
-            Map<?, ?> partialData = (Map<?, ?>) partialDataField.get(db);
+            Field connectionField = BaseNautilusClient.class.getDeclaredField("connection");
+            connectionField.setAccessible(true);
+            Object connection = connectionField.get(db);
 
-            Field streamsField = BaseNautilusClient.class.getDeclaredField("streams");
+            Field partialDataField = connection.getClass().getDeclaredField("partialData");
+            partialDataField.setAccessible(true);
+            Map<?, ?> partialData = (Map<?, ?>) partialDataField.get(connection);
+
+            Field streamsField = connection.getClass().getDeclaredField("streams");
             streamsField.setAccessible(true);
-            Map<?, ?> streams = (Map<?, ?>) streamsField.get(db);
+            Map<?, ?> streams = (Map<?, ?>) streamsField.get(connection);
 
             System.out.println("count=" + seen.size());
             System.out.println("first=" + seen.get(0));

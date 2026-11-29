@@ -34,6 +34,8 @@ class Nautilus(BaseClient):
         auto_register: bool = False,
         pool_options: EnginePoolOptions | None = None,
         rpc_timeout: float | None = 30.0,
+        connect_timeout: float | None = 30.0,
+        auto_restart: bool = True,
     ) -> None:
         """Initialize the Nautilus client.
 
@@ -43,6 +45,9 @@ class Nautilus(BaseClient):
             pool_options: Optional engine-level pool overrides for the subprocess.
             rpc_timeout: Seconds to wait for each engine response, or None to
                 wait indefinitely. A request that times out is cancelled.
+            connect_timeout: Seconds to wait for startup and handshake, or None
+                to wait indefinitely.
+            auto_restart: Start a new engine on the next operation after a crash.
         """
         super().__init__(
             _SCHEMA_PATH,
@@ -50,6 +55,8 @@ class Nautilus(BaseClient):
             auto_register=auto_register,
             pool_options=pool_options,
             rpc_timeout=rpc_timeout,
+            connect_timeout=connect_timeout,
+            auto_restart=auto_restart,
         )
 
 {%- for model in models %}

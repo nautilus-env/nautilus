@@ -60,11 +60,17 @@ export class EngineProcess {
       ...this._poolArgs(),
     ];
 
-    this.proc = cp.spawn(resolved, args, {
+    const proc = cp.spawn(resolved, args, {
       stdio: ['pipe', 'pipe', 'pipe'],
     });
+    this.proc = proc;
+    proc.on('error', (error) => {
+      if (this.proc === proc) this.stderrChunks.push(Buffer.from(error.message));
+    });
+    proc.stdin.on('error', () => { /* the write callback reports the error */ });
 
-    this.proc.stderr.on('data', (chunk: Buffer) => {
+    proc.stderr.on('data', (chunk: Buffer) => {
+      if (this.proc !== proc) return;
       this.stderrChunks.push(chunk);
       this.stderrSize += chunk.length;
       while (this.stderrSize > STDERR_BUFFER_LIMIT && this.stderrChunks.length > 1) {
@@ -130,37 +136,49 @@ export class EngineProcess {
   }
 
   isRunning(): boolean {
-    return this.proc !== null && this.proc.exitCode === null && !this.proc.killed;
+    return this.proc?.pid !== undefined && this.proc.exitCode === null && this.proc.signalCode === null && !this.proc.killed;
   }
 
   getStderrOutput(): string {
     return Buffer.concat(this.stderrChunks).toString('utf8');
   }
 
-  async terminate(): Promise<void> {
+  kill(): void {
+    if (this.isRunning()) this.proc?.kill('SIGKILL');
+  }
+
+  async terminate(force = false): Promise<void> {
     const proc = this.proc;
     if (!proc) return;
     this.proc = null;
 
     return new Promise((resolve) => {
-      if (proc.exitCode !== null || proc.killed) {
+      if (!proc.pid || proc.exitCode !== null || proc.signalCode !== null) {
         resolve();
         return;
       }
 
-      const cleanup = () => { clearTimeout(timer); resolve(); };
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const cleanup = () => {
+        clearTimeout(timer);
+        proc.off('exit', cleanup);
+        proc.off('error', cleanup);
+        resolve();
+      };
       proc.once('exit', cleanup);
       proc.once('error', cleanup);
 
-      try { proc.stdin?.end(); } catch { /* ignore */ }
+      if (force) {
+        proc.kill('SIGKILL');
+        return;
+      }
 
-      const timer = setTimeout(() => {
+      proc.stdin.end();
+      timer = setTimeout(() => {
         try { proc.kill('SIGTERM'); } catch { /* ignore */ }
-
-        const forceTimer = setTimeout(() => {
+        timer = setTimeout(() => {
           try { proc.kill('SIGKILL'); } catch { /* ignore */ }
         }, EXIT_GRACE_MS);
-        proc.once('exit', () => clearTimeout(forceTimer));
       }, EXIT_GRACE_MS);
     });
   }

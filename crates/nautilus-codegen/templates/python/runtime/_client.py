@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import atexit
-import concurrent.futures
 import inspect
 import json
 import logging
@@ -23,7 +22,7 @@ ClientT = TypeVar("ClientT", bound="NautilusClient")
 
 _RPC_TIMEOUT_S: float = 30.0
 _STDERR_DRAIN_TIMEOUT_S: float = 1.0
-_SYNC_CONNECT_TIMEOUT_S: int = 35
+_CONNECT_TIMEOUT_S: float = 30.0
 _SYNC_LOOP_JOIN_TIMEOUT_S: int = 10
 _STREAM_END = object()
 _logger = logging.getLogger("nautilus")
@@ -146,6 +145,8 @@ class NautilusClient:
         auto_register: bool = False,
         pool_options: Optional[EnginePoolOptions] = None,
         rpc_timeout: Optional[float] = _RPC_TIMEOUT_S,
+        connect_timeout: Optional[float] = _CONNECT_TIMEOUT_S,
+        auto_restart: bool = True,
     ) -> None:
         """Initialize the Nautilus client.
 
@@ -157,10 +158,15 @@ class NautilusClient:
             pool_options: Optional engine-level pool overrides for the subprocess.
             rpc_timeout: Seconds to wait for each engine response, or None to
                 wait indefinitely. A request that times out is cancelled.
+            connect_timeout: Seconds to wait for startup and handshake, or None
+                to wait indefinitely.
+            auto_restart: Start a new engine on the next operation after a crash.
         """
         self.schema_path = schema_path
         self.engine = EngineProcess(engine_path, migrate=migrate, pool_options=pool_options)
         self._rpc_timeout = rpc_timeout
+        self._connect_timeout = connect_timeout
+        self._auto_restart = auto_restart
 
         self._request_id = 0
         self._pending: Dict[int, asyncio.Future[Any]] = {}
@@ -168,6 +174,8 @@ class NautilusClient:
         self._stream_queues: Dict[int, asyncio.Queue[Any]] = {}
         self._reader_task: Optional[asyncio.Task[None]] = None
         self._writer_lock = asyncio.Lock()
+        self._connection_lock = asyncio.Lock()
+        self._connected = False
         self._handshake_done = False
         self._delegates: Dict[str, Any] = {}
         self._query_listeners: List[QueryListener] = []
@@ -200,18 +208,36 @@ class NautilusClient:
 
     async def connect(self) -> None:
         """Connect to the engine and perform handshake."""
-        if self.engine.is_running():
-            return
+        async with self._connection_lock:
+            await self._connect_engine()
 
-        await self.engine.spawn(self.schema_path)
-        self._reader_task = asyncio.create_task(self._read_responses())
-        await self._handshake()
+    def _engine_ready(self) -> bool:
+        return (
+            self._handshake_done and self.engine.is_running()
+            and self._reader_task is not None and not self._reader_task.done()
+        )
+
+    async def _connect_engine(self) -> None:
+        if self._connected and self._engine_ready():
+            return
+        await self._stop_engine(ProtocolError("Engine process exited unexpectedly"), force=True)
+        try:
+            await asyncio.wait_for(self._start_engine(), timeout=self._connect_timeout)
+        except asyncio.TimeoutError as e:
+            await self._stop_engine(ProtocolError("Engine startup timed out"), force=True)
+            raise HandshakeError(f"Engine startup timed out after {self._connect_timeout}s") from e
+        except BaseException:
+            await self._stop_engine(ProtocolError("Engine startup failed"), force=True)
+            raise
+        self._connected = True
         loop = asyncio.get_running_loop()
         self._loop = loop
         with self._query_events_lock:
             self._query_events_on = False
         track_client(self)
         self._update_query_events()
+        if self._atexit_handler is not None:
+            return
         self._loop_close_original = loop.close
 
         def _ensure_disconnected_then_close() -> None:
@@ -222,7 +248,7 @@ class NautilusClient:
             if original_close is None:
                 return
             setattr(loop, "close", original_close)
-            if self.engine.is_running():
+            if self._reader_task is not None:
                 try:
                     loop.run_until_complete(self.disconnect())
                 except Exception:
@@ -256,6 +282,9 @@ class NautilusClient:
 
     async def disconnect(self) -> None:
         """Disconnect from the engine."""
+        async with self._connection_lock:
+            self._connected = False
+            await self._stop_engine(ProtocolError("Client disconnected"))
 
 
         if (
@@ -275,33 +304,44 @@ class NautilusClient:
 
         untrack_client(self)
 
-        if self._reader_task:
-            self._reader_task.cancel()
-            try:
-                await self._reader_task
-            except asyncio.CancelledError:
-                pass
-
-        await self.engine.terminate()
-
-        for future in self._pending.values():
-            if not future.done():
-                future.cancel()
-        self._pending.clear()
-        self._partial_data.clear()
-        self._fail_streams(ProtocolError("Client disconnected"))
-
         if self._auto_registered:
             self._clear_global_instance()
+
+    async def _stop_engine(self, error: ProtocolError, *, force: bool = False) -> None:
+        self._handshake_done = False
+        self._fail_requests(error)
+        reader = self._reader_task
+        self._reader_task = None
+        if reader:
+            reader.cancel()
+            try:
+                await reader
+            except asyncio.CancelledError:
+                pass
+        await self.engine.terminate(force=force)
+
+    def _fail_requests(self, error: ProtocolError) -> None:
+        for future in self._pending.values():
+            if not future.done():
+                future.set_exception(error)
+        self._pending.clear()
+        self._partial_data.clear()
+        self._fail_streams(error)
+
+    async def _start_engine(self) -> None:
+        await self.engine.spawn(self.schema_path)
+        self._reader_task = asyncio.create_task(self._read_responses())
+        await self._handshake()
+        self._handshake_done = True
 
     async def _handshake(self) -> None:
         """Perform protocol handshake with engine."""
         try:
-            response = await self._rpc("engine.handshake", {
+            response = await self._request("engine.handshake", {
                 "protocolVersion": PROTOCOL_VERSION,
                 "clientName": "nautilus-py",
                 "clientVersion": "0.1.0",
-            })
+            }, self.engine.stdin, None)
 
             protocol_version = response.get("protocolVersion")
             if protocol_version != PROTOCOL_VERSION:
@@ -310,14 +350,34 @@ class NautilusClient:
                     f"client expects {PROTOCOL_VERSION}"
                 )
 
-            self._handshake_done = True
-
         except Exception as e:
-            await self.disconnect()
             raise HandshakeError(f"Handshake failed: {e}") from e
+
+    async def _connection_for(self, method: str, params: Dict[str, Any]) -> asyncio.StreamWriter:
+        if self._connection_lock.locked() or not self._connected or not self._engine_ready():
+            async with self._connection_lock:
+                if not self._connected:
+                    raise ProtocolError("Engine is not running. Call connect() first.")
+                if not self._engine_ready():
+                    if "transactionId" in params or method in ("transaction.commit", "transaction.rollback"):
+                        raise TransactionError("The engine connection for this transaction was lost")
+                    if not self._auto_restart:
+                        raise ProtocolError("Engine is not running. Call connect() first.")
+                    await self._connect_engine()
+        stdin = self.engine.stdin
+        if stdin is None:
+            raise ProtocolError("Engine is not running. Call connect() first.")
+        return stdin
 
     async def _rpc(self, method: str, params: Dict[str, Any]) -> Any:
         """Execute a JSON-RPC call."""
+        stdin = await self._connection_for(method, params)
+        return await self._request(method, params, stdin, self._rpc_timeout)
+
+    async def _request(
+        self, method: str, params: Dict[str, Any], stdin: Optional[asyncio.StreamWriter],
+        timeout: Optional[float],
+    ) -> Any:
         request_id = self._next_request_id()
 
         request = JsonRpcRequest(
@@ -331,15 +391,17 @@ class NautilusClient:
         self._pending[request_id] = future
 
         try:
-            await self._write_request(request)
-            response = await asyncio.wait_for(future, timeout=self._rpc_timeout)
-            return response
+            await self._write_request(request, stdin)
+            return await asyncio.wait_for(future, timeout=timeout)
 
         except asyncio.TimeoutError:
-            await self._cancel_request(request_id)
-            raise ProtocolError(f"Request {request_id} timed out after {self._rpc_timeout}s")
+            await self._cancel_request(request_id, stdin)
+            raise ProtocolError(f"Request {request_id} timed out after {timeout}s")
         finally:
             self._pending.pop(request_id, None)
+            self._partial_data.pop(request_id, None)
+            if future.done() and not future.cancelled():
+                future.exception()
 
     def _next_request_id(self) -> int:
         """Allocate a fresh JSON-RPC request id."""
@@ -353,8 +415,8 @@ class NautilusClient:
             queue.put_nowait(_STREAM_END)
         self._stream_queues.clear()
 
-    async def _cancel_request(self, request_id: int) -> None:
-        """Best-effort cancellation for an in-flight streaming request."""
+    async def _cancel_request(self, request_id: int, stdin: Optional[asyncio.StreamWriter]) -> None:
+        """Best-effort cancellation for an in-flight request."""
         try:
             await self._write_request(
                 JsonRpcRequest(
@@ -363,7 +425,7 @@ class NautilusClient:
                         "protocolVersion": PROTOCOL_VERSION,
                         "requestId": request_id,
                     },
-                )
+                ), stdin,
             )
         except Exception:
             pass
@@ -374,6 +436,7 @@ class NautilusClient:
         params: Dict[str, Any],
     ) -> AsyncIterator[Any]:
         """Execute a JSON-RPC call and yield chunked results as they arrive."""
+        stdin = await self._connection_for(method, params)
         request_id = self._next_request_id()
         request = JsonRpcRequest(
             id=request_id,
@@ -386,7 +449,7 @@ class NautilusClient:
         completed = False
 
         try:
-            await self._write_request(request)
+            await self._write_request(request, stdin)
 
             while True:
                 try:
@@ -405,20 +468,22 @@ class NautilusClient:
             self._stream_queues.pop(request_id, None)
             self._partial_data.pop(request_id, None)
             if not completed:
-                await self._cancel_request(request_id)
+                await self._cancel_request(request_id, stdin)
 
-    async def _write_request(self, request: JsonRpcRequest) -> None:
+    async def _write_request(self, request: JsonRpcRequest, stdin: Optional[asyncio.StreamWriter]) -> None:
         """Write a JSON-RPC request to engine stdin."""
-        stdin = self.engine.stdin
-        if not stdin:
+        if stdin is None or stdin.is_closing():
             raise ProtocolError("Engine process not running")
 
         request_json = json.dumps(request.to_dict(), default=_json_default)
         line = (request_json + "\n").encode("utf-8")
 
-        async with self._writer_lock:
-            stdin.write(line)
-            await stdin.drain()
+        try:
+            async with self._writer_lock:
+                stdin.write(line)
+                await stdin.drain()
+        except (ConnectionError, OSError) as e:
+            raise ProtocolError(f"Write to engine failed: {e}") from e
 
     async def _read_responses(self) -> None:
         """Background task that reads responses from engine stdout."""
@@ -439,10 +504,7 @@ class NautilusClient:
                             pass
                     stderr_output = self.engine.get_stderr_output().strip()
                     error_msg = _build_engine_error(stderr_output, self.schema_path)
-                    for future in self._pending.values():
-                        if not future.done():
-                            future.set_exception(ProtocolError(error_msg))
-                    self._fail_streams(ProtocolError(error_msg))
+                    self._fail_requests(ProtocolError(error_msg))
                     break
 
                 if line_bytes.isspace():
@@ -497,10 +559,7 @@ class NautilusClient:
             raise
         except Exception as e:
             _logger.error("Engine reader task failed: %s", e)
-            for future in self._pending.values():
-                if not future.done():
-                    future.set_exception(ProtocolError(f"Reader task failed: {e}"))
-            self._fail_streams(ProtocolError(f"Reader task failed: {e}"))
+            self._fail_requests(ProtocolError(f"Reader task failed: {e}"))
 
     def on_query(self, listener: QueryListener) -> QueryListener:
         """Call ``listener`` with a :class:`QueryEvent` for each statement the engine runs.
@@ -550,7 +609,7 @@ class NautilusClient:
         """
         stdin = self.engine.stdin
         loop = self._loop
-        if stdin is None or loop is None or not self.engine.is_running():
+        if stdin is None or loop is None or not self._connected or not self._engine_ready():
             return False
         message = JsonRpcRequest(
             method="engine.queryEvents",
@@ -803,11 +862,7 @@ class NautilusClient:
         """Synchronous connect — starts the background loop then connects."""
         loop = self._ensure_sync_loop()
         future = asyncio.run_coroutine_threadsafe(NautilusClient.connect(self), loop)
-        try:
-            future.result(timeout=_SYNC_CONNECT_TIMEOUT_S)
-        except concurrent.futures.TimeoutError:
-            future.cancel()
-            raise TimeoutError(f"Engine connection timed out after {_SYNC_CONNECT_TIMEOUT_S} seconds")
+        future.result()
 
     def _sync_disconnect(self) -> None:
         """Synchronous disconnect — disconnects and shuts down the background loop."""

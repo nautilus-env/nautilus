@@ -512,6 +512,13 @@ for non-local PostgreSQL and MySQL connections. If a script already uses
 
 ### Added
 
+- Generated Python, JavaScript and Java clients start a new engine on the next
+  operation after a subprocess crash. They restore query listeners and report
+  interrupted operations as failed without replaying them. Configure the startup
+  handshake separately from the RPC timeout with `connect_timeout` (Python) or
+  `connectTimeoutMs` (JavaScript and Java), and opt out of restart with
+  `auto_restart` or `autoRestart`.
+
 - **Migration baselines and history repair.** `migrate generate --baseline`
   writes an initial migration from the schema without connecting to the
   database. `migrate resolve --applied <migration>` records an existing

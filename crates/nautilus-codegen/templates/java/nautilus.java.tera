@@ -23,11 +23,11 @@ public final class Nautilus extends BaseNautilusClient {
         this.{{ model.camel }} = new {{ model.delegate_name }}(this);
 {%- endfor %}
         this.autoRegistered = options != null && options.autoRegister();
+        eventRegistry().registerAnnotatedPackages(options().eventPackages().toArray(String[]::new));
+        connect();
         if (this.autoRegistered) {
             GlobalNautilusRegistry.register(this);
         }
-        eventRegistry().registerAnnotatedPackages(options().eventPackages().toArray(String[]::new));
-        connect();
     }
 
 {%- for model in models %}

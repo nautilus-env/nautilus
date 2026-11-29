@@ -25,6 +25,12 @@ export class NautilusClient {
     constructor(schemaPath, options) {
         this.schemaPath = schemaPath;
         this.rpcTimeoutMs = options?.rpcTimeoutMs === undefined ? RPC_TIMEOUT_MS : options.rpcTimeoutMs;
+        this.connectTimeoutMs = options?.connectTimeoutMs === undefined ? RPC_TIMEOUT_MS : options.connectTimeoutMs;
+        this.autoRestart = options?.autoRestart ?? true;
+        this.connected = false;
+        this.handshakeDone = false;
+        this.starting = null;
+        this.stopping = null;
         this.engine = new EngineProcess(undefined, options?.migrate ?? false, options?.pool);
         this.nextId = 0;
         this.pending = new Map();
@@ -33,62 +39,149 @@ export class NautilusClient {
         this.rl = null;
         this._delegates = {};
         this.queryListeners = [];
+        this.exitHandler = () => this.engine.kill();
     }
     async connect() {
-        if (this.engine.isRunning())
+        if (this.stopping)
+            await this.stopping;
+        if (this.starting)
+            return this.starting;
+        if (this.connected && this._engineReady())
             return;
-        this.engine.spawn(this.schemaPath);
-        this._startReading();
-        await this._handshake();
-        if (this.queryListeners.length > 0) {
-            await this._rpc('engine.queryEvents', { protocolVersion: PROTOCOL_VERSION, enabled: true });
+        this.starting = this._startEngine();
+        try {
+            await this.starting;
         }
-        process.once('exit', () => { this.engine.terminate().catch(() => { }); });
+        finally {
+            this.starting = null;
+        }
+    }
+    /** @internal */
+    async _startEngine() {
+        await this._stopEngine(new ProtocolError('Engine process exited unexpectedly'), true);
+        if (this.stopping)
+            throw new ProtocolError('Client disconnected');
+        try {
+            this.engine.spawn(this.schemaPath);
+            this._startReading();
+            await this._handshake();
+            if (this.stopping || !this.rl || !this.engine.isRunning()) {
+                throw new ProtocolError('Engine connection was lost during startup');
+            }
+            this.handshakeDone = true;
+            if (!this.connected)
+                process.once('exit', this.exitHandler);
+            this.connected = true;
+            if (this.queryListeners.length > 0)
+                this._sendQueryEvents(true);
+        }
+        catch (error) {
+            await this._stopEngine(new ProtocolError('Engine startup failed'), true);
+            throw error;
+        }
     }
     async disconnect() {
-        this.rl?.close();
+        if (this.stopping)
+            return this.stopping;
+        const starting = this.starting;
+        this.connected = false;
+        process.off('exit', this.exitHandler);
+        this.stopping = this._disconnectEngine(starting);
+        try {
+            await this.stopping;
+        }
+        finally {
+            this.stopping = null;
+        }
+    }
+    /** @internal */
+    async _disconnectEngine(starting) {
+        await this._stopEngine(new ProtocolError('Client disconnected'), starting !== null);
+        await starting?.catch(() => { });
+    }
+    /** @internal */
+    async _stopEngine(err, force) {
+        this.handshakeDone = false;
+        this._failRequests(err);
+        const reader = this.rl;
         this.rl = null;
-        await this.engine.terminate();
-        const err = new ProtocolError('Client disconnected');
+        reader?.close();
+        await this.engine.terminate(force);
+    }
+    /** @internal */
+    _failRequests(err) {
         for (const { reject } of this.pending.values())
             reject(err);
         this.pending.clear();
         this.partialData.clear();
         this._failStreams(err);
     }
-    async _rpc(method, params) {
-        if (!this.engine.isRunning()) {
+    /** @internal */
+    _engineReady() {
+        return this.handshakeDone && this.rl !== null && this.engine.isRunning();
+    }
+    /** @internal */
+    async _connectionFor(method, params) {
+        if (this.starting)
+            await this.starting;
+        if (this.connected && !this.stopping && !this._engineReady()) {
+            if ('transactionId' in params || method === 'transaction.commit' || method === 'transaction.rollback') {
+                throw new ProtocolError('The engine connection for this transaction was lost');
+            }
+            if (this.autoRestart)
+                await this.connect();
+        }
+        return this._currentInput();
+    }
+    /** @internal */
+    _currentInput() {
+        const stdin = this.engine.stdin;
+        if (!this.connected || !this._engineReady() || !stdin) {
             throw new ProtocolError('Engine is not running. Call connect() first.');
         }
+        return stdin;
+    }
+    async _rpc(method, params) {
+        const stdin = await this._connectionFor(method, params);
+        if (stdin !== this._currentInput())
+            throw new ProtocolError('Engine connection was lost');
+        return this._request(method, params, stdin, this.rpcTimeoutMs);
+    }
+    /** @internal */
+    _request(method, params, stdin, timeoutMs) {
         const id = ++this.nextId;
         return new Promise((resolve, reject) => {
-            const timeoutMs = this.rpcTimeoutMs;
             const timer = timeoutMs == null ? undefined : setTimeout(() => {
                 if (!this.pending.delete(id))
                     return;
                 this.partialData.delete(id);
-                void this._cancelRequest(id);
+                if (method !== 'engine.handshake')
+                    void this._cancelRequest(id, stdin);
                 reject(new ProtocolError(`Request ${id} timed out after ${timeoutMs}ms`));
             }, timeoutMs);
             this.pending.set(id, {
                 resolve: (value) => { clearTimeout(timer); resolve(value); },
                 reject: (error) => { clearTimeout(timer); reject(error); },
             });
-            this._writeRequest({ jsonrpc: '2.0', id, method, params, traceContext: traceContext() }).catch((err) => {
+            this._writeRequest({ jsonrpc: '2.0', id, method, params, traceContext: traceContext() }, stdin).catch((err) => {
+                const pending = this.pending.get(id);
+                if (!pending)
+                    return;
                 this.pending.delete(id);
-                reject(err);
+                this.partialData.delete(id);
+                pending.reject(err);
             });
         });
     }
     async *_streamRpc(method, params, timeoutMs = this.rpcTimeoutMs) {
-        if (!this.engine.isRunning()) {
-            throw new ProtocolError('Engine is not running. Call connect() first.');
-        }
+        const stdin = await this._connectionFor(method, params);
+        if (stdin !== this._currentInput())
+            throw new ProtocolError('Engine connection was lost');
         const id = ++this.nextId;
         this.streams.set(id, { items: [], waiters: [], closed: false });
         let completed = false;
         try {
-            await this._writeRequest({ jsonrpc: '2.0', id, method, params, traceContext: traceContext() });
+            await this._writeRequest({ jsonrpc: '2.0', id, method, params, traceContext: traceContext() }, stdin);
             while (true) {
                 const item = await this._readStreamItem(id, timeoutMs);
                 if (item === STREAM_END) {
@@ -104,14 +197,13 @@ export class NautilusClient {
             this._clearStream(id);
             this.partialData.delete(id);
             if (!completed) {
-                await this._cancelRequest(id);
+                void this._cancelRequest(id, stdin);
             }
         }
     }
     /** @internal */
-    async _writeRequest(request) {
-        const stdin = this.engine.stdin;
-        if (!stdin) {
+    async _writeRequest(request, stdin) {
+        if (stdin.destroyed || stdin.writableEnded) {
             throw new ProtocolError('Engine is not running. Call connect() first.');
         }
         const payload = JSON.stringify(request, jsonReplacer) + '\n';
@@ -127,7 +219,7 @@ export class NautilusClient {
         });
     }
     /** @internal */
-    async _cancelRequest(requestId) {
+    async _cancelRequest(requestId, stdin) {
         try {
             await this._writeRequest({
                 jsonrpc: '2.0',
@@ -136,7 +228,7 @@ export class NautilusClient {
                     protocolVersion: PROTOCOL_VERSION,
                     requestId,
                 },
-            });
+            }, stdin);
         }
         catch {
             // Best effort: the engine may already be gone.
@@ -222,8 +314,11 @@ export class NautilusClient {
     /** @internal */
     _startReading() {
         const stdout = this.engine.stdout;
-        this.rl = readline.createInterface({ input: stdout, crlfDelay: Infinity });
-        this.rl.on('line', (line) => {
+        const reader = readline.createInterface({ input: stdout, crlfDelay: Infinity });
+        this.rl = reader;
+        reader.on('line', (line) => {
+            if (reader !== this.rl)
+                return;
             const trimmed = line.trim();
             if (!trimmed)
                 return;
@@ -288,18 +383,17 @@ export class NautilusClient {
                 }
             }
         });
-        this.rl.on('close', () => {
+        reader.on('close', () => {
+            if (reader !== this.rl)
+                return;
+            this.rl = null;
             const stderr = this.engine.getStderrOutput().trim();
             const msg = stderr
                 ? `Engine process exited unexpectedly.\nDetails: ${stderr}`
                 : 'Engine process exited unexpectedly (no output on stderr).';
-            const err = new ProtocolError(msg);
-            for (const { reject } of this.pending.values())
-                reject(err);
-            this.pending.clear();
-            this.partialData.clear();
-            this._failStreams(err);
+            this._failRequests(new ProtocolError(msg));
         });
+        reader.on('error', () => reader.close());
     }
     /**
      * Call `listener` with each statement the engine runs, as a `QueryEvent`;
@@ -340,13 +434,14 @@ export class NautilusClient {
      * @internal
      */
     _sendQueryEvents(enabled) {
-        if (!this.engine.isRunning())
+        const stdin = this.engine.stdin;
+        if (!this.connected || !this._engineReady() || !stdin)
             return;
         this._writeRequest({
             jsonrpc: '2.0',
             method: 'engine.queryEvents',
             params: { protocolVersion: PROTOCOL_VERSION, enabled },
-        }).catch(() => { });
+        }, stdin).catch(() => { });
     }
     /** @internal */
     _onNotification(message) {
@@ -369,19 +464,17 @@ export class NautilusClient {
     async _handshake() {
         let response;
         try {
-            response = await this._rpc('engine.handshake', {
+            response = await this._request('engine.handshake', {
                 protocolVersion: PROTOCOL_VERSION,
                 clientName: 'nautilus-js',
                 clientVersion: '0.1.0',
-            });
+            }, this.engine.stdin, this.connectTimeoutMs);
         }
         catch (e) {
-            await this.disconnect();
             throw new HandshakeError(`Handshake failed: ${e}`);
         }
         const v = response?.['protocolVersion'];
         if (v !== PROTOCOL_VERSION) {
-            await this.disconnect();
             throw new HandshakeError(`Protocol version mismatch: engine uses ${v}, client expects ${PROTOCOL_VERSION}`);
         }
     }

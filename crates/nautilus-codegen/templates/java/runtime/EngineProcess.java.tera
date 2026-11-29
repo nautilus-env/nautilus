@@ -27,7 +27,6 @@ public final class EngineProcess {
 
     private final NautilusOptions options;
     private Process process;
-    private Thread stderrThread;
     private final StringBuilder stderrBuffer = new StringBuilder();
 
     public EngineProcess(NautilusOptions options) {
@@ -56,11 +55,12 @@ public final class EngineProcess {
         startStderrReader();
     }
 
-    public synchronized void terminate() {
+    public synchronized void terminate(boolean force) {
         if (this.process == null) {
             return;
         }
 
+        if (force) this.process.destroyForcibly();
         try {
             this.process.getOutputStream().close();
         } catch (IOException ignored) {
@@ -88,8 +88,10 @@ public final class EngineProcess {
         return this.process;
     }
 
-    public synchronized String stderrOutput() {
-        return this.stderrBuffer.toString();
+    public String stderrOutput() {
+        synchronized (this.stderrBuffer) {
+            return this.stderrBuffer.toString();
+        }
     }
 
     private void appendPoolOptions(List<String> command) {
@@ -130,12 +132,8 @@ public final class EngineProcess {
     }
 
     private void startStderrReader() {
-        this.stderrBuffer.setLength(0);
-        this.stderrThread = new Thread(() -> {
-            Process current = this.process;
-            if (current == null) {
-                return;
-            }
+        Process current = this.process;
+        Thread stderrThread = new Thread(() -> {
             try (Reader input = new InputStreamReader(current.getErrorStream(), StandardCharsets.UTF_8)) {
                 char[] buffer = new char[4096];
                 int read;
@@ -153,8 +151,8 @@ public final class EngineProcess {
             } catch (IOException ignored) {
             }
         }, "nautilus-java-engine-stderr");
-        this.stderrThread.setDaemon(true);
-        this.stderrThread.start();
+        stderrThread.setDaemon(true);
+        stderrThread.start();
     }
 
     /**

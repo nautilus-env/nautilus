@@ -14,6 +14,7 @@ use std::{
     ffi::OsString,
     fs,
     io::Write,
+    net::TcpListener,
     path::{Path, PathBuf},
     process::{Command, Output, Stdio},
     sync::OnceLock,
@@ -2984,6 +2985,102 @@ datasource db {{ provider = "sqlite" url = env("DATABASE_URL") }}
 generator client {{ provider = "nautilus-client-py" interface = "{interface}" output = "./pyclient" }}
 {QUERY_EVENT_MODELS}"#
     )
+}
+
+#[test]
+fn generated_python_restarts_engine() {
+    let Some(python) = env::var("NAUTILUS_PYTHON")
+        .ok()
+        .or_else(|| python_executable().map(str::to_string))
+    else {
+        return;
+    };
+    let runner = (
+        "run_python_engine_restart.py",
+        include_str!("fixtures/stream_runtime_e2e/run_python_engine_restart.py"),
+    );
+    for interface in ["async", "sync"] {
+        let values = run_generated_python_with(
+            &python,
+            &python_query_events_schema(interface),
+            "engine_restart.sqlite",
+            runner,
+            "Python engine restart",
+            true,
+            &[&[interface]],
+        );
+        assert_eq!(values[0]["engine_restart"], "ok");
+    }
+
+    let (_listener, url) = stalled_postgres();
+    let schema = python_query_events_schema("async").replace("\"sqlite\"", "\"postgresql\"");
+    let values = run_generated_python_with(
+        &python,
+        &schema,
+        &url,
+        runner,
+        "Python engine startup timeout",
+        true,
+        &[&["timeout"]],
+    );
+    assert_eq!(values[0]["engine_restart"], "ok");
+}
+
+// The OS accepts connections, but nothing sends a PostgreSQL startup reply.
+fn stalled_postgres() -> (TcpListener, String) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let url = format!("postgresql://user@{address}/test?ssl-mode=disable");
+    (listener, url)
+}
+
+#[test]
+fn generated_js_restarts_engine() {
+    let name = "run_js_engine_restart.mjs";
+    let runner = include_str!("fixtures/stream_runtime_e2e/run_js_engine_restart.mjs");
+    let Some(values) = run_generated_js(QUERY_EVENT_MODELS, (name, runner), "JS engine restart")
+    else {
+        return;
+    };
+    assert_eq!(values["engine_restart"], "ok");
+
+    let (_listener, url) = stalled_postgres();
+    let timeout_runner = format!("process.env.NAUTILUS_TEST_STARTUP_TIMEOUT = '1';\n{runner}");
+    let values = run_generated_js_on(
+        Some(&url),
+        QUERY_EVENT_MODELS,
+        (name, &timeout_runner),
+        "JS engine startup timeout",
+    )
+    .unwrap();
+    assert_eq!(values["engine_restart"], "ok");
+}
+
+#[test]
+fn generated_java_restarts_engine() {
+    let runner = (
+        "EngineRestartE2e",
+        include_str!("fixtures/stream_runtime_e2e/EngineRestartE2e.java.tpl"),
+    );
+    let Some(values) = run_generated_java(QUERY_EVENT_MODELS, runner, "Java engine restart") else {
+        return;
+    };
+    assert_eq!(values["engine_restart"], "ok");
+
+    let (_listener, url) = stalled_postgres();
+    let values = run_generated_java_with(
+        Some(&url),
+        QUERY_EVENT_MODELS,
+        runner,
+        "Java engine startup timeout",
+        &JavaRun {
+            interface: "sync",
+            sources: &[],
+            env: &[("NAUTILUS_TEST_STARTUP_TIMEOUT", "1".into())],
+        },
+    )
+    .unwrap();
+    assert_eq!(values["engine_restart"], "ok");
 }
 
 /// `on_query` of the async Python client: a listener registered before

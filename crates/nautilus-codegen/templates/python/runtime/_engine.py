@@ -132,7 +132,7 @@ class EngineProcess:
         # engine deadlocks.
         self._stderr_drain_task = asyncio.ensure_future(self._drain_stderr())
 
-    async def terminate(self) -> None:
+    async def terminate(self, *, force: bool = False) -> None:
         """Terminate the engine process and close all asyncio pipe transports
         while the event loop is still open.
 
@@ -162,13 +162,15 @@ class EngineProcess:
                 pass
         self._stderr_drain_task = None
 
-        # 1. Close stdin so the engine receives EOF and can exit cleanly.
+        if force and process.returncode is None:
+            try:
+                process.kill()
+            except ProcessLookupError:
+                pass
+
+        # Close stdin so the engine receives EOF and can exit cleanly.
         if process.stdin and not process.stdin.is_closing():
             process.stdin.close()
-            try:
-                await process.stdin.wait_closed()
-            except Exception:
-                pass
 
         # 2. Give the engine time to answer what is in flight and export the
         #    spans it still holds, then ask it to exit and, last, kill it.

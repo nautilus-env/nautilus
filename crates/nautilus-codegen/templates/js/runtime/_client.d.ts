@@ -39,6 +39,10 @@ export interface NautilusClientOptions {
     pool?: EnginePoolOptions;
     /** Milliseconds to wait for each engine response (default 30000); `null` waits indefinitely. A timed-out request is cancelled. */
     rpcTimeoutMs?: number | null;
+    /** Milliseconds to wait for startup and handshake (default 30000); `null` waits indefinitely. */
+    connectTimeoutMs?: number | null;
+    /** Start a new engine on the next operation after a crash (default true). */
+    autoRestart?: boolean;
 }
 export declare class NautilusClient {
     protected readonly engine: EngineProcess;
