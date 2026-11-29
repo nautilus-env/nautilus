@@ -25,6 +25,7 @@ pub(super) enum AttributeContext {
 pub(super) enum DeclarationContext {
     Model,
     Type,
+    Enum,
     Other,
 }
 
@@ -117,7 +118,7 @@ pub(super) fn config_value_context_at(tokens: &[Token], offset: usize) -> Option
 pub(super) fn attribute_context_at(tokens: &[Token], offset: usize) -> AttributeContext {
     let last = tokens
         .iter()
-        .rfind(|t| t.span.end <= offset && !matches!(t.kind, TokenKind::Newline));
+        .rfind(|t| t.span.end <= offset && !matches!(t.kind, TokenKind::Newline | TokenKind::Eof));
 
     match last {
         Some(t) if t.kind == TokenKind::AtAt => AttributeContext::ModelAttr,
@@ -169,6 +170,7 @@ pub(super) fn declaration_context_at_tokens(tokens: &[Token], offset: usize) -> 
                             return match kw.kind {
                                 TokenKind::Model => DeclarationContext::Model,
                                 TokenKind::Type => DeclarationContext::Type,
+                                TokenKind::Enum => DeclarationContext::Enum,
                                 _ => DeclarationContext::Other,
                             };
                         }

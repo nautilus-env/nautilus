@@ -1,6 +1,6 @@
 use super::{DatabaseProvider, DdlGenerator};
 use crate::error::{MigrationError, Result};
-use crate::utils::strip_outer_parens;
+use crate::utils::{quote_enum_label, strip_outer_parens};
 use nautilus_schema::ir::{DefaultValue, FieldIr, FunctionCall, ResolvedFieldType, ScalarType};
 
 /// Whether a default function is written as a `DEFAULT` clause. Not
@@ -120,7 +120,9 @@ impl DdlGenerator {
                 _ => Ok(format!("{}()", func.name)),
             },
             DefaultValue::Array(values) => self.generate_array_default_value(values, field_type),
-            DefaultValue::EnumVariant(variant) => Ok(format!("'{}'", variant)),
+            DefaultValue::EnumVariant(variant) => {
+                Ok(quote_enum_label(self.provider, field_type.enum_db_label(variant)))
+            }
         }
     }
 
@@ -133,28 +135,35 @@ impl DdlGenerator {
             DatabaseProvider::Postgres => {
                 let elements = values
                     .iter()
-                    .map(|value| self.generate_postgres_array_element(value))
+                    .map(|value| self.generate_postgres_array_element(value, field_type))
                     .collect::<Result<Vec<_>>>()?;
                 let cast_type = self.postgres_array_cast_type(field_type)?;
                 Ok(format!("ARRAY[{}]::{}[]", elements.join(", "), cast_type))
             }
             DatabaseProvider::Sqlite => {
-                let json = self.generate_json_array_literal(values)?;
+                let json = self.generate_json_array_literal(values, field_type)?;
                 Ok(format!("'{}'", json.replace('\'', "''")))
             }
             DatabaseProvider::Mysql => {
-                let json = self.generate_json_array_literal(values)?;
-                Ok(format!("('{}')", json.replace('\'', "''")))
+                let json = self.generate_json_array_literal(values, field_type)?;
+                Ok(format!("({})", quote_enum_label(self.provider, &json)))
             }
         }
     }
 
-    fn generate_postgres_array_element(&self, value: &DefaultValue) -> Result<String> {
+    fn generate_postgres_array_element(
+        &self,
+        value: &DefaultValue,
+        field_type: &ResolvedFieldType,
+    ) -> Result<String> {
         match value {
             DefaultValue::String(s) => Ok(format!("'{}'", s.replace('\'', "''"))),
             DefaultValue::Number(n) => Ok(n.clone()),
             DefaultValue::Boolean(b) => Ok(if *b { "TRUE" } else { "FALSE" }.to_string()),
-            DefaultValue::EnumVariant(variant) => Ok(format!("'{}'", variant.replace('\'', "''"))),
+            DefaultValue::EnumVariant(variant) => Ok(quote_enum_label(
+                self.provider,
+                field_type.enum_db_label(variant),
+            )),
             _ => Err(MigrationError::ValidationError(
                 "Array defaults can only contain literal values".to_string(),
             )),
@@ -176,20 +185,31 @@ impl DdlGenerator {
         }
     }
 
-    fn generate_json_array_literal(&self, values: &[DefaultValue]) -> Result<String> {
+    fn generate_json_array_literal(
+        &self,
+        values: &[DefaultValue],
+        field_type: &ResolvedFieldType,
+    ) -> Result<String> {
         let elements = values
             .iter()
-            .map(|value| self.generate_json_array_element(value))
+            .map(|value| self.generate_json_array_element(value, field_type))
             .collect::<Result<Vec<_>>>()?;
         Ok(format!("[{}]", elements.join(",")))
     }
 
-    fn generate_json_array_element(&self, value: &DefaultValue) -> Result<String> {
+    fn generate_json_array_element(
+        &self,
+        value: &DefaultValue,
+        field_type: &ResolvedFieldType,
+    ) -> Result<String> {
         match value {
-            DefaultValue::String(s) | DefaultValue::EnumVariant(s) => Ok(json_string_literal(s)),
+            DefaultValue::String(s) => Ok(json_string_literal(s)),
+            DefaultValue::EnumVariant(variant) => {
+                Ok(json_string_literal(field_type.enum_db_label(variant)))
+            }
             DefaultValue::Number(n) => Ok(n.clone()),
             DefaultValue::Boolean(b) => Ok(b.to_string()),
-            DefaultValue::Array(values) => self.generate_json_array_literal(values),
+            DefaultValue::Array(values) => self.generate_json_array_literal(values, field_type),
             DefaultValue::Function(_) => Err(MigrationError::ValidationError(
                 "Array defaults can only contain literal values".to_string(),
             )),

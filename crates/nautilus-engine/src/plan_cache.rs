@@ -296,6 +296,7 @@ fn replayable_param(value: &Value) -> bool {
             | Value::Array(_)
             | Value::Array2D(_)
             | Value::Enum { .. }
+            | Value::MappedEnum(_)
             | Value::Composite { .. }
     )
 }

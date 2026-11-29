@@ -264,6 +264,15 @@ impl TypeDecl {
 pub struct EnumVariant {
     /// The variant name.
     pub name: Ident,
+    /// The explicit label stored in the database.
+    pub mapped_name: Option<String>,
     /// Span covering the variant.
     pub span: Span,
+}
+
+impl EnumVariant {
+    /// The label stored in the database.
+    pub fn db_name(&self) -> &str {
+        self.mapped_name.as_deref().unwrap_or(&self.name.value)
+    }
 }

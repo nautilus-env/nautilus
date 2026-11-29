@@ -252,6 +252,14 @@ impl BoolExpr {
     where
         F: Fn(&str) -> String,
     {
+        self.to_sql_with_enum_labels(map_field, &|_, _| None)
+    }
+
+    pub(crate) fn to_sql_with_enum_labels(
+        &self,
+        map_field: &impl Fn(&str) -> String,
+        map_enum: &impl Fn(&str, &str) -> Option<String>,
+    ) -> String {
         match self {
             BoolExpr::Comparison { left, op, right } => {
                 let left_s = match left {
@@ -266,20 +274,34 @@ impl BoolExpr {
             }
             BoolExpr::And(left, right) => format!(
                 "{} AND {}",
-                left.to_sql_mapped(map_field),
-                right.to_sql_mapped(map_field)
+                left.to_sql_with_enum_labels(map_field, map_enum),
+                right.to_sql_with_enum_labels(map_field, map_enum)
             ),
             BoolExpr::Or(left, right) => format!(
                 "{} OR {}",
-                left.to_sql_mapped(map_field),
-                right.to_sql_mapped(map_field)
+                left.to_sql_with_enum_labels(map_field, map_enum),
+                right.to_sql_with_enum_labels(map_field, map_enum)
             ),
-            BoolExpr::Not(inner) => format!("NOT {}", inner.to_sql_mapped(map_field)),
+            BoolExpr::Not(inner) => {
+                format!("NOT {}", inner.to_sql_with_enum_labels(map_field, map_enum))
+            }
             BoolExpr::In { field, values } => {
-                let vals: Vec<String> = values.iter().map(|v| v.to_sql()).collect();
+                let vals: Vec<String> = values
+                    .iter()
+                    .map(|operand| {
+                        if let Operand::EnumVariant(variant) = operand
+                            && let Some(sql) = map_enum(field, variant)
+                        {
+                            return sql;
+                        }
+                        operand.to_sql()
+                    })
+                    .collect();
                 format!("{} IN ({})", map_field(field), vals.join(", "))
             }
-            BoolExpr::Paren(inner) => format!("({})", inner.to_sql_mapped(map_field)),
+            BoolExpr::Paren(inner) => {
+                format!("({})", inner.to_sql_with_enum_labels(map_field, map_enum))
+            }
             BoolExpr::Raw(sql) => sql.clone(),
         }
     }

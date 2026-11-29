@@ -1,6 +1,36 @@
 use super::*;
 
 impl SchemaValidator<'_> {
+    pub(super) fn validate_enum_variants(&mut self) {
+        for decl in self.schema.enums() {
+            let mut logical_names = HashSet::new();
+            let mut labels = HashSet::new();
+            for variant in &decl.variants {
+                let label = variant.db_name();
+                let message = if !logical_names.insert(&variant.name.value) {
+                    format!(
+                        "Duplicate variant '{}' in enum '{}'",
+                        variant.name.value, decl.name.value
+                    )
+                } else if !labels.insert(label) {
+                    format!(
+                        "Duplicate database label {label:?} in enum '{}'",
+                        decl.name.value
+                    )
+                } else if label.contains('\0') {
+                    format!(
+                        "Database labels in enum '{}' cannot contain a NUL character",
+                        decl.name.value
+                    )
+                } else {
+                    continue;
+                };
+                self.errors
+                    .push_back(SchemaError::Validation(message, variant.span));
+            }
+        }
+    }
+
     pub(super) fn collect_names(&mut self) {
         for decl in &self.schema.declarations {
             let declared = match decl {

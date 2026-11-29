@@ -14,8 +14,11 @@ use nautilus_schema::{
 };
 
 use super::escape_schema_string;
-use super::types::{can_infer_autoincrement, matching_named_type, parse_inline_enum_variants};
-use crate::utils::is_one_string_literal;
+use super::types::{
+    can_infer_autoincrement, enum_variant_names, matching_named_type, parse_inline_enum_variants,
+};
+use crate::provider::DatabaseProvider;
+use crate::utils::{is_one_string_literal, quote_enum_label};
 
 /// Try to produce a `@default(...)` attribute from a raw DEFAULT expression
 /// string as returned by the database: a literal or a function the schema
@@ -27,7 +30,38 @@ pub(super) fn infer_default_attr(
     col_type: &str,
     enums: &HashMap<String, Vec<String>>,
 ) -> Option<String> {
-    let t = raw.trim().to_lowercase();
+    let raw = raw.trim();
+    let t = raw.to_lowercase();
+    if t.is_empty() || t == "null" {
+        return None;
+    }
+    let inline_variants = parse_inline_enum_variants(col_type);
+    let sql_type = col_type.trim();
+    let named_variants = matching_named_type(sql_type, enums).map(|name| &enums[name]);
+    if let Some(variants) = inline_variants.as_ref().or(named_variants) {
+        let provider = if inline_variants.is_some() {
+            DatabaseProvider::Mysql
+        } else {
+            DatabaseProvider::Postgres
+        };
+        if let Some(index) = variants.iter().position(|label| {
+            raw == quote_enum_label(provider, label)
+                || (provider == DatabaseProvider::Postgres
+                    && raw == quote_enum_label(DatabaseProvider::Sqlite, label))
+        }) {
+            return Some(format!("@default({})", enum_variant_names(variants)[index]));
+        }
+        return Some(database_generated_default(raw));
+    }
+    if let Some(name) = sql_type
+        .strip_suffix("[]")
+        .and_then(|base| matching_named_type(base, enums))
+    {
+        return Some(
+            infer_enum_array_default(raw, &enums[name])
+                .unwrap_or_else(|| database_generated_default(raw)),
+        );
+    }
 
     if t.contains("nextval") || t.contains("autoincrement") {
         if can_infer_autoincrement(col_type) {
@@ -58,18 +92,8 @@ pub(super) fn infer_default_attr(
     // A JSON document has no literal in the schema, so its default is the
     // SQL text the database holds.
     let is_json = matches!(col_type.trim().to_lowercase().as_str(), "json" | "jsonb");
-    if is_one_string_literal(raw.trim()) && !is_json {
-        let inner = &raw.trim()[1..raw.trim().len() - 1];
-        let base_type = col_type.trim().to_lowercase();
-        let base_type = base_type.strip_suffix("[]").unwrap_or(&base_type);
-        // An enum default is a bare variant, not a string literal — including
-        // for a MySQL column enum, which names no type to match on.
-        let is_enum = matching_named_type(base_type, enums).is_some()
-            || parse_inline_enum_variants(col_type)
-                .is_some_and(|variants| variants.iter().any(|variant| variant == inner));
-        if is_enum {
-            return Some(format!("@default({})", inner));
-        }
+    if is_one_string_literal(raw) && !is_json {
+        let inner = &raw[1..raw.len() - 1];
         return Some(format!(
             "@default(\"{}\")",
             escape_schema_string(&unescape_sql_string_literal(inner))
@@ -90,13 +114,35 @@ pub(super) fn infer_default_attr(
 
     // Any other expression is kept as the database reports it, so a later
     // push writes the same default back instead of dropping it.
-    if t.is_empty() || t == "null" {
-        return None;
+    Some(database_generated_default(raw))
+}
+
+fn database_generated_default(raw: &str) -> String {
+    format!("@default(dbgenerated(\"{}\"))", escape_schema_string(raw))
+}
+
+fn infer_enum_array_default(raw: &str, labels: &[String]) -> Option<String> {
+    let mut rest = raw.strip_prefix("ARRAY[")?.strip_suffix(']')?.trim();
+    let names = enum_variant_names(labels);
+    let mut defaults = Vec::new();
+    while !rest.is_empty() {
+        let (index, tail) = labels.iter().enumerate().find_map(|(index, label)| {
+            [DatabaseProvider::Sqlite, DatabaseProvider::Postgres]
+                .iter()
+                .find_map(|provider| {
+                    let after = rest
+                        .strip_prefix(&quote_enum_label(*provider, label))?
+                        .trim_start();
+                    (after.is_empty() || after.starts_with(',')).then_some((index, after))
+                })
+        })?;
+        defaults.push(names[index].as_str());
+        if tail.is_empty() {
+            break;
+        }
+        rest = tail[1..].trim_start();
     }
-    Some(format!(
-        "@default(dbgenerated(\"{}\"))",
-        escape_schema_string(raw.trim())
-    ))
+    Some(format!("@default([{}])", defaults.join(", ")))
 }
 
 /// Undo SQL's doubling of the quote that delimits a string literal.

@@ -139,6 +139,14 @@ pub(crate) fn column_types_match(provider: DatabaseProvider, live: &str, target:
     if live == target || types_storage_equivalent(provider, live, target) {
         return true;
     }
+    if provider == DatabaseProvider::Mysql
+        && let (Some(live), Some(target)) = (
+            crate::utils::parse_inline_enum_variants(live),
+            crate::utils::parse_inline_enum_variants(target),
+        )
+    {
+        return live == target;
+    }
     normalize_column_type(live) == normalize_column_type(target)
 }
 

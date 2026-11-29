@@ -396,7 +396,12 @@ fn mysql_default_literal(
             | "time"
     );
 
-    if quoted {
+    if base_type == "enum" {
+        Some(crate::utils::quote_enum_label(
+            crate::provider::DatabaseProvider::Mysql,
+            &default_value,
+        ))
+    } else if quoted {
         Some(format!("'{}'", default_value.replace('\'', "''")))
     } else {
         Some(default_value)

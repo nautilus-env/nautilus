@@ -138,6 +138,7 @@ pub fn completion_with_analysis(
             DeclarationContext::Type => {
                 type_body_completions(provider, &UserTypes::from_tokens(tokens))
             }
+            DeclarationContext::Enum => Vec::new(),
             DeclarationContext::Other => top_level_completions(),
         };
     };
@@ -155,14 +156,13 @@ pub fn completion_with_analysis(
         None => match declaration_context_at_tokens(tokens, offset) {
             DeclarationContext::Model => model_body_completions(provider, &user_types),
             DeclarationContext::Type => type_body_completions(provider, &user_types),
+            DeclarationContext::Enum => Vec::new(),
             DeclarationContext::Other => top_level_completions(),
         },
 
         Some(Declaration::Datasource(_)) => datasource_field_completions(),
         Some(Declaration::Generator(_)) => generator_field_completions(),
 
-        // Inside an enum body: only enum variants are meaningful here, and they
-        // are user-defined identifiers.
         Some(Declaration::Enum(_)) => Vec::new(),
 
         Some(Declaration::Import(_)) => Vec::new(),
@@ -184,7 +184,22 @@ fn attribute_completions_at(
     }
 
     match attribute_context_at(tokens, offset) {
+        AttributeContext::FieldAttr
+            if declaration_context_at_tokens(tokens, offset) == DeclarationContext::Enum =>
+        {
+            Some(
+                catalog::field_attribute("map")
+                    .into_iter()
+                    .map(|doc| attribute_item(doc, CompletionKind::FieldAttribute))
+                    .collect(),
+            )
+        }
         AttributeContext::FieldAttr => Some(field_attribute_completions()),
+        AttributeContext::ModelAttr
+            if declaration_context_at_tokens(tokens, offset) == DeclarationContext::Enum =>
+        {
+            Some(Vec::new())
+        }
         AttributeContext::ModelAttr => {
             // Composite types only support `@@map`; restrict the suggestion list.
             if declaration_context_at_tokens(tokens, offset) == DeclarationContext::Type {

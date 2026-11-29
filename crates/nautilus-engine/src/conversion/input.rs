@@ -168,6 +168,7 @@ pub fn json_to_value_field(
     if let ResolvedFieldType::Enum {
         enum_name,
         variants,
+        variant_mappings,
     } = field_type
     {
         match json {
@@ -182,9 +183,14 @@ pub fn json_to_value_field(
                     )));
                 }
                 return Ok(Value::Enum {
-                    value: s.clone(),
+                    value: field_type.enum_db_label(s).to_owned(),
                     type_name: enum_name.to_lowercase(),
                 });
+            }
+            _ if !variant_mappings.is_empty() => {
+                return Err(ProtocolError::InvalidParams(format!(
+                    "Enum {enum_name} expects a variant name or null"
+                )));
             }
             _ => {}
         }

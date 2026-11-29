@@ -12,8 +12,61 @@ impl SchemaValidator<'_> {
                 .iter()
                 .map(|v| v.name.value.clone())
                 .collect(),
+            variant_mappings: enum_decl
+                .variants
+                .iter()
+                .filter(|variant| variant.db_name() != variant.name.value)
+                .map(|variant| (variant.name.value.clone(), variant.db_name().to_string()))
+                .collect(),
             span: enum_decl.span,
         }
+    }
+
+    pub(super) fn render_predicate(
+        &self,
+        expr: &crate::bool_expr::BoolExpr,
+        model: &ModelDecl,
+    ) -> String {
+        let provider = self.schema.datasource().and_then(|ds| ds.provider());
+        expr.to_sql_with_enum_labels(
+            &|name| {
+                model
+                    .find_field(name)
+                    .map_or(name, FieldDecl::column_name)
+                    .to_owned()
+            },
+            &|name, variant| {
+                let FieldType::UserType(enum_name) = &model.find_field(name)?.field_type else {
+                    return None;
+                };
+                let decl = self
+                    .schema
+                    .enums()
+                    .find(|decl| &decl.name.value == enum_name)?;
+                let label = decl
+                    .variants
+                    .iter()
+                    .find(|item| item.name.value == variant)?
+                    .mapped_name
+                    .as_deref()?;
+                let quoted = label.replace('\'', "''");
+                Some(match provider {
+                    Some("postgresql" | "postgres") if quoted.contains('\\') => {
+                        format!("E'{}'", quoted.replace('\\', "\\\\"))
+                    }
+                    Some("mysql") if label.contains('\\') => {
+                        use std::fmt::Write;
+                        let mut literal = "_utf8mb4 X'".to_owned();
+                        for byte in label.bytes() {
+                            write!(literal, "{byte:02x}").expect("writing to a string cannot fail");
+                        }
+                        literal.push('\'');
+                        literal
+                    }
+                    _ => format!("'{quoted}'"),
+                })
+            },
+        )
     }
 
     pub(in crate::validator) fn build_composite_type_ir(
@@ -70,22 +123,11 @@ impl SchemaValidator<'_> {
         let unique_constraints = self.build_unique_constraints(model);
         let indexes = self.build_indexes(model);
 
-        let field_name_map: std::collections::HashMap<String, String> = model
-            .fields
-            .iter()
-            .map(|f| (f.name.value.clone(), f.column_name().to_string()))
-            .collect();
-
         let check_constraints: Vec<String> = model
             .attributes
             .iter()
             .filter_map(|attr| match attr {
-                ModelAttribute::Check { expr, .. } => Some(expr.to_sql_mapped(&|name: &str| {
-                    field_name_map
-                        .get(name)
-                        .cloned()
-                        .unwrap_or_else(|| name.to_string())
-                })),
+                ModelAttribute::Check { expr, .. } => Some(self.render_predicate(expr, model)),
                 _ => None,
             })
             .collect();
@@ -206,14 +248,9 @@ impl SchemaValidator<'_> {
                     kind,
                     name: name.clone(),
                     map: map.clone(),
-                    predicate: predicate.as_ref().map(|expr| {
-                        expr.to_sql_mapped(&|name: &str| {
-                            model
-                                .find_field(name)
-                                .map(|f| f.column_name().to_string())
-                                .unwrap_or_else(|| name.to_string())
-                        })
-                    }),
+                    predicate: predicate
+                        .as_ref()
+                        .map(|expr| self.render_predicate(expr, model)),
                 });
             }
         }

@@ -1,13 +1,13 @@
 //! Column-level diff pass: additions, drops, and the per-column type,
 //! nullability, identity, default, generation-expression and CHECK comparisons.
 
-use nautilus_schema::ir::FieldIr;
+use nautilus_schema::ir::{FieldIr, ResolvedFieldType};
 
 use super::DiffAccumulator;
 use crate::change::Change;
 use crate::ddl::DatabaseProvider;
 use crate::live::LiveTable;
-use crate::normalize::defaults::normalize_default;
+use crate::normalize::defaults::{normalize_default, normalize_enum_default};
 use crate::normalize::predicates::{normalize_check_expr, normalize_generated_expr};
 use crate::normalize::types::column_types_match;
 use nautilus_core::TableName;
@@ -113,8 +113,15 @@ impl DiffAccumulator {
 
             if !is_autoincrement {
                 let target_default_sql = self.ddl.column_default_sql(field).unwrap_or(None);
-                let target_default = target_default_sql.as_deref().map(normalize_default);
-                let live_default = live_col.default_value.as_deref().map(normalize_default);
+                let normalize = |sql: &str| {
+                    if matches!(field.field_type, ResolvedFieldType::Enum { .. }) {
+                        normalize_enum_default(sql, self.provider)
+                    } else {
+                        normalize_default(sql)
+                    }
+                };
+                let target_default = target_default_sql.as_deref().map(normalize);
+                let live_default = live_col.default_value.as_deref().map(normalize);
                 if target_default != live_default {
                     self.changes.push(Change::DefaultChanged {
                         table: table_name.clone(),

@@ -11,6 +11,41 @@ use serde_json::json;
 use std::sync::{Arc, Mutex};
 
 #[tokio::test]
+async fn mapped_enum_values_agree_in_direct_and_embedded_modes() {
+    use nautilus_client::{Delivery, ListUpdate, Shipment, ShipmentCreateInput, ShipmentUpdateArgs, ShipmentUpdateInput};
+
+    for mode in [EngineMode::Auto, EngineMode::Always, EngineMode::Never] {
+        let (_state, client, _dir) = fixture().await;
+        let client = client.with_engine_mode(mode);
+        let shipments = Shipment::nautilus(&client);
+        let created = shipments.create(ShipmentCreateInput {
+            id: Some(1),
+            history: Some(vec![Delivery::READY, Delivery::SENT, Delivery::LOST]),
+            ..Default::default()
+        }).await.unwrap();
+        assert_eq!(created.status, Delivery::READY, "{mode:?}");
+        assert_eq!(created.history, [Delivery::READY, Delivery::SENT, Delivery::LOST], "{mode:?}");
+        let rows = shipments.find_many(FindManyArgs {
+            where_: Some(Shipment::status().eq(Delivery::READY)),
+            ..Default::default()
+        }).await.unwrap();
+        assert_eq!(rows.len(), 1, "{mode:?}");
+
+        let updated = shipments.update(ShipmentUpdateArgs {
+            where_: Some(Shipment::id().eq(1).and(Shipment::status().eq(Delivery::READY))),
+            data: ShipmentUpdateInput {
+                status: Some(Delivery::SENT),
+                history: Some(ListUpdate::Push(vec![Delivery::SENT])),
+                ..Default::default()
+            },
+        }).await.unwrap();
+        assert_eq!(updated[0].status, Delivery::SENT, "{mode:?}");
+        assert_eq!(updated[0].history.last(), Some(&Delivery::SENT), "{mode:?}");
+        assert_eq!(serde_json::to_value(Delivery::SENT).unwrap(), "SENT");
+    }
+}
+
+#[tokio::test]
 async fn generated_mutations_preserve_values_and_upsert_return_data_in_every_mode() {
     let mut transcripts = Vec::new();
     for mode in [EngineMode::Auto, EngineMode::Always, EngineMode::Never] {

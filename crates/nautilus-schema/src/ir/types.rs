@@ -18,6 +18,8 @@ pub enum ResolvedFieldType {
         /// native `ENUM(...)`, and the DDL for a single column has to be
         /// derivable from the field alone.
         variants: Vec<String>,
+        /// Pairs of logical names and database labels for renamed variants.
+        variant_mappings: std::sync::Arc<[(String, String)]>,
     },
     /// A relation to another model.
     Relation(RelationIr),
@@ -28,6 +30,25 @@ pub enum ResolvedFieldType {
         /// The physical SQL type name (`@@map` value or lowercased logical name).
         db_name: String,
     },
+}
+
+impl ResolvedFieldType {
+    /// Resolve a logical enum variant to its database label.
+    pub fn enum_db_label<'a>(&'a self, name: &'a str) -> &'a str {
+        match self {
+            Self::Enum {
+                variant_mappings, ..
+            } => enum_label(variant_mappings, name),
+            _ => name,
+        }
+    }
+}
+
+pub(super) fn enum_label<'a>(mappings: &'a [(String, String)], name: &'a str) -> &'a str {
+    mappings
+        .iter()
+        .find(|(logical, _)| logical == name)
+        .map_or(name, |(_, label)| label)
 }
 
 /// Scalar type enumeration.

@@ -106,6 +106,17 @@ pub fn format_schema(schema: &Schema, source: &str) -> String {
                         );
                     }
                     let mut line = format!("  {}", variant.name.value);
+                    if let Some(label) = &variant.mapped_name {
+                        line.push_str(&format!(
+                            " @map(\"{}\")",
+                            label
+                                .replace('\\', "\\\\")
+                                .replace('"', "\\\"")
+                                .replace('\n', "\\n")
+                                .replace('\r', "\\r")
+                                .replace('\t', "\\t")
+                        ));
+                    }
                     if let Some(c) = trailing_inline_comment(source, variant.span.end) {
                         line.push_str("  ");
                         line.push_str(&c);

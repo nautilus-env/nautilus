@@ -747,3 +747,42 @@ model Legacy {
     assert_eq!(device.fields.len(), 2);
     assert!(device.find_field("uptime").is_none());
 }
+
+#[test]
+fn enum_mapping_keeps_logical_names_and_lowers_database_labels() {
+    let ir = nautilus_schema::validate_schema_source(
+        r#"
+enum Status {
+  WORKING @map("in progress")
+  DONE
+}
+model Job {
+  id Int @id
+  status Status @map("state") @default(WORKING)
+  @@check(status IN [WORKING, DONE])
+  @@index([status], where: status IN [WORKING])
+}
+"#,
+    )
+    .unwrap()
+    .ir;
+    let status = &ir.enums["Status"];
+    assert_eq!(status.variants, ["WORKING", "DONE"]);
+    assert_eq!(
+        status.db_variants().collect::<Vec<_>>(),
+        ["in progress", "DONE"]
+    );
+    let model = &ir.models["Job"];
+    assert_eq!(
+        model.fields[1].default_value,
+        Some(DefaultValue::EnumVariant("WORKING".into()))
+    );
+    assert_eq!(
+        model.check_constraints,
+        ["state IN ('in progress', 'DONE')"]
+    );
+    assert_eq!(
+        model.indexes[0].predicate.as_deref(),
+        Some("state IN ('in progress')")
+    );
+}

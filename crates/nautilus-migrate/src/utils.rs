@@ -1,5 +1,56 @@
 //! Shared low-level utilities for `nautilus-migrate`.
 
+use crate::provider::DatabaseProvider;
+
+pub(crate) fn quote_enum_label(provider: DatabaseProvider, label: &str) -> String {
+    let quoted = label.replace('\'', "''");
+    match provider {
+        DatabaseProvider::Postgres if quoted.contains('\\') => {
+            format!("E'{}'", quoted.replace('\\', "\\\\"))
+        }
+        DatabaseProvider::Mysql => format!("'{}'", quoted.replace('\\', "\\\\")),
+        _ => format!("'{quoted}'"),
+    }
+}
+
+/// Parse the labels from a native MySQL column type.
+pub(crate) fn parse_inline_enum_variants(col_type: &str) -> Option<Vec<String>> {
+    let col_type = col_type.trim();
+    if !col_type.get(..5)?.eq_ignore_ascii_case("enum(") {
+        return None;
+    }
+    let mut rest = col_type[5..].strip_suffix(')')?.trim();
+    let mut labels = Vec::new();
+    loop {
+        let body = rest.strip_prefix('\'')?;
+        let mut chars = body.char_indices().peekable();
+        let mut label = String::new();
+        let end = loop {
+            let (index, ch) = chars.next()?;
+            match ch {
+                '\'' if chars.next_if(|(_, next)| *next == '\'').is_some() => label.push('\''),
+                '\'' => break index + 1,
+                '\\' => label.push(match chars.next()?.1 {
+                    'n' => '\n',
+                    'r' => '\r',
+                    't' => '\t',
+                    'b' => '\u{8}',
+                    'Z' => '\u{1a}',
+                    '0' => '\0',
+                    other => other,
+                }),
+                ch => label.push(ch),
+            }
+        };
+        labels.push(label);
+        rest = body[end..].trim();
+        if rest.is_empty() {
+            return Some(labels);
+        }
+        rest = rest.strip_prefix(',')?.trim_start();
+    }
+}
+
 /// Whether `sql` is exactly one quoted string literal, with its quotes
 /// escaped by doubling or by a backslash: `'it''s'` is one, `'a' || 'b'` is
 /// not.

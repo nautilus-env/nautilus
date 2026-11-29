@@ -100,6 +100,8 @@ pub enum Value {
         /// Lowercase PostgreSQL type name (e.g. `"role"`, `"poststatus"`).
         type_name: String,
     },
+    /// An enum with separate labels for SQL binding and modeled results.
+    MappedEnum(Box<MappedEnumValue>),
     /// A PostgreSQL native composite type value.
     ///
     /// Carries the lowercase PG type name (e.g. `"championstats"`) together
@@ -113,4 +115,35 @@ pub enum Value {
         /// Field values in the composite type's declared order.
         fields: Vec<Value>,
     },
+}
+
+/// A modeled enum value with its logical variant and physical SQL label.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MappedEnumValue {
+    /// Variant name in the schema.
+    pub logical_name: String,
+    /// Label bound to SQL.
+    pub db_label: String,
+    /// PostgreSQL type name used for casts.
+    pub type_name: String,
+}
+
+impl Value {
+    /// Build an enum value that serializes under its logical name.
+    pub fn mapped_enum(logical_name: &str, db_label: &str, type_name: &str) -> Self {
+        Self::MappedEnum(Box::new(MappedEnumValue {
+            logical_name: logical_name.to_owned(),
+            db_label: db_label.to_owned(),
+            type_name: type_name.to_owned(),
+        }))
+    }
+
+    /// The label and type used to bind an enum parameter to SQL.
+    pub fn enum_binding(&self) -> Option<(&str, &str)> {
+        match self {
+            Self::Enum { value, type_name } => Some((value, type_name)),
+            Self::MappedEnum(value) => Some((&value.db_label, &value.type_name)),
+            _ => None,
+        }
+    }
 }

@@ -40,6 +40,15 @@ pub enum ValueHint {
     Geometry,
     /// Wrap textual values as [`Value::Geography`].
     Geography,
+    /// Translate database enum labels to their modeled variant names.
+    MappedEnum {
+        /// PostgreSQL type name.
+        type_name: &'static str,
+        /// Pairs of logical variant names and database labels.
+        mappings: &'static [(&'static str, &'static str)],
+        /// Whether the column stores a list as JSON.
+        json_list: bool,
+    },
 }
 
 /// Why a value could not be coerced to its hinted type.
@@ -58,7 +67,7 @@ pub enum HintMismatch {
 pub fn normalize_scalar(value: Value, hint: ValueHint) -> Result<Value, HintMismatch> {
     match value {
         Value::Null => return Ok(Value::Null),
-        Value::Array(items) if hint != ValueHint::Json => {
+        Value::Array(items) if !matches!(hint, ValueHint::Json | ValueHint::MappedEnum { .. }) => {
             return items
                 .into_iter()
                 .map(|item| normalize_scalar(item, hint))
@@ -80,6 +89,16 @@ pub fn normalize_scalar(value: Value, hint: ValueHint) -> Result<Value, HintMism
         ValueHint::Uuid => normalize_uuid(value),
         ValueHint::Geometry => normalize_geometry(value),
         ValueHint::Geography => normalize_geography(value),
+        ValueHint::MappedEnum {
+            type_name,
+            mappings,
+            json_list,
+        } => normalize_mapped_enum(value, type_name, json_list, |label| {
+            mappings
+                .iter()
+                .find(|(_, physical)| *physical == label)
+                .map(|(logical, _)| *logical)
+        }),
     }
 }
 
@@ -97,6 +116,47 @@ pub fn hint_name(hint: ValueHint) -> &'static str {
         ValueHint::Uuid => "Uuid",
         ValueHint::Geometry => "Geometry",
         ValueHint::Geography => "Geography",
+        ValueHint::MappedEnum { type_name, .. } => type_name,
+    }
+}
+
+/// Decode database labels in a scalar, a native array or a JSON-stored enum list.
+pub fn normalize_mapped_enum<'a>(
+    value: Value,
+    type_name: &str,
+    json_list: bool,
+    logical_name: impl Fn(&str) -> Option<&'a str> + Copy,
+) -> Result<Value, HintMismatch> {
+    let value = if json_list && !matches!(value, Value::Null | Value::Array(_)) {
+        match normalize_json(value)? {
+            Value::Json(serde_json::Value::Array(items)) => Value::Array(
+                items
+                    .into_iter()
+                    .map(|item| match item {
+                        serde_json::Value::String(label) => Value::String(label),
+                        serde_json::Value::Null => Value::Null,
+                        other => Value::Json(other),
+                    })
+                    .collect(),
+            ),
+            other => return Err(HintMismatch::Incompatible(other)),
+        }
+    } else {
+        value
+    };
+    match value {
+        Value::Null | Value::MappedEnum(_) => Ok(value),
+        Value::String(label) | Value::Enum { value: label, .. } => Ok(Value::mapped_enum(
+            logical_name(&label).unwrap_or(&label),
+            &label,
+            type_name,
+        )),
+        Value::Array(items) => items
+            .into_iter()
+            .map(|item| normalize_mapped_enum(item, type_name, false, logical_name))
+            .collect::<Result<_, _>>()
+            .map(Value::Array),
+        other => Err(HintMismatch::Incompatible(other)),
     }
 }
 

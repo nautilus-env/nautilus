@@ -14,7 +14,8 @@ use super::naming::{
 };
 use super::relations::{BackRelation, ForwardRelation, ManyToManyEnd};
 use super::types::{
-    can_infer_autoincrement, infer_nautilus_type, is_representable_type, render_column_type,
+    can_infer_autoincrement, enum_variant_names, infer_nautilus_type, is_representable_type,
+    render_column_type,
 };
 use crate::live::{ComputedKind, LiveIndexKind, LiveSchema, LiveTable};
 use crate::utils::default_index_name;
@@ -74,8 +75,15 @@ pub(super) fn render_composite_type_block(
 
 pub(super) fn render_enum_block(db_name: &str, variants: &[String]) -> String {
     let mut lines = vec![format!("enum {} {{", to_pascal_case(db_name))];
-    for variant in variants {
-        lines.push(format!("  {}", variant));
+    for (label, name) in variants.iter().zip(enum_variant_names(variants)) {
+        if name == *label {
+            lines.push(format!("  {name}"));
+        } else {
+            lines.push(format!(
+                "  {name} @map(\"{}\")",
+                escape_schema_string(label)
+            ));
+        }
     }
     lines.push("}".to_string());
     lines.join("\n")

@@ -137,6 +137,7 @@ impl<'a> SchemaValidator<'a> {
 
         self.validate_datasources();
         self.validate_generators();
+        self.validate_enum_variants();
         self.validate_composite_types();
         self.validate_models();
         self.validate_views();

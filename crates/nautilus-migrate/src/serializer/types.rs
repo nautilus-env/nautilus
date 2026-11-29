@@ -1,11 +1,57 @@
 //! Scalar type inference: what a live column's SQL type is called in a schema,
 //! and whether it has a faithful spelling there at all.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use super::naming::to_pascal_case;
 use crate::live::{LiveCompositeType, LiveSchema};
+pub(super) use crate::utils::parse_inline_enum_variants;
 use nautilus_core::TableName;
+
+pub(super) fn enum_variant_names(labels: &[String]) -> Vec<String> {
+    fn is_identifier(label: &str) -> bool {
+        let mut chars = label.chars();
+        chars
+            .next()
+            .is_some_and(|ch| ch.is_alphabetic() || ch == '_')
+            && label != "_"
+            && chars.all(|ch| ch.is_alphanumeric() || ch == '_')
+            && !nautilus_schema::TokenKind::from_ident(label).is_keyword()
+    }
+
+    let mut used: HashSet<String> = labels
+        .iter()
+        .filter(|label| is_identifier(label))
+        .cloned()
+        .collect();
+    labels
+        .iter()
+        .map(|label| {
+            if is_identifier(label) {
+                return label.clone();
+            }
+            let base: String = label
+                .chars()
+                .map(|ch| {
+                    if ch.is_ascii_alphanumeric() {
+                        ch.to_ascii_uppercase()
+                    } else {
+                        '_'
+                    }
+                })
+                .collect();
+            let base = base.trim_matches('_');
+            let base = if base.is_empty() {
+                "VALUE".to_owned()
+            } else if base.starts_with(|ch: char| ch.is_ascii_digit()) {
+                format!("VALUE_{base}")
+            } else {
+                base.to_owned()
+            };
+            super::naming::choose_unique_field_name(vec![base], &mut used)
+        })
+        .collect()
+}
 
 /// Infer the `.nautilus` scalar type name from a normalised SQL type string.
 ///
@@ -201,38 +247,6 @@ pub(super) fn can_infer_autoincrement(col_type: &str) -> bool {
 ///
 /// Returns `None` for any other column type. A quote inside a variant is
 /// doubled by MySQL, matching the escaping the DDL generator emits.
-pub(super) fn parse_inline_enum_variants(col_type: &str) -> Option<Vec<String>> {
-    let inner = col_type
-        .trim()
-        .strip_prefix("enum(")
-        .or_else(|| col_type.trim().strip_prefix("ENUM("))?
-        .strip_suffix(')')?;
-
-    let mut variants = Vec::new();
-    let mut current = String::new();
-    let mut chars = inner.chars().peekable();
-    let mut in_quotes = false;
-
-    while let Some(ch) = chars.next() {
-        match ch {
-            '\'' if in_quotes && chars.peek() == Some(&'\'') => {
-                current.push('\'');
-                chars.next();
-            }
-            '\'' => {
-                if in_quotes {
-                    variants.push(std::mem::take(&mut current));
-                }
-                in_quotes = !in_quotes;
-            }
-            _ if in_quotes => current.push(ch),
-            _ => {}
-        }
-    }
-
-    (!variants.is_empty() && !in_quotes).then_some(variants)
-}
-
 /// Promote every inline column enum to a named entry in [`LiveSchema::enums`].
 ///
 /// Columns sharing a variant list share one declaration, named after the first

@@ -506,6 +506,10 @@ events and spans (see Added):
 
 ### Added
 
+- Enum variants support `@map("database label")`. Modeled queries, defaults,
+  and generated clients use the schema variant name. `db pull` preserves
+  PostgreSQL and MySQL labels that need a schema identifier through `@map`.
+
 - **`nautilus update`.** The CLI only said that a newer version existed and
   linked the release page, and every channel updates with a different command.
   `nautilus update` recognises the channel that installed the running binary

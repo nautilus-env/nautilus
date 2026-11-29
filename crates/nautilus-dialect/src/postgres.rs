@@ -525,6 +525,7 @@ fn postgres_param_cast(value: &Value) -> Option<ParamCast> {
         Value::Extension { type_name, .. } | Value::Enum { type_name, .. } => {
             Some(ParamCast::Enum(type_name.clone()))
         }
+        Value::MappedEnum(value) => Some(ParamCast::Enum(value.type_name.clone())),
         Value::Composite { type_name, .. } => Some(ParamCast::Composite(type_name.clone())),
         _ => None,
     }
@@ -534,20 +535,23 @@ fn postgres_param_cast(value: &Value) -> Option<ParamCast> {
 /// needs a cast to the array of its named type, just as a scalar does.
 fn homogeneous_text_array_type(items: &[Value]) -> Option<String> {
     let first = items.first()?;
+    if let Some((_, type_name)) = first.enum_binding() {
+        return items
+            .iter()
+            .all(|item| {
+                item.enum_binding()
+                    .is_some_and(|(_, other)| other == type_name)
+            })
+            .then(|| type_name.to_owned());
+    }
     let type_name = match first {
-        Value::Enum { type_name, .. } | Value::Extension { type_name, .. } => type_name,
+        Value::Extension { type_name, .. } => type_name,
         _ => return None,
     };
     items
         .iter()
         .all(|item| match (first, item) {
             (
-                Value::Enum { .. },
-                Value::Enum {
-                    type_name: other, ..
-                },
-            )
-            | (
                 Value::Extension { .. },
                 Value::Extension {
                     type_name: other, ..
@@ -603,18 +607,18 @@ fn is_array_element(value: &Value) -> bool {
             | Value::Geography(_)
             | Value::Extension { .. }
             | Value::Enum { .. }
+            | Value::MappedEnum(_)
     )
 }
 
 fn same_element_type(first: &Value, item: &Value) -> bool {
+    if let Some((_, type_name)) = first.enum_binding() {
+        return item
+            .enum_binding()
+            .is_some_and(|(_, other)| other == type_name);
+    }
     match (first, item) {
         (
-            Value::Enum { type_name, .. },
-            Value::Enum {
-                type_name: other, ..
-            },
-        )
-        | (
             Value::Extension { type_name, .. },
             Value::Extension {
                 type_name: other, ..

@@ -71,7 +71,9 @@ fn bindable_pg_array(items: &[Value]) -> Result<Option<PgArrayBinding>> {
         // Extension values and enum labels bind as text; the dialect casts a
         // homogeneous array to its named element type's array.
         Value::Extension { .. } => PgArrayBinding::Strings(collect_pg_extension_array(items)?),
-        Value::Enum { .. } => PgArrayBinding::Strings(collect_pg_enum_array(items)?),
+        Value::Enum { .. } | Value::MappedEnum(_) => {
+            PgArrayBinding::Strings(collect_pg_enum_array(items)?)
+        }
         Value::Hstore(_) => PgArrayBinding::Hstores(
             collect_pg_array!(items, Hstore, v => PgHstore(v.clone()), "Hstore"),
         ),
@@ -134,6 +136,7 @@ fn collect_pg_enum_array(items: &[Value]) -> Result<Vec<String>> {
     for (idx, item) in items.iter().enumerate() {
         match item {
             Value::Enum { value, .. } => values.push(value.clone()),
+            Value::MappedEnum(value) => values.push(value.db_label.clone()),
             Value::Null => {
                 return Err(Error::database_msg(format!(
                     "PostgreSQL typed array binding does not support NULL element at index {}",
@@ -217,6 +220,7 @@ pub(crate) fn bind_value(
         Value::Extension { value, .. } | Value::Enum { value, .. } => {
             Ok(query.bind(value.as_str()))
         }
+        Value::MappedEnum(value) => Ok(query.bind(value.db_label.as_str())),
         // The PG dialect appends `::type_name`; we bind the composite as its
         // record-literal text form and let PostgreSQL parse and cast it.
         Value::Composite { fields, .. } => Ok(query.bind(encode_pg_composite_literal(fields)?)),
@@ -282,6 +286,7 @@ fn composite_field_text(value: &Value) -> Result<Option<String>> {
         Value::Uuid(u) => u.to_string(),
         Value::String(s) => s.clone(),
         Value::Extension { value, .. } | Value::Enum { value, .. } => value.clone(),
+        Value::MappedEnum(value) => value.db_label.clone(),
         Value::Geometry(raw) | Value::Geography(raw) => raw.clone(),
         Value::Vector(values) => format_pg_vector(values)?,
         Value::Json(j) => j.to_string(),

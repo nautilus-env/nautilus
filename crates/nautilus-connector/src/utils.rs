@@ -60,6 +60,7 @@ pub(crate) fn value_to_json(v: &Value) -> serde_json::Value {
         Value::Extension { value, .. } | Value::Enum { value, .. } => {
             serde_json::Value::String(value.clone())
         }
+        Value::MappedEnum(value) => serde_json::Value::String(value.db_label.clone()),
         Value::Composite { fields, .. } => {
             serde_json::Value::Array(fields.iter().map(value_to_json).collect())
         }

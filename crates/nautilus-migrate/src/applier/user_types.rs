@@ -66,7 +66,8 @@ impl DiffApplier<'_> {
             return self.ddl.generate_enum_type(def);
         }
 
-        self.strategy().create_enum_sql(name, variants)
+        self.strategy()
+            .create_enum_sql(name, variants.iter().map(String::as_str))
     }
 
     /// Alter an enum type.
@@ -85,9 +86,9 @@ impl DiffApplier<'_> {
                 .iter()
                 .map(|v| {
                     format!(
-                        "ALTER TYPE {} ADD VALUE IF NOT EXISTS '{}'",
+                        "ALTER TYPE {} ADD VALUE IF NOT EXISTS {}",
                         self.type_q(name),
-                        v
+                        crate::utils::quote_enum_label(self.ddl.provider(), v)
                     )
                 })
                 .collect());
@@ -104,9 +105,8 @@ impl DiffApplier<'_> {
 
         let old_name = format!("{}_old", name);
         let variants_sql = enum_def
-            .variants
-            .iter()
-            .map(|v| format!("'{}'", v))
+            .db_variants()
+            .map(|v| crate::utils::quote_enum_label(self.ddl.provider(), v))
             .collect::<Vec<_>>()
             .join(", ");
 

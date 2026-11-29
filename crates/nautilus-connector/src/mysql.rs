@@ -380,6 +380,7 @@ pub(crate) fn bind_value(
         Value::Extension { value, .. } | Value::Enum { value, .. } => {
             Ok(query.bind(value.as_str()))
         }
+        Value::MappedEnum(value) => Ok(query.bind(value.db_label.as_str())),
         Value::Array2D(_) => Ok(query.bind(crate::utils::value_to_json(value).to_string())),
         Value::Composite { .. } => Err(Error::database_msg(
             "native composite-type values are only supported on PostgreSQL",

@@ -76,6 +76,7 @@ impl Value {
             Value::Extension { value, .. } | Value::Enum { value, .. } => {
                 serde_json::Value::String(value.clone())
             }
+            Value::MappedEnum(value) => serde_json::Value::String(value.logical_name.clone()),
             Value::Composite { fields, .. } => {
                 serde_json::Value::Array(fields.iter().map(Value::to_json_plain).collect())
             }
@@ -151,6 +152,7 @@ impl Serialize for PlainValueRef<'_> {
             Value::Extension { value, .. } | Value::Enum { value, .. } => {
                 serializer.serialize_str(value)
             }
+            Value::MappedEnum(value) => serializer.serialize_str(&value.logical_name),
             Value::Composite { fields, .. } => {
                 serializer.collect_seq(fields.iter().map(PlainValueRef))
             }

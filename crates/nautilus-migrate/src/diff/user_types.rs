@@ -117,7 +117,7 @@ impl DiffAccumulator {
             if !live.enums.contains_key(&db_name) {
                 self.pre_type.push(Change::CreateEnum {
                     name: db_name,
-                    variants: enum_def.variants.clone(),
+                    variants: enum_def.db_variants().map(str::to_owned).collect(),
                 });
             }
         }
@@ -140,15 +140,15 @@ impl DiffAccumulator {
                 continue;
             };
 
-            let added: Vec<String> = enum_def
-                .variants
+            let target_variants: Vec<_> = enum_def.db_variants().collect();
+            let added: Vec<String> = target_variants
                 .iter()
-                .filter(|v| !live_variants.contains(*v))
-                .cloned()
+                .filter(|v| !live_variants.iter().any(|live| live == **v))
+                .map(|v| (*v).to_owned())
                 .collect();
             let removed: Vec<String> = live_variants
                 .iter()
-                .filter(|v| !enum_def.variants.contains(*v))
+                .filter(|v| !target_variants.contains(&v.as_str()))
                 .cloned()
                 .collect();
 

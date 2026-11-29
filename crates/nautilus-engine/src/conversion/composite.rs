@@ -93,6 +93,15 @@ fn composite_field_to_json(raw: Option<&str>, field: &CompositeFieldIr) -> serde
     }
 
     match &field.field_type {
+        ResolvedFieldType::Enum {
+            variant_mappings, ..
+        } => {
+            let logical = variant_mappings
+                .iter()
+                .find(|(_, label)| label == raw)
+                .map_or(raw, |(logical, _)| logical.as_str());
+            serde_json::Value::String(logical.to_owned())
+        }
         ResolvedFieldType::Scalar(ScalarType::Int | ScalarType::BigInt | ScalarType::SmallInt) => {
             raw.parse::<i64>()
                 .ok()

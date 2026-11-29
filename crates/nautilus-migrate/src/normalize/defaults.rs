@@ -1,7 +1,8 @@
 //! `DEFAULT` expressions: the form introspection stores, and the form the diff
 //! compares.
 
-use super::sql_text::{collapse_whitespace, strip_casts};
+use super::sql_text::{collapse_whitespace, quoted_sql_prefix_len, strip_casts};
+use crate::provider::DatabaseProvider;
 use crate::utils::strip_outer_parens;
 
 /// Strip Postgres-generated type casts from a default expression.
@@ -25,6 +26,34 @@ pub(crate) fn normalize_sqlite_default(raw: &str) -> String {
 pub(crate) fn normalize_default(s: &str) -> String {
     let lowered = s.trim().to_lowercase();
     strip_outer_parens(&lowered)
+}
+
+pub(crate) fn normalize_enum_default(s: &str, provider: DatabaseProvider) -> String {
+    let s = strip_outer_parens(s.trim());
+    if provider != DatabaseProvider::Postgres {
+        return s;
+    }
+
+    let s = strip_casts(&s);
+    let mut rest = s.as_str();
+    let mut result = String::with_capacity(rest.len());
+    while let Some(index) = rest.find('\'') {
+        let escaped = rest[..index].ends_with(['E', 'e']);
+        result.push_str(&rest[..index]);
+        rest = &rest[index..];
+        let len = quoted_sql_prefix_len(rest, escaped);
+        let literal = &rest[..len];
+        // pg_get_expr emits ordinary strings under standard_conforming_strings.
+        if !escaped && literal.contains('\\') {
+            result.push('E');
+            result.push_str(&literal.replace('\\', "\\\\"));
+        } else {
+            result.push_str(literal);
+        }
+        rest = &rest[len..];
+    }
+    result.push_str(rest);
+    collapse_whitespace(&result)
 }
 
 #[cfg(test)]

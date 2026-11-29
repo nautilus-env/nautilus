@@ -301,6 +301,7 @@ fn test_rust_enum_type() {
         EnumIr {
             logical_name: "Role".to_string(),
             variants: vec!["USER".to_string(), "ADMIN".to_string()],
+            variant_mappings: Default::default(),
             span: no_span(),
         },
     );
@@ -310,6 +311,7 @@ fn test_rust_enum_type() {
         field_type: ResolvedFieldType::Enum {
             enum_name: "Role".to_string(),
             variants: vec![],
+            variant_mappings: Default::default(),
         },
         is_required: true,
         is_array: false,
@@ -704,6 +706,7 @@ fn test_filter_operators_for_enum_field() {
         EnumIr {
             logical_name: "Role".to_string(),
             variants: vec!["USER".to_string(), "ADMIN".to_string()],
+            variant_mappings: Default::default(),
             span: no_span(),
         },
     );
@@ -713,6 +716,7 @@ fn test_filter_operators_for_enum_field() {
         field_type: ResolvedFieldType::Enum {
             enum_name: "Role".to_string(),
             variants: vec![],
+            variant_mappings: Default::default(),
         },
         is_required: true,
         is_array: false,
@@ -787,6 +791,7 @@ fn test_get_base_python_type_enum() {
         EnumIr {
             logical_name: "Status".to_string(),
             variants: vec!["A".to_string()],
+            variant_mappings: Default::default(),
             span: no_span(),
         },
     );
@@ -796,6 +801,7 @@ fn test_get_base_python_type_enum() {
         field_type: ResolvedFieldType::Enum {
             enum_name: "Status".to_string(),
             variants: vec![],
+            variant_mappings: Default::default(),
         },
         is_required: true,
         is_array: false,

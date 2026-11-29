@@ -7,7 +7,7 @@
 
 mod scalar;
 
-pub use scalar::{HintMismatch, ValueHint, hint_name, normalize_scalar};
+pub use scalar::{HintMismatch, ValueHint, hint_name, normalize_mapped_enum, normalize_scalar};
 
 use crate::error::{ConnectorError as Error, Result};
 use crate::{FromRow, Row};

@@ -148,9 +148,17 @@ impl DdlGenerator {
             ResolvedFieldType::Enum {
                 enum_name,
                 variants,
+                ..
             } => match self.provider {
                 DatabaseProvider::Postgres => return Ok(enum_name.to_lowercase()),
-                DatabaseProvider::Mysql => return Ok(mysql_enum_type(enum_name, variants)),
+                DatabaseProvider::Mysql => {
+                    return mysql_enum_type(
+                        enum_name,
+                        variants
+                            .iter()
+                            .map(|variant| field_type.enum_db_label(variant)),
+                    );
+                }
                 DatabaseProvider::Sqlite => "TEXT",
             },
             ResolvedFieldType::Relation(_) => return Ok("".to_string()),
@@ -247,21 +255,20 @@ impl DdlGenerator {
 ///
 /// A variant containing a quote is escaped by doubling it, the only escape
 /// MySQL accepts inside a string literal in ANSI_QUOTES mode as well.
-fn mysql_enum_type(enum_name: &str, variants: &[String]) -> String {
-    if variants.is_empty() {
-        return "TEXT".to_string();
+fn mysql_enum_type<'a>(enum_name: &str, variants: impl Iterator<Item = &'a str>) -> Result<String> {
+    let labels = variants
+        .map(|label| {
+            if label.ends_with(' ') {
+                return Err(MigrationError::ValidationError(format!(
+                    "MySQL trims trailing spaces from ENUM labels, so {label:?} in enum {enum_name} cannot be stored as declared"
+                )));
+            }
+            Ok(crate::utils::quote_enum_label(DatabaseProvider::Mysql, label))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    if labels.is_empty() {
+        Ok("TEXT".to_string())
+    } else {
+        Ok(format!("ENUM({})", labels.join(", ")))
     }
-
-    let mut out = String::with_capacity(enum_name.len() + variants.len() * 12);
-    out.push_str("ENUM(");
-    for (index, variant) in variants.iter().enumerate() {
-        if index > 0 {
-            out.push_str(", ");
-        }
-        out.push('\'');
-        out.push_str(&variant.replace('\'', "''"));
-        out.push('\'');
-    }
-    out.push(')');
-    out
 }

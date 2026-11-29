@@ -157,7 +157,7 @@ pub(crate) fn estimate_insert_render(insert: &Insert) -> RenderEstimate {
                 InsertValue::Value(value) => {
                     estimate.add_sql(8);
                     estimate.add_param(true);
-                    if let Value::Enum { type_name, .. } = value {
+                    if let Some((_, type_name)) = value.enum_binding() {
                         estimate.add_sql(2 + type_name.len());
                     }
                 }
@@ -197,7 +197,7 @@ fn estimate_assignment_render(assignment: &Assignment) -> RenderEstimate {
         Assignment::Value(value) => {
             let mut estimate = RenderEstimate::new(8, 0);
             estimate.add_param(true);
-            if let Value::Enum { type_name, .. } = value {
+            if let Some((_, type_name)) = value.enum_binding() {
                 estimate.add_sql(2 + type_name.len());
             }
             estimate

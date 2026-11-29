@@ -49,12 +49,7 @@ impl SchemaValidator<'_> {
 
         let check = field.attributes.iter().find_map(|a| {
             if let FieldAttribute::Check { expr, .. } = a {
-                Some(expr.to_sql_mapped(&|name: &str| {
-                    field_name_map
-                        .get(name)
-                        .cloned()
-                        .unwrap_or_else(|| name.to_string())
-                }))
+                Some(self.render_predicate(expr, model))
             } else {
                 None
             }
@@ -276,21 +271,16 @@ impl SchemaValidator<'_> {
                 length: *length,
             })),
             FieldType::UserType(type_name) => {
-                if self.enums.contains_key(type_name) {
-                    let variants = self
-                        .schema
-                        .enums()
-                        .find(|decl| decl.name.value == *type_name)
-                        .map(|decl| {
-                            decl.variants
-                                .iter()
-                                .map(|variant| variant.name.value.clone())
-                                .collect()
-                        })
-                        .unwrap_or_default();
+                if let Some(decl) = self
+                    .schema
+                    .enums()
+                    .find(|decl| decl.name.value == *type_name)
+                {
+                    let enum_ir = self.build_enum_ir(decl);
                     return Ok(ResolvedFieldType::Enum {
-                        enum_name: type_name.clone(),
-                        variants,
+                        enum_name: enum_ir.logical_name,
+                        variants: enum_ir.variants,
+                        variant_mappings: enum_ir.variant_mappings,
                     });
                 }
 

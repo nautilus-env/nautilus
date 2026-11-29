@@ -55,6 +55,7 @@ pub(super) fn plain_equivalence_samples() -> Vec<Value> {
             value: "ADMIN".to_string(),
             type_name: "role".to_string(),
         },
+        Value::mapped_enum("IN_TRANSIT", "in transit", "status"),
         Value::Extension {
             value: "MiXeD".to_string(),
             type_name: "citext".to_string(),

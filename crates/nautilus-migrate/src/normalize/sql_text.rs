@@ -10,19 +10,61 @@ use crate::utils::strip_outer_parens;
 /// PostgreSQL adds them to defaults, CHECK constraints and generated
 /// expressions alike; a quoted type name (`::"MyEnum"`) is consumed whole.
 pub(crate) fn strip_casts(s: &str) -> String {
-    let mut result = s.to_string();
-    while let Some(idx) = result.rfind("::") {
-        let after = &result[idx + 2..];
-        let type_end = if let Some(after_quote) = after.strip_prefix('"') {
-            after_quote.find('"').map(|i| i + 2).unwrap_or(after.len())
-        } else {
-            after
-                .find(|c: char| !c.is_alphanumeric() && c != '_' && c != ' ')
-                .unwrap_or(after.len())
-        };
-        result = format!("{}{}", &result[..idx], &result[idx + 2 + type_end..]);
+    let mut result = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(index) = rest.find(['\'', '"', ':']) {
+        result.push_str(&rest[..index]);
+        match rest.as_bytes()[index] {
+            quote @ (b'\'' | b'"') => {
+                let escaped = quote == b'\'' && rest[..index].ends_with(['E', 'e']);
+                let end = index + quoted_sql_prefix_len(&rest[index..], escaped);
+                result.push_str(&rest[index..end]);
+                rest = &rest[end..];
+            }
+            _ if rest[index..].starts_with("::") => {
+                let after = &rest[index + 2..];
+                let type_end = if after.starts_with('"') {
+                    quoted_sql_prefix_len(after, false)
+                } else {
+                    after
+                        .find(|c: char| !c.is_alphanumeric() && c != '_' && c != ' ')
+                        .unwrap_or(after.len())
+                };
+                rest = &after[type_end..];
+                while let Some(after_array) = rest.strip_prefix("[]") {
+                    rest = after_array;
+                }
+            }
+            _ => {
+                result.push(':');
+                rest = &rest[index + 1..];
+            }
+        }
     }
+    result.push_str(rest);
     result
+}
+
+/// Length of a quoted PostgreSQL literal or identifier at the start of `sql`.
+pub(super) fn quoted_sql_prefix_len(sql: &str, backslash_escapes: bool) -> usize {
+    let bytes = sql.as_bytes();
+    let quote = bytes[0];
+    let mut i = 1;
+    while i < bytes.len() {
+        if backslash_escapes && bytes[i] == b'\\' {
+            i += 2;
+            continue;
+        }
+        if bytes[i] == quote {
+            if bytes.get(i + 1) == Some(&quote) {
+                i += 2;
+                continue;
+            }
+            return i + 1;
+        }
+        i += 1;
+    }
+    bytes.len()
 }
 
 /// Numeric type names a quoted literal may be cast to.
@@ -233,5 +275,26 @@ pub(crate) fn strip_all_outer_parens(s: &str) -> String {
 
 /// Collapse every run of whitespace to a single space, and trim the ends.
 pub(crate) fn collapse_whitespace(s: &str) -> String {
-    s.split_whitespace().collect::<Vec<_>>().join(" ")
+    fn push_unquoted(target: &mut String, text: &str) {
+        for ch in text.chars() {
+            if !ch.is_whitespace() {
+                target.push(ch);
+            } else if !target.ends_with(' ') {
+                target.push(' ');
+            }
+        }
+    }
+
+    let mut rest = s.trim();
+    let mut result = String::with_capacity(rest.len());
+    while let Some(index) = rest.find(['\'', '"']) {
+        let escaped = rest.as_bytes()[index] == b'\'' && rest[..index].ends_with(['E', 'e']);
+        push_unquoted(&mut result, &rest[..index]);
+        rest = &rest[index..];
+        let len = quoted_sql_prefix_len(rest, escaped);
+        result.push_str(&rest[..len]);
+        rest = &rest[len..];
+    }
+    push_unquoted(&mut result, rest);
+    result
 }

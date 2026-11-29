@@ -208,6 +208,7 @@ pub fn group_key(value: &Value) -> GroupKey {
         Value::Uuid(v) => GroupKey::Uuid(*v),
         Value::String(v) => GroupKey::Str(v.clone()),
         Value::Enum { value, .. } => GroupKey::Str(value.clone()),
+        Value::MappedEnum(value) => GroupKey::Str(value.db_label.clone()),
         other => GroupKey::Str(other.to_json_plain().to_string()),
     }
 }

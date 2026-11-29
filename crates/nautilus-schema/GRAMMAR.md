@@ -303,7 +303,7 @@ EnumDecl ::= 'enum' Ident '{' Newline*
              EnumVariant*
              '}' Newline*
 
-EnumVariant ::= Ident Newline*
+EnumVariant ::= Ident ('@map' '(' String ')')? Newline*
 ```
 
 **Example:**
@@ -311,9 +311,16 @@ EnumVariant ::= Ident Newline*
 enum Role {
   USER
   ADMIN
-  MODERATOR
+  MODERATOR @map("mod")
 }
 ```
+
+Use the schema name (`MODERATOR`) in defaults, enum predicates and generated
+clients. Nautilus stores the mapped label (`mod`) in the database. Both the
+schema names and the effective database labels must be unique within the enum.
+PostgreSQL and MySQL introspection recover native enum labels. SQLite reports
+its enum columns as text. MySQL native enum labels containing a backslash use
+the standard MySQL string escaping mode (`NO_BACKSLASH_ESCAPES` disabled).
 
 ## Types
 

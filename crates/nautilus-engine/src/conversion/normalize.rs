@@ -62,6 +62,15 @@ pub enum ValueHint {
     /// The composite definition is carried by `Arc` so the hint stays cheap to
     /// clone while remaining self-contained for the row normalizers.
     Composite(std::sync::Arc<CompositeTypeIr>),
+    /// Translate database labels on a modeled enum column.
+    MappedEnum {
+        /// PostgreSQL type name.
+        type_name: std::sync::Arc<str>,
+        /// Pairs of logical variant names and database labels.
+        mappings: std::sync::Arc<[(String, String)]>,
+        /// Whether the column stores a list as JSON.
+        json_list: bool,
+    },
 }
 
 /// Normalize a vector of rows using per-column schema hints.
@@ -139,6 +148,17 @@ fn normalize_value_with_hint(
         ValueHint::Composite(composite) => {
             normalize_composite_value(column, index, value, &composite)
         }
+        ValueHint::MappedEnum {
+            type_name,
+            mappings,
+            json_list,
+        } => nautilus_connector::normalize_mapped_enum(value, &type_name, json_list, |label| {
+            mappings
+                .iter()
+                .find(|(_, physical)| physical == label)
+                .map(|(logical, _)| logical.as_str())
+        })
+        .map_err(|mismatch| map_hint_mismatch(column, index, &type_name, mismatch)),
     }
 }
 
@@ -150,12 +170,20 @@ fn normalize_shared_value(
     value: Value,
     hint: ScalarHint,
 ) -> Result<Value, ProtocolError> {
-    normalize_scalar(value, hint).map_err(|mismatch| match mismatch {
-        HintMismatch::Parse(raw) => invalid_hint_parse(column, index, scalar_hint_name(hint), raw),
-        HintMismatch::Incompatible(value) => {
-            invalid_hint_value(column, index, scalar_hint_name(hint), value)
-        }
-    })
+    normalize_scalar(value, hint)
+        .map_err(|mismatch| map_hint_mismatch(column, index, scalar_hint_name(hint), mismatch))
+}
+
+fn map_hint_mismatch(
+    column: &str,
+    index: usize,
+    hint: &str,
+    mismatch: HintMismatch,
+) -> ProtocolError {
+    match mismatch {
+        HintMismatch::Parse(raw) => invalid_hint_parse(column, index, hint, raw),
+        HintMismatch::Incompatible(value) => invalid_hint_value(column, index, hint, value),
+    }
 }
 
 fn normalize_int_value(column: &str, index: usize, value: Value) -> Result<Value, ProtocolError> {

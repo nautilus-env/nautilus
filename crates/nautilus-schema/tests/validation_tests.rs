@@ -4,6 +4,53 @@ use common::parse_schema as parse;
 use nautilus_schema::{SchemaError, validate_schema};
 
 #[test]
+fn enum_variant_labels_and_names_must_be_unique() {
+    for (source, expected) in [
+        (
+            r#"enum Status { IDLE @map("BUSY") BUSY }"#,
+            "Duplicate database label",
+        ),
+        (
+            r#"enum Status { IDLE @map("idle") BUSY @map("idle") }"#,
+            "Duplicate database label",
+        ),
+        (
+            r#"enum Status { IDLE IDLE @map("idle") }"#,
+            "Duplicate variant",
+        ),
+        (
+            r#"enum Status { IDLE @map("idle") @map("again") }"#,
+            "Only one @map",
+        ),
+        (
+            r#"enum Status { IDLE @default(IDLE) }"#,
+            "only support @map",
+        ),
+    ] {
+        let error = nautilus_schema::validate_schema_source(source).unwrap_err();
+        assert!(error.to_string().contains(expected), "{error}");
+    }
+}
+
+#[test]
+fn formatting_preserves_escaped_enum_labels() {
+    let source = r#"enum Status {
+  IDLE @map("a \"quote\" \\ path\n") // kept
+}"#;
+    let ast = parse(source).unwrap();
+    let formatted = nautilus_schema::format_schema(&ast, source);
+    assert!(
+        formatted.contains(r#"IDLE @map("a \"quote\" \\ path\n")  // kept"#),
+        "{formatted}"
+    );
+    let reparsed = parse(&formatted).unwrap();
+    assert_eq!(
+        reparsed.enums().next().unwrap().variants[0].mapped_name,
+        ast.enums().next().unwrap().variants[0].mapped_name,
+    );
+}
+
+#[test]
 fn test_duplicate_model_names() {
     let source = r#"
 model User {

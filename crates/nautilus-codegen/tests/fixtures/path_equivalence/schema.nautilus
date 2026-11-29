@@ -58,3 +58,17 @@ model Ticket {
 
   @@map("tickets")
 }
+
+enum Delivery {
+  READY @map("SENT")
+  SENT @map("in transit")
+  LOST
+}
+
+model Shipment {
+  id Int @id
+  status Delivery @default(READY)
+  history Delivery[] @store(json)
+
+  @@map("shipments")
+}

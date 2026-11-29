@@ -5,6 +5,14 @@ use nautilus_schema::{
     hover, semantic_tokens, validate_schema,
 };
 
+#[test]
+fn enum_variants_only_suggest_map() {
+    let source = "enum Status {\n  READY @";
+    let items = completion(source, source.len());
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].label, "map(\"\")");
+}
+
 const VALID: &str = r#"
 datasource db {
   provider = "postgresql"

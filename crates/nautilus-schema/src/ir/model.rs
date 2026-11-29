@@ -209,6 +209,8 @@ pub struct EnumIr {
     pub logical_name: String,
     /// Enum variant names.
     pub variants: Vec<String>,
+    /// Pairs of logical names and database labels for renamed variants.
+    pub variant_mappings: std::sync::Arc<[(String, String)]>,
     /// Span of the enum declaration.
     pub span: Span,
 }
@@ -217,6 +219,13 @@ impl EnumIr {
     /// Checks if a variant exists.
     pub fn has_variant(&self, name: &str) -> bool {
         self.variants.iter().any(|v| v == name)
+    }
+
+    /// Database labels in declaration order.
+    pub fn db_variants(&self) -> impl Iterator<Item = &str> {
+        self.variants
+            .iter()
+            .map(|name| super::types::enum_label(&self.variant_mappings, name))
     }
 }
 

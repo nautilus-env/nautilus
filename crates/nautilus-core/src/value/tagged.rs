@@ -44,6 +44,11 @@ enum SerdeValue {
         value: String,
         type_name: String,
     },
+    MappedEnum {
+        logical_name: String,
+        db_label: String,
+        type_name: String,
+    },
     Composite {
         type_name: String,
         fields: Vec<Value>,
@@ -89,6 +94,11 @@ impl From<&Value> for SerdeValue {
             Value::Enum { value, type_name } => SerdeValue::Enum {
                 value: value.clone(),
                 type_name: type_name.clone(),
+            },
+            Value::MappedEnum(value) => SerdeValue::MappedEnum {
+                logical_name: value.logical_name.clone(),
+                db_label: value.db_label.clone(),
+                type_name: value.type_name.clone(),
             },
             Value::Composite { type_name, fields } => SerdeValue::Composite {
                 type_name: type_name.clone(),
@@ -146,6 +156,15 @@ impl TryFrom<SerdeValue> for Value {
             SerdeValue::Array2D(v) => Ok(Value::Array2D(v)),
             SerdeValue::Extension { value, type_name } => Ok(Value::Extension { value, type_name }),
             SerdeValue::Enum { value, type_name } => Ok(Value::Enum { value, type_name }),
+            SerdeValue::MappedEnum {
+                logical_name,
+                db_label,
+                type_name,
+            } => Ok(Value::MappedEnum(Box::new(super::MappedEnumValue {
+                logical_name,
+                db_label,
+                type_name,
+            }))),
             SerdeValue::Composite { type_name, fields } => {
                 Ok(Value::Composite { type_name, fields })
             }
@@ -191,6 +210,11 @@ enum SerdeValueRef<'a> {
         value: &'a str,
         type_name: &'a str,
     },
+    MappedEnum {
+        logical_name: &'a str,
+        db_label: &'a str,
+        type_name: &'a str,
+    },
     Composite {
         type_name: &'a str,
         fields: &'a [Value],
@@ -224,6 +248,11 @@ impl<'a> From<&'a Value> for SerdeValueRef<'a> {
             Value::Array2D(v) => SerdeValueRef::Array2D(v),
             Value::Extension { value, type_name } => SerdeValueRef::Extension { value, type_name },
             Value::Enum { value, type_name } => SerdeValueRef::Enum { value, type_name },
+            Value::MappedEnum(value) => SerdeValueRef::MappedEnum {
+                logical_name: &value.logical_name,
+                db_label: &value.db_label,
+                type_name: &value.type_name,
+            },
             Value::Composite { type_name, fields } => {
                 SerdeValueRef::Composite { type_name, fields }
             }

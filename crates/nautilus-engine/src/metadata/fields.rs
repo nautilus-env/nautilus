@@ -156,7 +156,21 @@ pub(crate) fn field_value_hint(
     composite_types: &HashMap<String, CompositeTypeIr>,
     native_composites: bool,
 ) -> Option<ValueHint> {
-    if field.is_array && field.storage_strategy == Some(StorageStrategy::Json) {
+    let json_list = field.is_array && field.storage_strategy == Some(StorageStrategy::Json);
+    if let ResolvedFieldType::Enum {
+        enum_name,
+        variant_mappings,
+        ..
+    } = &field.field_type
+        && !variant_mappings.is_empty()
+    {
+        return Some(ValueHint::MappedEnum {
+            type_name: enum_name.to_lowercase().into(),
+            mappings: variant_mappings.clone(),
+            json_list,
+        });
+    }
+    if json_list {
         return Some(ValueHint::Json);
     }
 

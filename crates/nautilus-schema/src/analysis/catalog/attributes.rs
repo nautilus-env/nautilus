@@ -73,9 +73,9 @@ pub(in crate::analysis) const FIELD_ATTRIBUTES: &[AttributeDoc] = &[
         name: "map",
         label: "map(\"\")",
         snippet: None,
-        detail: "Override the column name",
+        detail: "Override the column name or enum label",
         documentation: &[
-            "**@map(\"name\")** \nMaps this field to a different physical column name in the database.",
+            "**@map(\"name\")** \nMaps a field to a physical column name or an enum variant to a database label.",
         ],
     },
     AttributeDoc {

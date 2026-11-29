@@ -58,6 +58,7 @@ pub use select::{
 pub use table::TableName;
 pub use update::{Assignment, Update, UpdateBuilder, UpdateCapacity};
 pub use value::{
-    Cidr, Geography, Geometry, Inet, Interval, IsoDate, IsoDateTime, IsoTime, ParseIntervalError,
-    PlainValueRef, Value, parse_date, parse_datetime, parse_datetime_tz, parse_time, utc_wall_time,
+    Cidr, Geography, Geometry, Inet, Interval, IsoDate, IsoDateTime, IsoTime, MappedEnumValue,
+    ParseIntervalError, PlainValueRef, Value, parse_date, parse_datetime, parse_datetime_tz,
+    parse_time, utc_wall_time,
 };

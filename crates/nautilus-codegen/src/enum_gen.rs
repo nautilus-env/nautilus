@@ -12,6 +12,16 @@ pub fn generate_enum(enum_ir: &EnumIr) -> Result<String> {
     let mut context = Context::new();
     context.insert("enum_name", &enum_ir.logical_name);
     context.insert("variants", &enum_ir.variants);
+    if !enum_ir.variant_mappings.is_empty() {
+        let labels: Vec<_> = enum_ir
+            .variants
+            .iter()
+            .zip(enum_ir.db_variants())
+            .map(|(name, label)| (name, format!("{label:?}")))
+            .collect();
+        context.insert("db_labels", &labels);
+        context.insert("db_type", &enum_ir.logical_name.to_lowercase());
+    }
 
     crate::template::render(&TEMPLATES, "enum.tera", &context)
 }

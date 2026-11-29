@@ -2,7 +2,7 @@
 //! `type` and `enum`.
 
 use crate::ast::*;
-use crate::error::Result;
+use crate::error::{Result, SchemaError};
 use crate::token::TokenKind;
 
 use super::Parser;
@@ -156,9 +156,32 @@ impl<'a> Parser<'a> {
         let mut variants = Vec::new();
         while !self.check(TokenKind::RBrace) && !self.is_at_end() {
             let variant_name = self.parse_ident()?;
-            let variant_span = variant_name.span;
+            let mut variant_span = variant_name.span;
+            let mapped_name = if self.check(TokenKind::At) {
+                self.advance();
+                let attribute = self.parse_ident()?;
+                if attribute.value != "map" {
+                    return Err(SchemaError::Parse(
+                        "Enum variants only support @map".to_string(),
+                        attribute.span,
+                    ));
+                }
+                self.expect(TokenKind::LParen)?;
+                let label = self.parse_string()?;
+                variant_span = variant_span.merge(self.expect(TokenKind::RParen)?.span);
+                if self.check(TokenKind::At) {
+                    return Err(SchemaError::Parse(
+                        "Only one @map is allowed on each enum variant".to_string(),
+                        self.current_span(),
+                    ));
+                }
+                Some(label)
+            } else {
+                None
+            };
             variants.push(EnumVariant {
                 name: variant_name,
+                mapped_name,
                 span: variant_span,
             });
             self.skip_newlines();

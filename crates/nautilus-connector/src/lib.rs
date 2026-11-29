@@ -104,8 +104,9 @@ pub use transaction::{
     IsolationLevel, MysqlWarning, MysqlWarnings, TransactionExecutor, TransactionOptions,
 };
 pub use value_hint::{
-    HintMismatch, ValueHint, decode_row_with_hints, hint_name, normalize_row_with_hints,
-    normalize_rows_with_hints, normalize_scalar, normalize_value_with_hint,
+    HintMismatch, ValueHint, decode_row_with_hints, hint_name, normalize_mapped_enum,
+    normalize_row_with_hints, normalize_rows_with_hints, normalize_scalar,
+    normalize_value_with_hint,
 };
 
 pub use nautilus_core::RowAccess;
