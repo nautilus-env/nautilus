@@ -9,10 +9,11 @@ pub async fn run(
     schema_arg: Option<String>,
     db_url_arg: Option<String>,
     force: bool,
+    allow_remote: bool,
 ) -> anyhow::Result<()> {
     tui::print_header("db drop");
 
-    let ctx = DbContext::build(schema_arg, db_url_arg).await?;
+    let ctx = DbContext::build_for_destructive(schema_arg, db_url_arg, allow_remote).await?;
 
     if !force {
         tui::print_warning_box("This will DROP ALL TABLES permanently. ALL DATA WILL BE LOST.");

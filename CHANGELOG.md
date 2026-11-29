@@ -504,6 +504,12 @@ events and spans (see Added):
   not exported yet; `run_engine` and `run_engine_with_schema_resolution` call it
   themselves. `observability::StatementTimer` is gone.
 
+### ⚠️ Breaking — destructive commands against remote databases
+
+`db drop` and `db reset` (including `--only-data`) require `--allow-remote`
+for non-local PostgreSQL and MySQL connections. If a script already uses
+`--force` against a remote database, add `--allow-remote` to opt in explicitly.
+
 ### Added
 
 - **Migration baselines and history repair.** `migrate generate --baseline`

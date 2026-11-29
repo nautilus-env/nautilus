@@ -2,7 +2,7 @@ use anyhow::{Context, Result, bail};
 use clap::Args;
 use std::path::Path;
 
-use crate::{github_release::same_version, tui};
+use crate::{context::database::is_loopback_host, github_release::same_version, tui};
 
 mod install;
 mod process;
@@ -109,15 +109,6 @@ fn run_sync(args: StudioArgs) -> Result<()> {
     }
 
     launch_app(&app_root, &project_dir, &args.host, args.port)
-}
-
-fn is_loopback_host(host: &str) -> bool {
-    host.eq_ignore_ascii_case("localhost")
-        || host
-            .trim_start_matches('[')
-            .trim_end_matches(']')
-            .parse::<std::net::IpAddr>()
-            .is_ok_and(|ip| ip.is_loopback())
 }
 
 fn validate_args(args: &StudioArgs) -> Result<()> {

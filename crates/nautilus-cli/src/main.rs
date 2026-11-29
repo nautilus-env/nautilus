@@ -297,6 +297,52 @@ mod tests {
         assert!(help.contains("--no-generate"));
     }
 
+    #[tokio::test]
+    async fn destructive_db_commands_require_remote_access_even_with_force() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let schema = dir.path().join("schema.nautilus");
+        std::fs::write(&schema, "model User { id Int @id }\n").expect("write schema");
+
+        for (command, only_data, url) in [
+            ("drop", false, "mysql://admin:secret@db.invalid/app"),
+            (
+                "reset",
+                false,
+                "postgres://admin:secret@localhost/app?host=db.invalid&hostaddr=192.0.2.1",
+            ),
+            (
+                "reset",
+                true,
+                "postgres://admin:secret@localhost/app?hostaddr=192.0.2.1",
+            ),
+        ] {
+            assert!(help_for_nested("db", command).contains("--allow-remote"));
+            let mut args = vec![
+                "nautilus",
+                "db",
+                command,
+                "--schema",
+                schema.to_str().expect("UTF-8 schema path"),
+                "--database-url",
+                url,
+                "--force",
+            ];
+            if only_data {
+                args.push("--only-data");
+            }
+            let cli = Cli::try_parse_from(args).expect("valid arguments");
+            let Command::Db { subcommand } = cli.command else {
+                panic!("expected a db command");
+            };
+            let error = crate::commands::db::run(subcommand)
+                .await
+                .expect_err("remote db command should fail");
+            let message = format!("{error:#}");
+            assert!(message.contains("require --allow-remote"), "{message}");
+            assert!(!message.contains("secret"), "{message}");
+        }
+    }
+
     #[test]
     fn db_pull_help_mentions_case_flags() {
         let help = help_for_nested("db", "pull");

@@ -6,12 +6,18 @@
 //! runtime traffic keeps the pooled one. [`Connection`] is the pool that URL
 //! opens, whichever provider it names.
 
-use anyhow::{Context, bail};
+use std::net::IpAddr;
+use std::str::FromStr;
+
+use anyhow::{Context, bail, ensure};
 use nautilus_migrate::{
     ApplyFailure, ApplyOutcome, ApplyPlan, DatabaseProvider, MigrationExecutor, SchemaInspector,
     TransactionRequirement,
 };
 use nautilus_schema::ir::SchemaIr;
+use reqwest::Url;
+use sqlx::ConnectOptions;
+use sqlx::postgres::PgConnectOptions;
 
 use crate::context::environment::CommandEnv;
 
@@ -94,7 +100,14 @@ impl Connection {
     ///
     /// For SQLite the database file is created if it does not exist.
     pub async fn connect(url: &str, provider: DatabaseProvider) -> anyhow::Result<Self> {
-        use std::str::FromStr;
+        Self::connect_with_remote_access(url, provider, true).await
+    }
+
+    pub(super) async fn connect_with_remote_access(
+        url: &str,
+        provider: DatabaseProvider,
+        allow_remote: bool,
+    ) -> anyhow::Result<Self> {
         match provider {
             DatabaseProvider::Sqlite => {
                 let opts = sqlx::sqlite::SqliteConnectOptions::from_str(url)
@@ -102,12 +115,22 @@ impl Connection {
                     .create_if_missing(true);
                 Ok(Connection::Sqlite(connect_pool(opts, "SQLite").await?))
             }
-            DatabaseProvider::Postgres => Ok(Connection::Postgres(
-                connect_pool(postgres_connect_options(url)?, "PostgreSQL").await?,
-            )),
+            DatabaseProvider::Postgres => {
+                let url = Url::parse(url).context("Invalid PostgreSQL URL")?;
+                let opts = postgres_connect_options(&url)?;
+                ensure_remote_access(allow_remote || postgres_targets_local(&url, &opts))?;
+                Ok(Connection::Postgres(
+                    connect_pool(opts, "PostgreSQL").await?,
+                ))
+            }
             DatabaseProvider::Mysql => {
                 let opts =
                     sqlx::mysql::MySqlConnectOptions::from_str(url).context("Invalid MySQL URL")?;
+                ensure_remote_access(
+                    allow_remote
+                        || opts.get_socket().is_some()
+                        || is_loopback_host(opts.get_host()),
+                )?;
                 Ok(Connection::Mysql(connect_pool(opts, "MySQL").await?))
             }
         }
@@ -235,13 +258,49 @@ impl Connection {
     }
 }
 
-fn postgres_connect_options(url: &str) -> anyhow::Result<sqlx::postgres::PgConnectOptions> {
-    use std::str::FromStr;
+fn ensure_remote_access(permitted: bool) -> anyhow::Result<()> {
+    ensure!(
+        permitted,
+        "Destructive commands require --allow-remote for a non-local database endpoint"
+    );
+    Ok(())
+}
 
+pub fn is_loopback_host(host: &str) -> bool {
+    let host = host
+        .strip_prefix('[')
+        .and_then(|host| host.strip_suffix(']'))
+        .unwrap_or(host);
+    host.eq_ignore_ascii_case("localhost")
+        || host
+            .parse::<IpAddr>()
+            .is_ok_and(|ip| ip.to_canonical().is_loopback())
+}
+
+fn postgres_targets_local(url: &Url, options: &PgConnectOptions) -> bool {
+    let host = options.get_host();
+    if options.get_socket().is_some() || host.starts_with('/') {
+        return true;
+    }
+
+    // SQLx exposes the TLS hostname, while hostaddr overrides the TCP address.
+    let hostaddr = url
+        .query_pairs()
+        .filter(|(key, _)| key == "hostaddr")
+        .last()
+        .and_then(|(_, addr)| addr.parse::<IpAddr>().ok())
+        .or_else(|| std::env::var("PGHOSTADDR").ok()?.parse().ok());
+    hostaddr.map_or_else(
+        || is_loopback_host(host),
+        |ip| ip.to_canonical().is_loopback(),
+    )
+}
+
+fn postgres_connect_options(url: &Url) -> anyhow::Result<PgConnectOptions> {
     // Disable SQLx's persistent statement cache for CLI/admin Postgres commands.
     // This keeps `nautilus db *` compatible with PgBouncer transaction pooling
     // and similar proxies that reject reusing named prepared statements.
-    sqlx::postgres::PgConnectOptions::from_str(url)
+    PgConnectOptions::from_url(url)
         .map(|options| options.statement_cache_capacity(0))
         .context("Invalid PostgreSQL URL")
 }
@@ -470,11 +529,34 @@ mod tests {
 
     #[test]
     fn postgres_connect_options_disable_statement_cache() {
-        let options = postgres_connect_options("postgres://user:pass@localhost/db")
-            .expect("expected valid PostgreSQL options");
+        let url = "postgres://user:pass@localhost/db"
+            .parse()
+            .expect("valid URL");
+        let options = postgres_connect_options(&url).expect("expected valid PostgreSQL options");
 
         let rendered = format!("{options:?}");
         assert!(rendered.contains("statement_cache_capacity: 0"));
+    }
+
+    #[test]
+    fn postgres_locality_uses_the_effective_address_and_transport() {
+        for (suffix, local) in [
+            ("?hostaddr=127.0.0.2", true),
+            ("?hostaddr=::1", true),
+            ("?hostaddr=::ffff:127.0.0.1", true),
+            ("?hostaddr=127.0.0.1&hostaddr=192.0.2.1", false),
+            ("?host=%2Ftmp&hostaddr=192.0.2.1", true),
+        ] {
+            let url = format!("postgres://db.invalid/app{suffix}")
+                .parse()
+                .expect("valid URL");
+            let options = postgres_connect_options(&url).expect("valid options");
+            assert_eq!(
+                super::postgres_targets_local(&url, &options),
+                local,
+                "{url}"
+            );
+        }
     }
 
     #[test]

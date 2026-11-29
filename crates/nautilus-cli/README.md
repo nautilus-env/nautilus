@@ -12,8 +12,8 @@
 | `nautilus db push [--schema <path>] [--accept-data-loss] [--no-generate]` | Diffs the live database against the schema and applies the change set |
 | `nautilus db status [--schema <path>]` | Shows the pending diff without applying it |
 | `nautilus db pull [--schema <path>] [--output <path>]` | Introspects a live database and writes a `.nautilus` schema |
-| `nautilus db drop [--schema <path>] [--force]` | Drops all live tables without recreating them |
-| `nautilus db reset [--schema <path>] [--force] [--only-data]` | Drops and recreates schema state, or truncates only data when `--only-data` is set |
+| `nautilus db drop [--schema <path>] [--force] [--allow-remote]` | Drops all live tables without recreating them |
+| `nautilus db reset [--schema <path>] [--force] [--allow-remote] [--only-data]` | Drops and recreates schema state, or truncates only data when `--only-data` is set |
 | `nautilus db seed <file>` | Executes a SQL seed script |
 | `nautilus migrate generate [label] [--baseline]` | Writes versioned `up.sql` and `down.sql` files from the live diff or an empty schema |
 | `nautilus migrate apply` | Applies pending migrations |
@@ -36,6 +36,12 @@ nautilus db push --schema schema.nautilus
 ```
 
 `db push` regenerates the client automatically after a successful diff/apply unless you pass `--no-generate`.
+
+`db drop` and `db reset` (including `--only-data`) require `--allow-remote`
+before connecting to a non-local PostgreSQL or MySQL endpoint. SQLite files,
+Unix sockets, `localhost`, and loopback IP addresses count as local. PostgreSQL
+host and address overrides are taken into account. The command still prompts
+for confirmation unless `--force` is also set.
 
 ### PostgreSQL extensions
 

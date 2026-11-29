@@ -108,6 +108,10 @@ pub enum DbCommand {
         /// Skip interactive confirmation (ALL DATA WILL BE LOST)
         #[arg(long)]
         force: bool,
+
+        /// Permit this command to target a non-local database
+        #[arg(long)]
+        allow_remote: bool,
     },
     /// Drop all tables then re-push the schema from scratch
     Reset {
@@ -122,6 +126,10 @@ pub enum DbCommand {
         /// Skip interactive confirmation (ALL DATA WILL BE LOST)
         #[arg(long)]
         force: bool,
+
+        /// Permit this command to target a non-local database
+        #[arg(long)]
+        allow_remote: bool,
 
         /// Delete all rows but keep the table structure (TRUNCATE instead of DROP + recreate)
         #[arg(long)]
@@ -185,13 +193,15 @@ pub async fn run(cmd: DbCommand) -> anyhow::Result<()> {
             schema,
             database_url,
             force,
-        } => drop::run(schema, database_url, force).await,
+            allow_remote,
+        } => drop::run(schema, database_url, force, allow_remote).await,
         DbCommand::Reset {
             schema,
             database_url,
             force,
+            allow_remote,
             only_data,
-        } => reset::run(schema, database_url, force, only_data).await,
+        } => reset::run(schema, database_url, force, allow_remote, only_data).await,
         DbCommand::Seed { file, database_url } => seed::run(file, database_url).await,
     }
 }

@@ -16,11 +16,12 @@ pub async fn run(
     schema_arg: Option<String>,
     db_url_arg: Option<String>,
     force: bool,
+    allow_remote: bool,
     only_data: bool,
 ) -> anyhow::Result<()> {
     tui::print_header("db reset");
 
-    let ctx = DbContext::build(schema_arg, db_url_arg).await?;
+    let ctx = DbContext::build_for_destructive(schema_arg, db_url_arg, allow_remote).await?;
 
     if only_data {
         return run_truncate(ctx, force).await;
@@ -243,6 +244,7 @@ INSERT INTO "legacy"(note) VALUES ('leftover');
             Some(schema_path.to_string_lossy().to_string()),
             Some(database_url.clone()),
             true,
+            false,
             true,
         )
         .await

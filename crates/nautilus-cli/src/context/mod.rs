@@ -43,6 +43,17 @@ impl DbContext {
     ) -> anyhow::Result<Self> {
         Self::build_with(schema_arg, db_url_arg, Connection::connect).await
     }
+
+    pub async fn build_for_destructive(
+        schema_arg: Option<String>,
+        db_url_arg: Option<String>,
+        allow_remote: bool,
+    ) -> anyhow::Result<Self> {
+        Self::build_with(schema_arg, db_url_arg, async move |url, provider| {
+            Connection::connect_with_remote_access(url, provider, allow_remote).await
+        })
+        .await
+    }
 }
 
 impl DbContext<MigrationExecutor> {
