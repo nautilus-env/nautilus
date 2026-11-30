@@ -895,6 +895,9 @@ standard library's `typing` module.
 
 ### Fixed
 
+- MySQL schema diff keeps a non-unique index that a foreign key still needs,
+  including indexes InnoDB creates automatically.
+
 - Python `explain` accepts and serializes `include` and `omit`, so its plan
   reflects the same parent statement as `find_many`.
 

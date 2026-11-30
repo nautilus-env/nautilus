@@ -1,10 +1,13 @@
 //! Index diff pass, and the matching rules that decide whether a declared index
 //! and an inspected one describe the same physical index.
 
+use std::collections::HashSet;
+
 use nautilus_schema::ir::{BasicIndexType, IndexKind, ModelIr};
 
 use super::DiffAccumulator;
 use crate::change::Change;
+use crate::ddl::DatabaseProvider;
 use crate::live::{LiveIndex, LiveIndexKind, LiveTable};
 use crate::normalize::predicates::normalize_check_expr;
 use crate::utils::default_index_name;
@@ -22,18 +25,20 @@ impl DiffAccumulator {
     ) {
         let target_indexes = collect_target_indexes(table_name, model);
 
-        let live_indexes: Vec<&LiveIndex> = live_table
+        let mut retained: HashSet<&str> = live_table
             .indexes
             .iter()
             .filter(|i| {
-                !i.columns
-                    .iter()
-                    .any(|column| unmanaged_columns.contains(column.as_str()))
+                target_indexes.iter().any(|target| indexes_match(target, i))
+                    || i.columns
+                        .iter()
+                        .any(|column| unmanaged_columns.contains(column.as_str()))
             })
+            .map(|i| i.name.as_str())
             .collect();
 
         for ti in &target_indexes {
-            let found = live_indexes.iter().any(|li| indexes_match(ti, li));
+            let found = live_table.indexes.iter().any(|li| indexes_match(ti, li));
             if !found {
                 self.changes.push(Change::IndexAdded {
                     table: table_name.clone(),
@@ -46,9 +51,11 @@ impl DiffAccumulator {
             }
         }
 
-        for li in &live_indexes {
-            let found = target_indexes.iter().any(|ti| indexes_match(ti, li));
-            if !found {
+        if self.provider == DatabaseProvider::Mysql {
+            retain_mysql_foreign_key_indexes(live_table, &self.changes, &mut retained);
+        }
+        for li in &live_table.indexes {
+            if !retained.contains(li.name.as_str()) {
                 self.changes.push(Change::IndexDropped {
                     table: table_name.clone(),
                     columns: li.columns.clone(),
@@ -56,6 +63,43 @@ impl DiffAccumulator {
                     index_name: li.name.clone(),
                 });
             }
+        }
+    }
+}
+
+/// InnoDB creates an index when a new foreign key has no index with its
+/// columns as the leading key. The catalog does not distinguish that index
+/// from an explicit one. Keep a non-unique covering index when a surviving
+/// constraint would otherwise lose its last one.
+fn retain_mysql_foreign_key_indexes<'a>(
+    table: &'a LiveTable,
+    changes: &[Change],
+    retained: &mut HashSet<&'a str>,
+) {
+    let mut foreign_keys: Vec<_> = table.foreign_keys.iter().collect();
+    foreign_keys.sort_by_key(|fk| std::cmp::Reverse(fk.columns.len()));
+    for fk in foreign_keys {
+        if table.primary_key.starts_with(&fk.columns)
+            || changes.iter().any(|change| {
+                matches!(change, Change::ForeignKeyDropped {
+                table: changed_table, constraint_name,
+            } if *changed_table == table.name && *constraint_name == fk.constraint_name)
+            })
+        {
+            continue;
+        }
+        let covering = table.indexes.iter().filter(|i| {
+            i.kind == LiveIndexKind::Basic(BasicIndexType::BTree)
+                && i.columns.starts_with(&fk.columns)
+        });
+        if covering.clone().any(|i| retained.contains(i.name.as_str())) {
+            continue;
+        }
+        if let Some(index) = covering
+            .filter(|i| !i.unique)
+            .min_by_key(|i| (i.columns.len(), &i.name))
+        {
+            retained.insert(&index.name);
         }
     }
 }

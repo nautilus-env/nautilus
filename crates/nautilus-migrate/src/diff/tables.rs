@@ -76,8 +76,8 @@ impl DiffAccumulator {
                 &unmanaged_columns,
             );
             self.diff_primary_key(table_name, live_table, model);
-            self.diff_indexes(table_name, live_table, model, &unmanaged_columns);
             self.diff_foreign_keys(table_name, live_table, model, target, &unmanaged_columns);
+            self.diff_indexes(table_name, live_table, model, &unmanaged_columns);
         }
     }
 

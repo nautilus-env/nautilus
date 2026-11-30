@@ -1397,7 +1397,7 @@ model Post {
 }
 
 #[test]
-fn mysql_default_restrict_foreign_key_does_not_churn() {
+fn mysql_keeps_the_index_innodb_created_for_a_retained_foreign_key() {
     let target = common::parse(
         r#"
 model User {
@@ -1419,7 +1419,7 @@ model Post {
             name: TableName::new("User".to_string()),
             columns: vec![LiveColumn {
                 name: "id".to_string(),
-                col_type: "integer".to_string(),
+                col_type: "int".to_string(),
                 nullable: false,
                 default_value: None,
                 generated_expr: None,
@@ -1438,7 +1438,7 @@ model Post {
             columns: vec![
                 LiveColumn {
                     name: "id".to_string(),
-                    col_type: "integer".to_string(),
+                    col_type: "int".to_string(),
                     nullable: false,
                     default_value: None,
                     generated_expr: None,
@@ -1449,7 +1449,7 @@ model Post {
                 },
                 LiveColumn {
                     name: "authorId".to_string(),
-                    col_type: "integer".to_string(),
+                    col_type: "int".to_string(),
                     nullable: false,
                     default_value: None,
                     generated_expr: None,
@@ -1460,7 +1460,22 @@ model Post {
                 },
             ],
             primary_key: vec!["id".to_string()],
-            indexes: vec![],
+            indexes: vec![
+                LiveIndex {
+                    name: "authorId".to_string(),
+                    columns: vec!["authorId".to_string()],
+                    unique: false,
+                    kind: LiveIndexKind::Basic(nautilus_schema::ir::BasicIndexType::BTree),
+                    predicate: None,
+                },
+                LiveIndex {
+                    name: "unrelated_index".to_string(),
+                    columns: vec!["id".to_string()],
+                    unique: false,
+                    kind: LiveIndexKind::Basic(nautilus_schema::ir::BasicIndexType::BTree),
+                    predicate: None,
+                },
+            ],
             check_constraints: vec![],
             foreign_keys: vec![LiveForeignKey {
                 constraint_name: "fk_Post_authorId".to_string(),
@@ -1476,13 +1491,19 @@ model Post {
     let changes = SchemaDiff::compute(&live, &target, DatabaseProvider::Mysql);
 
     assert!(
-        !changes.iter().any(|c| matches!(
-            c,
-            Change::ForeignKeyAdded { .. } | Change::ForeignKeyDropped { .. }
-        )),
-        "MySQL default RESTRICT actions should not churn foreign keys: {:?}",
-        changes
+        matches!(changes.as_slice(), [Change::IndexDropped { index_name, .. }] if index_name == "unrelated_index"),
+        "{changes:?}"
     );
+
+    let without_relation =
+        common::parse("model User { id Int @id }\nmodel Post { id Int @id authorId Int }").unwrap();
+    let changes = SchemaDiff::compute(&live, &without_relation, DatabaseProvider::Mysql);
+    assert!(
+        changes
+            .iter()
+            .any(|change| matches!(change, Change::ForeignKeyDropped { .. }))
+    );
+    assert!(changes.iter().any(|change| matches!(change, Change::IndexDropped { index_name, .. } if index_name == "authorId")));
 }
 
 #[test]
