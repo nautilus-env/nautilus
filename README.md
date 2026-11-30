@@ -1647,6 +1647,5 @@ See [crates/nautilus-cli/README.md](crates/nautilus-cli/README.md) for the comma
 
 ## Security
 
-Raw SQL, filters built from request bodies and remote connections each have a
-safe and an unsafe use; [SECURITY.md](SECURITY.md) describes them and how to
-report a vulnerability.
+Bind values in raw SQL and build filters from validated request fields. Use
+TLS for remote database connections.

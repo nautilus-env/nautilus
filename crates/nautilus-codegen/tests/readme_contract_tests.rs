@@ -33,3 +33,18 @@ fn workspace_readme_documents_buffered_vs_streaming_reads() {
     assert!(readme.contains("`streamMany(...) -> Stream<Model>`"));
     assert!(readme.contains("`stream_many(...) -> Result<impl Stream<...>>`"));
 }
+
+#[test]
+fn workspace_security_guidance_is_self_contained() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let readme = std::fs::read_to_string(root.join("README.md")).unwrap();
+    let mut sections = readme.lines();
+    assert!(sections.any(|line| line == "## Security"));
+    let security: String = sections
+        .take_while(|line| !line.starts_with("## "))
+        .collect();
+    assert!(security.contains("Bind values in raw SQL"));
+    assert!(!security.contains("]("));
+    let changelog = std::fs::read_to_string(root.join("CHANGELOG.md")).unwrap();
+    assert!(!changelog.contains("SECURITY.md"));
+}

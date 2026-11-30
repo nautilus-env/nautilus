@@ -855,8 +855,6 @@ standard library's `typing` module.
 - Release artifacts carry GitHub build provenance attestations, and PyPI, npm
   and crates.io packages are published with trusted publishing (OIDC) instead
   of stored tokens; npm packages carry provenance.
-- `SECURITY.md` says how to report a vulnerability and what the engine, raw SQL
-  and filters built from request bodies expect of the application.
 
 ### Changed
 
