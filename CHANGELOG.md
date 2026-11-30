@@ -958,6 +958,14 @@ upgrade the engine with the clients.
   as the other temporal types already were. Java wrote an `OffsetDateTime`
   whose seconds are zero as `2026-01-02T03:04Z`, one of the spellings refused;
   it now always writes the seconds. This was already the case in 1.4.2.
+- **The elements of a list stored as JSON.** On SQLite and MySQL a list of
+  `Int`, `SmallInt`, `BigInt`, `Float`, `Decimal`, `Boolean`, `String`,
+  `DateTime` or `Uuid` was stored as sent: an `Int[]` took `2.5`, a
+  `SmallInt[]` `70000`, a `String[]` a number, and the row could not be read
+  back as its type. Each element is now checked as a value of the field, in
+  writes, `push` and the list filters; the list is stored with the spelling it
+  was sent with, which the rows already stored and the list filters rely on.
+  PostgreSQL arrays were already checked element by element.
 
 - **A child field stored in a column whose name ends in `_json`.** Each child
   object of an include in a version 1 result held such a field twice, the second

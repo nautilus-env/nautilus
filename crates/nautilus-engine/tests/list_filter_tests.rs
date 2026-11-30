@@ -415,6 +415,21 @@ async fn invalid_list_writes_are_rejected(state: &EngineState) {
             json!({ "filter": { "id": 1 }, "data": { "roles": { "push": "OWNER" } } }),
             "not a variant of enum ListRole",
         ),
+        (
+            QUERY_UPDATE,
+            json!({ "filter": { "id": 1 }, "data": { "ranks": [1, 70000] } }),
+            "70000 is not a valid SmallInt",
+        ),
+        (
+            QUERY_UPDATE,
+            json!({ "filter": { "id": 1 }, "data": { "ranks": { "push": 2.5 } } }),
+            "2.5 is not a valid SmallInt",
+        ),
+        (
+            QUERY_CREATE,
+            json!({ "data": { "id": 7, "teamId": 10, "seen": ["not a date"] } }),
+            "'not a date' is not a valid DateTime value",
+        ),
     ] {
         let mut params = params;
         params["protocolVersion"] = json!(PROTOCOL_VERSION);
@@ -436,10 +451,79 @@ async fn run(state: &EngineState) {
     invalid_list_writes_are_rejected(state).await;
 }
 
+/// A list stored as JSON takes only elements spelled as its type, and keeps
+/// the spelling of the ones it takes; `stored_text` checks that spelling in
+/// the column, which MySQL normalizes as a JSON value.
+async fn json_list_elements_are_checked(state: &EngineState, stored_text: bool) {
+    let before = player(state, 1).await;
+    for (data, expected) in [
+        (
+            json!({ "tags": ["a", 1] }),
+            "1 is not a valid element of a list of String",
+        ),
+        (
+            json!({ "scores": [1.5, "2"] }),
+            "\"2\" is not a valid element of a list of Float",
+        ),
+        (
+            json!({ "seen": [SEEN, 5] }),
+            "5 is not a valid element of a list of DateTime",
+        ),
+        (
+            json!({ "ranks": [true] }),
+            "true is not a valid element of a list of SmallInt",
+        ),
+    ] {
+        let params = json!({
+            "protocolVersion": PROTOCOL_VERSION, "model": "Player",
+            "filter": { "id": 1 }, "data": data,
+        });
+        let error = call_rpc_response(state, QUERY_UPDATE, params.clone())
+            .await
+            .error
+            .unwrap_or_else(|| panic!("accepted {params}"));
+        assert!(error.message.contains(expected), "{params}: {error:?}");
+    }
+    assert_eq!(player(state, 1).await, before);
+
+    let written = json!({ "scores": [3.0, 1.25], "seen": ["2026-01-02T05:04:05+02:00"] });
+    update(state, 3, written).await;
+    assert_eq!(
+        matching(
+            state,
+            json!({ "seen": { "has": "2026-01-02T05:04:05+02:00" } })
+        )
+        .await,
+        [3]
+    );
+    if !stored_text {
+        return;
+    }
+    let stored = call_rpc_json(
+        state,
+        nautilus_protocol::QUERY_RAW,
+        json!({
+            "protocolVersion": PROTOCOL_VERSION,
+            "sql": "SELECT scores, seen FROM lf_players WHERE id = 3",
+        }),
+    )
+    .await;
+    let row = &stored["data"][0];
+    assert_eq!(
+        row["scores"].as_str().map(|s| s.replace(' ', "")),
+        Some("[3.0,1.25]".into())
+    );
+    assert_eq!(
+        row["seen"].as_str().map(|s| s.replace(' ', "")),
+        Some("[\"2026-01-02T05:04:05+02:00\"]".into())
+    );
+}
+
 #[tokio::test]
 async fn sqlite_list_filters_and_push() {
     let (state, _dir) = sqlite_state("list-filters", &schema("sqlite")).await;
     run(&state).await;
+    json_list_elements_are_checked(&state, true).await;
 }
 
 /// Create fresh tables on a server database, run `test`, and leave nothing behind.
@@ -489,7 +573,8 @@ async fn mysql_list_filters_and_push() {
     let url = std::env::var("NAUTILUS_TEST_MYSQL_URL")
         .expect("set NAUTILUS_TEST_MYSQL_URL for the MySQL list filter tests");
     on_server(DatabaseProvider::Mysql, "mysql", url, async |state| {
-        run(state).await
+        run(state).await;
+        json_list_elements_are_checked(state, false).await;
     })
     .await;
 }

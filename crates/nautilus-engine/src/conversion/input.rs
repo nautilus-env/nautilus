@@ -152,6 +152,12 @@ pub fn json_to_value_field(
     json: &serde_json::Value,
     field_type: &ResolvedFieldType,
 ) -> Result<Value, ProtocolError> {
+    if let (serde_json::Value::Array(items), ResolvedFieldType::Scalar(scalar)) = (json, field_type)
+        && checks_json_list_elements(scalar)
+    {
+        check_json_list_elements(items, scalar, field_type)?;
+        return json_to_value(json);
+    }
     if matches!(field_type, ResolvedFieldType::Scalar(ScalarType::Bytes)) {
         return match json {
             serde_json::Value::Null => Ok(Value::Null),
@@ -298,6 +304,90 @@ pub fn json_to_value_field(
         });
     }
     json_to_value(json)
+}
+
+/// The scalars whose lists stored as JSON reach [`json_to_value_field`] whole
+/// and are checked element by element there. A single value of these types is
+/// never an array, since [`ensure_scalar_input`] refuses one first. The newer
+/// temporal and network types convert their lists themselves.
+fn checks_json_list_elements(scalar: &ScalarType) -> bool {
+    matches!(
+        scalar,
+        ScalarType::String
+            | ScalarType::Char { .. }
+            | ScalarType::VarChar { .. }
+            | ScalarType::Citext
+            | ScalarType::Boolean
+            | ScalarType::Int
+            | ScalarType::BigInt
+            | ScalarType::SmallInt
+            | ScalarType::Float
+            | ScalarType::Decimal { .. }
+            | ScalarType::DateTime
+            | ScalarType::Uuid
+    )
+}
+
+/// Check each element of a list stored as JSON as a value of the field.
+///
+/// The list keeps the spelling it was written with, `3.0` or a timestamp's
+/// offset included: the rows already stored hold that spelling, and the list
+/// filters compare elements as JSON text.
+fn check_json_list_elements(
+    items: &[serde_json::Value],
+    scalar: &ScalarType,
+    field_type: &ResolvedFieldType,
+) -> Result<(), ProtocolError> {
+    for item in items {
+        let spelled_as_its_type = match (scalar, item) {
+            (_, serde_json::Value::Null) => continue,
+            (
+                ScalarType::Int | ScalarType::BigInt | ScalarType::SmallInt | ScalarType::Float,
+                serde_json::Value::Number(_),
+            )
+            | (ScalarType::Boolean, serde_json::Value::Bool(_))
+            | (
+                ScalarType::Decimal { .. },
+                serde_json::Value::Number(_) | serde_json::Value::String(_),
+            ) => true,
+            (ScalarType::Uuid, serde_json::Value::String(text)) => Uuid::parse_str(text).is_ok(),
+            (
+                ScalarType::String
+                | ScalarType::Char { .. }
+                | ScalarType::VarChar { .. }
+                | ScalarType::Citext
+                | ScalarType::DateTime,
+                serde_json::Value::String(_),
+            ) => true,
+            _ => false,
+        };
+        if !spelled_as_its_type {
+            return Err(ProtocolError::InvalidParams(format!(
+                "{item} is not a valid element of a list of {}",
+                scalar_name(scalar)
+            )));
+        }
+        json_to_value_field(item, field_type)?;
+    }
+    Ok(())
+}
+
+fn scalar_name(scalar: &ScalarType) -> &'static str {
+    match scalar {
+        ScalarType::String => "String",
+        ScalarType::Char { .. } => "Char",
+        ScalarType::VarChar { .. } => "VarChar",
+        ScalarType::Citext => "Citext",
+        ScalarType::Boolean => "Boolean",
+        ScalarType::Int => "Int",
+        ScalarType::BigInt => "BigInt",
+        ScalarType::SmallInt => "SmallInt",
+        ScalarType::Float => "Float",
+        ScalarType::Decimal { .. } => "Decimal",
+        ScalarType::DateTime => "DateTime",
+        ScalarType::Uuid => "Uuid",
+        _ => "values",
+    }
 }
 
 /// Convert a JSON number written to an `Int` or `BigInt` field into a value of
