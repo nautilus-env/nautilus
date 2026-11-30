@@ -895,6 +895,9 @@ standard library's `typing` module.
 
 ### Fixed
 
+- `db reset --only-data` works on SQLite databases without `sqlite_sequence`
+  and resets existing `AUTOINCREMENT` counters when present.
+
 - MySQL schema diff keeps a non-unique index that a foreign key still needs,
   including indexes InnoDB creates automatically.
 

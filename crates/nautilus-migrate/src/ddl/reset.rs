@@ -1,4 +1,6 @@
-use super::{DatabaseProvider, DdlGenerator, managed_models};
+use super::{
+    DatabaseProvider, DdlGenerator, field_is_autoincrement, managed_models, managed_scalar_fields,
+};
 use crate::error::Result;
 use crate::live::model_table;
 use crate::provider::ProviderStrategy;
@@ -107,10 +109,12 @@ impl DdlGenerator {
                         "DELETE FROM {}",
                         self.quote_table(&model_table(model))
                     ));
-                    statements.push(format!(
-                        "DELETE FROM sqlite_sequence WHERE name = '{}'",
-                        model.db_name.replace('\'', "''")
-                    ));
+                    if managed_scalar_fields(model).any(field_is_autoincrement) {
+                        statements.push(format!(
+                            "DELETE FROM sqlite_sequence WHERE name = '{}'",
+                            model.db_name.replace('\'', "''")
+                        ));
+                    }
                 }
             }
         }
@@ -149,10 +153,12 @@ impl DdlGenerator {
             DatabaseProvider::Sqlite => {
                 for table_name in &table_names {
                     statements.push(format!("DELETE FROM {}", self.quote_table(table_name)));
-                    statements.push(format!(
-                        "DELETE FROM sqlite_sequence WHERE name = '{}'",
-                        table_name.name.replace('\'', "''")
-                    ));
+                    if live.has_sqlite_sequence {
+                        statements.push(format!(
+                            "DELETE FROM sqlite_sequence WHERE name = '{}'",
+                            table_name.name.replace('\'', "''")
+                        ));
+                    }
                 }
             }
         }

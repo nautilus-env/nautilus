@@ -197,6 +197,15 @@ mod tests {
 
     #[tokio::test]
     async fn reset_only_data_truncates_live_tables_not_just_schema_models() {
+        reset_and_verify(true).await;
+    }
+
+    #[tokio::test]
+    async fn reset_only_data_works_without_sqlite_sequence() {
+        reset_and_verify(false).await;
+    }
+
+    async fn reset_and_verify(has_sequence: bool) {
         let temp_dir = TempDir::new().expect("temp dir");
         let db_path = temp_dir.path().join("reset.db");
         let schema_path = temp_dir.path().join("schema.nautilus");
@@ -223,22 +232,24 @@ model User {{
         .await
         .expect("failed to connect to sqlite db");
 
-        sqlx::raw_sql(
+        let sequence = if has_sequence { " AUTOINCREMENT" } else { "" };
+        let seed = format!(
             r#"CREATE TABLE "user" (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  name TEXT
+  id INTEGER PRIMARY KEY{sequence},
+  name TEXT DEFAULT 'AUTOINCREMENT'
 );
 CREATE TABLE "legacy" (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  id INTEGER PRIMARY KEY{sequence},
   note TEXT
 );
 INSERT INTO "user"(name) VALUES ('alice');
 INSERT INTO "legacy"(note) VALUES ('leftover');
 "#,
-        )
-        .execute(&pool)
-        .await
-        .expect("failed to seed live tables");
+        );
+        sqlx::raw_sql(sqlx::AssertSqlSafe(seed))
+            .execute(&pool)
+            .await
+            .expect("failed to seed live tables");
 
         run(
             Some(schema_path.to_string_lossy().to_string()),
@@ -261,5 +272,13 @@ INSERT INTO "legacy"(note) VALUES ('leftover');
 
         assert_eq!(user_count, 0);
         assert_eq!(legacy_count, 0);
+        if has_sequence {
+            let next_id: i64 =
+                query_scalar(r#"INSERT INTO "user" (id, name) VALUES (NULL, 'new') RETURNING id"#)
+                    .fetch_one(&pool)
+                    .await
+                    .expect("failed to insert after reset");
+            assert_eq!(next_id, 1);
+        }
     }
 }

@@ -18,6 +18,8 @@ pub struct LiveSchema {
     /// Keyed on the *DB* table name (as returned by the database), qualified by
     /// its schema when the datasource spans several.
     pub tables: HashMap<TableName, LiveTable>,
+    /// SQLite created its internal `sqlite_sequence` table for AUTOINCREMENT.
+    pub has_sqlite_sequence: bool,
     /// Read-only relations (SQL views) present in the live database.
     ///
     /// Keyed on the *DB* view name. A view is never created, altered or dropped

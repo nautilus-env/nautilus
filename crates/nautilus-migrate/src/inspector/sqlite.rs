@@ -27,8 +27,8 @@ impl SchemaInspector {
         let table_rows = sqlx::query(
             "SELECT name, COALESCE(sql, '') AS create_sql FROM sqlite_master \
              WHERE type = 'table' \
-               AND name NOT LIKE 'sqlite_%' \
-               AND name NOT LIKE '_nautilus_%' \
+               AND (name = 'sqlite_sequence' \
+                    OR (name NOT LIKE 'sqlite_%' AND name NOT LIKE '_nautilus_%')) \
              ORDER BY name",
         )
         .fetch_all(&pool)
@@ -51,6 +51,10 @@ impl SchemaInspector {
         let mut live = LiveSchema::default();
 
         for (table_name, create_sql) in tables {
+            if table_name == "sqlite_sequence" {
+                live.has_sqlite_sequence = true;
+                continue;
+            }
             let pragma_sql = format!("PRAGMA table_xinfo({})", quote_ident(&table_name, '"'));
             let col_rows = sqlx::query(sqlx::AssertSqlSafe(pragma_sql.as_str()))
                 .fetch_all(&pool)
