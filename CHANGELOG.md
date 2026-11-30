@@ -893,6 +893,9 @@ standard library's `typing` module.
 
 ### Fixed
 
+- Client generation on Windows briefly retries directory renames blocked by
+  transient file handles during publication or restoration.
+
 - Rename refusals in the language server report file, line, and column for
   the original definitions, including definitions in imported files.
 

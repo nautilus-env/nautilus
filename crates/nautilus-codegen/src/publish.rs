@@ -60,6 +60,20 @@ pub(crate) fn publish_into(
     staging.swap_into(&target)
 }
 
+/// A file watcher can hold a Windows handle that briefly prevents a rename.
+fn rename_directory(from: &Path, to: &Path) -> std::io::Result<()> {
+    #[cfg(windows)]
+    for delay_ms in [10, 20, 40, 80, 160] {
+        match std::fs::rename(from, to) {
+            Err(error) if matches!(error.raw_os_error(), Some(5 | 32 | 33)) => {
+                std::thread::sleep(std::time::Duration::from_millis(delay_ms));
+            }
+            result => return result,
+        }
+    }
+    std::fs::rename(from, to)
+}
+
 /// Reject an output path the generator must not replace wholesale.
 fn validated_target(output_path: &str) -> Result<PathBuf> {
     if output_path.trim().is_empty() {
@@ -113,7 +127,7 @@ impl Staging {
     /// the move cannot be completed.
     fn swap_into(mut self, target: &Path) -> Result<()> {
         if !target.exists() {
-            std::fs::rename(&self.path, target).with_context(|| {
+            rename_directory(&self.path, target).with_context(|| {
                 format!("Failed to publish generated files to {}", target.display())
             })?;
             self.published = true;
@@ -127,7 +141,7 @@ impl Staging {
             .unwrap_or("output");
         let previous = parent.join(format!(".{name}.nautilus-old-{}", unique_suffix()));
 
-        std::fs::rename(target, &previous).with_context(|| {
+        rename_directory(target, &previous).with_context(|| {
             format!(
                 "Failed to move the previously generated files out of {}; \
                  is a file in it still open?",
@@ -135,14 +149,14 @@ impl Staging {
             )
         })?;
 
-        match std::fs::rename(&self.path, target) {
+        match rename_directory(&self.path, target) {
             Ok(()) => {
                 self.published = true;
                 let _ = std::fs::remove_dir_all(&previous);
                 Ok(())
             }
             Err(e) => {
-                let restored = std::fs::rename(&previous, target);
+                let restored = rename_directory(&previous, target);
                 Err(anyhow::Error::new(e).context(if restored.is_ok() {
                     format!(
                         "Failed to publish generated files to {}; \
@@ -240,6 +254,61 @@ mod tests {
         let first = Staging::beside(&target).unwrap();
         let second = Staging::beside(&target).unwrap();
         assert_ne!(first.path(), second.path());
+    }
+
+    #[cfg(windows)]
+    fn hold_directory_without_delete_sharing(path: &Path) -> std::fs::File {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+        const FILE_SHARE_READ_WRITE: u32 = 0x0000_0003;
+        std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ_WRITE)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+            .open(path)
+            .unwrap()
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn publishing_retries_while_a_transient_handle_blocks_the_stage_rename() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("client");
+        let mut release = None;
+        publish_into(&out.to_string_lossy(), |staging| {
+            std::fs::write(staging.join("model.rs"), "new")?;
+            let handle = hold_directory_without_delete_sharing(staging);
+            let error = std::fs::rename(staging, &out).unwrap_err();
+            assert!(matches!(error.raw_os_error(), Some(5 | 32 | 33)), "{error}");
+            release = Some(std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(70));
+                drop(handle);
+            }));
+            Ok(())
+        })
+        .unwrap();
+        release.unwrap().join().unwrap();
+        assert_eq!(read(&out.join("model.rs")), "new");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_persistently_blocked_stage_rename_restores_the_previous_output() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("client");
+        std::fs::create_dir(&out).unwrap();
+        std::fs::write(out.join("model.rs"), "previous").unwrap();
+        let mut handle = None;
+        let error = publish_into(&out.to_string_lossy(), |staging| {
+            std::fs::write(staging.join("model.rs"), "new")?;
+            handle = Some(hold_directory_without_delete_sharing(staging));
+            Ok(())
+        })
+        .unwrap_err();
+        drop(handle);
+        assert!(error.to_string().contains("were put back"), "{error}");
+        assert_eq!(read(&out.join("model.rs")), "previous");
     }
 
     #[test]
