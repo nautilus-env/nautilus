@@ -20,7 +20,7 @@ use super::references::{Symbol, occurrence_at, occurrences};
 use super::{AnalysisResult, analyze};
 use crate::Lexer;
 use crate::ast::{FieldAttribute, FieldDecl, FieldType, ModelAttribute, Schema};
-use crate::diagnostic::Severity;
+use crate::diagnostic::{Diagnostic, Severity};
 use crate::ir::{ResolvedFieldType, SchemaIr};
 use crate::span::Span;
 use crate::token::{Token, TokenKind};
@@ -38,18 +38,34 @@ pub struct RenameEdit {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RenameError {
     message: String,
+    span: Option<Span>,
+    first_definition: Option<Span>,
 }
 
 impl RenameError {
     fn new(message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
+            span: None,
+            first_definition: None,
         }
     }
 
     /// The explanation to show to the user.
     pub fn message(&self) -> &str {
         &self.message
+    }
+
+    /// Explain the refusal using locations in the original, unedited schema.
+    pub fn format_with_locations(&self, locate: impl Fn(Span) -> Option<String>) -> String {
+        let mut message = self.message.clone();
+        if let Some(first) = self.first_definition.and_then(&locate) {
+            message.push_str(&format!(" (first defined at {first})"));
+        }
+        if let Some(location) = self.span.and_then(locate) {
+            message.push_str(&format!(" at {location}"));
+        }
+        message
     }
 }
 
@@ -133,8 +149,10 @@ pub fn rename_with_analysis(
 fn check_syntax(source: &str) -> Result<(), RenameError> {
     crate::parse_schema_source(source)
         .map(|_| ())
-        .map_err(|error| {
-            RenameError::new(format!("Fix the syntax errors before renaming: {error}"))
+        .map_err(|error| RenameError {
+            message: format!("Fix the syntax errors before renaming: {error}"),
+            span: error.span(),
+            first_definition: None,
         })
 }
 
@@ -332,25 +350,30 @@ fn check_outcome(
     let after = analyze(&renamed);
     let old_name = symbol.name();
 
-    let errors = |result: &AnalysisResult| -> Vec<String> {
-        result
-            .diagnostics
-            .iter()
+    let errors = |diagnostics: Vec<Diagnostic>| {
+        diagnostics
+            .into_iter()
             .filter(|d| d.severity == Severity::Error)
-            .map(|d| d.message.clone())
-            .collect()
+            .collect::<Vec<_>>()
     };
-    let (old_errors, new_errors) = (errors(&before), errors(&after));
+    let (old_errors, new_errors) = (errors(before.diagnostics), errors(after.diagnostics));
     if new_errors.len() > old_errors.len() {
-        let reason = new_errors
+        let diagnostic = new_errors
             .iter()
-            .find(|message| !old_errors.contains(message))
-            .or(new_errors.first())
-            .cloned()
-            .unwrap_or_default();
-        return Err(RenameError::new(format!(
-            "Renaming '{old_name}' to '{new_name}' would make the schema invalid: {reason}"
-        )));
+            .find(|d| !old_errors.iter().any(|old| old.message == d.message))
+            .unwrap_or(&new_errors[0]);
+        let (reason, first_definition) = split_first_definition(&diagnostic.message);
+        let original_location = |offset| {
+            let offset = original_offset(edits, offset);
+            Span::new(offset, offset)
+        };
+        return Err(RenameError {
+            message: format!(
+                "Renaming '{old_name}' to '{new_name}' would make the schema invalid: {reason}"
+            ),
+            span: Some(original_location(diagnostic.span.start)),
+            first_definition: first_definition.map(original_location),
+        });
     }
 
     let (Some(old_ir), Some(new_ir)) = (&before.ir, &after.ir) else {
@@ -373,6 +396,37 @@ fn check_outcome(
          @relation(\"{}\") first to keep the table",
         table.trim_start_matches('_')
     )))
+}
+
+/// Validation of duplicate names appends the earlier declaration's byte span.
+fn split_first_definition(message: &str) -> (&str, Option<usize>) {
+    if let Some((reason, tail)) = message.rsplit_once(" (first defined at ")
+        && let Some((start, end)) = tail.strip_suffix(')').and_then(|s| s.split_once(".."))
+        && let (Ok(start), Ok(end)) = (start.parse::<usize>(), end.parse::<usize>())
+        && start <= end
+    {
+        (reason, Some(start))
+    } else {
+        (message, None)
+    }
+}
+
+/// Map an offset through sorted edits in reverse. A position in replacement
+/// text points to the start of the original edit.
+fn original_offset(edits: &[RenameEdit], offset: usize) -> usize {
+    let (mut old_end, mut new_end) = (0, 0);
+    for edit in edits {
+        let new_start = new_end + (edit.span.start - old_end);
+        if offset < new_start {
+            break;
+        }
+        new_end = new_start + edit.new_text.len();
+        if offset < new_end {
+            return edit.span.start;
+        }
+        old_end = edit.span.end;
+    }
+    old_end + (offset - new_end)
 }
 
 /// Every join table of an implicit many-to-many relation, with the column that

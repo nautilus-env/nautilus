@@ -893,6 +893,9 @@ standard library's `typing` module.
 
 ### Fixed
 
+- Rename refusals in the language server report file, line, and column for
+  the original definitions, including definitions in imported files.
+
 - The VS Code extension checks for an installed npm language server
   asynchronously and can launch the npm entry point on Windows.
 

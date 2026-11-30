@@ -32,6 +32,7 @@ use crate::convert::{
     position_to_offset_with_index, span_to_range_with_index, symbol_kind,
 };
 use crate::diagnostics::Diagnostics;
+use crate::document::DocumentState;
 use crate::documents::Documents;
 use crate::import_completion::import_path_completions;
 use crate::workspace::{canonical, file_path_from_uri};
@@ -113,10 +114,22 @@ impl Backend {
 
 /// A refused rename as the error the editor shows, with the LSP
 /// `RequestFailed` code.
-fn rename_refused(error: RenameError) -> LspError {
+fn rename_refused(state: &DocumentState, uri: &Uri, error: RenameError) -> LspError {
+    let message = error.format_with_locations(|span| {
+        let (uri, range) = state.locate(uri, span)?;
+        let file = file_path_from_uri(&uri).map_or_else(
+            || uri.as_str().to_string(),
+            |path| path.display().to_string(),
+        );
+        Some(format!(
+            "{file}:{}:{}",
+            range.start.line + 1,
+            range.start.character + 1
+        ))
+    });
     LspError {
         code: ErrorCode::ServerError(-32803),
-        message: error.message().to_string().into(),
+        message: message.into(),
         data: None,
     }
 }
@@ -363,7 +376,10 @@ impl LanguageServer for Backend {
         };
         let offset =
             position_to_offset_with_index(&state.source, &state.line_index, params.position);
-        let Some(span) = state.prepare_rename(offset).map_err(rename_refused)? else {
+        let Some(span) = state
+            .prepare_rename(offset)
+            .map_err(|error| rename_refused(&state, uri, error))?
+        else {
             return Ok(None);
         };
 
@@ -383,7 +399,7 @@ impl LanguageServer for Backend {
         let offset = position_to_offset_with_index(&state.source, &state.line_index, pos);
         let edits = state
             .rename(offset, &params.new_name)
-            .map_err(rename_refused)?;
+            .map_err(|error| rename_refused(&state, uri, error))?;
 
         let mut changes: HashMap<Uri, Vec<TextEdit>> = HashMap::new();
         for edit in edits {
@@ -904,9 +920,20 @@ mod tests {
         tower_lsp_server::ls_types::Uri,
         std::path::PathBuf,
     ) {
+        imported_enum_schema_with_source(name, "enum Role {\n  USER\n  ADMIN\n}\n").await
+    }
+
+    async fn imported_enum_schema_with_source(
+        name: &str,
+        enum_source: &str,
+    ) -> (
+        tower_lsp_server::LspService<crate::backend::Backend>,
+        tower_lsp_server::ls_types::Uri,
+        std::path::PathBuf,
+    ) {
         let dir = schema_dir(name);
         let enums = dir.join("enums.nautilus");
-        std::fs::write(&enums, "enum Role {\n  USER\n  ADMIN\n}\n").expect("write enums");
+        std::fs::write(&enums, enum_source).expect("write enums");
         let user = dir.join("user.nautilus");
         let user_source = "import \"./enums.nautilus\"\n\nmodel User {\n  id   Int  @id\n  role Role @default(USER)\n}\n";
         std::fs::write(&user, user_source).expect("write user");
@@ -925,6 +952,31 @@ mod tests {
             })
             .await;
         (service, uri, enums)
+    }
+
+    #[tokio::test]
+    async fn a_refused_rename_reports_positions_in_the_original_imported_file() {
+        let (service, uri, _) = imported_enum_schema_with_source(
+            "rename-conflict",
+            "enum Role {\n  USER\n  ADMIN\n}\n\nenum Status {\n  OPEN\n}\n",
+        )
+        .await;
+        let error = service
+            .inner()
+            .rename(RenameParams {
+                text_document_position: position(&uri, 4, 8),
+                new_name: "Status".to_string(),
+                work_done_progress_params: Default::default(),
+            })
+            .await
+            .expect_err("duplicate declaration should refuse the rename");
+        let message = error.message.as_ref();
+        assert!(
+            message.contains("Duplicate enum name 'Status'"),
+            "{message}"
+        );
+        assert!(message.contains("enums.nautilus:1:6)"), "{message}");
+        assert!(message.ends_with("enums.nautilus:6:6"), "{message}");
     }
 
     #[tokio::test]
