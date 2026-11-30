@@ -889,6 +889,10 @@ page children within an include.
 
 ### Fixed
 
+- Java `upsert` loads the relations and relation counts requested through its
+  `include` builder on both insert and update. Upgrade the engine along with
+  the generated client to use this option.
+
 - **Concurrent schema changes.** `migrate apply`, `migrate rollback`, and
   `db push` share a per-database lock. The next command reads migration
   history or inspects the schema after it acquires the lock, so concurrent

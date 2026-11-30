@@ -11,16 +11,18 @@ use nautilus_protocol::{
     ProtocolError, ResultJson, RowFormat, RpcRequest, UpsertParams, check_protocol_version,
 };
 use nautilus_schema::ir::{FieldIr, ModelIr};
-use serde_json::Value as JsonValue;
+use serde_json::{Map as JsonMap, Value as JsonValue};
 
 use super::input::{insert_columns, update_assignments, with_generated_ids};
-use super::read_back::read_back_upserted_row;
+use super::read_back::{read_back_upserted_row, updated_rows_filter};
+use crate::conversion::hydrated::HydratedRows;
 use crate::conversion::{count_result, mutation_result};
-use crate::filter::qualify_filter_columns;
+use crate::filter::{QueryArgs, SchemaContext, qualify_filter_columns};
 use crate::handlers::crud::common::{
     MutationResultData, execute_mutation_result, left_out_columns, matching_unique_constraint,
     protocol_filter_body,
 };
+use crate::handlers::crud::read::execute_find_many_rows;
 use crate::handlers::{field_marker, get_writable_model_or_error, parse_params};
 use crate::state::EngineState;
 
@@ -198,12 +200,54 @@ async fn execute_upsert(
 /// leave out the columns the result omits.
 async fn upsert_result(
     state: &EngineState,
-    params: UpsertParams,
-) -> Result<MutationResultData, ProtocolError> {
-    let hidden = left_out_columns(state, &params.model, params.omit.as_ref())?;
-    Ok(execute_upsert(state, params)
-        .await?
-        .without_columns(&hidden))
+    mut params: UpsertParams,
+) -> Result<MutationResultData<HydratedRows>, ProtocolError> {
+    let Some(include) = params.include.take() else {
+        let hidden = left_out_columns(state, &params.model, params.omit.as_ref())?;
+        return Ok(
+            match execute_upsert(state, params)
+                .await?
+                .without_columns(&hidden)
+            {
+                MutationResultData::Rows(rows) => {
+                    MutationResultData::Rows(HydratedRows::flat(rows))
+                }
+                MutationResultData::Count(count) => MutationResultData::Count(count),
+            },
+        );
+    };
+    check_protocol_version(params.protocol_version)?;
+    if !params.return_data {
+        return Err(ProtocolError::InvalidParams(
+            "upsert include requires returnData".to_string(),
+        ));
+    }
+
+    let model = get_writable_model_or_error(state, &params.model)?;
+    let mut args = JsonMap::from_iter([("include".to_string(), include)]);
+    if let Some(omit) = params.omit.take() {
+        args.insert("omit".to_string(), omit);
+    }
+    let mut query_args = QueryArgs::parse_with_context(
+        Some(JsonValue::Object(args)),
+        state.relation_map_for_model(model)?,
+        state.model_metadata(model).field_types(),
+        SchemaContext::with_state(state),
+    )?;
+
+    let tx_id = params.transaction_id.take();
+    let result = state
+        .atomically(tx_id.as_deref(), |tx| async move {
+            params.transaction_id = Some(tx.clone());
+            let rows = execute_upsert(state, params).await?.into_rows("upsert")?;
+            let Some(filter) = updated_rows_filter(state, model, &rows, &JsonMap::new())? else {
+                return Ok(HydratedRows::flat(rows));
+            };
+            query_args.filter = Some(filter);
+            execute_find_many_rows(state, model, query_args, Some(&tx)).await
+        })
+        .await?;
+    Ok(MutationResultData::Rows(result))
 }
 
 /// Handle `query.upsert`.
@@ -225,14 +269,19 @@ pub(in crate::handlers) async fn handle_upsert_embedded(
     request: RpcRequest,
 ) -> Result<Vec<Row>, ProtocolError> {
     let params: UpsertParams = parse_params(&request, "upsert")?;
-    upsert_result(state, params).await?.into_rows("upsert")
+    handle_upsert_typed(state, params).await
 }
 
 pub(in crate::handlers) async fn handle_upsert_typed(
     state: &EngineState,
     params: UpsertParams,
 ) -> Result<Vec<Row>, ProtocolError> {
-    upsert_result(state, params).await?.into_rows("upsert")
+    match upsert_result(state, params).await? {
+        MutationResultData::Rows(rows) => Ok(rows.into_rows()),
+        MutationResultData::Count(_) => Err(ProtocolError::Internal(
+            "upsert path expected returned rows".to_string(),
+        )),
+    }
 }
 
 #[cfg(test)]

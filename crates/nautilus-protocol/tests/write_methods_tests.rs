@@ -123,6 +123,7 @@ fn test_upsert_params_serialization() {
         update: json!({"name": "Alice"}),
         transaction_id: None,
         return_data: true,
+        include: Some(json!({"posts": true})),
         omit: None,
     };
 
@@ -133,6 +134,7 @@ fn test_upsert_params_serialization() {
 
     let parsed: UpsertParams = serde_json::from_value(json).unwrap();
     assert_eq!(parsed.model, "User");
+    assert_eq!(parsed.include, params.include);
 }
 
 #[test]

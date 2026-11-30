@@ -381,15 +381,16 @@ pub fn data_result<'a>(
 
 /// The rows a write returned, after how many: `{"count":N,"data":[…]}` in
 /// version 1, `{"count":N,"columns":[…],"rows":[…]}` from version 2.
-pub(crate) fn mutation_result(
-    rows: &[Row],
+pub(crate) fn mutation_result<'a>(
+    rows: impl Into<ResultRows<'a>>,
     format: RowFormat,
 ) -> Result<ResultJson, ProtocolError> {
+    let rows = rows.into();
     let mut out = Vec::with_capacity(256);
     out.extend_from_slice(b"{\"count\":");
-    write_json(&mut out, &rows.len())?;
+    write_json(&mut out, &rows.rows.len())?;
     out.push(b',');
-    write_rows(&mut out, rows.into(), format)?;
+    write_rows(&mut out, rows, format)?;
     out.push(b'}');
     Ok(ResultJson::from_serialized(out))
 }

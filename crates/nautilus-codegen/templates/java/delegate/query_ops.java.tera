@@ -27,6 +27,12 @@
         request.set("create", args == null ? JsonSupport.object() : args.createNode());
         request.set("update", args == null ? JsonSupport.object() : args.updateNode());
         request.put("returnData", true);
+        if (args != null) {
+            ObjectNode include = args.includeNode();
+            if (!include.isEmpty()) {
+                request.set("include", include);
+            }
+        }
         if (args != null && args.omitNode() != null) {
             request.set("omit", args.omitNode());
         }

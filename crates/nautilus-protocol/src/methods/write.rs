@@ -126,6 +126,9 @@ pub struct UpsertParams {
     /// Whether to return the inserted/updated row. Defaults to `true`.
     #[serde(default = "default_true")]
     pub return_data: bool,
+    /// Relations to load on the returned row, using the read include syntax.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub include: Option<Value>,
     /// Fields left out of the returned rows (`true`) or brought back when
     /// the schema marks them `@omit` (`false`), by field name.
     #[serde(default, skip_serializing_if = "Option::is_none")]

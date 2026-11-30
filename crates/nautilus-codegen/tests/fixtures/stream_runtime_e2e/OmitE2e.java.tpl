@@ -88,6 +88,19 @@ public final class OmitE2e {
                 .update(d -> d.displayName("Dee"))
                 .omit(o -> o.passwordHash(false)));
             expect(upserted.passwordHash(), "h4", "upsert with omit");
+            Member updatedWithPosts = db.member().upsert(u -> u.where(w -> w.id(1))
+                .create(c -> c.id(1).email("ada@x.io").displayName("Ada").passwordHash("h1"))
+                .update(d -> d.displayName("Adele"))
+                .omit(o -> o.passwordHash(false))
+                .include(i -> i.posts(p -> p.where(w -> w.id(10))).relationCount()));
+            expect(updatedWithPosts.displayName(), "Adele", "upsert updated the row");
+            expect(updatedWithPosts.passwordHash(), "h1", "upsert with include and omit");
+            expect(updatedWithPosts.posts().stream().map(Article::id).toList(), List.of(10), "upsert with filtered posts");
+            expect(updatedWithPosts.relationCount().posts().longValue(), 2L, "upsert with relation count");
+            Article insertedWithMember = db.article().upsert(u -> u.where(w -> w.id(40))
+                .create(c -> c.id(40).memberId(4).title("new article").body("new body"))
+                .include(i -> i.member()));
+            expect(insertedWithMember.member().id(), 4, "upsert with a to-one include on insert");
             Article deleted = db.article().delete(d -> d.where(w -> w.id(20)).omit(o -> o.body(false)));
             expect(Arrays.asList(deleted.body(), deleted.memberId()), Arrays.asList("body 20", null), "delete with omit");
             expect(db.article().deleteMany(d -> d.where(w -> w.id(11)).omit(o -> o.memberId(false))), 1L,

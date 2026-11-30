@@ -14,9 +14,9 @@ use crate::filter::qualify_filter_columns;
 use crate::metadata::PrimaryKeyFieldMetadata;
 use crate::state::EngineState;
 
-pub(super) enum MutationResultData {
+pub(super) enum MutationResultData<R = Vec<Row>> {
     Count(usize),
-    Rows(Vec<Row>),
+    Rows(R),
 }
 
 impl MutationResultData {
