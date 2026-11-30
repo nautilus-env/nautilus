@@ -35,3 +35,5 @@ impl From<{{ type_name }}> for nautilus_core::Value {
     }
 }
 
+impl nautilus_core::ExtensionScalar for {{ type_name }} {}
+

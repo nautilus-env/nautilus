@@ -895,6 +895,9 @@ standard library's `typing` module.
 
 ### Fixed
 
+- Generated Rust clients compile for schemas with lists of enum or composite
+  fields, including enums used inside composite fields.
+
 - Generated Python composite types import the scalar and enum types their
   annotations use, so Pydantic can build models containing them.
 

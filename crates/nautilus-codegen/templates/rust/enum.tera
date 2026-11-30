@@ -54,7 +54,4 @@ impl From<{{ enum_name }}> for nautilus_core::Value {
         }
     }
 }
-{%- if db_labels is defined %}
-
 impl nautilus_core::ExtensionScalar for {{ enum_name }} {}
-{%- endif %}

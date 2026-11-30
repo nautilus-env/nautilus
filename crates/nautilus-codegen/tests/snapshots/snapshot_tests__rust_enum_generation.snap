@@ -42,3 +42,4 @@ impl From<Status> for nautilus_core::Value {
         }
     }
 }
+impl nautilus_core::ExtensionScalar for Status {}

@@ -556,10 +556,26 @@ fn cargo_manifest_path(path: &std::path::Path) -> String {
     path.to_string_lossy().replace('\\', "/")
 }
 
-/// A generated standalone Rust client with relations should compile as a crate.
+/// A standalone Rust client with relations and user-defined array elements builds as a crate.
 #[test]
 fn test_write_rust_code_standalone_generated_client_compiles() {
-    let ir = validate(RELATION_SCHEMA);
+    let schema = format!(
+        r#"
+datasource db {{ provider = "postgresql" url = env("DATABASE_URL") }}
+enum Role {{ Admin Member }}
+type Address {{
+  city String
+  role Role
+}}
+model Profile {{
+  id Int @id
+  roles Role[]
+  addresses Address[]
+}}
+{RELATION_SCHEMA}
+"#,
+    );
+    let ir = validate(&schema);
     let models = generate_all_models(&ir, false).expect("models should generate");
     let crate_dir = std::env::current_dir().expect("failed to get current directory");
     let workspace_root = crate_dir
@@ -570,14 +586,26 @@ fn test_write_rust_code_standalone_generated_client_compiles() {
     let tmp = tempfile::tempdir_in(&crate_dir).expect("failed to create temp dir");
     let path = tmp.path().to_str().unwrap();
 
-    write_rust_code(path, &models, None, None, &[], RELATION_SCHEMA, true)
-        .expect("write_rust_code failed");
+    write_rust_code(
+        path,
+        &models,
+        Some(generate_all_enums(&ir.enums).unwrap()),
+        generate_all_composite_types(&ir).unwrap(),
+        &[],
+        &schema,
+        true,
+    )
+    .expect("write_rust_code failed");
     append_local_nautilus_patch(&tmp.path().join("Cargo.toml"), &workspace_root);
     seed_workspace_lockfile(tmp.path(), &workspace_root);
 
     let status = std::process::Command::new("cargo")
         .args(["check", "--quiet", "--offline", "--manifest-path"])
         .arg(tmp.path().join("Cargo.toml"))
+        .env(
+            "CARGO_TARGET_DIR",
+            workspace_root.join("target/path-equivalence"),
+        )
         .status()
         .expect("failed to run cargo check on generated client");
 
