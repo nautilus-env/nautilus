@@ -10,6 +10,15 @@ use crate::change::Change;
 use crate::live::LiveSchema;
 use nautilus_core::TableName;
 
+pub(super) fn order_type_prerequisites(changes: &mut [Change]) {
+    changes.sort_by_key(|change| match change {
+        Change::CreateSchema { .. } => 0,
+        Change::CreateExtension { .. } => 1,
+        Change::CreateEnum { .. } | Change::AlterEnum { .. } => 2,
+        _ => 3,
+    });
+}
+
 /// Reorder computed changes into a safer execution plan.
 ///
 /// The plan prefers dropping foreign keys before destructive column/table
@@ -70,6 +79,7 @@ pub fn order_changes_for_apply(changes: &[Change], live: &LiveSchema) -> Vec<Cha
         }
     }
 
+    order_type_prerequisites(&mut pre_type_changes);
     let mut ordered = Vec::with_capacity(changes.len());
     ordered.extend(pre_type_changes);
     ordered.extend(new_tables);

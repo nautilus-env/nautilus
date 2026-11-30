@@ -77,6 +77,7 @@ impl DiffAccumulator {
     /// Consume the accumulator and return the three buckets concatenated in
     /// execution order.
     fn finish(mut self) -> Vec<Change> {
+        ordering::order_type_prerequisites(&mut self.pre_type);
         let mut all_changes = self.pre_type;
         all_changes.append(&mut self.changes);
         all_changes.append(&mut self.post_type);

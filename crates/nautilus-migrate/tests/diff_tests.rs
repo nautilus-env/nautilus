@@ -24,6 +24,53 @@ fn detects_new_table() {
 }
 
 #[test]
+fn creates_enum_before_composite_using_it() {
+    let target = common::parse(
+        r#"
+datasource db {
+  provider = "postgresql"
+  url = "postgresql://localhost/test"
+}
+
+enum Role {
+  Admin
+  Member
+}
+
+type Address {
+  role Role
+}
+
+model Profile {
+  id Int @id
+  addresses Address[]
+}
+"#,
+    )
+    .unwrap();
+    let live = LiveSchema::default();
+    let changes = SchemaDiff::compute(&live, &target, DatabaseProvider::Postgres);
+    assert!(matches!(
+        changes.as_slice(),
+        [
+            Change::CreateEnum { .. },
+            Change::CreateCompositeType { .. },
+            Change::NewTable(_)
+        ]
+    ));
+    let reversed: Vec<_> = changes.iter().rev().cloned().collect();
+    let ordered = order_changes_for_apply(&reversed, &live);
+    assert!(matches!(
+        ordered.as_slice(),
+        [
+            Change::CreateEnum { .. },
+            Change::CreateCompositeType { .. },
+            Change::NewTable(_)
+        ]
+    ));
+}
+
+#[test]
 fn detects_dropped_table() {
     let target = SchemaIr {
         datasource: None,
