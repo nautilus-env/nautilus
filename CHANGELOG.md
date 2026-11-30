@@ -895,6 +895,9 @@ standard library's `typing` module.
 
 ### Fixed
 
+- Generated Rust clients re-export `nautilus_core`, so consumers can import
+  shared arguments such as `FindManyArgs` through the generated crate.
+
 - `db reset --only-data` works on SQLite databases without `sqlite_sequence`
   and resets existing `AUTOINCREMENT` counters when present.
 

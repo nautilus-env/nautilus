@@ -61,7 +61,7 @@ fn user_workspace() -> tempfile::TempDir {
     .unwrap();
     fs::write(
         workspace.path().join("app/src/main.rs"),
-        "fn main() {\n    let _connect = db::Client::sqlite(\"sqlite::memory:\");\n    let _user: Option<db::User> = None;\n}\n",
+        "use db::nautilus_core::FindManyArgs;\n\nfn main() {\n    let _connect = db::Client::sqlite(\"sqlite::memory:\");\n    let _user: Option<db::User> = None;\n    let _args = FindManyArgs::default();\n}\n",
     )
     .unwrap();
     workspace

@@ -9,6 +9,7 @@ pub use nautilus_connector::{execute_all, execute_one, execute_optional};
 pub use nautilus_connector::{ValueHint, decode_row_with_hints, normalize_row_with_hints, normalize_rows_with_hints, normalize_value_with_hint};
 pub use nautilus_connector::{IsolationLevel, TransactionOptions};
 pub use nautilus_connector::TransactionExecutor;
+pub use nautilus_core;
 
 pub(crate) const SCHEMA_SOURCE: &str = {{ schema_source_literal }};
 
