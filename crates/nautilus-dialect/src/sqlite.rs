@@ -15,21 +15,14 @@ use nautilus_core::{
 #[derive(Debug, Clone, Copy)]
 pub struct SqliteDialect;
 
-/// Renders query ASTs into SQLite-compatible SQL with `?` placeholders
-/// and double-quoted identifiers.
-impl Dialect for SqliteDialect {
-    fn render_select_owned(&self, mut select: Select) -> Result<Sql> {
-        let mut ctx =
-            RenderContext::with_estimate(crate::render_estimate::estimate_select_render(&select));
-        render_select_body_core_mut!(&mut ctx, &mut select, '"', render_expr_owned, false, "-1");
-        Ok(ctx.finish())
+impl SqliteDialect {
+    /// Render a default-values INSERT with the ABORT conflict policy so the
+    /// caller can distinguish duplicate keys from other constraint errors.
+    pub fn render_defaults_only_with_abort(&self, insert: Insert) -> Result<Sql> {
+        self.render_insert_with_prefix(insert, "INSERT OR ABORT INTO ")
     }
 
-    fn supports_default_in_values(&self) -> bool {
-        false
-    }
-
-    fn render_insert_owned(&self, mut insert: Insert) -> Result<Sql> {
+    fn render_insert_with_prefix(&self, mut insert: Insert, prefix: &str) -> Result<Sql> {
         if insert
             .values
             .iter()
@@ -50,10 +43,29 @@ impl Dialect for SqliteDialect {
             true,
             crate::expr::no_param_cast,
             render_on_conflict,
-            crate::clauses::insert_into,
+            |_| prefix,
             crate::clauses::DefaultsOnlyRows::DefaultValues
         );
         Ok(ctx.finish())
+    }
+}
+
+/// Renders query ASTs into SQLite-compatible SQL with `?` placeholders
+/// and double-quoted identifiers.
+impl Dialect for SqliteDialect {
+    fn render_select_owned(&self, mut select: Select) -> Result<Sql> {
+        let mut ctx =
+            RenderContext::with_estimate(crate::render_estimate::estimate_select_render(&select));
+        render_select_body_core_mut!(&mut ctx, &mut select, '"', render_expr_owned, false, "-1");
+        Ok(ctx.finish())
+    }
+
+    fn supports_default_in_values(&self) -> bool {
+        false
+    }
+
+    fn render_insert_owned(&self, insert: Insert) -> Result<Sql> {
+        self.render_insert_with_prefix(insert, "INSERT INTO ")
     }
 
     fn render_update_owned(&self, mut update: Update) -> Result<Sql> {

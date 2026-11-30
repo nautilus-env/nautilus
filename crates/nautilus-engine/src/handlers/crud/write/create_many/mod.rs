@@ -12,6 +12,7 @@ mod mysql;
 
 use nautilus_connector::Row;
 use nautilus_core::{Insert, InsertCapacity, OnConflict};
+use nautilus_migrate::DatabaseProvider;
 use nautilus_protocol::{
     CreateManyParams, ProtocolError, ResultJson, RowFormat, RpcRequest, check_protocol_version,
 };
@@ -57,22 +58,12 @@ async fn execute_create_many(
         .await;
     }
 
-    let metadata = state.model_metadata(model);
     let skip_duplicates = params.skip_duplicates;
     let mut batches = plan_batches(state, model, rows, usize::MAX);
 
     if batches.len() == 1 {
         let batch = batches.pop().expect("one batch");
-        let sql = render_insert(state, model, batch, return_data, skip_duplicates)?;
-        return execute_mutation_result(
-            state,
-            &sql,
-            "Insert",
-            tx_id,
-            metadata.scalar_hints(),
-            return_data,
-        )
-        .await;
+        return execute_batch(state, model, batch, return_data, skip_duplicates, tx_id).await;
     }
 
     state
@@ -80,16 +71,8 @@ async fn execute_create_many(
             let mut inserted_rows = Vec::new();
             let mut count = 0;
             for batch in batches {
-                let sql = render_insert(state, model, batch, return_data, skip_duplicates)?;
-                match execute_mutation_result(
-                    state,
-                    &sql,
-                    "Insert",
-                    Some(&tx),
-                    metadata.scalar_hints(),
-                    return_data,
-                )
-                .await?
+                match execute_batch(state, model, batch, return_data, skip_duplicates, Some(&tx))
+                    .await?
                 {
                     MutationResultData::Rows(mut rows) => inserted_rows.append(&mut rows),
                     MutationResultData::Count(affected) => count += affected,
@@ -104,6 +87,47 @@ async fn execute_create_many(
         .await
 }
 
+async fn execute_batch(
+    state: &EngineState,
+    model: &ModelIr,
+    batch: InsertBatch,
+    return_data: bool,
+    skip_duplicates: bool,
+    tx_id: Option<&str>,
+) -> Result<MutationResultData, ProtocolError> {
+    // SQLite has no UPSERT clause on DEFAULT VALUES. Apply the same policy by
+    // skipping only the unique violations reported by that statement.
+    let skip_unique_error =
+        skip_duplicates && batch.columns.is_empty() && state.provider() == DatabaseProvider::Sqlite;
+    let sql = render_insert(
+        state,
+        model,
+        batch,
+        return_data,
+        skip_duplicates,
+        skip_unique_error,
+    )?;
+    let result = execute_mutation_result(
+        state,
+        &sql,
+        "Insert",
+        tx_id,
+        state.model_metadata(model).scalar_hints(),
+        return_data,
+    )
+    .await;
+    match result {
+        Err(ProtocolError::UniqueConstraintViolation(_)) if skip_unique_error => {
+            Ok(if return_data {
+                MutationResultData::Rows(Vec::new())
+            } else {
+                MutationResultData::Count(0)
+            })
+        }
+        other => other,
+    }
+}
+
 /// Render one `INSERT` of a `createMany`, returning its rows when `returning`
 /// (on a dialect that can).
 fn render_insert(
@@ -112,6 +136,7 @@ fn render_insert(
     batch: InsertBatch,
     returning: bool,
     skip_duplicates: bool,
+    skip_unique_error: bool,
 ) -> Result<nautilus_dialect::SqlOutput, ProtocolError> {
     let metadata = state.model_metadata(model);
     let returning = returning && state.dialect().supports_returning();
@@ -123,7 +148,7 @@ fn render_insert(
         })
         .columns(batch.columns)
         .rows_with_defaults(batch.rows);
-    if skip_duplicates {
+    if skip_duplicates && !skip_unique_error {
         builder = builder.on_conflict(OnConflict::skip_duplicates());
     }
     if returning {
@@ -134,10 +159,14 @@ fn render_insert(
         .build()
         .map_err(|e| ProtocolError::QueryPlanning(format!("Failed to build insert: {}", e)))?;
 
-    state
-        .dialect()
-        .render_insert_output_owned(insert)
-        .map_err(|e| ProtocolError::QueryPlanning(format!("Failed to render SQL: {}", e)))
+    let sql = if skip_unique_error {
+        nautilus_dialect::SqliteDialect
+            .render_defaults_only_with_abort(insert)
+            .map(Into::into)
+    } else {
+        state.dialect().render_insert_output_owned(insert)
+    };
+    sql.map_err(|e| ProtocolError::QueryPlanning(format!("Failed to render SQL: {}", e)))
 }
 
 /// [`execute_create_many`] for a caller that answers with the returned rows, which

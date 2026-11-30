@@ -302,7 +302,7 @@ async fn caller_keys_come_back_in_the_order_written(state: &EngineState) {
     assert_eq!(pick(&result, &pair), [[json!(3), json!(3), json!(null)]]);
 }
 
-async fn rows_of_defaults_only(state: &EngineState, provider: Provider) {
+async fn rows_of_defaults_only(state: &EngineState) {
     let result = create_many(state, "Tick", json!({ "data": [{}, {}, {}] })).await;
     assert_eq!(
         pick(&result, &["cm_ticks__id"]),
@@ -318,18 +318,10 @@ async fn rows_of_defaults_only(state: &EngineState, provider: Provider) {
     assert_eq!(created["data"][0]["cm_ticks__id"], 4);
 
     let skipping = json!({ "skipDuplicates": true, "returnData": false, "data": [{}, {}] });
-    if provider == Provider::Sqlite {
-        let (_, message) = create_many_error(state, "Tick", skipping).await;
-        assert!(
-            message.contains("no conflict clause after DEFAULT VALUES"),
-            "{message}"
-        );
-    } else {
-        assert_eq!(
-            create_many(state, "Tick", skipping).await,
-            json!({ "count": 2 })
-        );
-    }
+    assert_eq!(
+        create_many(state, "Tick", skipping).await,
+        json!({ "count": 2 })
+    );
 }
 
 async fn skipping_duplicates_hides_no_other_failure(state: &EngineState, provider: Provider) {
@@ -486,7 +478,7 @@ async fn run(state: &EngineState, provider: Provider) {
     skip_duplicates_leaves_out_stored_and_repeated_keys(state).await;
     rows_with_mixed_keys_come_back_in_order(state).await;
     caller_keys_come_back_in_the_order_written(state).await;
-    rows_of_defaults_only(state, provider).await;
+    rows_of_defaults_only(state).await;
     skipping_duplicates_hides_no_other_failure(state, provider).await;
     a_failure_inside_a_callers_transaction_leaves_nothing(state, provider).await;
     rows_beyond_the_bind_limit_count_once(state).await;
@@ -497,6 +489,55 @@ async fn run(state: &EngineState, provider: Provider) {
 async fn sqlite_create_many() {
     let (state, _dir) = sqlite_state("create-many-e2e", &schema("sqlite")).await;
     run(&state, Provider::Sqlite).await;
+}
+
+#[tokio::test]
+async fn sqlite_skip_duplicates_on_defaults_only_skips_only_unique_errors() {
+    let (state, _dir) = sqlite_state("create-many-sqlite-defaults", &schema("sqlite")).await;
+    state
+        .execute_ddl_sql(vec![
+            "DROP TABLE cm_ticks".into(),
+            "CREATE TABLE cm_ticks (
+                id INTEGER PRIMARY KEY,
+                created_at TEXT NOT NULL UNIQUE ON CONFLICT REPLACE
+                    DEFAULT '2026-01-02 00:00:00'
+            )"
+            .into(),
+        ])
+        .await
+        .unwrap();
+
+    let result = create_many(
+        &state,
+        "Tick",
+        json!({ "skipDuplicates": true, "data": [{}, {}] }),
+    )
+    .await;
+    assert_eq!(pick(&result, &["cm_ticks__id"]), [[json!(1)]]);
+    let result = create_many(
+        &state,
+        "Tick",
+        json!({
+            "skipDuplicates": true, "returnData": false, "data": [{}, {}]
+        }),
+    )
+    .await;
+    assert_eq!(result, json!({ "count": 0 }));
+    assert_eq!(
+        stored(&state, "Tick", "id", &["cm_ticks__id"]).await,
+        [[json!(1)]]
+    );
+
+    let (code, _) = create_many_error(
+        &state,
+        "Tag",
+        json!({
+            "skipDuplicates": true, "data": [{ "code": "a", "label": "first" }, {}]
+        }),
+    )
+    .await;
+    assert_eq!(code, ERR_NULL_CONSTRAINT);
+    assert_eq!(count(&state, "Tag").await, 0);
 }
 
 /// Create fresh tables on a server database, run the tests, and leave nothing behind.

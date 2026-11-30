@@ -72,7 +72,7 @@ pub(super) async fn create_many(
             let mut written = Vec::new();
             for batch in plan_batches(state, model, rows, max_rows) {
                 let (first, len) = (batch.first, batch.rows.len());
-                let sql = render_insert(state, model, batch, false, skip_duplicates)?;
+                let sql = render_insert(state, model, batch, false, skip_duplicates, false)?;
                 let inserted = if skip_duplicates {
                     insert_ignoring_duplicates(state, &sql.sql, len, &tx).await?
                 } else {
