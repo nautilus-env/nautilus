@@ -908,6 +908,15 @@ for non-local PostgreSQL and MySQL connections. If a script already uses
   its keys with the width of the field, as a filter does. This was already the
   case in 1.4.2; with long lists sharing one statement it would have been far
   more frequent.
+- **Relation filters on a self relation.** `some`, `none` and `every` on a
+  relation from a model to itself, such as `children: { some: … }` on a tree,
+  compared each child row's foreign key with its own key instead of the
+  parent's: `some` matched no row, `none` and `every` matched them all. The
+  same went for a self many-to-many. The child table now has an alias in the
+  subquery, a different one at each level when such filters nest, and a
+  `_count` of a self relation whose `where` holds one reads the right row as
+  well. This was already the case in 1.4.2, for `Expr::Relation` rendered by
+  the dialect too.
 
 - **A child field stored in a column whose name ends in `_json`.** Each child
   object of an include in a version 1 result held such a field twice, the second

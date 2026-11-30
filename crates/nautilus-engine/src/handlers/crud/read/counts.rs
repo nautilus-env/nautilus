@@ -138,12 +138,12 @@ fn count_subquery(rel: &RelationInfo, filter: Option<Expr>) -> Result<Expr, Prot
         None => Expr::qualified_column(counted, &rel.fk_db).eq(parent_key),
     };
     let predicate = match filter {
-        Some(filter) if self_relation => correlation.and(requalify(
-            filter,
-            &rel.target_table.name,
-            COUNTED_TABLE_ALIAS,
-        )),
-        Some(filter) => correlation.and(filter),
+        Some(mut filter) => {
+            if self_relation {
+                filter.requalify_table(&rel.target_table.name, COUNTED_TABLE_ALIAS);
+            }
+            correlation.and(filter)
+        }
         None => correlation,
     };
 
@@ -153,135 +153,4 @@ fn count_subquery(rel: &RelationInfo, filter: Option<Expr>) -> Result<Expr, Prot
         .build()
         .map_err(|e| ProtocolError::QueryPlanning(format!("Failed to build a count: {}", e)))?;
     Ok(Expr::scalar_subquery(select))
-}
-
-/// `expr` with the columns it qualifies with `table` qualified with `alias`.
-///
-/// A subquery of `expr` is followed when it reads another table, where
-/// `table` names the counted row; one over `table` itself keeps its columns,
-/// which are its own.
-fn requalify(expr: Expr, table: &str, alias: &str) -> Expr {
-    let again = |expr: Box<Expr>| Box::new(requalify(*expr, table, alias));
-    let subquery = |mut select: Box<Select>| {
-        if select.table.name != table {
-            select.filter = select.filter.map(|filter| requalify(filter, table, alias));
-            for join in &mut select.joins {
-                join.on = requalify(std::mem::replace(&mut join.on, Expr::Star), table, alias);
-            }
-        }
-        select
-    };
-    match expr {
-        Expr::Column(column) if column.table() == Some(table) => {
-            Expr::qualified_column(alias, column.name().to_string())
-        }
-        Expr::CompositeField {
-            table: column_table,
-            column,
-            field,
-            json_key,
-            json_cast,
-        } => Expr::CompositeField {
-            table: if column_table == table {
-                alias.to_string()
-            } else {
-                column_table
-            },
-            column,
-            field,
-            json_key,
-            json_cast,
-        },
-        Expr::Binary { left, op, right } => Expr::Binary {
-            left: again(left),
-            op,
-            right: again(right),
-        },
-        Expr::Not(inner) => Expr::Not(again(inner)),
-        Expr::IsNull(inner) => Expr::IsNull(again(inner)),
-        Expr::IsNotNull(inner) => Expr::IsNotNull(again(inner)),
-        Expr::FunctionCall { name, args } => Expr::FunctionCall {
-            name,
-            args: args
-                .into_iter()
-                .map(|arg| requalify(arg, table, alias))
-                .collect(),
-        },
-        Expr::Filter { expr, predicate } => Expr::Filter {
-            expr: again(expr),
-            predicate: again(predicate),
-        },
-        Expr::List(items) => Expr::List(
-            items
-                .into_iter()
-                .map(|item| requalify(item, table, alias))
-                .collect(),
-        ),
-        Expr::CaseWhen { condition, then } => Expr::CaseWhen {
-            condition: again(condition),
-            then: again(then),
-        },
-        Expr::Exists(select) => Expr::Exists(subquery(select)),
-        Expr::NotExists(select) => Expr::NotExists(subquery(select)),
-        Expr::ScalarSubquery(select) => Expr::ScalarSubquery(subquery(select)),
-        Expr::Relation { op, mut relation } => {
-            if relation.parent_table == table {
-                relation.parent_table = alias.to_string();
-            }
-            Expr::Relation { op, relation }
-        }
-        other => other,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use nautilus_core::ColumnRef;
-
-    use super::*;
-
-    #[test]
-    fn requalify_moves_the_counted_table_and_leaves_others() {
-        let filter = Expr::qualified_column("Node", "label")
-            .eq(Expr::param("a"))
-            .and(Expr::qualified_column("Other", "id").eq(Expr::column("x")))
-            .and(Expr::exists(
-                Select::from_table("Comment")
-                    .filter(
-                        Expr::qualified_column("Comment", "node_id")
-                            .eq(Expr::qualified_column("Node", "id")),
-                    )
-                    .build()
-                    .unwrap(),
-            ));
-
-        let Expr::Binary { left, right, .. } = requalify(filter, "Node", "alias") else {
-            panic!("expected AND");
-        };
-        let Expr::Binary {
-            left: label,
-            right: other,
-            ..
-        } = *left
-        else {
-            panic!("expected AND");
-        };
-        let column = |expr: &Expr| match expr {
-            Expr::Binary { left, right, .. } => match (left.as_ref(), right.as_ref()) {
-                (Expr::Column(left), right) => (left.clone(), right.clone()),
-                other => panic!("unexpected {other:?}"),
-            },
-            other => panic!("unexpected {other:?}"),
-        };
-        assert_eq!(column(&label).0, ColumnRef::qualified("alias", "label"));
-        assert_eq!(column(&other).0, ColumnRef::qualified("Other", "id"));
-        let Expr::Exists(select) = *right else {
-            panic!("expected EXISTS");
-        };
-        let (child, parent) = column(select.filter.as_ref().unwrap());
-        assert_eq!(child, ColumnRef::qualified("Comment", "node_id"));
-        assert!(
-            matches!(parent, Expr::Column(column) if column == ColumnRef::qualified("alias", "id"))
-        );
-    }
 }

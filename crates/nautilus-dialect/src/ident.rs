@@ -12,6 +12,10 @@ pub(crate) const WINDOW_ROW_NUMBER_ALIAS: &str = "__nautilus_rn";
 /// Alias of the subquery a [`nautilus_core::PartitionWindow`] wraps the select in.
 pub(crate) const WINDOW_SUBQUERY_ALIAS: &str = "__nautilus_win";
 
+/// Alias of the child table in the subquery of a relation predicate on a self
+/// relation, whose parent table is the child's too.
+pub(crate) const RELATED_TABLE_ALIAS: &str = "nautilus__related";
+
 /// Identifier quoting, owned by [`nautilus_core::ident`] so that migrations,
 /// introspection and rendered queries all delimit and escape a name the same way.
 pub(crate) use nautilus_core::ident::{

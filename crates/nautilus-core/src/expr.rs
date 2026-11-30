@@ -756,6 +756,70 @@ impl Expr {
     pub fn star() -> Self {
         Expr::Star
     }
+
+    /// Qualifies with `alias` the columns this expression qualifies with
+    /// `table`, as it has to read once `table` goes by `alias` in its query.
+    ///
+    /// A subquery's filter and join conditions are followed unless the
+    /// subquery reads `table` under its own name (in its `FROM` or a join),
+    /// where the name means the subquery's rows. A relation predicate whose
+    /// parent is `table` takes `alias` as its parent; its child filter names
+    /// the child table and is left alone.
+    pub fn requalify_table(&mut self, table: &str, alias: &str) {
+        match self {
+            Expr::Column(column) => {
+                if column.table() == Some(table) {
+                    column.table = Some(std::borrow::Cow::Owned(alias.to_string()));
+                }
+            }
+            Expr::CompositeField {
+                table: column_table,
+                ..
+            } => {
+                if column_table == table {
+                    *column_table = alias.to_string();
+                }
+            }
+            Expr::Binary { left, right, .. }
+            | Expr::Filter {
+                expr: left,
+                predicate: right,
+            }
+            | Expr::CaseWhen {
+                condition: left,
+                then: right,
+            } => {
+                left.requalify_table(table, alias);
+                right.requalify_table(table, alias);
+            }
+            Expr::Not(inner) | Expr::IsNull(inner) | Expr::IsNotNull(inner) => {
+                inner.requalify_table(table, alias);
+            }
+            Expr::FunctionCall { args: items, .. } | Expr::List(items) => {
+                for item in items {
+                    item.requalify_table(table, alias);
+                }
+            }
+            Expr::Exists(select) | Expr::NotExists(select) | Expr::ScalarSubquery(select) => {
+                let reads_table = (select.table.name == table && select.table_alias.is_none())
+                    || select.joins.iter().any(|join| join.table.name == table);
+                if !reads_table {
+                    if let Some(filter) = select.filter.as_mut() {
+                        filter.requalify_table(table, alias);
+                    }
+                    for join in &mut select.joins {
+                        join.on.requalify_table(table, alias);
+                    }
+                }
+            }
+            Expr::Relation { relation, .. } => {
+                if relation.parent_table == table {
+                    relation.parent_table = alias.to_string();
+                }
+            }
+            Expr::Param(_) | Expr::Literal(_) | Expr::Star => {}
+        }
+    }
 }
 
 /// Implements the `!` operator for expressions, producing a SQL `NOT` clause.
@@ -867,5 +931,107 @@ mod tests {
             }
             _ => panic!("Expected relation predicate"),
         }
+    }
+
+    fn correlated(select: &Expr) -> &Expr {
+        match select {
+            Expr::Exists(select) => select.filter.as_ref().unwrap(),
+            other => panic!("expected EXISTS, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn requalify_table_follows_only_the_subqueries_that_do_not_read_the_table() {
+        let outer = || Expr::qualified_column("Node", "id");
+        let mut filter = Expr::qualified_column("Node", "label")
+            .eq(Expr::param("a"))
+            .and(Expr::qualified_column("Other", "id").eq(Expr::column("x")))
+            .and(Expr::exists(
+                Select::from_table("Comment")
+                    .filter(Expr::qualified_column("Comment", "node_id").eq(outer()))
+                    .build()
+                    .unwrap(),
+            ))
+            .and(Expr::exists(
+                Select::from_table("Node")
+                    .table_alias("deeper")
+                    .filter(Expr::qualified_column("deeper", "parent_id").eq(outer()))
+                    .build()
+                    .unwrap(),
+            ))
+            .and(Expr::exists(
+                Select::from_table("Node")
+                    .filter(Expr::qualified_column("Node", "parent_id").eq(outer()))
+                    .build()
+                    .unwrap(),
+            ))
+            .and(Expr::exists(
+                Select::from_table("_Links")
+                    .inner_join("Node", outer().eq(Expr::column("b")), Vec::new())
+                    .filter(Expr::qualified_column("_Links", "a").eq(outer()))
+                    .build()
+                    .unwrap(),
+            ))
+            .and(Expr::relation_some(
+                "children",
+                "Node",
+                "Node",
+                "parent_id",
+                "id",
+                Expr::qualified_column("Node", "label").eq(Expr::param("b")),
+            ));
+
+        filter.requalify_table("Node", "alias");
+
+        let mut conjuncts = Vec::new();
+        let mut rest = &filter;
+        while let Expr::Binary {
+            left,
+            op: BinaryOp::And,
+            right,
+        } = rest
+        {
+            conjuncts.push(right.as_ref());
+            rest = left;
+        }
+        conjuncts.push(rest);
+        conjuncts.reverse();
+        let [label, other, comment, deeper, own, joined, relation] = conjuncts[..] else {
+            panic!("expected seven conjuncts, got {conjuncts:?}");
+        };
+
+        let aliased = Expr::qualified_column("alias", "id");
+        assert_eq!(
+            label,
+            &Expr::qualified_column("alias", "label").eq(Expr::param("a"))
+        );
+        assert_eq!(
+            other,
+            &Expr::qualified_column("Other", "id").eq(Expr::column("x"))
+        );
+        assert_eq!(
+            correlated(comment),
+            &Expr::qualified_column("Comment", "node_id").eq(aliased.clone())
+        );
+        assert_eq!(
+            correlated(deeper),
+            &Expr::qualified_column("deeper", "parent_id").eq(aliased)
+        );
+        assert_eq!(
+            correlated(own),
+            &Expr::qualified_column("Node", "parent_id").eq(outer())
+        );
+        assert_eq!(
+            correlated(joined),
+            &Expr::qualified_column("_Links", "a").eq(outer())
+        );
+        let Expr::Relation { relation, .. } = relation else {
+            panic!("expected a relation predicate");
+        };
+        assert_eq!(relation.parent_table, "alias");
+        assert_eq!(
+            *relation.filter,
+            Expr::qualified_column("Node", "label").eq(Expr::param("b"))
+        );
     }
 }

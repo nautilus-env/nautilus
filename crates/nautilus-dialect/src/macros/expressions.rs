@@ -34,6 +34,34 @@ macro_rules! render_expr_common_mut {
                 } else {
                     $ctx.sql.push_str("NOT EXISTS (SELECT * FROM ");
                 }
+                // On a self relation the parent's table is the child's too, so
+                // the child table is aliased or the parent key would read the
+                // child row's own. A nested self relation takes the alias as its
+                // parent and so is not one any more: one alias is enough.
+                let self_relation = relation.target_table.as_str() == relation.parent_table;
+                if self_relation {
+                    let relation = relation.as_mut();
+                    relation.filter.requalify_table(
+                        relation.target_table.as_str(),
+                        crate::ident::RELATED_TABLE_ALIAS,
+                    );
+                }
+                let child_table = if self_relation {
+                    crate::ident::RELATED_TABLE_ALIAS
+                } else {
+                    relation.target_table.as_str()
+                };
+                let push_child_table = |sql: &mut String| {
+                    crate::ident::push_table_name(sql, &relation.target_table, $quote);
+                    if self_relation {
+                        sql.push_str(" AS ");
+                        crate::ident::push_quoted_identifier(
+                            sql,
+                            crate::ident::RELATED_TABLE_ALIAS,
+                            $quote,
+                        );
+                    }
+                };
                 // An implicit many-to-many keeps its links in a table of its
                 // own, so the subquery starts there and joins the children in;
                 // every other relation reads the parent key off the child row.
@@ -41,11 +69,11 @@ macro_rules! render_expr_common_mut {
                     Some(via) => {
                         crate::ident::push_table_name(&mut $ctx.sql, &via.table, $quote);
                         $ctx.sql.push_str(" INNER JOIN ");
-                        crate::ident::push_table_name(&mut $ctx.sql, &relation.target_table, $quote);
+                        push_child_table(&mut $ctx.sql);
                         $ctx.sql.push_str(" ON ");
                         crate::ident::push_qualified_identifier(
                             &mut $ctx.sql,
-                            relation.target_table.as_str(),
+                            child_table,
                             &relation.fk_db,
                             $quote,
                         );
@@ -65,11 +93,11 @@ macro_rules! render_expr_common_mut {
                         );
                     }
                     None => {
-                        crate::ident::push_table_name(&mut $ctx.sql, &relation.target_table, $quote);
+                        push_child_table(&mut $ctx.sql);
                         $ctx.sql.push_str(" WHERE ");
                         crate::ident::push_qualified_identifier(
                             &mut $ctx.sql,
-                            relation.target_table.as_str(),
+                            child_table,
                             &relation.fk_db,
                             $quote,
                         );

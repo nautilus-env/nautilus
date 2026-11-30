@@ -92,6 +92,10 @@ pub(super) fn parse_filter_object(
     combine_conditions(conditions, BinaryOp::And)
 }
 
+/// The prefix of the alias the child table of a self relation goes by in the
+/// subquery of a relation filter; the nesting depth follows it.
+const RELATED_TABLE_ALIAS: &str = "nautilus__related";
+
 pub(super) fn parse_relation_filter(
     rel: &RelationInfo,
     value: &JsonValue,
@@ -107,27 +111,40 @@ pub(super) fn parse_relation_filter(
     let empty_map = RelationMap::new();
     let empty_field_types = FieldTypeMap::new();
     let child_ctx = relation_filter_context(rel, schema_context)?;
+    let child_context = schema_context.within_relation();
 
-    // An implicit many-to-many keeps its links in a table of its own, so the
-    // subquery starts there and joins the children in; every other relation
-    // reads the parent key straight off the child row.
-    let join_cond = || match &rel.via {
-        Some(via) => Expr::qualified_column(&via.table.name, &via.parent_column)
-            .eq(Expr::qualified_column(&rel.parent_table, &rel.pk_db)),
-        None => Expr::qualified_column(&rel.target_table.name, &rel.fk_db)
-            .eq(Expr::qualified_column(&rel.parent_table, &rel.pk_db)),
+    // On a self relation the parent's table is the child's too, so the child
+    // table is aliased or the parent key would read the child row's own. The
+    // alias carries the depth: a nested self relation, built first, refers to
+    // these rows by it and must not shadow it with its own.
+    let alias = (rel.target_table.name == rel.parent_table)
+        .then(|| format!("{RELATED_TABLE_ALIAS}{}", child_context.relation_depth()));
+    let child_table = alias.as_deref().unwrap_or(rel.target_table.as_str());
+
+    // An implicit many-to-many keeps its links in a table of its own, joined
+    // in to reach the parent key; every other relation reads the parent key
+    // straight off the child row.
+    let join_cond = || {
+        let parent_key = Expr::qualified_column(&rel.parent_table, &rel.pk_db);
+        match &rel.via {
+            Some(via) => Expr::qualified_column(&via.table.name, &via.parent_column).eq(parent_key),
+            None => Expr::qualified_column(child_table, &rel.fk_db).eq(parent_key),
+        }
     };
 
     let subquery_over = |predicate: Expr| -> Result<Select, ProtocolError> {
-        let builder = match &rel.via {
-            Some(via) => Select::from_table(&via.table).inner_join(
-                rel.target_table.clone(),
-                Expr::qualified_column(&rel.target_table.name, &rel.fk_db)
-                    .eq(Expr::qualified_column(&via.table.name, &via.child_column)),
+        let mut builder = Select::from_table(&rel.target_table);
+        if let Some(alias) = &alias {
+            builder = builder.table_alias(alias.clone());
+        }
+        if let Some(via) = &rel.via {
+            builder = builder.inner_join(
+                via.table.clone(),
+                Expr::qualified_column(&via.table.name, &via.child_column)
+                    .eq(Expr::qualified_column(child_table, &rel.fk_db)),
                 Vec::new(),
-            ),
-            None => Select::from_table(&rel.target_table),
-        };
+            );
+        }
         builder
             .filter(predicate)
             .build()
@@ -140,13 +157,17 @@ pub(super) fn parse_relation_filter(
                 child_value,
                 child_ctx.relations.as_ref(),
                 child_ctx.field_types.as_ref(),
-                schema_context,
+                child_context,
             )?;
-            Ok(qualify_filter_columns(
+            let mut qualified = qualify_filter_columns(
                 parsed,
                 rel.target_table.as_str(),
                 child_ctx.logical_to_db.as_ref(),
-            ))
+            );
+            if let Some(alias) = &alias {
+                qualified.requalify_table(rel.target_table.as_str(), alias);
+            }
+            Ok(qualified)
         } else {
             parse_where_filter(
                 child_value,

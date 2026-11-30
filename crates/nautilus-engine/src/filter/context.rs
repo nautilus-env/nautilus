@@ -17,6 +17,7 @@ use crate::state::EngineState;
 pub(crate) struct SchemaContext<'a> {
     models: Option<&'a HashMap<String, ModelIr>>,
     state: Option<&'a EngineState>,
+    relation_depth: u32,
 }
 
 impl<'a> SchemaContext<'a> {
@@ -24,6 +25,7 @@ impl<'a> SchemaContext<'a> {
         Self {
             models: None,
             state: None,
+            relation_depth: 0,
         }
     }
 
@@ -32,6 +34,7 @@ impl<'a> SchemaContext<'a> {
         Self {
             models: Some(models),
             state: None,
+            relation_depth: 0,
         }
     }
 
@@ -39,6 +42,20 @@ impl<'a> SchemaContext<'a> {
         Self {
             models: Some(state.models()),
             state: Some(state),
+            relation_depth: 0,
+        }
+    }
+
+    /// How many relation filters enclose the filter being parsed.
+    pub(super) const fn relation_depth(self) -> u32 {
+        self.relation_depth
+    }
+
+    /// The context of the child filter of a relation filter parsed here.
+    pub(super) const fn within_relation(self) -> Self {
+        Self {
+            relation_depth: self.relation_depth + 1,
+            ..self
         }
     }
 

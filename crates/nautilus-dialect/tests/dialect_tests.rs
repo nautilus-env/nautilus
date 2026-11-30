@@ -1563,6 +1563,79 @@ fn check_relation_predicate_through_a_join_table(h: &Harness) {
     );
 }
 
+/// On a self relation the child table is aliased, or the parent key would
+/// read the child row's own; a nested self relation then has the alias as its
+/// parent and reads its own table under its name.
+fn check_relation_predicate_on_a_self_relation(h: &Harness) {
+    let q = h.q;
+    let filter = Expr::relation_some(
+        "children",
+        "Node",
+        "Node",
+        "parent_id",
+        "id",
+        Expr::qualified_column("Node", "label")
+            .eq(Expr::param(Value::String("a".to_string())))
+            .and(Expr::relation_some(
+                "children",
+                "Node",
+                "Node",
+                "parent_id",
+                "id",
+                Expr::qualified_column("Node", "id").eq(Expr::param(Value::I32(4))),
+            )),
+    );
+    let select = Select::from_table("Node").filter(filter).build().unwrap();
+    let sql = h.dialect.render_select(&select).unwrap();
+    let alias = q("nautilus__related");
+    let (node, parent_id, id) = (q("Node"), q("parent_id"), q("id"));
+    assert_eq!(
+        sql.text,
+        format!(
+            "SELECT * FROM {node} WHERE EXISTS (SELECT * FROM {node} AS {alias} \
+             WHERE {alias}.{parent_id} = {node}.{id} AND (({alias}.{label} = {p1}) AND \
+             EXISTS (SELECT * FROM {node} WHERE {node}.{parent_id} = {alias}.{id} \
+             AND ({node}.{id} = {p2}))))",
+            label = q("label"),
+            p1 = (h.p)(1),
+            p2 = (h.p)(2),
+        ),
+        "[{}]",
+        h.name
+    );
+
+    let filter = Expr::relation_through(
+        nautilus_core::RelationFilterOp::None,
+        "related",
+        "Post",
+        "Post",
+        "id",
+        "id",
+        nautilus_core::RelationJoinTable {
+            table: "_RelatedPosts".into(),
+            parent_column: "A".to_string(),
+            child_column: "B".to_string(),
+        },
+        Expr::qualified_column("Post", "title").eq(Expr::param(Value::String("a".to_string()))),
+    );
+    let select = Select::from_table("Post").filter(filter).build().unwrap();
+    let sql = h.dialect.render_select(&select).unwrap();
+    let (post, links, id) = (q("Post"), q("_RelatedPosts"), q("id"));
+    assert_eq!(
+        sql.text,
+        format!(
+            "SELECT * FROM {post} WHERE NOT EXISTS (SELECT * FROM {links} INNER JOIN {post} AS {alias} \
+             ON {alias}.{id} = {links}.{b} WHERE {links}.{a} = {post}.{id} AND ({alias}.{title} = {p1}))",
+            a = q("A"),
+            b = q("B"),
+            title = q("title"),
+            p1 = (h.p)(1),
+        ),
+        "[{}]",
+        h.name
+    );
+}
+
 #[test]
 fn select_star() {
     for h in all_harnesses() {
@@ -1920,6 +1993,13 @@ fn relation_predicate() {
 fn relation_predicate_through_a_join_table() {
     for h in all_harnesses() {
         check_relation_predicate_through_a_join_table(&h);
+    }
+}
+
+#[test]
+fn relation_predicate_on_a_self_relation() {
+    for h in all_harnesses() {
+        check_relation_predicate_on_a_self_relation(&h);
     }
 }
 

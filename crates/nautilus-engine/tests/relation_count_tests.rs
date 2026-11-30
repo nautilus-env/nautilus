@@ -2,7 +2,8 @@
 //! rows a read returns and for the rows it includes, and `orderBy` on the
 //! count of a to-many relation. One-to-many, implicit many-to-many, a self
 //! relation and a self many-to-many, where the counted table is the parent's
-//! own and its subquery has to name it apart.
+//! own and its subquery has to name it apart; the relation filters on the
+//! self relations have to as well.
 
 mod common;
 
@@ -248,6 +249,26 @@ async fn counts_of_the_rows_a_read_returns(state: &EngineState) {
                 json!({ "tags": 0, "related": 1 }),
                 json!({ "tags": 0, "related": 1 }),
                 json!({ "tags": 2, "related": 0 }),
+            ],
+        ),
+        (
+            "User",
+            json!({ "invitees": { "where": { "invitees": { "some": { "id": 4 } } } } }),
+            vec![
+                json!({ "invitees": 1 }),
+                json!({ "invitees": 0 }),
+                json!({ "invitees": 0 }),
+                json!({ "invitees": 0 }),
+            ],
+        ),
+        (
+            "Post",
+            json!({ "related": { "where": { "related": { "some": { "id": 10 } } } } }),
+            vec![
+                json!({ "related": 0 }),
+                json!({ "related": 0 }),
+                json!({ "related": 1 }),
+                json!({ "related": 0 }),
             ],
         ),
     ];
@@ -585,8 +606,75 @@ async fn both_row_formats_carry_the_counts(state: &EngineState) {
     }
 }
 
+/// `some` / `none` / `every` on the self relations, alone and nested in one
+/// another or in a relation to another model.
+async fn relation_filters_on_self_relations(state: &EngineState) {
+    let cases = [
+        (
+            "User",
+            json!({ "invitees": { "some": { "id": { "gt": 0 } } } }),
+            vec![1, 2],
+        ),
+        (
+            "User",
+            json!({ "invitees": { "none": { "id": { "gt": 0 } } } }),
+            vec![3, 4],
+        ),
+        (
+            "User",
+            json!({ "invitees": { "every": { "id": { "lt": 4 } } } }),
+            vec![1, 3, 4],
+        ),
+        (
+            "User",
+            json!({ "invitees": { "some": { "invitees": { "some": { "id": 4 } } } } }),
+            vec![1],
+        ),
+        (
+            "User",
+            json!({ "invitees": { "some": { "comments": { "some": { "body": "hm" } } } } }),
+            vec![2],
+        ),
+        (
+            "User",
+            json!({ "posts": { "some": { "related": { "some": { "title": "a1" } } } } }),
+            vec![1],
+        ),
+        (
+            "Post",
+            json!({ "related": { "some": { "title": "a1" } } }),
+            vec![11, 12],
+        ),
+        (
+            "Post",
+            json!({ "relating": { "none": { "id": { "gt": 0 } } } }),
+            vec![12, 20],
+        ),
+        (
+            "Post",
+            json!({ "relating": { "every": { "published": true } } }),
+            vec![11, 12, 20],
+        ),
+        (
+            "Post",
+            json!({ "related": { "some": { "related": { "some": { "id": 10 } } } } }),
+            vec![12],
+        ),
+    ];
+    for (model, filter, expected) in cases {
+        let rows = find_many(state, model, json!({ "where": filter, "orderBy": BY_ID() })).await;
+        let table = if model == "User" {
+            "rc_users"
+        } else {
+            "rc_posts"
+        };
+        assert_eq!(ids(&rows, table), expected, "{model} {filter}");
+    }
+}
+
 async fn run(state: &EngineState) {
     seed(state).await;
+    relation_filters_on_self_relations(state).await;
     counts_of_the_rows_a_read_returns(state).await;
     counts_in_a_projection(state).await;
     counts_of_included_rows(state).await;
