@@ -4,7 +4,7 @@ use crate::extension_types::{ExtensionRegistry, python_input_type_for_extension}
 use anyhow::Result;
 use nautilus_schema::ir::{CompositeTypeIr, EnumIr, ResolvedFieldType};
 use serde::Serialize;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use tera::Context;
 
 use super::templates::render;
@@ -122,6 +122,8 @@ pub fn generate_python_composite_types(
         fields: Vec<CompositeFieldCtx>,
     }
 
+    let mut scalar_types = BTreeSet::new();
+    let mut has_enum_fields = false;
     let mut type_list: Vec<CompositeTypeCtx> = composite_types
         .values()
         .map(|ct| {
@@ -131,9 +133,14 @@ pub fn generate_python_composite_types(
                 .map(|f| {
                     let base = match &f.field_type {
                         ResolvedFieldType::Scalar(s) => {
-                            crate::python::type_mapper::scalar_to_python_type(s).to_string()
+                            let python_type = crate::python::type_mapper::scalar_to_python_type(s);
+                            scalar_types.insert(python_type);
+                            python_type.to_string()
                         }
-                        ResolvedFieldType::Enum { enum_name, .. } => enum_name.clone(),
+                        ResolvedFieldType::Enum { enum_name, .. } => {
+                            has_enum_fields = true;
+                            format!("_enums.{enum_name}")
+                        }
                         ResolvedFieldType::CompositeType { type_name, .. } => type_name.clone(),
                         ResolvedFieldType::Relation(_) => "Any".to_string(),
                     };
@@ -160,6 +167,8 @@ pub fn generate_python_composite_types(
 
     let mut context = Context::new();
     context.insert("composite_types", &type_list);
+    context.insert("scalar_types", &scalar_types);
+    context.insert("has_enum_fields", &has_enum_fields);
 
     Ok(Some(render("composite_types.py.tera", &context)?))
 }

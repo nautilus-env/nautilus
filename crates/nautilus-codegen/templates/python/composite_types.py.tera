@@ -3,7 +3,40 @@
 from __future__ import annotations
 
 import sys
-from typing import List, NotRequired, Optional
+from typing import Any, List, NotRequired, Optional
+{%- if "Date" in scalar_types %}
+from datetime import date as Date
+{%- endif %}
+{%- if "datetime" in scalar_types %}
+from datetime import datetime
+{%- endif %}
+{%- if "Time" in scalar_types %}
+from datetime import time as Time
+{%- endif %}
+{%- if "Decimal" in scalar_types %}
+from decimal import Decimal
+{%- endif %}
+{%- if "UUID" in scalar_types %}
+from uuid import UUID
+{%- endif %}
+{%- if "IPvAnyInterface" in scalar_types %}
+from pydantic import IPvAnyInterface
+{%- endif %}
+{%- if "IPvAnyNetwork" in scalar_types %}
+from pydantic import IPvAnyNetwork
+{%- endif %}
+{%- if "HstoreValue" in scalar_types %}
+from .._internal.codec import HstoreValue
+{%- endif %}
+{%- if "Interval" in scalar_types %}
+from .._internal.codec import Interval
+{%- endif %}
+{%- if "JsonValue" in scalar_types %}
+from .._internal.codec import JsonValue
+{%- endif %}
+{%- if has_enum_fields %}
+from ..enums import enums as _enums
+{%- endif %}
 
 if sys.version_info >= (3, 12):
     from typing import TypedDict

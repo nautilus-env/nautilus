@@ -1165,6 +1165,75 @@ model Shipment {
     );
 }
 
+#[test]
+fn generated_python_composite_annotations_resolve() {
+    let Some(python) = python_with_pydantic() else {
+        return;
+    };
+    let runs = run_generated_python_with(
+        &python,
+        r#"
+datasource db { provider = "sqlite" url = env("DATABASE_URL") }
+generator client { provider = "nautilus-client-py" interface = "async" output = "./pyclient" }
+enum Role { Admin Member }
+type Details {
+  confirmedAt DateTime
+  price Decimal(10, 2)
+  roles Role[]
+}
+model Shipment {
+  id Int @id
+  details Details @store(json)
+}
+"#,
+        "composite.sqlite",
+        (
+            "check_composite_annotations.py",
+            r#"
+import asyncio
+from datetime import datetime
+from decimal import Decimal
+from pathlib import Path
+from typing import List, get_type_hints
+
+from pyclient import Nautilus
+from pyclient.enums import Role
+from pyclient.models import Shipment
+from pyclient.types import Details
+
+assert get_type_hints(Details) == {
+    "confirmedAt": datetime, "price": Decimal, "roles": List[Role],
+}
+shipment = Shipment.model_validate({
+    "id": 1, "details": {"confirmedAt": "2026-01-01T01:02:03", "price": "12.50", "roles": ["Admin"]},
+})
+assert shipment.details["confirmedAt"] == datetime(2026, 1, 1, 1, 2, 3)
+assert shipment.details["price"] == Decimal("12.50")
+assert shipment.details["roles"] == [Role.Admin]
+
+async def main():
+    Path(__file__).with_name("composite.sqlite").touch()
+    db = Nautilus()
+    await db.connect()
+    try:
+        assert await db.query_raw("SELECT 1 AS ready") == [{"ready": 1}]
+    finally:
+        await db.disconnect()
+    print("composite_annotations=ok")
+
+asyncio.run(main())
+"#,
+        ),
+        "Python composite annotations with Pydantic",
+        false,
+        &[&[]],
+    );
+    assert_eq!(
+        runs[0].get("composite_annotations").map(String::as_str),
+        Some("ok")
+    );
+}
+
 /// A Python create leaves out the fields whose `cuid()`, `nanoid()` and
 /// `ulid()` defaults the engine generates, in `create`, `create_many` and a
 /// nested create alike, and reads the generated values back as `str`.

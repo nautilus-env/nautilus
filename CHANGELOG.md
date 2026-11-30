@@ -889,6 +889,9 @@ page children within an include.
 
 ### Fixed
 
+- Generated Python composite types import the scalar and enum types their
+  annotations use, so Pydantic can build models containing them.
+
 - `update`, `updateMany`, `delete` and `deleteMany` accept the same relation
   predicates as reads. MySQL selects and locks matching rows before applying
   the mutation by primary key in the same transaction.
