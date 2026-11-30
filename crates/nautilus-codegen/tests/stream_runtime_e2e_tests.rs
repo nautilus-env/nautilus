@@ -481,6 +481,8 @@ fn generate_js_client_fixture(output_dir: &Path, schema_path: &str) {
 }
 
 fn write_js_client(ir: &SchemaIr, output_dir: &Path, schema_path: &str) {
+    use nautilus_codegen::extension_types::{ExtensionRegistry, generate_js_extension_files};
+
     let (js_models, dts_models) =
         generate_all_js_models(ir).expect("generate_all_js_models should succeed");
     let (js_client, dts_client) =
@@ -494,6 +496,8 @@ fn write_js_client(ir: &SchemaIr, output_dir: &Path, schema_path: &str) {
         (Some(js), Some(dts))
     };
     let runtime_files = js_runtime_files();
+    let (js_extension_files, dts_extension_files) =
+        generate_js_extension_files(&ExtensionRegistry::from_schema(ir)).unwrap();
 
     write_js_code(
         output_dir.to_str().expect("js output path should be utf-8"),
@@ -502,6 +506,8 @@ fn write_js_client(ir: &SchemaIr, output_dir: &Path, schema_path: &str) {
             dts_models: &dts_models,
             js_enums,
             dts_enums,
+            js_extension_files: &js_extension_files,
+            dts_extension_files: &dts_extension_files,
             js_client: Some(js_client),
             dts_client: Some(dts_client),
             js_models_index: Some(js_models_index),
@@ -596,6 +602,51 @@ async function read(tx: TransactionClient): Promise<PostModel[]> {
 const result: Promise<PostModel[]> = db.$transaction(read);
 "#,
         "generated declarations for relations and transactions",
+    );
+}
+
+#[test]
+fn generated_js_filter_operators_match_scalar_types() {
+    let Some(dependencies) = typescript_dependencies() else {
+        return;
+    };
+    check_typescript_consumer(
+        &dependencies,
+        &validate(
+            r#"
+datasource db {
+  provider = "postgresql"
+  url = env("DATABASE_URL")
+  extensions = [postgis, ltree]
+}
+model Point {
+  id Uuid @id
+  label String
+  score Decimal(10, 2)
+  path Ltree
+  shape Geometry?
+}
+"#,
+        ),
+        r#"
+import type { PointWhereInput } from './jsclient/index.js';
+const filter: PointWhereInput = {
+    id: { equals: 'a', notIn: ['b'] },
+    label: { contains: 'a', mode: 'insensitive' },
+    score: { gte: '2.50', in: ['2.50', '3.75'] },
+    path: { startsWith: 'top.' },
+    shape: { equals: 'POINT(1 1)', isNotNull: true },
+};
+// @ts-expect-error UUID does not take text pattern filters
+const uuidPattern: PointWhereInput = { id: { contains: 'a' } };
+// @ts-expect-error Decimal does not take text pattern filters
+const decimalPattern: PointWhereInput = { score: { endsWith: '50' } };
+// @ts-expect-error Geometry takes equality or null checks
+const spatialPattern: PointWhereInput = { shape: { contains: 'POINT' } };
+// @ts-expect-error Ltree does not take a case-insensitive mode
+const ltreeMode: PointWhereInput = { path: { mode: 'insensitive' } };
+"#,
+        "generated scalar filter types",
     );
 }
 

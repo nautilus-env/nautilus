@@ -158,8 +158,15 @@ model Example {
     assert!(js_model.contains("footprint?: GeometryInput | null;"));
     assert!(js_model.contains("serviceArea?: GeographyInput | null;"));
     assert!(js_model.contains("embedding: VectorInput;"));
-    assert!(js_model.contains("footprint?: GeometryInput | StringFilter | null;"));
-    assert!(js_model.contains("serviceArea?: GeographyInput | StringFilter | null;"));
+    assert!(
+        js_model
+            .contains("footprint?: GeometryInput | ScalarEqualityFilter<GeometryInput> | null;")
+    );
+    assert!(
+        js_model.contains(
+            "serviceArea?: GeographyInput | ScalarEqualityFilter<GeographyInput> | null;"
+        )
+    );
     assert!(js_model.contains("embedding?: VectorInput | VectorFilter;"));
 
     let java_ext_files = generate_java_extension_files(&extensions, "com.acme.db")

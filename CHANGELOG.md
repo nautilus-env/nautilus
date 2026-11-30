@@ -895,6 +895,10 @@ standard library's `typing` module.
 
 ### Fixed
 
+- TypeScript filters for UUID, decimal and spatial fields expose their
+  supported operators. PostgreSQL applies `contains`, `startsWith`,
+  `endsWith`, and `like` to the text of an `Ltree` path.
+
 - Generated TypeScript clients with related models type-check in strict mode
   with library checking enabled. `$transaction` callbacks expose the schema's
   typed model delegates.

@@ -79,6 +79,28 @@ model Order {{
         let rows = call(&state, method, params).await;
         assert_paths(&rows, &table, json!("top.c"), json!(["top.c", "top.d", ""]));
     }
+    for (op, pattern) in [
+        ("contains", ".c"),
+        ("startsWith", "top."),
+        ("endsWith", ".c"),
+        ("like", "top.%"),
+    ] {
+        let rows = call(
+            &state,
+            "query.findMany",
+            json!({"args": {"where": {"routePath": {(op): pattern}}}}),
+        )
+        .await;
+        assert_eq!(rows["data"].as_array().unwrap().len(), 1, "{op}");
+        assert_paths(&rows, &table, json!("top.c"), json!(["top.c", "top.d", ""]));
+    }
+    let rows = call(
+        &state,
+        "query.findMany",
+        json!({"args": {"where": {"routePath": {"contains": "%"}}}}),
+    )
+    .await;
+    assert_eq!(rows["data"], json!([]));
     let updated = call(
         &state,
         "query.update",

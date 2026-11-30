@@ -395,6 +395,16 @@ pub(super) fn parse_field_operators(
         if insensitive { Expr::lower(expr) } else { expr }
     };
     let compared = fold(field_expr.clone());
+    let pattern_column = || {
+        if matches!(
+            field_type,
+            Some(ResolvedFieldType::Scalar(ScalarType::Ltree))
+        ) {
+            Expr::function_call("ltree2text", vec![compared.clone()])
+        } else {
+            compared.clone()
+        }
+    };
     let operand = |v: &JsonValue| convert(v).map(|value| fold(Expr::Param(value)));
     let pattern = |pattern: String| fold(Expr::Param(Value::String(pattern)));
 
@@ -443,31 +453,25 @@ pub(super) fn parse_field_operators(
                 let s = value.as_str().ok_or_else(|| {
                     ProtocolError::InvalidFilter("contains value must be a string".to_string())
                 })?;
-                compared
-                    .clone()
-                    .like_escape(pattern(format!("%{}%", escape_like_term(s))))
+                pattern_column().like_escape(pattern(format!("%{}%", escape_like_term(s))))
             }
             "startsWith" => {
                 let s = value.as_str().ok_or_else(|| {
                     ProtocolError::InvalidFilter("startsWith value must be a string".to_string())
                 })?;
-                compared
-                    .clone()
-                    .like_escape(pattern(format!("{}%", escape_like_term(s))))
+                pattern_column().like_escape(pattern(format!("{}%", escape_like_term(s))))
             }
             "endsWith" => {
                 let s = value.as_str().ok_or_else(|| {
                     ProtocolError::InvalidFilter("endsWith value must be a string".to_string())
                 })?;
-                compared
-                    .clone()
-                    .like_escape(pattern(format!("%{}", escape_like_term(s))))
+                pattern_column().like_escape(pattern(format!("%{}", escape_like_term(s))))
             }
             "like" => {
                 let s = value.as_str().ok_or_else(|| {
                     ProtocolError::InvalidFilter("like value must be a string".to_string())
                 })?;
-                compared.clone().like(pattern(s.to_string()))
+                pattern_column().like(pattern(s.to_string()))
             }
             "isNull" => {
                 let is_null = value.as_bool().ok_or_else(|| {

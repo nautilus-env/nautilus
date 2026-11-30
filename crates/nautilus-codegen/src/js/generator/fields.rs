@@ -287,8 +287,15 @@ fn scalar_where_ts_type(field: &FieldIr, is_nullable: bool) -> Option<String> {
         ResolvedFieldType::Scalar(ScalarType::Interval) => Some(format!(
             "Interval | string{null} | ComparableFilter<Interval | string>"
         )),
-        ResolvedFieldType::Scalar(ScalarType::Inet | ScalarType::Cidr) => {
+        ResolvedFieldType::Scalar(ScalarType::Inet | ScalarType::Cidr | ScalarType::Uuid) => {
             Some(format!("string{null} | EqualityFilter<string>"))
+        }
+        ResolvedFieldType::Scalar(ScalarType::Decimal { .. }) => {
+            Some(format!("string{null} | ComparableFilter<string>"))
+        }
+        ResolvedFieldType::Scalar(ScalarType::Ltree) => Some(format!("string{null} | LtreeFilter")),
+        ResolvedFieldType::Scalar(ScalarType::Geometry | ScalarType::Geography) => {
+            Some(format!("string{null} | ScalarEqualityFilter<string>"))
         }
         _ => None,
     }
@@ -306,20 +313,17 @@ fn where_input_field(
         name: field.logical_name.clone(),
         base_type: raw_base_type.to_string(),
         ts_type: ts_type.to_string(),
-        where_ts_type: if let Some(filter) = scalar_where_ts_type(field, is_nullable) {
-            filter
-        } else {
-            extension_type
-                .map(|ty| {
-                    let type_expr = ty.ts_filter_input();
-                    if is_nullable {
-                        format!("{type_expr} | null")
-                    } else {
-                        type_expr
-                    }
-                })
-                .unwrap_or_default()
-        },
+        where_ts_type: extension_type
+            .map(|ty| {
+                let type_expr = ty.ts_filter_input();
+                if is_nullable {
+                    format!("{type_expr} | null")
+                } else {
+                    type_expr
+                }
+            })
+            .or_else(|| scalar_where_ts_type(field, is_nullable))
+            .unwrap_or_default(),
         is_nullable,
         is_vector: field.is_vector(),
         enum_filter: match &field.field_type {

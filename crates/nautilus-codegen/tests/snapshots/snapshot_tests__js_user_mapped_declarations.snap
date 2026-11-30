@@ -9,8 +9,8 @@ import type { CrudEventContext, ModelEventContexts, ModelEventToken } from '../_
 
 import type {
   ComparableFilter, DateFilter, EnumFilter, EqualityFilter, HstoreFilter, HstoreValue,
-  JsonFilter, JsonScalarOrArray, JsonValue, ListFilter, ListUpdate, NullFilter, NumberFilter,
-  SortOrder, StringFilter, VectorFilter, VectorMetric,
+  JsonFilter, JsonScalarOrArray, JsonValue, ListFilter, ListUpdate, LtreeFilter, NullFilter, NumberFilter,
+  ScalarEqualityFilter, SortOrder, StringFilter, VectorFilter, VectorMetric,
 } from './_shared.types.js';
 export type * from './_shared.types.js';
 

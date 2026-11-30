@@ -35,6 +35,8 @@ export interface StringFilter {
   mode?:       'default' | 'insensitive';
 }
 
+export type LtreeFilter = Omit<StringFilter, 'mode'> & { mode?: 'default' };
+
 export interface NumberFilter {
   lt?:     number;
   lte?:    number;
@@ -57,22 +59,21 @@ export interface DateFilter {
   isNull?: boolean;
 }
 
-export interface ComparableFilter<T> {
+export interface ComparableFilter<T> extends EqualityFilter<T> {
   lt?:     T;
   lte?:    T;
   gt?:     T;
   gte?:    T;
-  in?:     T[];
-  notIn?:  T[];
-  not?:    T;
-  isNull?: boolean;
 }
 
-export interface EqualityFilter<T> {
+export interface EqualityFilter<T> extends ScalarEqualityFilter<T> {
   in?:     T[];
   notIn?:  T[];
+}
+
+export interface ScalarEqualityFilter<T> extends NullFilter {
+  equals?: T;
   not?:    T;
-  isNull?: boolean;
 }
 
 export interface JsonFilter {

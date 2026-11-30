@@ -232,10 +232,17 @@ impl ExtensionType {
     }
 
     pub fn ts_filter_input(self) -> String {
+        let input = self.input_alias();
+        if self.is_spatial() {
+            return format!("{input} | ScalarEqualityFilter<{input}>");
+        }
+        if self.scalar == ExtensionScalar::Ltree {
+            return format!("{input} | LtreeFilter");
+        }
         match self.wire_kind {
-            ExtensionWireKind::String => format!("{} | StringFilter", self.input_alias()),
-            ExtensionWireKind::Hstore => format!("{} | HstoreFilter", self.input_alias()),
-            ExtensionWireKind::Vector => format!("{} | VectorFilter", self.input_alias()),
+            ExtensionWireKind::String => format!("{input} | StringFilter"),
+            ExtensionWireKind::Hstore => format!("{input} | HstoreFilter"),
+            ExtensionWireKind::Vector => format!("{input} | VectorFilter"),
         }
     }
 }
