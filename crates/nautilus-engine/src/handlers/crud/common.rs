@@ -10,7 +10,7 @@ use nautilus_schema::ir::ModelIr;
 use serde_json::Value as JsonValue;
 
 use crate::conversion::{ValueHint, normalize_rows_with_hints};
-use crate::filter::qualify_filter_columns;
+use crate::filter::{SchemaContext, parse_where_filter, qualify_filter_columns};
 use crate::metadata::PrimaryKeyFieldMetadata;
 use crate::state::EngineState;
 
@@ -285,10 +285,9 @@ pub(super) fn protocol_filter_body(filter: &JsonValue) -> &JsonValue {
 }
 
 pub(super) fn parse_optional_model_filter(
+    state: &EngineState,
     model: &ModelIr,
     filter: &JsonValue,
-    field_types: &crate::filter::FieldTypeMap,
-    logical_to_db: &std::collections::HashMap<String, String>,
 ) -> Result<Option<Expr>, ProtocolError> {
     let filter = protocol_filter_body(filter);
     let JsonValue::Object(filter_obj) = filter else {
@@ -301,26 +300,26 @@ pub(super) fn parse_optional_model_filter(
         return Ok(None);
     }
 
-    let parsed = crate::filter::parse_where_filter(
+    let metadata = state.model_metadata(model);
+    let parsed = parse_where_filter(
         filter,
-        &crate::filter::RelationMap::new(),
-        field_types,
-        crate::filter::SchemaContext::none(),
+        state.relation_map_for_model(model)?,
+        metadata.field_types(),
+        SchemaContext::with_state(state),
     )?;
     Ok(Some(qualify_filter_columns(
         parsed,
         &model.db_name,
-        logical_to_db,
+        metadata.logical_to_db(),
     )))
 }
 
 pub(super) fn parse_and_qualify_model_filter(
+    state: &EngineState,
     model: &ModelIr,
     filter: &JsonValue,
-    field_types: &crate::filter::FieldTypeMap,
-    logical_to_db: &std::collections::HashMap<String, String>,
 ) -> Result<Expr, ProtocolError> {
-    parse_optional_model_filter(model, filter, field_types, logical_to_db)?
+    parse_optional_model_filter(state, model, filter)?
         .ok_or_else(|| ProtocolError::InvalidFilter("where cannot be empty".to_string()))
 }
 

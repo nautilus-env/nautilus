@@ -240,7 +240,6 @@ async fn find_unique_result(
     let tx_id = params.transaction_id;
 
     let model = get_model_or_error(state, &params.model)?;
-    let metadata = state.model_metadata(model);
     ensure_unique_filter(model, &params.filter)?;
 
     if let Some(args) = params.args {
@@ -277,12 +276,7 @@ async fn find_unique_result(
         return Ok((data_result(&found.rows, found.format)?, matched));
     }
 
-    let qualified_filter = parse_and_qualify_model_filter(
-        model,
-        &params.filter,
-        metadata.field_types(),
-        metadata.logical_to_db(),
-    )?;
+    let qualified_filter = parse_and_qualify_model_filter(state, model, &params.filter)?;
     let rows = execute_find_unique_rows(
         state,
         model,
@@ -329,13 +323,7 @@ pub(in crate::handlers::crud) async fn find_rows_by_filter(
     limit: i32,
     tx_id: Option<&str>,
 ) -> Result<Vec<Row>, ProtocolError> {
-    let metadata = state.model_metadata(model);
-    let qualified_filter = parse_and_qualify_model_filter(
-        model,
-        filter,
-        metadata.field_types(),
-        metadata.logical_to_db(),
-    )?;
+    let qualified_filter = parse_and_qualify_model_filter(state, model, filter)?;
 
     find_rows_by_expr(state, model, Some(qualified_filter), Some(limit), tx_id).await
 }
@@ -372,15 +360,26 @@ pub(in crate::handlers::crud) async fn find_all_rows_by_filter(
     filter: &JsonValue,
     tx_id: Option<&str>,
 ) -> Result<Vec<Row>, ProtocolError> {
-    let metadata = state.model_metadata(model);
-    let qualified_filter = parse_and_qualify_model_filter(
-        model,
-        filter,
-        metadata.field_types(),
-        metadata.logical_to_db(),
-    )?;
+    let qualified_filter = parse_and_qualify_model_filter(state, model, filter)?;
 
     find_rows_by_expr(state, model, Some(qualified_filter), None, tx_id).await
+}
+
+/// Select mutation targets on MySQL, locking them until the keyed write runs.
+pub(in crate::handlers::crud) async fn find_rows_for_update(
+    state: &EngineState,
+    model: &ModelIr,
+    filter: Expr,
+    limit: Option<i32>,
+    tx_id: &str,
+) -> Result<Vec<Row>, ProtocolError> {
+    let (mut sql, hints) =
+        build_scalar_select(state, model, Some(filter), Projection::Every, limit)?;
+    sql.sql.text.push_str(" FOR UPDATE");
+    normalize_rows_with_hints(
+        state.execute_output_on(&sql, "Query", Some(tx_id)).await?,
+        &hints,
+    )
 }
 
 /// Load the single row of `model` matching `filter`, or `None`.

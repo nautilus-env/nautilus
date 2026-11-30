@@ -14,7 +14,7 @@ use nautilus_schema::ir::{FieldIr, ModelIr};
 use serde_json::{Map as JsonMap, Value as JsonValue};
 
 use super::input::{insert_columns, update_assignments, with_generated_ids};
-use super::read_back::{read_back_upserted_row, updated_rows_filter};
+use super::read_back::{current_rows_filter, read_back_upserted_row};
 use crate::conversion::hydrated::HydratedRows;
 use crate::conversion::{count_result, mutation_result};
 use crate::filter::{QueryArgs, SchemaContext, qualify_filter_columns};
@@ -240,7 +240,7 @@ async fn upsert_result(
         .atomically(tx_id.as_deref(), |tx| async move {
             params.transaction_id = Some(tx.clone());
             let rows = execute_upsert(state, params).await?.into_rows("upsert")?;
-            let Some(filter) = updated_rows_filter(state, model, &rows, &JsonMap::new())? else {
+            let Some(filter) = current_rows_filter(state, model, &rows)? else {
                 return Ok(HydratedRows::flat(rows));
             };
             query_args.filter = Some(filter);

@@ -889,6 +889,10 @@ page children within an include.
 
 ### Fixed
 
+- `update`, `updateMany`, `delete` and `deleteMany` accept the same relation
+  predicates as reads. MySQL selects and locks matching rows before applying
+  the mutation by primary key in the same transaction.
+
 - Java `upsert` loads the relations and relation counts requested through its
   `include` builder on both insert and update. Upgrade the engine along with
   the generated client to use this option.

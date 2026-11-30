@@ -8,23 +8,26 @@
 //! one parent key.
 
 use nautilus_connector::Row;
-use nautilus_core::{Update, UpdateCapacity};
+use nautilus_core::{Assignment, ColumnMarker, Expr, Update, UpdateCapacity};
+use nautilus_dialect::SqlOutput;
 use nautilus_protocol::{
     ProtocolError, ResultJson, RowFormat, RpcRequest, UpdateManyParams, UpdateParams,
     check_protocol_version,
 };
 use nautilus_schema::ir::ModelIr;
-use serde_json::Value as JsonValue;
+use serde_json::{Map as JsonMap, Value as JsonValue};
 
 use super::input::{ensure_known_data_keys, update_assignments};
-use super::read_back::updated_rows_filter;
+use super::read_back::{
+    current_rows_filter, mutation_key_batch_size, mysql_relation_filter, updated_rows_filter,
+};
 use crate::conversion::{count_result, mutation_result};
 use crate::handlers::crud::common::{
     MutationResultData, ensure_single_record_filter, execute_mutation_result, left_out_columns,
     parse_optional_model_filter,
 };
 use crate::handlers::crud::nested;
-use crate::handlers::crud::read::{find_rows_by_expr, find_rows_by_filter};
+use crate::handlers::crud::read::{find_rows_by_expr, find_rows_for_update};
 use crate::handlers::{get_writable_model_or_error, parse_params};
 use crate::state::EngineState;
 
@@ -33,52 +36,46 @@ use crate::state::EngineState;
 async fn update_rows(
     state: &EngineState,
     model: &ModelIr,
-    filter: &JsonValue,
+    qualified_filter: Option<Expr>,
     data: &JsonValue,
     return_data: bool,
     tx_id: Option<&str>,
 ) -> Result<MutationResultData, ProtocolError> {
-    let metadata = state.model_metadata(model);
-
-    let qualified_filter = parse_optional_model_filter(
-        model,
-        filter,
-        metadata.field_types(),
-        metadata.logical_to_db(),
-    )?;
-
     let data_obj = data
         .as_object()
         .ok_or_else(|| ProtocolError::InvalidParams("data must be an object".to_string()))?;
     ensure_known_data_keys(model, data_obj)?;
 
     let assignments = update_assignments(state, model, data_obj)?;
+    if !assignments.is_empty()
+        && let Some(filter) = mysql_relation_filter(state, qualified_filter.as_ref())
+    {
+        return state
+            .atomically(tx_id, |tx| async move {
+                let before = find_rows_for_update(state, model, filter.clone(), None, &tx).await?;
+                update_selected_rows(
+                    state,
+                    model,
+                    &before,
+                    data_obj,
+                    &assignments,
+                    return_data,
+                    &tx,
+                )
+                .await
+            })
+            .await;
+    }
 
+    let metadata = state.model_metadata(model);
     let returns_inline = return_data && state.dialect().supports_returning();
-
-    let mut builder = Update::table(crate::metadata::model_table(model))
-        .with_capacity(UpdateCapacity {
-            assignments: assignments.len(),
-            returning: usize::from(returns_inline) * metadata.scalar_markers().len(),
-        })
-        .assignments(assignments);
-
-    if let Some(filter) = qualified_filter.clone() {
-        builder = builder.filter(filter);
-    }
-
-    if returns_inline {
-        builder = builder.returning(metadata.scalar_markers().to_vec());
-    }
-
-    let update = builder
-        .build()
-        .map_err(|e| ProtocolError::QueryPlanning(format!("Failed to build update: {}", e)))?;
-
-    let sql = state
-        .dialect()
-        .render_update_output_owned(update)
-        .map_err(|e| ProtocolError::QueryPlanning(format!("Failed to render SQL: {}", e)))?;
+    let sql = render_update(
+        state,
+        model,
+        qualified_filter.clone(),
+        assignments,
+        returns_inline,
+    )?;
 
     if returns_inline || !return_data {
         return execute_mutation_result(
@@ -106,6 +103,71 @@ async fn update_rows(
         .await
 }
 
+fn render_update(
+    state: &EngineState,
+    model: &ModelIr,
+    filter: Option<Expr>,
+    assignments: Vec<(ColumnMarker, Assignment)>,
+    returns_inline: bool,
+) -> Result<SqlOutput, ProtocolError> {
+    let metadata = state.model_metadata(model);
+
+    let mut builder = Update::table(crate::metadata::model_table(model))
+        .with_capacity(UpdateCapacity {
+            assignments: assignments.len(),
+            returning: usize::from(returns_inline) * metadata.scalar_markers().len(),
+        })
+        .assignments(assignments);
+
+    if let Some(filter) = filter {
+        builder = builder.filter(filter);
+    }
+
+    if returns_inline {
+        builder = builder.returning(metadata.scalar_markers().to_vec());
+    }
+
+    let update = builder
+        .build()
+        .map_err(|e| ProtocolError::QueryPlanning(format!("Failed to build update: {}", e)))?;
+
+    state
+        .dialect()
+        .render_update_output_owned(update)
+        .map_err(|e| ProtocolError::QueryPlanning(format!("Failed to render SQL: {}", e)))
+}
+
+/// MySQL cannot read the mutation's own table in a subquery of its predicate.
+/// Update the locked rows by primary key, keeping the SQL below the bind limit.
+async fn update_selected_rows(
+    state: &EngineState,
+    model: &ModelIr,
+    selected: &[Row],
+    data: &JsonMap<String, JsonValue>,
+    assignments: &[(ColumnMarker, Assignment)],
+    return_data: bool,
+    tx: &str,
+) -> Result<MutationResultData, ProtocolError> {
+    let mut affected = 0;
+    let mut rows = Vec::new();
+    for batch in selected.chunks(mutation_key_batch_size(state, model)) {
+        let Some(keys) = current_rows_filter(state, model, batch)? else {
+            continue;
+        };
+        let sql = render_update(state, model, Some(keys), assignments.to_vec(), false)?;
+        affected += state.execute_affected_on(&sql, "Update", Some(tx)).await?;
+
+        if return_data && let Some(keys) = updated_rows_filter(state, model, batch, data)? {
+            rows.extend(find_rows_by_expr(state, model, Some(keys), None, Some(tx)).await?);
+        }
+    }
+    Ok(if return_data {
+        MutationResultData::Rows(rows)
+    } else {
+        MutationResultData::Count(affected)
+    })
+}
+
 /// Load the one row a nested write hangs off.
 ///
 /// Nested operations link related rows to a specific parent, so the filter has
@@ -114,10 +176,14 @@ async fn update_rows(
 async fn single_nested_target(
     state: &EngineState,
     model: &ModelIr,
-    filter: &JsonValue,
+    filter: Expr,
     tx: &str,
 ) -> Result<Row, ProtocolError> {
-    let mut rows = find_rows_by_filter(state, model, filter, 2, Some(tx)).await?;
+    let mut rows = if mysql_relation_filter(state, Some(&filter)).is_some() {
+        find_rows_for_update(state, model, filter, Some(2), tx).await?
+    } else {
+        find_rows_by_expr(state, model, Some(filter), Some(2), Some(tx)).await?
+    };
 
     if rows.len() > 1 {
         return Err(ProtocolError::InvalidFilter(format!(
@@ -141,12 +207,13 @@ pub(in crate::handlers::crud) async fn execute_update(
     check_protocol_version(params.protocol_version)?;
     let model = get_writable_model_or_error(state, &params.model)?;
     let plan = nested::split(state, model, &params.data, true)?;
+    let filter = parse_optional_model_filter(state, model, &params.filter)?;
 
     if plan.is_empty() {
         return update_rows(
             state,
             model,
-            &params.filter,
+            filter,
             &params.data,
             params.return_data,
             params.transaction_id.as_deref(),
@@ -155,16 +222,19 @@ pub(in crate::handlers::crud) async fn execute_update(
     }
 
     let return_data = params.return_data;
+    let filter =
+        filter.ok_or_else(|| ProtocolError::InvalidFilter("where cannot be empty".to_string()))?;
 
     state
         .in_transaction(params.transaction_id.as_deref(), |tx| async move {
-            let current = single_nested_target(state, model, &params.filter, &tx).await?;
+            let current = single_nested_target(state, model, filter, &tx).await?;
             let (data, deferred) =
                 nested::prepare_parent_data(state, model, &plan, Some(&current), &tx).await?;
 
             let writes_columns = data.as_object().is_some_and(|obj| !obj.is_empty());
             let updated = if writes_columns {
-                Some(update_rows(state, model, &params.filter, &data, true, Some(&tx)).await?)
+                let key = current_rows_filter(state, model, std::slice::from_ref(&current))?;
+                Some(update_rows(state, model, key, &data, true, Some(&tx)).await?)
             } else {
                 None
             };

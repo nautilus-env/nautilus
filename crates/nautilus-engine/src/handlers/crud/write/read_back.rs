@@ -164,6 +164,39 @@ pub(super) fn updated_rows_filter(
     Ok(per_row.into_iter().reduce(Expr::or))
 }
 
+pub(super) fn current_rows_filter(
+    state: &EngineState,
+    model: &ModelIr,
+    rows: &[Row],
+) -> Result<Option<Expr>, ProtocolError> {
+    updated_rows_filter(state, model, rows, &JsonMap::new())
+}
+
+pub(super) fn has_relation_filter(expr: &Expr) -> bool {
+    match expr {
+        Expr::Exists(_) | Expr::NotExists(_) => true,
+        Expr::Binary { left, right, .. } => has_relation_filter(left) || has_relation_filter(right),
+        Expr::Not(expr) => has_relation_filter(expr),
+        _ => false,
+    }
+}
+
+pub(super) fn mysql_relation_filter<'a>(
+    state: &EngineState,
+    filter: Option<&'a Expr>,
+) -> Option<&'a Expr> {
+    filter.filter(|expr| state.provider() == DatabaseProvider::Mysql && has_relation_filter(expr))
+}
+
+pub(super) fn mutation_key_batch_size(state: &EngineState, model: &ModelIr) -> usize {
+    let key_width = state
+        .model_metadata(model)
+        .primary_key_fields()
+        .len()
+        .max(1);
+    (state.max_bind_parameters() / 2 / key_width).clamp(1, 256)
+}
+
 /// Fetch the upserted row on dialects without `RETURNING` (MySQL).
 ///
 /// The write itself stays atomic; only the read is a second round-trip, so a
@@ -175,13 +208,7 @@ pub(super) async fn read_back_upserted_row(
     filter: &JsonValue,
     tx_id: Option<&str>,
 ) -> Result<MutationResultData, ProtocolError> {
-    let metadata = state.model_metadata(model);
-    let qualified_filter = parse_and_qualify_model_filter(
-        model,
-        filter,
-        metadata.field_types(),
-        metadata.logical_to_db(),
-    )?;
+    let qualified_filter = parse_and_qualify_model_filter(state, model, filter)?;
 
     let (sql, row_hints) =
         build_find_unique_sql(state, model, qualified_filter, Projection::Every)?;

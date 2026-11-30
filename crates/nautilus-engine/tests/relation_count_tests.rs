@@ -11,7 +11,10 @@ use common::{call_rpc_json, call_rpc_response, parse_ir, sqlite_state};
 
 use nautilus_engine::EngineState;
 use nautilus_migrate::{DatabaseProvider, DdlGenerator};
-use nautilus_protocol::{PROTOCOL_VERSION, QUERY_CREATE, QUERY_FIND_FIRST, QUERY_FIND_MANY};
+use nautilus_protocol::{
+    PROTOCOL_VERSION, QUERY_CREATE, QUERY_CREATE_MANY, QUERY_DELETE, QUERY_DELETE_MANY,
+    QUERY_FIND_FIRST, QUERY_FIND_MANY, QUERY_UPDATE, QUERY_UPDATE_MANY,
+};
 use serde_json::{Value as JsonValue, json};
 
 /// The tables of [`schema`], in an order they can be dropped in.
@@ -672,6 +675,101 @@ async fn relation_filters_on_self_relations(state: &EngineState) {
     }
 }
 
+async fn mutations_with_relation_filters_target_the_matching_rows(state: &EngineState) {
+    let updated = call(state, QUERY_UPDATE, "User", json!({
+        "filter": { "AND": [{ "invitees": { "some": { "invitees": { "some": { "id": 4 } } } } }] },
+        "data": { "email": "ada-updated@x.io" }
+    })).await;
+    assert_eq!(updated["count"], 1);
+    assert_eq!(updated["data"][0]["rc_users__id"], 1);
+    assert_eq!(updated["data"][0]["rc_users__email"], "ada-updated@x.io");
+
+    call(
+        state,
+        QUERY_CREATE,
+        "User",
+        json!({ "data": { "id": 90, "email": "leaf@x.io", "invitedById": 1 } }),
+    )
+    .await;
+    let deleted = call(
+        state,
+        QUERY_DELETE,
+        "User",
+        json!({
+            "filter": { "invitedBy": { "some": { "id": 1 } }, "id": 90 }
+        }),
+    )
+    .await;
+    assert_eq!(deleted["count"], 1);
+    assert_eq!(deleted["data"][0]["rc_users__id"], 90);
+
+    let users: Vec<_> = (100..360)
+        .map(|id| {
+            json!({
+                "id": id, "email": format!("seed-{id}@x.io"), "invitedById": 2
+            })
+        })
+        .collect();
+    call(
+        state,
+        QUERY_CREATE_MANY,
+        "User",
+        json!({"data": users, "returnData": false}),
+    )
+    .await;
+    let filter = json!({ "id": { "gte": 100 }, "NOT": { "invitedBy": { "none": { "id": 2 } } } });
+    let batch = call(
+        state,
+        QUERY_UPDATE_MANY,
+        "User",
+        json!({
+            "filter": filter, "data": { "invitedById": null }
+        }),
+    )
+    .await;
+    assert_eq!(batch["count"], 260);
+    assert_eq!(
+        call(
+            state,
+            QUERY_DELETE_MANY,
+            "User",
+            json!({ "filter": filter })
+        )
+        .await["count"],
+        0
+    );
+
+    let batch = call(
+        state,
+        QUERY_DELETE_MANY,
+        "User",
+        json!({
+            "filter": { "id": { "gte": 100 }, "invitedBy": { "none": { "id": 2 } } }
+        }),
+    )
+    .await;
+    assert_eq!(batch["count"], 260);
+    assert_eq!(
+        ids(
+            &find_many(state, "User", json!({ "orderBy": BY_ID() })).await,
+            "rc_users"
+        ),
+        [1, 2, 3, 4]
+    );
+
+    let invalid = call_rpc_response(
+        state,
+        QUERY_DELETE_MANY,
+        json!({
+            "protocolVersion": PROTOCOL_VERSION,
+            "model": "User",
+            "filter": { "invitedBy": { "some": { "notAField": 1 } } }
+        }),
+    )
+    .await;
+    assert!(invalid.error.unwrap().message.contains("notAField"));
+}
+
 async fn run(state: &EngineState) {
     seed(state).await;
     relation_filters_on_self_relations(state).await;
@@ -682,6 +780,7 @@ async fn run(state: &EngineState) {
     a_count_filter_is_not_replayed_from_the_plan_cache(state).await;
     invalid_counts_are_rejected(state).await;
     both_row_formats_carry_the_counts(state).await;
+    mutations_with_relation_filters_target_the_matching_rows(state).await;
 }
 
 #[tokio::test]

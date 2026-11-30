@@ -5,18 +5,21 @@
 //! count alone. Without `RETURNING` the rows are read before the statement
 //! runs, on its transaction, since afterwards they are gone.
 
-use nautilus_core::{Delete, DeleteCapacity};
+use nautilus_core::{Delete, DeleteCapacity, Expr};
+use nautilus_dialect::SqlOutput;
 use nautilus_protocol::{
     DeleteManyParams, DeleteParams, ProtocolError, ResultJson, RowFormat, RpcRequest,
     check_protocol_version,
 };
+use nautilus_schema::ir::ModelIr;
 
+use super::read_back::{current_rows_filter, mutation_key_batch_size, mysql_relation_filter};
 use crate::conversion::{count_result, mutation_result};
 use crate::handlers::crud::common::{
     MutationResultData, ensure_single_record_filter, execute_mutation_result, left_out_columns,
     parse_optional_model_filter,
 };
-use crate::handlers::crud::read::find_rows_by_expr;
+use crate::handlers::crud::read::{find_rows_by_expr, find_rows_for_update};
 use crate::handlers::{get_writable_model_or_error, parse_params};
 use crate::state::EngineState;
 
@@ -29,35 +32,31 @@ pub(in crate::handlers::crud) async fn execute_delete(
     let tx_id = params.transaction_id;
     let metadata = state.model_metadata(model);
 
-    let qualified_filter = parse_optional_model_filter(
-        model,
-        &params.filter,
-        metadata.field_types(),
-        metadata.logical_to_db(),
-    )?;
+    let qualified_filter = parse_optional_model_filter(state, model, &params.filter)?;
+
+    if let Some(filter) = mysql_relation_filter(state, qualified_filter.as_ref()) {
+        return state
+            .atomically(tx_id.as_deref(), |tx| async move {
+                let rows = find_rows_for_update(state, model, filter.clone(), None, &tx).await?;
+                let mut affected = 0;
+                for batch in rows.chunks(mutation_key_batch_size(state, model)) {
+                    let Some(keys) = current_rows_filter(state, model, batch)? else {
+                        continue;
+                    };
+                    let sql = render_delete(state, model, Some(keys), false)?;
+                    affected += state.execute_affected_on(&sql, "Delete", Some(&tx)).await?;
+                }
+                Ok(if params.return_data {
+                    MutationResultData::Rows(rows)
+                } else {
+                    MutationResultData::Count(affected)
+                })
+            })
+            .await;
+    }
 
     let returns_inline = params.return_data && state.dialect().supports_returning();
-
-    let mut builder =
-        Delete::from_table(crate::metadata::model_table(model)).with_capacity(DeleteCapacity {
-            returning: usize::from(returns_inline) * metadata.scalar_markers().len(),
-        });
-    if let Some(filter) = qualified_filter.clone() {
-        builder = builder.filter(filter);
-    }
-
-    if returns_inline {
-        builder = builder.returning(metadata.scalar_markers().to_vec());
-    }
-
-    let delete = builder
-        .build()
-        .map_err(|e| ProtocolError::QueryPlanning(format!("Failed to build delete: {}", e)))?;
-
-    let sql = state
-        .dialect()
-        .render_delete_output_owned(delete)
-        .map_err(|e| ProtocolError::QueryPlanning(format!("Failed to render SQL: {}", e)))?;
+    let sql = render_delete(state, model, qualified_filter.clone(), returns_inline)?;
 
     if returns_inline || !params.return_data {
         return execute_mutation_result(
@@ -78,6 +77,35 @@ pub(in crate::handlers::crud) async fn execute_delete(
             Ok(MutationResultData::Rows(rows))
         })
         .await
+}
+
+fn render_delete(
+    state: &EngineState,
+    model: &ModelIr,
+    filter: Option<Expr>,
+    returns_inline: bool,
+) -> Result<SqlOutput, ProtocolError> {
+    let metadata = state.model_metadata(model);
+    let mut builder =
+        Delete::from_table(crate::metadata::model_table(model)).with_capacity(DeleteCapacity {
+            returning: usize::from(returns_inline) * metadata.scalar_markers().len(),
+        });
+    if let Some(filter) = filter {
+        builder = builder.filter(filter);
+    }
+
+    if returns_inline {
+        builder = builder.returning(metadata.scalar_markers().to_vec());
+    }
+
+    let delete = builder
+        .build()
+        .map_err(|e| ProtocolError::QueryPlanning(format!("Failed to build delete: {}", e)))?;
+
+    state
+        .dialect()
+        .render_delete_output_owned(delete)
+        .map_err(|e| ProtocolError::QueryPlanning(format!("Failed to render SQL: {}", e)))
 }
 
 /// [`execute_delete`] for a caller that answers with the returned rows, which
