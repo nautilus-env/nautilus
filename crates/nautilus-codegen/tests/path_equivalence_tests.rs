@@ -68,17 +68,30 @@ fn generated_rust_client_and_engine_paths_agree() {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, source).unwrap();
     }
-    let output = Command::new("cargo")
-        .args(["test", "--quiet", "--offline", "--manifest-path"])
-        .arg(manifest_path)
-        .args(["--test", "equivalence", "--", "--nocapture"])
-        .env("CARGO_TARGET_DIR", root.join("target/path-equivalence"))
-        .output()
-        .expect("failed to execute the generated Rust consumer");
-    assert!(
-        output.status.success(),
-        "generated consumer failed:\n{}\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr),
-    );
+    let span_test = "client::every_statement_runs_in_a_statement_span_in_every_mode";
+    for (name, filters) in [
+        ("equivalence", &[][..]),
+        ("statement spans", &["--ignored", "--exact", span_test][..]),
+    ] {
+        let output = Command::new("cargo")
+            .args(["test", "--quiet", "--offline", "--manifest-path"])
+            .arg(&manifest_path)
+            .args(["--test", "equivalence", "--", "--nocapture"])
+            .args(filters)
+            .env("CARGO_TARGET_DIR", root.join("target/path-equivalence"))
+            .output()
+            .expect("failed to execute the generated Rust consumer");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success(),
+            "generated consumer {name} failed:\n{stdout}\n{}",
+            String::from_utf8_lossy(&output.stderr),
+        );
+        if !filters.is_empty() {
+            assert!(
+                stdout.contains("running 1 test"),
+                "{span_test} did not run:\n{stdout}"
+            );
+        }
+    }
 }

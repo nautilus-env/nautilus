@@ -544,6 +544,7 @@ async fn generated_ids_fill_a_create_in_every_mode() {
 /// client sends it itself or through the in-process engine, with the fields
 /// of the database conventions and a failure marked on the span.
 #[tokio::test]
+#[ignore = "run separately by the path equivalence harness to isolate tracing callsites"]
 async fn every_statement_runs_in_a_statement_span_in_every_mode() {
     use futures::StreamExt;
 
