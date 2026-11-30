@@ -895,6 +895,10 @@ standard library's `typing` module.
 
 ### Fixed
 
+- Default functions validate their arguments. `uuid(4)` selects version 4
+  on every provider and `uuid(7)` is an alias for `uuidv7()` on PostgreSQL.
+  `autoincrement()`, `now()`, and `uuidv7()` take no arguments.
+
 - Generated Rust clients re-export `nautilus_core`, so consumers can import
   shared arguments such as `FindManyArgs` through the generated crate.
 

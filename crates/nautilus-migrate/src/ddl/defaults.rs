@@ -90,12 +90,26 @@ impl DdlGenerator {
             },
             DefaultValue::Function(func) => match func.name.as_str() {
                 "autoincrement" => Ok("AUTOINCREMENT".to_string()),
-                "uuid" => match self.provider {
+                "uuid" if matches!(func.args.as_slice(), [version] if version == "4") => match self.provider {
+                    DatabaseProvider::Postgres => Ok("gen_random_uuid()".to_string()),
+                    DatabaseProvider::Sqlite => Ok(concat!(
+                        "(lower(hex(randomblob(4))||'-'||hex(randomblob(2))||'-4'||",
+                        "substr(hex(randomblob(2)),2)||'-'||substr('89ab',(random() & 3)+1,1)||",
+                        "substr(hex(randomblob(2)),2)||'-'||hex(randomblob(6))))",
+                    ).to_string()),
+                    DatabaseProvider::Mysql => Ok(concat!(
+                        "(lower(concat(hex(random_bytes(4)),char(45),hex(random_bytes(2)),char(45,52),",
+                        "substr(hex(random_bytes(2)),2),char(45),hex((128 + (ord(random_bytes(1)) % 64))),",
+                        "hex(random_bytes(1)),char(45),hex(random_bytes(6)))))",
+                    ).to_string()),
+                },
+                "uuid" if func.args.is_empty() => match self.provider {
                     DatabaseProvider::Postgres => Ok("gen_random_uuid()".to_string()),
                     DatabaseProvider::Sqlite => Ok("(lower(hex(randomblob(4)))||'-'||lower(hex(randomblob(2)))||'-'||lower(hex(randomblob(2)))||'-'||lower(hex(randomblob(2)))||'-'||lower(hex(randomblob(6))))".to_string()),
                     DatabaseProvider::Mysql => Ok("(UUID())".to_string()),
                 },
-                "uuidv7" => match self.provider {
+                "uuid" | "uuidv7"
+                    if func.name == "uuidv7" || matches!(func.args.as_slice(), [version] if version == "7") => match self.provider {
                     DatabaseProvider::Postgres => Ok("uuidv7()".to_string()),
                     DatabaseProvider::Sqlite => Err(MigrationError::ValidationError(
                         "uuidv7() defaults are not supported by SQLite".to_string(),
@@ -104,6 +118,9 @@ impl DdlGenerator {
                         "uuidv7() defaults are not supported by MySQL".to_string(),
                     )),
                 },
+                "uuid" => Err(MigrationError::ValidationError(
+                    "uuid() takes no arguments or one integer version, 4 or 7".to_string(),
+                )),
                 "now" => match self.provider {
                     DatabaseProvider::Postgres | DatabaseProvider::Sqlite => {
                         Ok("CURRENT_TIMESTAMP".to_string())

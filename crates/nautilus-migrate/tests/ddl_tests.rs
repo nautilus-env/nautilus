@@ -100,6 +100,13 @@ model User {
         "sql: {}",
         table_stmt
     );
+    assert_eq!(
+        table_stmt,
+        &create_table_sql(
+            DatabaseProvider::Postgres,
+            &source.replace("uuidv7()", "uuid(7)")
+        ),
+    );
 }
 
 #[test]

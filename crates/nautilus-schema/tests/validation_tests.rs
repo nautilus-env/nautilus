@@ -758,6 +758,50 @@ model User {
     }
 }
 
+#[test]
+fn default_arguments_are_checked() {
+    for (ty, default, expected) in [
+        (
+            "Int",
+            "autoincrement(1)",
+            "autoincrement() takes no arguments",
+        ),
+        ("DateTime", "now(6)", "now() takes no arguments"),
+        ("Uuid", "uuidv7(7)", "uuidv7() takes no arguments"),
+        ("Uuid", "uuid(8)", "4 or 7"),
+        ("Uuid", "uuid(4, 7)", "4 or 7"),
+        ("Uuid", "uuid(\"7\")", "4 or 7"),
+    ] {
+        let source = format!("model Entry {{ id Int @id value {ty} @default({default}) }}");
+        let error = validation_error(&source);
+        assert!(error.contains(expected), "{default}: {error}");
+    }
+}
+
+#[test]
+fn an_explicit_uuid_version_is_checked_for_the_provider() {
+    for (provider, url, supports_v7) in [
+        ("postgresql", "postgres://localhost/db", true),
+        ("mysql", "mysql://localhost/db", false),
+        ("sqlite", "sqlite::memory:", false),
+    ] {
+        let source = format!(
+            r#"
+datasource db {{ provider = "{provider}" url = "{url}" }}
+model Entry {{ id Uuid @id @default(uuid(4)) }}
+"#
+        );
+        validate_schema(parse(&source).unwrap()).unwrap();
+        let v7 = source.replace("uuid(4)", "uuid(7)");
+        if supports_v7 {
+            validate_schema(parse(&v7).unwrap()).unwrap();
+        } else {
+            let error = validation_error(&v7);
+            assert!(error.contains("defaults are not supported"), "{error}");
+        }
+    }
+}
+
 fn validation_error(source: &str) -> String {
     match validate_schema(parse(source).unwrap()) {
         Err(SchemaError::Validation(msg, _)) => msg,

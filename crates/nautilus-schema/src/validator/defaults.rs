@@ -247,6 +247,13 @@ impl SchemaValidator<'_> {
         field_name: &str,
         model_name: &str,
     ) {
+        if matches!(func_name, "autoincrement" | "now" | "uuidv7") && !args.is_empty() {
+            self.errors.push_back(SchemaError::Validation(
+                format!("{func_name}() takes no arguments"),
+                span,
+            ));
+            return;
+        }
         match func_name {
             "autoincrement" => {
                 if !matches!(field_type, FieldType::Int | FieldType::BigInt) {
@@ -260,6 +267,21 @@ impl SchemaValidator<'_> {
                 }
             }
             "uuid" | "uuidv7" => {
+                let version = match args {
+                    [] => None,
+                    [Expr::Literal(Literal::Number(version, _))]
+                        if matches!(version.as_str(), "4" | "7") =>
+                    {
+                        Some(version.as_str())
+                    }
+                    _ => {
+                        self.errors.push_back(SchemaError::Validation(
+                            "uuid() takes no arguments or one integer version, 4 or 7".to_string(),
+                            span,
+                        ));
+                        return;
+                    }
+                };
                 if !matches!(field_type, FieldType::Uuid) {
                     self.errors.push_back(SchemaError::Validation(
                         format!(
@@ -270,7 +292,7 @@ impl SchemaValidator<'_> {
                     ));
                 }
 
-                if func_name == "uuidv7" {
+                if func_name == "uuidv7" || version == Some("7") {
                     let provider = self
                         .schema
                         .datasource()
