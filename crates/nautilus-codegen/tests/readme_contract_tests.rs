@@ -32,6 +32,10 @@ fn workspace_readme_documents_buffered_vs_streaming_reads() {
     assert!(readme.contains("`streamMany(...) -> AsyncIterable<Model>`"));
     assert!(readme.contains("`streamMany(...) -> Stream<Model>`"));
     assert!(readme.contains("`stream_many(...) -> Result<impl Stream<...>>`"));
+    let streaming = readme.split_once("### Streaming Reads").unwrap().1;
+    let streaming = streaming.split("### Transactions").next().unwrap();
+    assert!(streaming.contains("order_by: vec![User::id().asc()],"));
+    assert!(streaming.contains("std::pin::pin!(users)"));
 }
 
 #[test]

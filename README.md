@@ -836,7 +836,7 @@ use db::{
     Address, Client, Product, ProductCreateInput, Role, User, UserCreateInput, UserDeleteArgs,
     UserUpdateArgs, UserUpdateInput,
 };
-use nautilus_core::{FindManyArgs, FindUniqueArgs, IncludeRelation};
+use db::nautilus_core::{FindManyArgs, FindUniqueArgs, IncludeRelation};
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -1420,12 +1420,13 @@ try (Stream<User> users = client.user().streamMany(find -> find
 
 ```rust
 use futures::TryStreamExt;
-use nautilus_core::{FindManyArgs, OrderBy, OrderDir};
+use db::{User, nautilus_core::FindManyArgs};
 
-let mut users = User::nautilus(&client).stream_many(FindManyArgs {
-    order_by: vec![OrderBy::new("id", OrderDir::Asc)],
+let users = User::nautilus(&client).stream_many(FindManyArgs {
+    order_by: vec![User::id().asc()],
     ..Default::default()
 })?;
+let mut users = std::pin::pin!(users);
 
 while let Some(user) = users.try_next().await? {
     println!("{}", user.id);
