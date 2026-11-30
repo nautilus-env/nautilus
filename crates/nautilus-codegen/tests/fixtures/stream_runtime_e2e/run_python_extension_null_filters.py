@@ -2,12 +2,12 @@ import asyncio
 
 from pyclient import Nautilus
 from pyclient.errors import QueryError
+from postgres_extensions import install_test_extensions
 
 
 async def main():
     async with Nautilus() as db:
-        for extension in ('citext', 'ltree', 'hstore'):
-            await db.execute_raw(f'CREATE EXTENSION IF NOT EXISTS {extension}')
+        await install_test_extensions(db, "citext", "ltree", "hstore")
         await db.execute_raw(
             'CREATE TABLE "__TABLE__" (id INTEGER PRIMARY KEY, email_value CITEXT, '
             'route_value LTREE, attribute_value HSTORE)'

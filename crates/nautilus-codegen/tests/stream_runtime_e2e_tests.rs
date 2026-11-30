@@ -1015,6 +1015,13 @@ fn run_generated_python_with(
     if pydantic_stub {
         fs::write(root.join("pydantic.py"), PYDANTIC_STUB).unwrap();
     }
+    if postgres {
+        fs::write(
+            root.join("postgres_extensions.py"),
+            include_str!("fixtures/stream_runtime_e2e/postgres_extensions.py"),
+        )
+        .unwrap();
+    }
     let (runner_name, runner_source) = runner;
     let runner_path = root.join(runner_name);
     fs::write(&runner_path, runner_source).unwrap();
