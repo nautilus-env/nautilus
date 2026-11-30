@@ -137,9 +137,6 @@ pub(super) struct PythonFieldSets {
 }
 
 /// The operator `TypedDict` that accompanies a numeric column's own type.
-///
-/// One per operand type rather than a generic alias: a generic `TypedDict`
-/// needs Python 3.11, and the generated clients target older interpreters too.
 fn numeric_operator_type_name(base_python_type: &str) -> String {
     match base_python_type {
         "int" => "IntFieldUpdate".to_string(),

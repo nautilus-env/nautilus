@@ -544,6 +544,12 @@ which the engine rejects inside an include. Rust removes the corresponding
 fields and builder methods from `IncludeRelation`. Use `take` and `skip` to
 page children within an include.
 
+### ⚠️ Breaking — Python 3.11 minimum
+
+The PyPI packages and generated Python clients require Python 3.11 or later.
+Generated client types use `Never`, `Required`, and `NotRequired` from the
+standard library's `typing` module.
+
 ### Added
 
 - **Find references, rename, outline and folding in the editor.** The

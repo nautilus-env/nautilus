@@ -12,7 +12,7 @@ name = "nautilus-orm-PLATFORM"
 version = "0.0.0-dev"
 description = "Nautilus ORM binary for PLATFORM"
 license = { text = "MIT OR Apache-2.0" }
-requires-python = ">=3.9"
+requires-python = ">=3.11"
 
 [tool.hatch.build.targets.wheel]
 packages = ["nautilus"]

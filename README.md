@@ -87,6 +87,8 @@ are separate from the generator's own dependencies.
 
 ### Python
 
+The PyPI package and generated clients require Python 3.11 or later.
+
 ```bash
 pip install nautilus-orm
 ```
