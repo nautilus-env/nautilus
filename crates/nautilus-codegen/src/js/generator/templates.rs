@@ -20,6 +20,10 @@ pub static JS_TEMPLATES: std::sync::LazyLock<Tera> = std::sync::LazyLock::new(||
             include_str!("../../../templates/js/model/input.d.ts.tera"),
         ),
         (
+            "model/shared.d.ts.tera",
+            include_str!("../../../templates/js/model/shared.d.ts.tera"),
+        ),
+        (
             "model/events.d.ts.tera",
             include_str!("../../../templates/js/model/events.d.ts.tera"),
         ),

@@ -1,4 +1,4 @@
-use super::support::{generated_python_file, validate};
+use super::support::{generated_named_file, generated_python_file, validate};
 use nautilus_codegen::generator::generate_all_models;
 use nautilus_codegen::java::generate_java_client;
 use nautilus_codegen::js::generate_all_js_models;
@@ -38,14 +38,15 @@ model User {
         .find(|(name, _)| name == "user.d.ts")
         .map(|(_, code)| code.as_str())
         .expect("user declaration missing");
-    assert!(js_dts.contains("export interface VectorFilter {"));
+    let shared = generated_named_file(&dts_models, "_shared.types.d.ts");
+    assert!(shared.contains("export interface VectorFilter {"));
     // With the `vector` extension declared, the filter accepts the wrapper
     // `Vector` instance or the raw `number[]` via the `VectorInput` union.
-    assert!(js_dts.contains("equals?: VectorInput;"));
-    assert!(js_dts.contains("not?:    VectorInput;"));
-    assert!(js_dts.contains("isNull?: boolean;"));
+    assert!(shared.contains("equals?: VectorInput;"));
+    assert!(shared.contains("not?:    VectorInput;"));
+    assert!(shared.contains("isNull?: boolean;"));
     assert!(js_dts.contains("embedding?: VectorInput | VectorFilter;"));
-    assert!(js_dts.contains("export type VectorMetric = 'l2' | 'innerProduct' | 'cosine';"));
+    assert!(shared.contains("export type VectorMetric = 'l2' | 'innerProduct' | 'cosine';"));
     assert!(js_dts.contains("export type UserVectorFieldKeys = 'embedding';"));
     assert!(js_dts.contains("export interface UserNearestInput {"));
     assert!(js_dts.contains("nearest?:  UserNearestInput;"));

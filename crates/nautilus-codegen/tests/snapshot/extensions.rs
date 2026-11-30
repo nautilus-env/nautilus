@@ -34,13 +34,14 @@ model User {
         .find(|(name, _)| name == "user.d.ts")
         .map(|(_, code)| code.as_str())
         .expect("user declaration missing");
-    assert!(js_dts.contains("export interface HstoreFilter {"));
-    assert!(js_dts.contains("export type HstoreValue = Record<string, string | null>;"));
+    let shared = generated_named_file(&dts_models, "_shared.types.d.ts");
+    assert!(shared.contains("export interface HstoreFilter {"));
+    assert!(shared.contains("export type HstoreValue = Record<string, string | null>;"));
     // With the `hstore` extension declared, filter inputs accept the generated
     // wrapper or the raw `HstoreValue` payload via the `HstoreInput` union.
-    assert!(js_dts.contains("equals?: HstoreInput;"));
-    assert!(js_dts.contains("not?:    HstoreInput;"));
-    assert!(js_dts.contains("isNull?: boolean;"));
+    assert!(shared.contains("equals?: HstoreInput;"));
+    assert!(shared.contains("not?:    HstoreInput;"));
+    assert!(shared.contains("isNull?: boolean;"));
     assert!(js_dts.contains("meta?: HstoreInput | HstoreFilter | null;"));
 
     let py_models = generate_all_python_models(&ir, false, 1)

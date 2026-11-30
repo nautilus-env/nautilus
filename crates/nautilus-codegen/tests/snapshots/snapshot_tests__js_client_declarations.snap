@@ -17,12 +17,16 @@ import type {
 } from './_internal/_events.js';
 import type { QueryEvent, QueryListener } from './_internal/_observability.js';
 import { IsolationLevel } from './_internal/_transaction.js';
-import type { TransactionClient } from './_internal/_transaction.js';
+import type { TransactionClient as RuntimeTransactionClient } from './_internal/_transaction.js';
 import type { UserDelegate } from './models/user.js';
 export { EventPhase, StopPropagation } from './_internal/_events.js';
 export { Interval } from './_internal/_interval.js';
 export { Sql, join, raw, sql } from './_internal/_raw.js';
 export * from './models/index.js';
+
+export interface TransactionClient extends RuntimeTransactionClient {
+  readonly user: UserDelegate;
+}
 
 export declare class Nautilus extends NautilusClient {
   readonly user: UserDelegate;
@@ -55,5 +59,4 @@ export type {
   QueryEvent,
   QueryListener,
   TransactionBatchOperation,
-  TransactionClient,
 };

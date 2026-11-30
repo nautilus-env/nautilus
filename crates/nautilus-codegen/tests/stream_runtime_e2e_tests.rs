@@ -570,6 +570,36 @@ fn generated_js_declarations_compile() {
 }
 
 #[test]
+fn generated_js_relations_and_transaction_delegates_compile() {
+    let Some(dependencies) = typescript_dependencies() else {
+        return;
+    };
+    check_typescript_consumer(
+        &dependencies,
+        &validate(include_str!("fixtures/schemas/blog_relations.nautilus")),
+        r#"
+import { Nautilus, type PostModel, type StringFilter, type TransactionClient } from './jsclient/index.js';
+
+const db = new Nautilus();
+const displayName: StringFilter = { startsWith: 'A' };
+async function read(tx: TransactionClient): Promise<PostModel[]> {
+    await tx.user.findMany({
+        where: { displayName },
+        include: { posts: { where: { authorId: 1 }, take: 2, include: { comments: true } } },
+    });
+    // @ts-expect-error unknown field of the included model
+    await tx.user.findMany({ include: { posts: { where: { displayName } } } });
+    // @ts-expect-error the transaction has only generated model delegates
+    await tx.missing.findMany();
+    return tx.post.findMany();
+}
+const result: Promise<PostModel[]> = db.$transaction(read);
+"#,
+        "generated declarations for relations and transactions",
+    );
+}
+
+#[test]
 fn generated_js_enum_filters_compile() {
     let Some(dependencies) = typescript_dependencies() else {
         return;

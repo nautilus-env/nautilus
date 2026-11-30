@@ -1,4 +1,7 @@
-use super::support::{generated_java_file, generated_python_file, python_runtime_codec, validate};
+use super::support::{
+    generated_java_file, generated_named_file, generated_python_file, python_runtime_codec,
+    validate,
+};
 use nautilus_codegen::generator::generate_all_models;
 use nautilus_codegen::java::generate_java_client;
 use nautilus_codegen::js::generate_all_js_models;
@@ -212,9 +215,10 @@ model User {
     assert!(js_model.contains("_objectEqualityRequiresExplicitEquals"));
     assert!(js_model.contains("Use { equals: ... } for object equality filters."));
     assert!(js_model.contains("const actualOp = op === 'equals' ? 'eq' : op;"));
-    assert!(js_dts.contains("export type JsonValue = JsonPrimitive | JsonObject | JsonValue[];"));
-    assert!(js_dts.contains("export interface JsonFilter {"));
-    assert!(js_dts.contains("equals?: JsonValue;"));
+    let shared = generated_named_file(&dts_models, "_shared.types.d.ts");
+    assert!(shared.contains("export type JsonValue = JsonPrimitive | JsonObject | JsonValue[];"));
+    assert!(shared.contains("export interface JsonFilter {"));
+    assert!(shared.contains("equals?: JsonValue;"));
     assert!(js_dts.contains("payload?: JsonScalarOrArray | JsonFilter;"));
 
     let py_models = generate_all_python_models(&ir, false, 1)

@@ -191,13 +191,17 @@ fn the_typescript_where_input_takes_enum_filters() {
         update.contains(&"  history?: Status[] | ListUpdate<Status>;"),
         "{task}"
     );
-    let filter = declaration(task, "export interface EnumFilter<T> {");
+    let (_, shared) = declarations
+        .iter()
+        .find(|(name, _)| name == "_shared.types.d.ts")
+        .expect("shared declarations missing");
+    let filter = declaration(shared, "export interface EnumFilter<T> {");
     for expected in [
         "  in?:     T[];",
         "  notIn?:  T[];",
         "  not?:    T;",
         "  isNull?: boolean;",
     ] {
-        assert!(filter.contains(&expected), "{expected}:\n{task}");
+        assert!(filter.contains(&expected), "{expected}:\n{shared}");
     }
 }

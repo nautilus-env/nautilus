@@ -17,140 +17,25 @@ import type { {% for t in ext.types %}{{ t }}, {{ t }}Input{% if not loop.last %
 {%- endfor %}
 {%- endif %}
 
-export type JsonPrimitive = string | number | boolean | null;
-export type JsonValue = JsonPrimitive | JsonObject | JsonValue[];
-export interface JsonObject {
-  [key: string]: JsonValue;
-}
-export type JsonScalarOrArray = JsonPrimitive | JsonValue[];
-export type HstoreValue = Record<string, string | null>;
+import type {
+  ComparableFilter, DateFilter, EnumFilter, EqualityFilter, HstoreFilter, HstoreValue,
+  JsonFilter, JsonScalarOrArray, JsonValue, ListFilter, ListUpdate, NullFilter, NumberFilter,
+  SortOrder, StringFilter, VectorFilter, VectorMetric,
+} from './_shared.types.js';
+{%- for relation in related_models %}
+import type {
+  {{ relation.name }}IncludeInput, {{ relation.name }}Model, {{ relation.name }}OmitInput,
+  {{ relation.name }}OrderByInput, {{ relation.name }}WhereInput,
+} from './{{ relation.module }}.js';
+{%- endfor %}
+export type * from './_shared.types.js';
 
-export interface NullFilter {
-  isNull?: boolean;
-  isNotNull?: boolean;
-}
-
-export interface StringFilter {
-  equals?:     string;
-  contains?:   string;
-  startsWith?: string;
-  endsWith?:   string;
-  in?:         string[];
-  notIn?:      string[];
-  not?:        string;
-  isNull?:     boolean;
-  /**
-   * `'insensitive'` makes every operator of the filter ignore case: the
-   * database lowers both sides, and SQLite lowers only ASCII letters.
-   */
-  mode?:       'default' | 'insensitive';
-}
-
-export interface NumberFilter {
-  lt?:     number;
-  lte?:    number;
-  gt?:     number;
-  gte?:    number;
-  in?:     number[];
-  notIn?:  number[];
-  not?:    number;
-  isNull?: boolean;
-}
-
-export interface DateFilter {
-  lt?:     Date;
-  lte?:    Date;
-  gt?:     Date;
-  gte?:    Date;
-  in?:     Date[];
-  notIn?:  Date[];
-  not?:    Date;
-  isNull?: boolean;
-}
-
-{% if has_comparable_filter -%}
-export interface ComparableFilter<T> {
-  lt?:     T;
-  lte?:    T;
-  gt?:     T;
-  gte?:    T;
-  in?:     T[];
-  notIn?:  T[];
-  not?:    T;
-  isNull?: boolean;
-}
-
-{% endif -%}
-{% if has_equality_filter -%}
-export interface EqualityFilter<T> {
-  in?:     T[];
-  notIn?:  T[];
-  not?:    T;
-  isNull?: boolean;
-}
-
-{% endif -%}
-export interface JsonFilter {
-  equals?: JsonValue;
-  not?:    JsonValue;
-  isNull?: boolean;
-}
-
-export interface HstoreFilter {
-  equals?: {% if has_hstore_extension %}HstoreInput{% else %}HstoreValue{% endif %};
-  not?:    {% if has_hstore_extension %}HstoreInput{% else %}HstoreValue{% endif %};
-  isNull?: boolean;
-}
-
-export interface VectorFilter {
-  equals?: {% if has_vector_extension %}VectorInput{% else %}number[]{% endif %};
-  not?:    {% if has_vector_extension %}VectorInput{% else %}number[]{% endif %};
-  isNull?: boolean;
-}
-{%- if has_enums %}
-
-export interface EnumFilter<T> {
-  in?:     T[];
-  notIn?:  T[];
-  not?:    T;
-  isNull?: boolean;
-}
-{%- endif %}
-
-{%- if has_list_filters %}
-
-/**
- * Filters of a list field, all of which have to hold. A list never written
- * reads back empty and counts as empty: `isEmpty` holds for it and `has` does
- * not, so `NOT` of `has` does.
- */
-export interface ListFilter<T> {
-  has?:      T;
-  hasEvery?: T[];
-  hasSome?:  T[];
-  isEmpty?:  boolean;
-}
-
-/**
- * Update operators of a list field. `set` writes the list given; `push`
- * appends an element, or a list of elements, to the list the row holds. The
- * database appends, so concurrent pushes all land. Name one operator at a time.
- */
-export interface ListUpdate<T> {
-  set?:  T[];
-  push?: T | T[];
-}
-{%- endif %}
-
-export type VectorMetric = 'l2' | 'innerProduct' | 'cosine';
 export type {{ model_name }}VectorFieldKeys = {% if has_vector_fields %}{% for name in vector_field_names %}'{{ name }}'{% if not loop.last %} | {% endif %}{% endfor %}{% else %}never{% endif %};
 export interface {{ model_name }}NearestInput {
   field:  {{ model_name }}VectorFieldKeys;
   query:  {% if has_vector_extension %}VectorInput{% else %}number[]{% endif %};
   metric: VectorMetric;
 }
-
-export type SortOrder = 'asc' | 'desc';
 
 export interface {{ model_name }}Model {
 {%- for f in scalar_fields %}
@@ -291,14 +176,14 @@ export type {{ model_name }}Selected<S extends {{ model_name }}SelectInput> = Pi
 
 export interface {{ model_name }}IncludeInput {
 {%- for field in include_fields %}
-  {{ field.name }}?: boolean | FindMany{{ field.target_model }}ArgsFrom{{ model_name }};
+  {{ field.name }}?: boolean | {% if field.is_array %}FindMany{{ field.target_model }}ArgsFrom{{ model_name }}{% else %}Omit<FindMany{{ field.target_model }}ArgsFrom{{ model_name }}, 'take' | 'skip'>{% endif %};
 {%- endfor %}
 {%- if counted_relations %}
   _count?: boolean | {{ model_name }}RelationCountArgs;
 {%- endif %}
 }
 
-{%- for field in include_fields %}
+{%- for field in include_arg_fields %}
 export interface FindMany{{ field.target_model }}ArgsFrom{{ model_name }} {
   where?:    {{ field.target_model }}WhereInput;
   orderBy?:  {{ field.target_model }}OrderByInput | {{ field.target_model }}OrderByInput[];
@@ -311,6 +196,8 @@ export interface FindMany{{ field.target_model }}ArgsFrom{{ model_name }} {
 }
 {%- endfor %}
 
+{%- else %}
+export type {{ model_name }}IncludeInput = Record<string, never>;
 {%- endif %}
 
 export interface {{ model_name }}UpsertInput {

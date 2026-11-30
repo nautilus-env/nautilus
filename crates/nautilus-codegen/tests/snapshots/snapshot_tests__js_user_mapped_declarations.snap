@@ -7,84 +7,19 @@ expression: snapshot_value
 import type { NautilusClient } from '../_internal/_client.js';
 import type { CrudEventContext, ModelEventContexts, ModelEventToken } from '../_internal/_events.js';
 
-export type JsonPrimitive = string | number | boolean | null;
-export type JsonValue = JsonPrimitive | JsonObject | JsonValue[];
-export interface JsonObject {
-  [key: string]: JsonValue;
-}
-export type JsonScalarOrArray = JsonPrimitive | JsonValue[];
-export type HstoreValue = Record<string, string | null>;
+import type {
+  ComparableFilter, DateFilter, EnumFilter, EqualityFilter, HstoreFilter, HstoreValue,
+  JsonFilter, JsonScalarOrArray, JsonValue, ListFilter, ListUpdate, NullFilter, NumberFilter,
+  SortOrder, StringFilter, VectorFilter, VectorMetric,
+} from './_shared.types.js';
+export type * from './_shared.types.js';
 
-export interface NullFilter {
-  isNull?: boolean;
-  isNotNull?: boolean;
-}
-
-export interface StringFilter {
-  equals?:     string;
-  contains?:   string;
-  startsWith?: string;
-  endsWith?:   string;
-  in?:         string[];
-  notIn?:      string[];
-  not?:        string;
-  isNull?:     boolean;
-  /**
-   * `'insensitive'` makes every operator of the filter ignore case: the
-   * database lowers both sides, and SQLite lowers only ASCII letters.
-   */
-  mode?:       'default' | 'insensitive';
-}
-
-export interface NumberFilter {
-  lt?:     number;
-  lte?:    number;
-  gt?:     number;
-  gte?:    number;
-  in?:     number[];
-  notIn?:  number[];
-  not?:    number;
-  isNull?: boolean;
-}
-
-export interface DateFilter {
-  lt?:     Date;
-  lte?:    Date;
-  gt?:     Date;
-  gte?:    Date;
-  in?:     Date[];
-  notIn?:  Date[];
-  not?:    Date;
-  isNull?: boolean;
-}
-
-export interface JsonFilter {
-  equals?: JsonValue;
-  not?:    JsonValue;
-  isNull?: boolean;
-}
-
-export interface HstoreFilter {
-  equals?: HstoreValue;
-  not?:    HstoreValue;
-  isNull?: boolean;
-}
-
-export interface VectorFilter {
-  equals?: number[];
-  not?:    number[];
-  isNull?: boolean;
-}
-
-export type VectorMetric = 'l2' | 'innerProduct' | 'cosine';
 export type UserVectorFieldKeys = never;
 export interface UserNearestInput {
   field:  UserVectorFieldKeys;
   query:  number[];
   metric: VectorMetric;
 }
-
-export type SortOrder = 'asc' | 'desc';
 
 export interface UserModel {
   /** @id @default(autoincrement()) @map("user_id") */
@@ -138,6 +73,7 @@ export type UserSelected<S extends UserSelectInput> = Pick<
   UserModel,
   UserPrimaryKeyKeys | UserTruthySelectKeys<S>
 >;
+export type UserIncludeInput = Record<string, never>;
 
 export interface UserUpsertInput {
   create: UserCreateInput;

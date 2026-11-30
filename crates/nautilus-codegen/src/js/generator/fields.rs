@@ -101,8 +101,6 @@ pub(super) struct JsFieldSets {
     pub(super) order_by: Vec<JsOrderByFieldContext>,
     pub(super) numeric: Vec<JsAggregateFieldContext>,
     pub(super) min_max: Vec<JsAggregateFieldContext>,
-    /// Some list field takes `ListFilter` and `ListUpdate`.
-    pub(super) has_list_filters: bool,
 }
 
 pub(super) fn build_scalar_fields(
@@ -122,7 +120,6 @@ pub(super) fn build_scalar_fields(
         let list_element_type = scalar
             .takes_list_filters()
             .then(|| input_element_type.clone());
-        sets.has_list_filters |= list_element_type.is_some();
         let input_ts_type = exact_input_ts_type(field, input_element_type);
         let raw_base_type = get_base_ts_type(field, &ir.enums);
         let auto_generated = scalar.is_generated_on_insert();

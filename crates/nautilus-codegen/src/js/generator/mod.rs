@@ -9,7 +9,7 @@ use serde::Serialize;
 use tera::Context;
 
 use fields::build_scalar_fields;
-use relations::{build_include_fields, build_relation_fields};
+use relations::{build_include_fields, build_relation_fields, include_arg_fields, related_models};
 use templates::render;
 
 mod client;
@@ -65,7 +65,14 @@ fn generate_js_model_with_registry(
     context.insert("create_input_fields", &fields.create_input);
     context.insert("update_input_fields", &fields.update_input);
     context.insert("order_by_fields", &fields.order_by);
-    context.insert("include_fields", &build_include_fields(&view));
+    let includes = build_include_fields(&view);
+    let include_args = include_arg_fields(&includes);
+    context.insert("include_fields", &includes);
+    context.insert("include_arg_fields", &include_args);
+    context.insert(
+        "related_models",
+        &related_models(&include_args, view.logical_name()),
+    );
     context.insert("counted_relations", &view.counted_relations());
     context.insert("has_includes", &!view.relations.is_empty());
     context.insert("numeric_fields", &fields.numeric);
@@ -77,28 +84,15 @@ fn generate_js_model_with_registry(
     for (flag, value) in extensions.template_flags() {
         context.insert(&flag, &value);
     }
-    let scalar_type_used = |wanted: &[ScalarType], single_only: bool| {
-        view.scalars.iter().any(|scalar| {
-            (!single_only || !scalar.field.is_array)
-                && matches!(scalar.field.field_type, ResolvedFieldType::Scalar(s) if wanted.contains(&s))
-        })
-    };
     context.insert(
         "has_interval",
-        &scalar_type_used(&[ScalarType::Interval], false),
+        &view.scalars.iter().any(|scalar| {
+            matches!(
+                scalar.field.field_type,
+                ResolvedFieldType::Scalar(ScalarType::Interval)
+            )
+        }),
     );
-    context.insert(
-        "has_comparable_filter",
-        &scalar_type_used(
-            &[ScalarType::Date, ScalarType::Time, ScalarType::Interval],
-            true,
-        ),
-    );
-    context.insert(
-        "has_equality_filter",
-        &scalar_type_used(&[ScalarType::Inet, ScalarType::Cidr], true),
-    );
-    context.insert("has_list_filters", &fields.has_list_filters);
     context.insert("has_enums", &!view.enum_imports.is_empty());
     context.insert("enum_imports", &view.enum_imports);
     context.insert(
@@ -165,6 +159,16 @@ pub(crate) fn generate_all_js_models_with_registry(
 
     let mut js_models: Vec<GeneratedFile> = pairs.iter().map(|(js, _)| js.clone()).collect();
     let mut dts_models: Vec<GeneratedFile> = pairs.iter().map(|(_, dts)| dts.clone()).collect();
+    if !dts_models.is_empty() {
+        let mut context = Context::new();
+        for (flag, value) in extensions.template_flags() {
+            context.insert(&flag, &value);
+        }
+        dts_models.push((
+            "_shared.types.d.ts".to_string(),
+            render("model/shared.d.ts.tera", &context)?,
+        ));
+    }
 
     js_models.sort_by(|a, b| a.0.cmp(&b.0));
     dts_models.sort_by(|a, b| a.0.cmp(&b.0));

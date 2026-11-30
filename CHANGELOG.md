@@ -895,6 +895,10 @@ standard library's `typing` module.
 
 ### Fixed
 
+- Generated TypeScript clients with related models type-check in strict mode
+  with library checking enabled. `$transaction` callbacks expose the schema's
+  typed model delegates.
+
 - Generated Rust clients compile for schemas with lists of enum or composite
   fields, including enums used inside composite fields.
 

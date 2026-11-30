@@ -3,6 +3,7 @@
 use crate::model_view::ModelView;
 use heck::{ToLowerCamelCase, ToSnakeCase};
 use serde::Serialize;
+use std::collections::BTreeMap;
 
 use super::fields::JsFieldContext;
 
@@ -69,6 +70,38 @@ pub(super) fn build_include_fields(view: &ModelView<'_>) -> Vec<JsIncludeFieldCo
             target_snake: relation.target_model_name().to_snake_case(),
             target_camel: relation.target_model_name().to_lower_camel_case(),
             is_array: relation.is_array(),
+        })
+        .collect()
+}
+
+pub(super) fn include_arg_fields(fields: &[JsIncludeFieldContext]) -> Vec<&JsIncludeFieldContext> {
+    let mut targets = BTreeMap::new();
+    for field in fields {
+        if field.is_array {
+            targets.insert(&field.target_model, field);
+        } else {
+            targets.entry(&field.target_model).or_insert(field);
+        }
+    }
+    targets.into_values().collect()
+}
+
+#[derive(Serialize)]
+pub(super) struct RelatedModel<'a> {
+    name: &'a str,
+    module: String,
+}
+
+pub(super) fn related_models<'a>(
+    fields: &[&'a JsIncludeFieldContext],
+    model_name: &str,
+) -> Vec<RelatedModel<'a>> {
+    fields
+        .iter()
+        .filter(|field| field.target_model != model_name)
+        .map(|field| RelatedModel {
+            name: &field.target_model,
+            module: field.target_snake.clone(),
         })
         .collect()
 }
