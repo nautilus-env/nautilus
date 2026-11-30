@@ -895,6 +895,9 @@ standard library's `typing` module.
 
 ### Fixed
 
+- MySQL schema diff treats zero-padded `TIME` default fractions returned by
+  the database as the same time literal.
+
 - Default functions validate their arguments. `uuid(4)` selects version 4
   on every provider and `uuid(7)` is an alias for `uuidv7()` on PostgreSQL.
   `autoincrement()`, `now()`, and `uuidv7()` take no arguments.

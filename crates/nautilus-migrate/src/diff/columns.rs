@@ -1,13 +1,15 @@
 //! Column-level diff pass: additions, drops, and the per-column type,
 //! nullability, identity, default, generation-expression and CHECK comparisons.
 
-use nautilus_schema::ir::{FieldIr, ResolvedFieldType};
+use nautilus_schema::ir::{FieldIr, ResolvedFieldType, ScalarType};
 
 use super::DiffAccumulator;
 use crate::change::Change;
 use crate::ddl::DatabaseProvider;
 use crate::live::LiveTable;
-use crate::normalize::defaults::{normalize_default, normalize_enum_default};
+use crate::normalize::defaults::{
+    normalize_default, normalize_enum_default, normalize_mysql_time_default,
+};
 use crate::normalize::predicates::{normalize_check_expr, normalize_generated_expr};
 use crate::normalize::types::column_types_match;
 use nautilus_core::TableName;
@@ -116,6 +118,13 @@ impl DiffAccumulator {
                 let normalize = |sql: &str| {
                     if matches!(field.field_type, ResolvedFieldType::Enum { .. }) {
                         normalize_enum_default(sql, self.provider)
+                    } else if self.provider == DatabaseProvider::Mysql
+                        && matches!(
+                            field.field_type,
+                            ResolvedFieldType::Scalar(ScalarType::Time)
+                        )
+                    {
+                        normalize_mysql_time_default(sql)
                     } else {
                         normalize_default(sql)
                     }

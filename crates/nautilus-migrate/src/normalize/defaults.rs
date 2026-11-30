@@ -28,6 +28,18 @@ pub(crate) fn normalize_default(s: &str) -> String {
     strip_outer_parens(&lowered)
 }
 
+/// MySQL pads literal TIME defaults to the precision of the column.
+pub(crate) fn normalize_mysql_time_default(s: &str) -> String {
+    let normalized = normalize_default(s);
+    normalized
+        .strip_prefix('\'')
+        .and_then(|literal| literal.strip_suffix('\''))
+        .and_then(nautilus_core::parse_time)
+        .map_or(normalized, |time| {
+            format!("'{}'", nautilus_core::IsoTime(time))
+        })
+}
+
 pub(crate) fn normalize_enum_default(s: &str, provider: DatabaseProvider) -> String {
     let s = strip_outer_parens(s.trim());
     if provider != DatabaseProvider::Postgres {
@@ -59,6 +71,27 @@ pub(crate) fn normalize_enum_default(s: &str, provider: DatabaseProvider) -> Str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mysql_time_default_padding_is_not_a_change() {
+        for (declared, inspected) in [
+            ("'08:30:00'", "'08:30:00.000000'"),
+            ("'16:30:00.25'", "'16:30:00.250000'"),
+        ] {
+            assert_eq!(
+                normalize_mysql_time_default(declared),
+                normalize_mysql_time_default(inspected)
+            );
+        }
+        assert_ne!(
+            normalize_mysql_time_default("'08:30:00.1'"),
+            normalize_mysql_time_default("'08:30:00.000001'")
+        );
+        assert_eq!(
+            normalize_mysql_time_default("CURRENT_TIME(6)"),
+            "current_time(6)"
+        );
+    }
 
     #[test]
     fn pg_default_strips_cast() {

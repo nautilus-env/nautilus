@@ -57,7 +57,7 @@ type {composite} {{
         r#"model Shift {{
   id        Int        @id
   day       Date       @default("2026-01-01")
-  starts    Time
+  starts    Time       @default("08:30:00")
   startsAt  DateTimeTz @default(now())
   touchedAt DateTimeTz @updatedAt
   seats     SmallInt   @default(2)
