@@ -1125,15 +1125,24 @@ class PostDelegate:
         Returns:
             The matching ``Post`` instance, or ``None``.
         """
-        if select is not None or include is not None or omit is not None:
-            return self.find_first(where=where, select=select, include=include, omit=omit)
-
         payload: Dict[str, Any] = {
             "protocolVersion": PROTOCOL_VERSION,
             "model": "Post",
             "filter": _process_where_filters(where, _Post_py_to_db),
         }
+        args: Dict[str, Any] = {}
+        if select is not None:
+            args["select"] = _serialize_post_select(select)
+        if include is not None:
+            args["include"] = _serialize_post_include(include)
+        if omit is not None:
+            args["omit"] = _serialize_post_omit(omit)
+        if args:
+            payload["args"] = args
         result = self._client._sync_rpc("query.findUnique", payload)
+        if select is not None:
+            projections = _post_projections(result)
+            return projections[0] if projections else None
         return _post_first(result)
 
     @overload

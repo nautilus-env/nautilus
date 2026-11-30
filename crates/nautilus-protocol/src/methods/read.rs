@@ -58,6 +58,10 @@ pub struct FindUniqueParams {
     pub protocol_version: u32,
     pub model: String,
     pub filter: Value,
+    /// Optional `select`, `include` and `omit` of the row; no other argument
+    /// applies to a single row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub args: Option<Value>,
     /// Optional transaction ID.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub transaction_id: Option<String>,

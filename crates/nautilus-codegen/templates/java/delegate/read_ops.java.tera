@@ -86,27 +86,44 @@
         return rawRow(JsonSupport.firstDataRow(result));
     }
 
+    /**
+     * A {@code query.findUnique} request: the where clause is the unique
+     * filter, every other argument goes into {@code args}, where the engine
+     * takes {@code select}, {@code include} and {@code omit} and refuses the
+     * rest.
+     */
+    private ObjectNode uniqueRequest({{ dsl_name }}.FindManyArgs args) {
+        ObjectNode request = request();
+        request.set("filter", args.whereNode());
+        ObjectNode rest = args.node().deepCopy();
+        rest.remove("where");
+        if (!rest.isEmpty()) {
+            request.set("args", rest);
+        }
+        return request;
+    }
+
     private {{ model_name }} findUniqueInternal({{ dsl_name }}.FindManyArgs args) {
         {{ dsl_name }}.FindManyArgs actual = orEmpty(args);
-        ObjectNode argsNode = actual.node();
-        rejectSelect(argsNode);
-        if (argsNode.size() == 1 && argsNode.has("where")) {
-            ObjectNode request = request();
-            request.set("filter", actual.whereNode());
-            JsonNode result = rpc("query.findUnique", request);
-            JsonNode row = JsonSupport.firstDataRow(result);
-            return row == null || row.isNull() ? null : {{ model_name }}.fromJsonNode(row);
-        }
-        return findFirstInternal(actual);
+        rejectSelect(actual.node());
+        JsonNode result = rpc("query.findUnique", uniqueRequest(actual));
+        JsonNode row = JsonSupport.firstDataRow(result);
+        return row == null || row.isNull() ? null : {{ model_name }}.fromJsonNode(row);
     }
 
     private <R> R findUniqueSelectInternal(
         {{ dsl_name }}.FindManyArgs args,
         Function<{{ projection_name }}, R> mapper
     ) {
-        return findFirstSelectInternal(args, mapper);
+        {{ dsl_name }}.FindManyArgs actual = orEmpty(args);
+        requireSelect(actual.node());
+        JsonNode result = rpc("query.findUnique", uniqueRequest(actual));
+        return mapRow(JsonSupport.firstDataRow(result), {{ projection_name }}::fromJsonNode, mapper);
     }
 
     private JsonNode findUniqueSelectRawInternal({{ dsl_name }}.FindManyArgs args) {
-        return findFirstSelectRawInternal(args);
+        {{ dsl_name }}.FindManyArgs actual = orEmpty(args);
+        requireSelect(actual.node());
+        JsonNode result = rpc("query.findUnique", uniqueRequest(actual));
+        return rawRow(JsonSupport.firstDataRow(result));
     }

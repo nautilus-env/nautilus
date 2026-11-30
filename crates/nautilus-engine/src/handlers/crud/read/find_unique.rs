@@ -13,16 +13,19 @@ use nautilus_connector::Row;
 use nautilus_core::{Expr, Select, SelectCapacity, SelectItem};
 use nautilus_dialect::{Sql, SqlOutput};
 use nautilus_protocol::{
-    FindUniqueParams, ProtocolError, ResultJson, RowFormat, RpcRequest, check_protocol_version,
+    FindManyParams, FindUniqueParams, ProtocolError, ResultJson, RowFormat, RpcRequest,
+    check_protocol_version,
 };
 use nautilus_schema::ir::ModelIr;
 use serde_json::Value as JsonValue;
 
-use super::find_many::execute_find_many_typed;
+use super::find_many::{execute_find_many_params, execute_find_many_typed};
 use super::plan::find_unique_plan_key;
 use crate::conversion::{ValueHint, data_result, normalize_rows_with_hints};
 use crate::filter::qualify_filter_columns;
-use crate::handlers::crud::common::{ensure_unique_filter, parse_and_qualify_model_filter};
+use crate::handlers::crud::common::{
+    ensure_unique_expr, ensure_unique_filter, parse_and_qualify_model_filter, protocol_filter_body,
+};
 use crate::handlers::{get_model_or_error, parse_params};
 use crate::plan_cache::{CachedReadPlan, extract_simple_eq_filter};
 use crate::state::EngineState;
@@ -133,6 +136,8 @@ pub(in crate::handlers) async fn execute_find_unique_typed(
     args: &nautilus_core::FindUniqueArgs,
     transaction_id: Option<&str>,
 ) -> Result<Vec<Row>, ProtocolError> {
+    let model = get_model_or_error(state, model_name)?;
+    ensure_unique_expr(model, &args.where_)?;
     if !args.include.is_empty() || !args.count.is_none() {
         return execute_find_many_typed(
             state,
@@ -150,7 +155,6 @@ pub(in crate::handlers) async fn execute_find_unique_typed(
         .await;
     }
 
-    let model = get_model_or_error(state, model_name)?;
     let metadata = state.model_metadata(model);
     let selected_fields: HashSet<&str> = args
         .select
@@ -222,12 +226,13 @@ pub(in crate::handlers) async fn execute_find_unique_typed(
     .await
 }
 
-/// The rows of a `findUnique`: a SELECT with the unique filter and `LIMIT 1`.
-/// Relation includes and cursor pagination are not supported.
-async fn find_unique_rows(
+/// The answer to a `findUnique`: a SELECT with the unique filter and `LIMIT 1`,
+/// or, when `args` asks for a `select`, `include` or `omit`, the `findMany`
+/// of the same filter with `take: 1`; and whether a row matched.
+async fn find_unique_result(
     state: &EngineState,
     request: RpcRequest,
-) -> Result<(Vec<Row>, RowFormat), ProtocolError> {
+) -> Result<(ResultJson, bool), ProtocolError> {
     let params: FindUniqueParams = parse_params(&request, "findUnique")?;
 
     check_protocol_version(params.protocol_version)?;
@@ -237,6 +242,41 @@ async fn find_unique_rows(
     let model = get_model_or_error(state, &params.model)?;
     let metadata = state.model_metadata(model);
     ensure_unique_filter(model, &params.filter)?;
+
+    if let Some(args) = params.args {
+        let JsonValue::Object(mut args) = args else {
+            return Err(ProtocolError::InvalidParams(
+                "findUnique args must be an object".to_string(),
+            ));
+        };
+        if let Some(key) = args
+            .keys()
+            .find(|key| !matches!(key.as_str(), "select" | "include" | "omit"))
+        {
+            return Err(ProtocolError::InvalidParams(format!(
+                "findUnique args take select, include and omit; '{key}' does not apply to a single row"
+            )));
+        }
+        args.insert(
+            "where".to_string(),
+            protocol_filter_body(&params.filter).clone(),
+        );
+        args.insert("take".to_string(), JsonValue::from(1));
+        let found = execute_find_many_params(
+            state,
+            FindManyParams {
+                protocol_version: params.protocol_version,
+                model: params.model,
+                args: Some(JsonValue::Object(args)),
+                transaction_id: tx_id,
+                chunk_size: None,
+            },
+        )
+        .await?;
+        let matched = !found.rows.is_empty();
+        return Ok((data_result(&found.rows, found.format)?, matched));
+    }
+
     let qualified_filter = parse_and_qualify_model_filter(
         model,
         &params.filter,
@@ -251,7 +291,7 @@ async fn find_unique_rows(
         tx_id.as_deref(),
     )
     .await?;
-    Ok((rows, format))
+    Ok((data_result(&rows, format)?, !rows.is_empty()))
 }
 
 /// Handle `query.findUnique`.
@@ -259,8 +299,7 @@ pub(in crate::handlers) async fn handle_find_unique(
     state: &EngineState,
     request: RpcRequest,
 ) -> Result<ResultJson, ProtocolError> {
-    let (rows, format) = find_unique_rows(state, request).await?;
-    data_result(&rows, format)
+    Ok(find_unique_result(state, request).await?.0)
 }
 
 /// Handle `query.findUniqueOrThrow`.
@@ -268,13 +307,13 @@ pub(in crate::handlers) async fn handle_find_unique_or_throw(
     state: &EngineState,
     request: RpcRequest,
 ) -> Result<ResultJson, ProtocolError> {
-    let (rows, format) = find_unique_rows(state, request).await?;
-    if rows.is_empty() {
+    let (result, matched) = find_unique_result(state, request).await?;
+    if !matched {
         return Err(ProtocolError::RecordNotFound(
             "findUniqueOrThrow: no record found matching the given filter".to_string(),
         ));
     }
-    data_result(&rows, format)
+    Ok(result)
 }
 
 /// Load up to `limit` rows of `model` matching `filter`, projecting every

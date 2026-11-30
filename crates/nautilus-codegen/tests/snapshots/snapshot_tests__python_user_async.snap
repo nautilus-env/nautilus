@@ -1186,15 +1186,24 @@ class UserDelegate:
         Returns:
             The matching ``User`` instance, or ``None``.
         """
-        if select is not None or include is not None or omit is not None:
-            return await self.find_first(where=where, select=select, include=include, omit=omit)
-
         payload: Dict[str, Any] = {
             "protocolVersion": PROTOCOL_VERSION,
             "model": "User",
             "filter": _process_where_filters(where, _User_py_to_db),
         }
+        args: Dict[str, Any] = {}
+        if select is not None:
+            args["select"] = _serialize_user_select(select)
+        if include is not None:
+            args["include"] = _serialize_user_include(include)
+        if omit is not None:
+            args["omit"] = _serialize_user_omit(omit)
+        if args:
+            payload["args"] = args
         result = await self._client._rpc("query.findUnique", payload)
+        if select is not None:
+            projections = _user_projections(result)
+            return projections[0] if projections else None
         return _user_first(result)
 
     @overload

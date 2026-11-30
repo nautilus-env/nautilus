@@ -88,12 +88,12 @@ pub(in crate::handlers::crud) async fn execute_find_many_rows(
 
 /// The rows a `findMany` or `findFirst` answers with, and the format of the
 /// request.
-struct FoundRows {
-    rows: HydratedRows,
-    format: RowFormat,
+pub(super) struct FoundRows {
+    pub(super) rows: HydratedRows,
+    pub(super) format: RowFormat,
 }
 
-async fn execute_find_many_params(
+pub(super) async fn execute_find_many_params(
     state: &EngineState,
     params: FindManyParams,
 ) -> Result<FoundRows, ProtocolError> {

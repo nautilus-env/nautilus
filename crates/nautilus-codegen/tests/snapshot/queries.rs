@@ -267,8 +267,11 @@ fn test_python_single_row_finds_use_dedicated_engine_methods() {
         "expected generated Python find_unique() to call query.findUnique when possible:\n{py_model}"
     );
     assert!(
-        py_model.contains("if select is not None or include is not None or omit is not None:"),
-        "expected generated Python find_unique() to fall back to the single-row projection path when select/include/omit are used:\n{py_model}"
+        py_model.contains(r#"payload["args"] = args"#)
+            && !py_model.contains(
+                "self.find_first(where=where, select=select, include=include, omit=omit)"
+            ),
+        "expected generated Python find_unique() to send select/include/omit to query.findUnique:\n{py_model}"
     );
     assert!(
         !py_model.contains("rows = self.find_many(where=where, order_by=order_by, take=1, select=select, include=include)"),
@@ -346,8 +349,9 @@ fn test_js_single_row_finds_use_dedicated_engine_methods() {
         "expected generated JS findUnique() to call query.findUnique when possible:\n{js_model}"
     );
     assert!(
-        js_model.contains("if (args.select != null || args.include != null || args.omit != null)"),
-        "expected generated JS findUnique() to fall back to the single-row projection path when select/include/omit are used:\n{js_model}"
+        js_model.contains("if (Object.keys(rpcArgs).length > 0) request['args'] = rpcArgs;")
+            && !js_model.contains("return this.findFirst({ where: args.where"),
+        "expected generated JS findUnique() to send select/include/omit to query.findUnique:\n{js_model}"
     );
     assert!(
         !js_model.contains("const rows = await this.findMany({ where: args?.where, orderBy: args?.orderBy, take: 1, select: args?.select, include: args?.include });"),
@@ -377,13 +381,12 @@ fn test_java_single_row_finds_use_dedicated_engine_methods() {
         base_delegate.contains("request.put(\"protocolVersion\", JsonSupport.PROTOCOL_VERSION);"),
         "expected the Java base delegate to reuse the shared protocol version constant:\n{base_delegate}"
     );
-    assert!(
-        delegate.contains("JsonNode result = rpc(\"query.findUnique\", request);"),
-        "expected generated Java findUnique() to call query.findUnique when possible:\n{delegate}"
-    );
-    assert!(
-        delegate.contains("if (argsNode.size() == 1 && argsNode.has(\"where\"))"),
-        "expected generated Java findUnique() to gate the unique-only fast path conservatively:\n{delegate}"
+    assert_eq!(
+        delegate
+            .matches("JsonNode result = rpc(\"query.findUnique\", uniqueRequest(actual));")
+            .count(),
+        3,
+        "expected generated Java findUnique(), findUniqueSelect() and findUniqueSelectRaw() to send every argument to query.findUnique:\n{delegate}"
     );
     assert!(
         !delegate.contains("return findFirst(spec);"),

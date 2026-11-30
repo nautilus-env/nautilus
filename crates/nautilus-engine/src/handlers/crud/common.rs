@@ -159,17 +159,91 @@ pub(super) fn ensure_unique_filter(
     };
 
     let keys: Vec<&str> = filter_obj.keys().map(String::as_str).collect();
+    ensure_unique_fields(model, keys)?;
+    match filter_obj
+        .iter()
+        .find(|(_, value)| !is_unique_equality(value))
+    {
+        Some((field, _)) => Err(not_an_equality(field)),
+        None => Ok(()),
+    }
+}
+
+/// Reject a typed `findUnique` filter that cannot identify at most one row: it
+/// must be an AND of `column = value` over exactly the fields of the primary
+/// key or of a unique constraint.
+pub(super) fn ensure_unique_expr(model: &ModelIr, filter: &Expr) -> Result<(), ProtocolError> {
+    fn equalities<'e>(expr: &'e Expr, columns: &mut Vec<&'e str>) -> Result<(), String> {
+        match expr {
+            Expr::Binary {
+                left,
+                op: nautilus_core::BinaryOp::And,
+                right,
+            } => {
+                equalities(left, columns)?;
+                equalities(right, columns)
+            }
+            Expr::Binary {
+                left,
+                op: nautilus_core::BinaryOp::Eq,
+                right,
+            } => match (left.as_ref(), right.as_ref()) {
+                (Expr::Column(column), Expr::Param(value)) if !matches!(value, Value::Null) => {
+                    columns.push(column.name());
+                    Ok(())
+                }
+                (Expr::Column(column), _) => Err(column.name().to_string()),
+                _ => Err(String::new()),
+            },
+            Expr::Column(column) => Err(column.name().to_string()),
+            _ => Err(String::new()),
+        }
+    }
+
+    let mut columns = Vec::new();
+    if let Err(field) = equalities(filter, &mut columns) {
+        return Err(if field.is_empty() {
+            ProtocolError::InvalidFilter(
+                "findUnique where must be an AND of equalities on unique fields".to_string(),
+            )
+        } else {
+            not_an_equality(&field)
+        });
+    }
+    ensure_unique_fields(model, columns)
+}
+
+/// The fields a unique filter names have to be those of the primary key or of
+/// a unique constraint, no more and no fewer.
+fn ensure_unique_fields(model: &ModelIr, mut keys: Vec<&str>) -> Result<(), ProtocolError> {
     if matching_unique_constraint(model, &keys).is_some() {
         return Ok(());
     }
-
-    let mut names = keys;
-    names.sort_unstable();
+    keys.sort_unstable();
     Err(ProtocolError::InvalidFilter(format!(
         "findUnique where [{}] does not match the primary key or any unique constraint of model '{}'",
-        names.join(", "),
+        keys.join(", "),
         model.logical_name
     )))
+}
+
+/// Whether `value` is a condition only one row can meet on a unique field: a
+/// value to equal, given bare or as `{ "eq": value }`. NULL, operators and a
+/// `mode` can each match several rows.
+fn is_unique_equality(value: &JsonValue) -> bool {
+    match value {
+        JsonValue::Null => false,
+        JsonValue::Object(operators) => {
+            operators.len() == 1 && operators.get("eq").is_some_and(|value| !value.is_null())
+        }
+        _ => true,
+    }
+}
+
+fn not_an_equality(field: &str) -> ProtocolError {
+    ProtocolError::InvalidFilter(format!(
+        "findUnique where '{field}' must be a value to equal: null, operators and mode can match more than one row; use findFirst"
+    ))
 }
 
 pub(super) fn qualify_model_filter(

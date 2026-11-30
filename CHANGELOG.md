@@ -510,6 +510,23 @@ events and spans (see Added):
 for non-local PostgreSQL and MySQL connections. If a script already uses
 `--force` against a remote database, add `--allow-remote` to opt in explicitly.
 
+### ⚠️ Breaking — `findUnique` takes only an equality
+
+`findUnique` checked only which fields its `where` named, so an operator on a
+unique field (`{ email: { contains: "x" } }`), `mode: "insensitive"` or a
+`null` passed and returned whichever matching row came first. Each field of
+the unique filter must now be a value to equal, bare or as `{ eq: value }`;
+anything else is refused with `findUnique where '…' must be a value to equal`.
+Use `findFirst` for those filters. The Rust client's `find_unique` checks the
+same of its `Expr`: an `AND` of `column = value` over exactly the fields of
+the primary key or of a unique constraint.
+
+With `select`, `include` or `omit`, the Python, TypeScript and Java clients
+ran `findUnique` as a `findFirst`, where no such check applied. They now send
+those arguments to `query.findUnique`, which accepts them in a new optional
+`args` object; an engine older than this release refuses that field, so
+upgrade the engine with the clients.
+
 ### Added
 
 - **Find references, rename, outline and folding in the editor.** The

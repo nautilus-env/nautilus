@@ -61,7 +61,7 @@ datasource db {
 
 model User {
   id   Int    @id @default(autoincrement())
-  name String
+  name String @unique
 }
 "#
 }
@@ -368,11 +368,35 @@ async fn find_unique_typed_caches_simple_eq_plans_per_shape() {
     assert_eq!(rows.len(), 1);
     assert_eq!(state.plan_cache().find_unique_len(), 2);
 
-    let by_id_gt =
-        FindUniqueArgs::new(Expr::qualified_column("User", "id").gt(Expr::param(Value::I64(0))));
-    let _ = crate::handlers::handle_find_unique_typed(&state, "User", &by_id_gt, None)
+    for (filter, label) in [
+        (
+            Expr::qualified_column("User", "id").gt(Expr::param(Value::I64(0))),
+            "an operator",
+        ),
+        (
+            Expr::qualified_column("User", "id").eq(Expr::param(Value::Null)),
+            "a NULL",
+        ),
+        (
+            Expr::qualified_column("User", "id")
+                .eq(Expr::param(Value::I64(1)))
+                .and(Expr::qualified_column("User", "name").eq(Expr::param("Alice"))),
+            "more fields than a constraint",
+        ),
+    ] {
+        let error = crate::handlers::handle_find_unique_typed(
+            &state,
+            "User",
+            &FindUniqueArgs::new(filter),
+            None,
+        )
         .await
-        .expect("non-cacheable filter should still execute");
+        .expect_err(label);
+        assert!(
+            error.to_string().contains("findUnique where"),
+            "{label}: {error}"
+        );
+    }
     assert_eq!(state.plan_cache().find_unique_len(), 2);
 
     drop(state);

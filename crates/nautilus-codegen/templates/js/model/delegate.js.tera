@@ -92,14 +92,16 @@ export class {{ delegate_name }} {
   }
 
   async findUnique(args) {
-    if (args.select != null || args.include != null || args.omit != null) {
-      return this.findFirst({ where: args.where, select: args.select, include: args.include, omit: args.omit });
-    }
     const request = {
       protocolVersion: PROTOCOL_VERSION,
       model: '{{ model_name }}',
       filter: _processWhereFilters(args.where, _{{ table_name }}FieldToDb),
     };
+    const rpcArgs = {};
+    if (args.select  != null) rpcArgs['select']  = _serialize{{ model_name }}Select(args.select);
+    if (args.include != null) rpcArgs['include'] = _serialize{{ model_name }}Include(args.include);
+    if (args.omit    != null) rpcArgs['omit']    = args.omit;
+    if (Object.keys(rpcArgs).length > 0) request['args'] = rpcArgs;
     const result = await this.client._rpc('query.findUnique', request);
     const row = _firstDataRow(result);
     return row == null ? null : _coerce{{ model_name }}(row);

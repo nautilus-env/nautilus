@@ -83,6 +83,7 @@ fn test_find_unique_params_serialization() {
         protocol_version: 1,
         model: "Post".to_string(),
         filter: json!({"id": 42}),
+        args: None,
         transaction_id: None,
     };
 
@@ -90,9 +91,19 @@ fn test_find_unique_params_serialization() {
     assert_eq!(json["protocolVersion"], 1);
     assert_eq!(json["model"], "Post");
     assert_eq!(json["filter"]["id"], 42);
+    assert!(json.get("args").is_none());
 
     let parsed: FindUniqueParams = serde_json::from_value(json).unwrap();
     assert_eq!(parsed.model, "Post");
+
+    let parsed: FindUniqueParams = serde_json::from_value(json!({
+        "protocolVersion": 2,
+        "model": "Post",
+        "filter": {"id": 42},
+        "args": {"select": {"title": true}},
+    }))
+    .unwrap();
+    assert_eq!(parsed.args, Some(json!({"select": {"title": true}})));
 }
 
 #[test]
@@ -101,6 +112,7 @@ fn test_or_throw_aliases_are_compatible() {
         protocol_version: 1,
         model: "User".to_string(),
         filter: json!({"id": 1}),
+        args: None,
         transaction_id: None,
     };
     let json = serde_json::to_value(&params).unwrap();

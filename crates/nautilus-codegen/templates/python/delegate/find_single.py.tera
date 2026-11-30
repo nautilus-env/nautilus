@@ -100,15 +100,24 @@
         Returns:
             The matching ``{{ model_name }}`` instance, or ``None``.
         """
-        if select is not None or include is not None or omit is not None:
-            return {% if is_async %}await {% endif %}self.find_first(where=where, select=select, include=include, omit=omit)
-
         payload: Dict[str, Any] = {
             "protocolVersion": PROTOCOL_VERSION,
             "model": "{{ model_name }}",
             "filter": _process_where_filters(where, _{{ table_name }}_py_to_db),
         }
+        args: Dict[str, Any] = {}
+        if select is not None:
+            args["select"] = _serialize_{{ snake_name }}_select(select)
+        if include is not None:
+            args["include"] = _serialize_{{ snake_name }}_include(include)
+        if omit is not None:
+            args["omit"] = _serialize_{{ snake_name }}_omit(omit)
+        if args:
+            payload["args"] = args
         result = {% if is_async %}await self._client._rpc({% else %}self._client._sync_rpc({% endif %}"query.findUnique", payload)
+        if select is not None:
+            projections = _{{ snake_name }}_projections(result)
+            return projections[0] if projections else None
         return _{{ snake_name }}_first(result)
 
     @overload
