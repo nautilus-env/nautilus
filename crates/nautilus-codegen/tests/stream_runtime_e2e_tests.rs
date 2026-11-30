@@ -1130,6 +1130,41 @@ model Blob {
     );
 }
 
+/// The keys of a Python composite type are the field names of the schema,
+/// which the engine reads and writes: a camelCase field is written, stored
+/// and read back under its name.
+#[test]
+fn generated_python_composite_fields_keep_their_schema_names() {
+    let Some(values) = run_generated_python(
+        r#"
+datasource db { provider = "sqlite" url = env("DATABASE_URL") }
+generator client { provider = "nautilus-client-py" interface = "async" output = "./pyclient" }
+type Delivery {
+  etaMinutes      Int     @map("eta_minutes")
+  weekendDelivery Boolean
+  carrier         String
+}
+model Shipment {
+  id       Int      @id
+  delivery Delivery @store(json)
+  @@map("shipments")
+}
+"#,
+        "composite.sqlite",
+        (
+            "run_python_composite_names.py",
+            include_str!("fixtures/stream_runtime_e2e/run_python_composite_names.py"),
+        ),
+        "Python composite field names",
+    ) else {
+        return;
+    };
+    assert_eq!(
+        values.get("composite_names").map(String::as_str),
+        Some("ok")
+    );
+}
+
 /// A Python create leaves out the fields whose `cuid()`, `nanoid()` and
 /// `ulid()` defaults the engine generates, in `create`, `create_many` and a
 /// nested create alike, and reads the generated values back as `str`.

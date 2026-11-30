@@ -2,7 +2,6 @@
 
 use crate::extension_types::{ExtensionRegistry, python_input_type_for_extension};
 use anyhow::Result;
-use heck::ToSnakeCase;
 use nautilus_schema::ir::{CompositeTypeIr, EnumIr, ResolvedFieldType};
 use serde::Serialize;
 use std::collections::HashMap;
@@ -141,12 +140,12 @@ pub fn generate_python_composite_types(
                     let python_type = if f.is_array {
                         format!("List[{}]", base)
                     } else if !f.is_required {
-                        format!("Optional[{}]", base)
+                        format!("NotRequired[Optional[{}]]", base)
                     } else {
                         base
                     };
                     CompositeFieldCtx {
-                        name: f.logical_name.to_snake_case(),
+                        name: f.logical_name.clone(),
                         python_type,
                     }
                 })

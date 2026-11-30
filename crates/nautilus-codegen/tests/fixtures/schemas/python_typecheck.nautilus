@@ -12,6 +12,7 @@ enum OrderStatus {
 type Address {
   street String
   city String?
+  postCode String?
 }
 
 model Order {

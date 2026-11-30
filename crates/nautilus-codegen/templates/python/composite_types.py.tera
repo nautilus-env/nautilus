@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import sys
-from typing import List, Optional
+from typing import List, NotRequired, Optional
 
 if sys.version_info >= (3, 12):
     from typing import TypedDict
@@ -15,7 +15,10 @@ else:
 
 
 class {{ ctype.name }}(TypedDict):
-    """{{ ctype.name }} composite type."""
+    """{{ ctype.name }} composite type, keyed by the schema's field names.
+
+    An optional field may be left out.
+    """
 
 {%- for f in ctype.fields %}
     {{ f.name }}: {{ f.python_type }}

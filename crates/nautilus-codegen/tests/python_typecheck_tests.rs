@@ -399,6 +399,14 @@ async def subclass_context() -> None:
 ",
         );
         expected_errors += 2;
+        // A composite's keys are the schema's field names: the first call is
+        // valid, the snake_case key of the second is not one of them.
+        invalid.push_str(&format!(
+            "    {await_call}client.order.update(data={{\"addresses\": [{{\"street\": \"s\", \"postCode\": \"p\"}}]}})
+    {await_call}client.order.update(data={{\"addresses\": [{{\"street\": \"s\", \"post_code\": \"p\"}}]}})
+"
+        ));
+        expected_errors += 1;
         for field in [
             "email",
             "path",

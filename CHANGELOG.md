@@ -510,6 +510,16 @@ events and spans (see Added):
 for non-local PostgreSQL and MySQL connections. If a script already uses
 `--force` against a remote database, add `--allow-remote` to opt in explicitly.
 
+### ⚠️ Breaking — Python composite types use the schema's field names
+
+The `TypedDict` of a composite type had snake_case keys, while the engine reads
+and writes a composite's fields under their schema names: a camelCase field
+such as `etaMinutes` was typed `eta_minutes`, so a value written as typed was
+stored without it (NULL on PostgreSQL) and a value read back did not match its
+type. The keys are now the schema's field names, as in the other inputs of
+the Python client, and an optional field is `NotRequired`, so it may be left
+out. Single-word and snake_case field names are unchanged.
+
 ### ⚠️ Breaking — `findUnique` takes only an equality
 
 `findUnique` checked only which fields its `where` named, so an operator on a
