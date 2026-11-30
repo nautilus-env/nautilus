@@ -37,6 +37,42 @@ fn xml_inputs_bind_as_xml_and_reject_non_string_values() {
 }
 
 #[test]
+fn datetime_inputs_must_parse_as_a_date_and_time() {
+    let field_type = ResolvedFieldType::Scalar(ScalarType::DateTime);
+    for (input, expected) in [
+        ("2026-01-02T03:04:05Z", "2026-01-02T03:04:05"),
+        ("2026-01-02T03:04:00+00:00", "2026-01-02T03:04:00"),
+        ("2026-01-02 03:04:05.25", "2026-01-02T03:04:05.250"),
+    ] {
+        match json_to_value_field(&json!(input), &field_type).unwrap() {
+            Value::DateTime(value) => assert_eq!(
+                nautilus_core::IsoDateTime(value).to_string(),
+                expected,
+                "{input}"
+            ),
+            other => panic!("{input} should be a DateTime, got {other:?}"),
+        }
+    }
+    assert_eq!(
+        json_to_value_field(&json!(null), &field_type).unwrap(),
+        Value::Null
+    );
+    for input in [
+        json!("not a date"),
+        json!("2026-01-02T03:04Z"),
+        json!(1_767_323_045),
+        json!(true),
+        json!({ "at": "2026-01-02T03:04:05Z" }),
+    ] {
+        let error = json_to_value_field(&input, &field_type).unwrap_err();
+        assert!(
+            error.to_string().contains("is not a valid DateTime value"),
+            "{input}: {error}"
+        );
+    }
+}
+
+#[test]
 fn bytes_inputs_decode_base64_and_preserve_null_and_empty_values() {
     let field_type = ResolvedFieldType::Scalar(ScalarType::Bytes);
     assert_eq!(

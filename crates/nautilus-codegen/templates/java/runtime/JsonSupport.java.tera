@@ -15,6 +15,7 @@ import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.OffsetDateTime;
 import java.time.Period;
+import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -295,8 +296,10 @@ public final class JsonSupport {
         if (value instanceof Enum<?> enumValue) {
             return JsonNodeFactory.instance.textNode(enumValue.name());
         }
+        // toString() leaves out seconds that are zero ("03:04Z"), a spelling
+        // the engine refuses as a DateTime; the ISO formatter always writes them.
         if (value instanceof OffsetDateTime time) {
-            return JsonNodeFactory.instance.textNode(time.toString());
+            return JsonNodeFactory.instance.textNode(DateTimeFormatter.ISO_OFFSET_DATE_TIME.format(time));
         }
         if (value instanceof LocalDate date) {
             return JsonNodeFactory.instance.textNode(date.toString());

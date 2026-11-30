@@ -940,6 +940,14 @@ upgrade the engine with the clients.
   `not(…)` replaced the first, all without an error. A condition the field's
   object cannot hold now goes into an `AND` beside it, so every one applies.
   This was already the case in 1.4.2.
+- **A `DateTime` the engine cannot read.** A value of a `DateTime` field that
+  was not a date and time, such as `"not a date"` or a number, was bound as
+  text: on SQLite the row was written and the `create` failed only while
+  reading it back, leaving the row in the table, and a filter compared it as
+  text. It is now refused before any SQL runs, naming the expected spelling,
+  as the other temporal types already were. Java wrote an `OffsetDateTime`
+  whose seconds are zero as `2026-01-02T03:04Z`, one of the spellings refused;
+  it now always writes the seconds. This was already the case in 1.4.2.
 
 - **A child field stored in a column whose name ends in `_json`.** Each child
   object of an include in a version 1 result held such a field twice, the second

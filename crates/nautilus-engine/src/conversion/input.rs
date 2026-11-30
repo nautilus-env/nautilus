@@ -222,11 +222,29 @@ pub fn json_to_value_field(
         return float_field_value(number);
     }
 
-    if let ResolvedFieldType::Scalar(ScalarType::DateTime) = field_type
-        && let serde_json::Value::String(s) = json
-        && let Some(dt) = parse_datetime(s)
-    {
-        return Ok(Value::DateTime(dt));
+    // A DateTime the parser cannot read is refused rather than bound as text:
+    // SQLite would store the text, and the write fail only when its row is
+    // decoded back. A list stored as JSON reaches this point whole and is
+    // left to the list conversion.
+    if let ResolvedFieldType::Scalar(ScalarType::DateTime) = field_type {
+        const EXPECTED: &str = "an ISO 8601 date and time such as 2026-01-02T03:04:05Z";
+        match json {
+            serde_json::Value::String(s) => {
+                return parse_datetime(s).map(Value::DateTime).ok_or_else(|| {
+                    ProtocolError::InvalidParams(format!(
+                        "'{s}' is not a valid DateTime value; expected {EXPECTED}"
+                    ))
+                });
+            }
+            serde_json::Value::Bool(_)
+            | serde_json::Value::Number(_)
+            | serde_json::Value::Object(_) => {
+                return Err(ProtocolError::InvalidParams(format!(
+                    "{json} is not a valid DateTime value; expected {EXPECTED}"
+                )));
+            }
+            serde_json::Value::Null | serde_json::Value::Array(_) => {}
+        }
     }
 
     if let ResolvedFieldType::Scalar(

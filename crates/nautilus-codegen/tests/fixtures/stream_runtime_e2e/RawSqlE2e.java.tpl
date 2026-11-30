@@ -138,5 +138,11 @@ public final class RawSqlE2e {
                 throw expected;
             }
         }
+
+        // OffsetDateTime.toString() writes "03:04Z" when the seconds are zero.
+        db.event().update(u -> u.where(w -> w.id(1))
+            .data(d -> d.at(OffsetDateTime.of(2026, 1, 2, 3, 4, 0, 0, ZoneOffset.UTC))));
+        expect(db.event().findUnique(f -> f.where(w -> w.id(1))).at().toInstant(),
+            Instant.parse("2026-01-02T03:04:00Z"), "a time with zero seconds");
     }
 }

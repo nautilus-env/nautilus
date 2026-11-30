@@ -55,6 +55,7 @@ model Shift {{
   touchedAt DateTimeTz @updatedAt
   seats     SmallInt
   ratio     Float4
+  seenAt    DateTime?
 }}
 {postgres_only}{json_lists}"#
     )
@@ -272,6 +273,7 @@ async fn json_stored_lists(state: &EngineState) {
 }
 
 async fn rejected_inputs(state: &EngineState) {
+    let stored = rows(&call(state, QUERY_FIND_MANY, "Shift", json!({})).await).len();
     let valid = json!({
         "day": "2026-01-01", "starts": "10:00", "startsAt": "2026-01-01T10:00:00Z",
         "seats": 1, "ratio": 1.0
@@ -283,6 +285,9 @@ async fn rejected_inputs(state: &EngineState) {
         ("starts", json!("25:00"), "HH:MM:SS"),
         ("startsAt", json!("yesterday"), "RFC 3339"),
         ("ratio", json!(1e300), "Float4"),
+        ("seenAt", json!("not a date"), "DateTime"),
+        ("seenAt", json!("2026-01-02T03:04Z"), "DateTime"),
+        ("seenAt", json!(1_767_323_045), "DateTime"),
     ] {
         let mut data = valid.clone();
         data[field] = value.clone();
@@ -292,6 +297,11 @@ async fn rejected_inputs(state: &EngineState) {
             "{field} = {value}: expected a message naming {expected:?}, got {message:?}"
         );
     }
+    assert_eq!(
+        rows(&call(state, QUERY_FIND_MANY, "Shift", json!({})).await).len(),
+        stored,
+        "a refused write must leave no row behind"
+    );
 }
 
 async fn hosts(state: &EngineState) {
