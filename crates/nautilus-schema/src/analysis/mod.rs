@@ -18,13 +18,23 @@
 
 mod catalog;
 pub mod completion;
+pub mod folding;
 pub mod goto_definition;
 pub mod hover;
+pub mod outline;
+pub mod references;
+pub mod rename;
 pub mod semantic_tokens;
 
 pub use completion::{CompletionItem, CompletionKind, completion, completion_with_analysis};
+pub use folding::{FoldingKind, FoldingRange, folding_ranges};
 pub use goto_definition::{goto_definition, goto_definition_with_analysis};
 pub use hover::{HoverInfo, config_field_hover, hover, hover_with_analysis};
+pub use outline::{DocumentSymbol, DocumentSymbolKind, document_symbols};
+pub use references::{References, Symbol, references, references_with_analysis};
+pub use rename::{
+    RenameEdit, RenameError, prepare_rename_with_analysis, rename, rename_with_analysis,
+};
 pub use semantic_tokens::{SemanticKind, SemanticToken, semantic_tokens};
 
 use crate::ast::Schema;

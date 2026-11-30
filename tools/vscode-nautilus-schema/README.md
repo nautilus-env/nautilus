@@ -6,7 +6,9 @@ Language support for the [Nautilus](https://github.com/nautilus-env/nautilus) sc
 
 - syntax highlighting, brackets, comments, and snippets for `.nautilus`
 - diagnostics powered by `nautilus-lsp`
-- completions, hover, and go-to-definition
+- completions, hover, go-to-definition, find references, and highlights of the name under the cursor
+- rename across imported files that keeps database names with `@map` / `@@map`
+- outline, workspace symbols, and folding of blocks, comments, imports and `// #region`
 - whole-file formatting
 - semantic tokens for models, enums, and composite types
 - automatic `nautilus-lsp` download on first activation when no explicit path is configured

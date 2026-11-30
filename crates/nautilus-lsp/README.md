@@ -11,7 +11,13 @@ It is intentionally thin: almost all schema intelligence lives in `nautilus-sche
 | Diagnostics | Published after open/change/save, to the file each one belongs to, tagged with the version of the text they describe |
 | Completion | Schema-aware suggestions, imported declarations, and filesystem paths inside `import` |
 | Hover | Uses resolved schema metadata |
-| Go to definition | Jumps to model, enum, type, and field declarations, across imported files |
+| Go to definition | From a field type to its model, enum or type; from a field named in an attribute or expression (`fields`, `references`, `@@id`, `@@index`, `@check`, `@computed`) to that field; from an enum variant in a default or check to the variant; across imported files |
+| References | Every mention of a model, enum, type, field or enum variant in the schema, imported files included |
+| Document highlight | The mentions of the name under the cursor in the current file |
+| Rename | Renames the name and every mention, across files; see below |
+| Document symbols | Outline of the blocks of the file and what each declares |
+| Workspace symbols | Declarations and their fields or variants in the schemas of the open files |
+| Folding | Blocks and multi-line brackets, comment runs, consecutive imports, `// #region` … `// #endregion` |
 | Document formatting | Whole-file canonical formatting |
 | Semantic tokens | Models, enums, and composite types |
 | Text sync | Incremental edits |
@@ -35,6 +41,26 @@ assembled from the editor's text, and editing any file re-analyses the other
 open documents that share its schema. Opening an imported file reads it inside
 the schema that imports it, so a model it references from elsewhere still
 resolves.
+
+## Rename
+
+A rename never renames anything in the database. When the renamed model,
+view, composite type, field or enum variant has no `@@map` / `@map` yet, the
+old name is written into one, so the table, column, PostgreSQL type or stored
+label stays as it was. Enums cannot be mapped, so renaming an enum renames its
+PostgreSQL type.
+
+The server refuses a rename while the schema has syntax errors (a name in the
+part that failed to parse would be missed), when the new name is not an
+identifier or is a built-in type, when the renamed schema would have more
+errors than before (a name already taken, for instance), and when an implicit
+many-to-many relation would lose its join table or swap its `A` and `B`
+columns. Naming the relation with `@relation("…")` on both sides keeps the
+table under a new model name.
+
+References and rename reach the files of the schema the current file belongs
+to: a file that imports the renamed declaration but is not part of that
+schema, and not open in the editor, is not edited.
 
 ## Edits and diagnostics
 
@@ -63,7 +89,7 @@ The server speaks stdio and is designed to be launched by an editor integration 
 ## Workspace usage
 
 - The VS Code extension in `tools/vscode-nautilus-schema/` launches this server.
-- The server depends on `nautilus-schema` for diagnostics, completion, hover, definitions, formatting, and semantic tokens.
+- The server depends on `nautilus-schema` for diagnostics, completion, hover, definitions, references, rename, outline, folding, formatting, and semantic tokens.
 
 ## Internal layout
 

@@ -3,29 +3,34 @@
 //! Every time the client sends a `didOpen`, `didChange`, or `didSave`
 //! notification the server updates the cached source, re-runs analysis only
 //! when the content actually changed, and stores a fresh [`DocumentState`].
-//! Subsequent `textDocument/completion`, `hover`, `definition`,
-//! `semanticTokens/full`, and formatting requests read from this cache rather
-//! than re-analysing.
+//! Every request about the document reads from this cache rather than
+//! re-analysing.
 //!
 //! A document that imports other files carries a [`Workspace`] as well: names
-//! are resolved against the whole assembled schema, while semantic tokens and
-//! formatting stay strictly about the text of this one file.
+//! are resolved, referenced and renamed across the whole assembled schema,
+//! while semantic tokens, formatting, the outline and folding stay strictly
+//! about the text of this one file.
 
 use std::sync::Arc;
 use std::sync::OnceLock;
 
-use crate::convert::{position_to_offset_with_index, semantic_tokens_to_lsp_with_index};
+use crate::convert::{
+    position_to_offset_with_index, semantic_tokens_to_lsp_with_index, span_to_range_with_index,
+};
 use crate::workspace::Workspace;
 use nautilus_schema::{
     LineIndex, Span,
     analysis::{
-        AnalysisResult, CompletionItem, HoverInfo, analyze, completion_with_analysis,
-        goto_definition_with_analysis, hover_with_analysis, semantic_tokens,
+        AnalysisResult, CompletionItem, DocumentSymbol, FoldingRange, HoverInfo, References,
+        RenameEdit, RenameError, analyze, completion_with_analysis, document_symbols,
+        folding_ranges, goto_definition_with_analysis, hover_with_analysis,
+        prepare_rename_with_analysis, references_with_analysis, rename_with_analysis,
+        semantic_tokens,
     },
     format_schema,
 };
 use tower_lsp_server::ls_types::{
-    SemanticToken as LspSemanticToken, TextDocumentContentChangeEvent, Uri,
+    Range, SemanticToken as LspSemanticToken, TextDocumentContentChangeEvent, Uri,
 };
 
 /// Snapshot of a single `.nautilus` document.
@@ -151,6 +156,76 @@ impl DocumentState {
     /// caller resolves it with [`Workspace::locate`].
     pub fn goto_definition(&self, offset: usize) -> Option<Span> {
         goto_definition_with_analysis(self.analyzed(), self.base + offset)
+    }
+
+    /// The declaration and the mentions of the symbol at `offset`, as spans of
+    /// the analysed source; resolve them with [`Self::locate`].
+    pub fn references(&self, offset: usize) -> Option<References> {
+        references_with_analysis(self.analyzed(), self.base + offset)
+    }
+
+    /// The name in this document a rename at `offset` would change.
+    pub fn prepare_rename(&self, offset: usize) -> Result<Option<Span>, RenameError> {
+        let span = prepare_rename_with_analysis(
+            self.analyzed_source(),
+            self.analyzed(),
+            self.base + offset,
+        )?;
+        Ok(span.and_then(|span| self.local_span(span)))
+    }
+
+    /// The edits that rename the symbol at `offset` to `new_name`, as spans of
+    /// the analysed source; resolve them with [`Self::locate`].
+    pub fn rename(&self, offset: usize, new_name: &str) -> Result<Vec<RenameEdit>, RenameError> {
+        rename_with_analysis(
+            self.analyzed_source(),
+            self.analyzed(),
+            self.base + offset,
+            new_name,
+        )
+    }
+
+    /// The range in this document of a span of the analysed source, if the
+    /// span lies inside it.
+    pub fn range_in_document(&self, span: Span) -> Option<Range> {
+        self.local_span(span)
+            .map(|local| span_to_range_with_index(&self.source, &self.line_index, &local))
+    }
+
+    /// The file and range a span of the analysed source points at.
+    ///
+    /// A span inside this document is reported under `uri`, the spelling the
+    /// editor uses for it, rather than the one the workspace derived from its
+    /// path.
+    pub fn locate(&self, uri: &Uri, span: Span) -> Option<(Uri, Range)> {
+        if let Some(range) = self.range_in_document(span) {
+            return Some((uri.clone(), range));
+        }
+        self.workspace.as_ref()?.locate(span)
+    }
+
+    /// The outline of this document alone.
+    pub fn document_symbols(&self) -> Vec<DocumentSymbol> {
+        self.analysis
+            .ast
+            .as_ref()
+            .map(document_symbols)
+            .unwrap_or_default()
+    }
+
+    /// The outline of every file of the schema this document belongs to, as
+    /// spans of the analysed source; resolve them with [`Self::locate`].
+    pub fn schema_symbols(&self) -> Vec<DocumentSymbol> {
+        self.analyzed()
+            .ast
+            .as_ref()
+            .map(document_symbols)
+            .unwrap_or_default()
+    }
+
+    /// The folding ranges of this document's text.
+    pub fn folding_ranges(&self) -> Vec<FoldingRange> {
+        folding_ranges(&self.source, &self.analysis.tokens)
     }
 
     /// Semantic tokens derived from the cached analysis and memoized per

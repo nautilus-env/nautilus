@@ -3,12 +3,15 @@
 
 use nautilus_schema::{
     LineIndex, Span, Token, TokenKind,
-    analysis::{CompletionItem, CompletionKind, HoverInfo, SemanticKind, SemanticToken},
+    analysis::{
+        CompletionItem, CompletionKind, DocumentSymbol, DocumentSymbolKind, FoldingKind,
+        FoldingRange, HoverInfo, SemanticKind, SemanticToken,
+    },
     diagnostic::{Diagnostic, Severity},
 };
 use tower_lsp_server::ls_types::{
-    self, CompletionItemKind, CompletionTextEdit, DiagnosticSeverity, InsertTextFormat, Position,
-    Range, SemanticToken as LspSemanticToken, TextEdit,
+    self, CompletionItemKind, CompletionTextEdit, DiagnosticSeverity, FoldingRangeKind,
+    InsertTextFormat, Position, Range, SemanticToken as LspSemanticToken, SymbolKind, TextEdit,
 };
 
 /// Convert a byte `offset` in `source` to an LSP [`Position`].
@@ -253,6 +256,60 @@ pub fn hover_info_to_lsp_with_index(
             value: h.content.clone(),
         }),
         range,
+    }
+}
+
+/// The LSP kind of an outline entry.
+pub fn symbol_kind(kind: DocumentSymbolKind) -> SymbolKind {
+    match kind {
+        DocumentSymbolKind::Datasource => SymbolKind::NAMESPACE,
+        DocumentSymbolKind::Generator => SymbolKind::PACKAGE,
+        DocumentSymbolKind::ConfigField => SymbolKind::PROPERTY,
+        DocumentSymbolKind::Model => SymbolKind::STRUCT,
+        DocumentSymbolKind::View => SymbolKind::INTERFACE,
+        DocumentSymbolKind::CompositeType => SymbolKind::OBJECT,
+        DocumentSymbolKind::Enum => SymbolKind::ENUM,
+        DocumentSymbolKind::Field => SymbolKind::FIELD,
+        DocumentSymbolKind::EnumVariant => SymbolKind::ENUM_MEMBER,
+    }
+}
+
+/// An outline entry and its children as an LSP document symbol.
+#[allow(deprecated)]
+pub fn document_symbol_to_lsp(
+    source: &str,
+    line_index: &LineIndex,
+    symbol: &DocumentSymbol,
+) -> ls_types::DocumentSymbol {
+    ls_types::DocumentSymbol {
+        name: symbol.name.clone(),
+        detail: symbol.detail.clone(),
+        kind: symbol_kind(symbol.kind),
+        tags: None,
+        deprecated: None,
+        range: span_to_range_with_index(source, line_index, &symbol.span),
+        selection_range: span_to_range_with_index(source, line_index, &symbol.name_span),
+        children: (!symbol.children.is_empty()).then(|| {
+            symbol
+                .children
+                .iter()
+                .map(|child| document_symbol_to_lsp(source, line_index, child))
+                .collect()
+        }),
+    }
+}
+
+pub fn folding_range_to_lsp(range: &FoldingRange) -> ls_types::FoldingRange {
+    ls_types::FoldingRange {
+        start_line: range.start_line as u32,
+        end_line: range.end_line as u32,
+        kind: match range.kind {
+            FoldingKind::Block => None,
+            FoldingKind::Comment => Some(FoldingRangeKind::Comment),
+            FoldingKind::Imports => Some(FoldingRangeKind::Imports),
+            FoldingKind::Region => Some(FoldingRangeKind::Region),
+        },
+        ..Default::default()
     }
 }
 

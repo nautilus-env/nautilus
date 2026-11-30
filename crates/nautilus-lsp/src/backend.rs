@@ -1,32 +1,40 @@
 //! LSP [`LanguageServer`] implementation for nautilus schemas.
 //!
-//! All schema intelligence (parse, validate, complete, hover, goto-definition)
-//! lives in `nautilus-schema`; this module is pure glue. It owns the sequence —
+//! All schema intelligence (parse, validate, complete, hover, definitions,
+//! references, rename, outline, folding) lives in `nautilus-schema`; this
+//! module is pure glue. It owns the sequence —
 //! analyse, publish, refresh the documents that share the schema — while
 //! [`crate::documents`] holds the cache and the assembly, and
 //! [`crate::diagnostics`] decides which file each squiggle belongs to.
 
-use tower_lsp_server::jsonrpc::Result as LspResult;
+use std::collections::{HashMap, HashSet};
+
+use nautilus_schema::analysis::{DocumentSymbolKind, RenameError};
+use tower_lsp_server::jsonrpc::{Error as LspError, ErrorCode, Result as LspResult};
 use tower_lsp_server::ls_types::{
     CompletionItem, CompletionParams, CompletionResponse, DidChangeTextDocumentParams,
     DidChangeWatchedFilesParams, DidChangeWatchedFilesRegistrationOptions,
     DidCloseTextDocumentParams, DidOpenTextDocumentParams, DidSaveTextDocumentParams,
-    DocumentFormattingParams, FileSystemWatcher, GlobPattern, GotoDefinitionParams,
-    GotoDefinitionResponse, Hover, HoverParams, InitializeParams, InitializeResult,
-    InitializedParams, Location, MessageType, Registration, SemanticTokens, SemanticTokensParams,
-    SemanticTokensResult, ServerInfo, TextEdit, Uri,
+    DocumentFormattingParams, DocumentHighlight, DocumentHighlightKind, DocumentHighlightParams,
+    DocumentSymbolParams, DocumentSymbolResponse, FileSystemWatcher, FoldingRange,
+    FoldingRangeParams, GlobPattern, GotoDefinitionParams, GotoDefinitionResponse, Hover,
+    HoverParams, InitializeParams, InitializeResult, InitializedParams, Location, MessageType,
+    OneOf, PrepareRenameResponse, ReferenceParams, Registration, RenameParams, SemanticTokens,
+    SemanticTokensParams, SemanticTokensResult, ServerInfo, TextDocumentPositionParams, TextEdit,
+    Uri, WorkspaceEdit, WorkspaceSymbol, WorkspaceSymbolParams, WorkspaceSymbolResponse,
 };
 use tower_lsp_server::{Client, LanguageServer};
 
 use crate::capabilities::server_capabilities;
 use crate::convert::{
-    hover_info_to_lsp_with_index, nautilus_completion_to_lsp_with_index,
-    offset_to_position_with_index, position_to_offset_with_index, span_to_range_with_index,
+    document_symbol_to_lsp, folding_range_to_lsp, hover_info_to_lsp_with_index,
+    nautilus_completion_to_lsp_with_index, offset_to_position_with_index,
+    position_to_offset_with_index, span_to_range_with_index, symbol_kind,
 };
 use crate::diagnostics::Diagnostics;
 use crate::documents::Documents;
 use crate::import_completion::import_path_completions;
-use crate::workspace::file_path_from_uri;
+use crate::workspace::{canonical, file_path_from_uri};
 
 /// The LSP backend.  Holds the client handle and the per-document cache.
 ///
@@ -103,11 +111,31 @@ impl Backend {
     }
 }
 
+/// A refused rename as the error the editor shows, with the LSP
+/// `RequestFailed` code.
+fn rename_refused(error: RenameError) -> LspError {
+    LspError {
+        code: ErrorCode::ServerError(-32803),
+        message: error.message().to_string().into(),
+        data: None,
+    }
+}
+
+/// Whether the characters of `query` appear in `name` in order, ignoring case,
+/// the way editors filter symbol lists.
+fn matches_query(name: &str, query: &str) -> bool {
+    let mut name = name.chars().flat_map(char::to_lowercase);
+    query
+        .chars()
+        .flat_map(char::to_lowercase)
+        .all(|wanted| name.any(|c| c == wanted))
+}
+
 impl LanguageServer for Backend {
-    async fn initialize(&self, _params: InitializeParams) -> LspResult<InitializeResult> {
+    async fn initialize(&self, params: InitializeParams) -> LspResult<InitializeResult> {
         Ok(InitializeResult {
             offset_encoding: None,
-            capabilities: server_capabilities(),
+            capabilities: server_capabilities(&params.capabilities),
             server_info: Some(ServerInfo {
                 name: "nautilus-lsp".to_string(),
                 version: Some(env!("CARGO_PKG_VERSION").to_string()),
@@ -260,17 +288,194 @@ impl LanguageServer for Backend {
 
         // With a workspace the span is an offset into the assembled schema, so
         // the definition may well live in an imported file.
-        let location = match &state.workspace {
-            Some(workspace) => workspace
-                .locate(span)
-                .map(|(uri, range)| Location { uri, range }),
-            None => Some(Location {
-                uri: uri.clone(),
-                range: span_to_range_with_index(&state.source, &state.line_index, &span),
-            }),
+        Ok(state
+            .locate(uri, span)
+            .map(|(uri, range)| GotoDefinitionResponse::Scalar(Location { uri, range })))
+    }
+
+    async fn references(&self, params: ReferenceParams) -> LspResult<Option<Vec<Location>>> {
+        let uri = &params.text_document_position.text_document.uri;
+        let pos = params.text_document_position.position;
+
+        let Some(state) = self.documents.get(uri) else {
+            return Ok(None);
+        };
+        let offset = position_to_offset_with_index(&state.source, &state.line_index, pos);
+        let Some(found) = state.references(offset) else {
+            return Ok(None);
         };
 
-        Ok(location.map(GotoDefinitionResponse::Scalar))
+        let declaration = params
+            .context
+            .include_declaration
+            .then_some(found.declaration);
+        Ok(Some(
+            declaration
+                .into_iter()
+                .chain(found.references)
+                .filter_map(|span| state.locate(uri, span))
+                .map(|(uri, range)| Location { uri, range })
+                .collect(),
+        ))
+    }
+
+    async fn document_highlight(
+        &self,
+        params: DocumentHighlightParams,
+    ) -> LspResult<Option<Vec<DocumentHighlight>>> {
+        let uri = &params.text_document_position_params.text_document.uri;
+        let pos = params.text_document_position_params.position;
+
+        let Some(state) = self.documents.get(uri) else {
+            return Ok(None);
+        };
+        let offset = position_to_offset_with_index(&state.source, &state.line_index, pos);
+        let Some(found) = state.references(offset) else {
+            return Ok(None);
+        };
+
+        let declaration = std::iter::once((found.declaration, DocumentHighlightKind::WRITE));
+        let mentions = found
+            .references
+            .into_iter()
+            .map(|span| (span, DocumentHighlightKind::READ));
+        Ok(Some(
+            declaration
+                .chain(mentions)
+                .filter_map(|(span, kind)| {
+                    let range = state.range_in_document(span)?;
+                    Some(DocumentHighlight {
+                        range,
+                        kind: Some(kind),
+                    })
+                })
+                .collect(),
+        ))
+    }
+
+    async fn prepare_rename(
+        &self,
+        params: TextDocumentPositionParams,
+    ) -> LspResult<Option<PrepareRenameResponse>> {
+        let uri = &params.text_document.uri;
+        let Some(state) = self.documents.get(uri) else {
+            return Ok(None);
+        };
+        let offset =
+            position_to_offset_with_index(&state.source, &state.line_index, params.position);
+        let Some(span) = state.prepare_rename(offset).map_err(rename_refused)? else {
+            return Ok(None);
+        };
+
+        Ok(Some(PrepareRenameResponse::RangeWithPlaceholder {
+            range: span_to_range_with_index(&state.source, &state.line_index, &span),
+            placeholder: span.slice(&state.source).to_string(),
+        }))
+    }
+
+    async fn rename(&self, params: RenameParams) -> LspResult<Option<WorkspaceEdit>> {
+        let uri = &params.text_document_position.text_document.uri;
+        let pos = params.text_document_position.position;
+
+        let Some(state) = self.documents.get(uri) else {
+            return Ok(None);
+        };
+        let offset = position_to_offset_with_index(&state.source, &state.line_index, pos);
+        let edits = state
+            .rename(offset, &params.new_name)
+            .map_err(rename_refused)?;
+
+        let mut changes: HashMap<Uri, Vec<TextEdit>> = HashMap::new();
+        for edit in edits {
+            let (target, range) = state.locate(uri, edit.span).ok_or_else(|| {
+                LspError::invalid_params("A mention of the renamed name lies outside the schema")
+            })?;
+            changes.entry(target).or_default().push(TextEdit {
+                range,
+                new_text: edit.new_text,
+            });
+        }
+
+        Ok(Some(WorkspaceEdit {
+            changes: Some(changes),
+            ..Default::default()
+        }))
+    }
+
+    async fn document_symbol(
+        &self,
+        params: DocumentSymbolParams,
+    ) -> LspResult<Option<DocumentSymbolResponse>> {
+        let Some(state) = self.documents.get(&params.text_document.uri) else {
+            return Ok(None);
+        };
+        let symbols = state
+            .document_symbols()
+            .iter()
+            .map(|symbol| document_symbol_to_lsp(&state.source, &state.line_index, symbol))
+            .collect();
+        Ok(Some(DocumentSymbolResponse::Nested(symbols)))
+    }
+
+    /// The declarations of every schema an open document belongs to, imported
+    /// files included; a file no open document reaches is not searched.
+    async fn symbol(
+        &self,
+        params: WorkspaceSymbolParams,
+    ) -> LspResult<Option<WorkspaceSymbolResponse>> {
+        let mut seen = HashSet::new();
+        let mut found = Vec::new();
+        for uri in self.documents.open() {
+            let Some(state) = self.documents.get(&uri) else {
+                continue;
+            };
+            for block in state.schema_symbols() {
+                let members = block
+                    .children
+                    .iter()
+                    .filter(|member| member.kind != DocumentSymbolKind::ConfigField)
+                    .map(|member| (member, Some(block.name.as_str())));
+                for (symbol, container) in std::iter::once((&block, None)).chain(members) {
+                    if !matches_query(&symbol.name, &params.query) {
+                        continue;
+                    }
+                    let Some((target, range)) = state.locate(&uri, symbol.name_span) else {
+                        continue;
+                    };
+                    let file = file_path_from_uri(&target)
+                        .map(|path| canonical(&path).to_string_lossy().into_owned())
+                        .unwrap_or_else(|| target.as_str().to_string());
+                    if !seen.insert((file, range.start.line, range.start.character)) {
+                        continue;
+                    }
+                    found.push(WorkspaceSymbol {
+                        name: symbol.name.clone(),
+                        kind: symbol_kind(symbol.kind),
+                        tags: None,
+                        container_name: container.map(str::to_string),
+                        location: OneOf::Left(Location { uri: target, range }),
+                        data: None,
+                    });
+                }
+            }
+        }
+        Ok(Some(WorkspaceSymbolResponse::Nested(found)))
+    }
+
+    async fn folding_range(
+        &self,
+        params: FoldingRangeParams,
+    ) -> LspResult<Option<Vec<FoldingRange>>> {
+        let Some(state) = self.documents.get(&params.text_document.uri) else {
+            return Ok(None);
+        };
+        Ok(Some(
+            state
+                .folding_ranges()
+                .iter()
+                .map(folding_range_to_lsp)
+                .collect(),
+        ))
     }
 
     async fn semantic_tokens_full(
@@ -329,9 +534,12 @@ mod tests {
     use tower_lsp_server::ls_types::PublishDiagnosticsParams;
     use tower_lsp_server::ls_types::{
         CompletionParams, DidChangeTextDocumentParams, DidOpenTextDocumentParams,
-        DidSaveTextDocumentParams, DocumentFormattingParams, GotoDefinitionParams, Position, Range,
-        TextDocumentContentChangeEvent, TextDocumentIdentifier, TextDocumentItem,
-        TextDocumentPositionParams, VersionedTextDocumentIdentifier,
+        DidSaveTextDocumentParams, DocumentFormattingParams, DocumentHighlightKind,
+        DocumentHighlightParams, DocumentSymbolParams, DocumentSymbolResponse, FoldingRangeParams,
+        GotoDefinitionParams, Position, PrepareRenameResponse, Range, ReferenceContext,
+        ReferenceParams, RenameParams, SymbolKind, TextDocumentContentChangeEvent,
+        TextDocumentIdentifier, TextDocumentItem, TextDocumentPositionParams, TextEdit,
+        VersionedTextDocumentIdentifier, WorkspaceSymbolParams, WorkspaceSymbolResponse,
     };
 
     use crate::test_support::{
@@ -673,6 +881,270 @@ mod tests {
         assert!(
             items.iter().any(|item| item.label == "Role"),
             "expected updated completions after save fallback for untitled document"
+        );
+    }
+
+    fn position(
+        uri: &tower_lsp_server::ls_types::Uri,
+        line: u32,
+        character: u32,
+    ) -> TextDocumentPositionParams {
+        TextDocumentPositionParams {
+            text_document: TextDocumentIdentifier { uri: uri.clone() },
+            position: Position::new(line, character),
+        }
+    }
+
+    /// `enums.nautilus` with a `Role` enum, and `user.nautilus` importing it,
+    /// opened under the URI spelling VS Code uses.
+    async fn imported_enum_schema(
+        name: &str,
+    ) -> (
+        tower_lsp_server::LspService<crate::backend::Backend>,
+        tower_lsp_server::ls_types::Uri,
+        std::path::PathBuf,
+    ) {
+        let dir = schema_dir(name);
+        let enums = dir.join("enums.nautilus");
+        std::fs::write(&enums, "enum Role {\n  USER\n  ADMIN\n}\n").expect("write enums");
+        let user = dir.join("user.nautilus");
+        let user_source = "import \"./enums.nautilus\"\n\nmodel User {\n  id   Int  @id\n  role Role @default(USER)\n}\n";
+        std::fs::write(&user, user_source).expect("write user");
+
+        let (service, _socket) = service();
+        let uri = vscode_file_uri(&user);
+        service
+            .inner()
+            .did_open(DidOpenTextDocumentParams {
+                text_document: TextDocumentItem {
+                    uri: uri.clone(),
+                    language_id: "nautilus".to_string(),
+                    version: 1,
+                    text: user_source.to_string(),
+                },
+            })
+            .await;
+        (service, uri, enums)
+    }
+
+    #[tokio::test]
+    async fn references_and_highlights_follow_a_name_into_imported_files() {
+        let (service, uri, enums) = imported_enum_schema("references").await;
+        let backend = service.inner();
+
+        let locations = backend
+            .references(ReferenceParams {
+                text_document_position: position(&uri, 4, 8),
+                context: ReferenceContext {
+                    include_declaration: true,
+                },
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            })
+            .await
+            .expect("references result")
+            .expect("references payload");
+        let found: Vec<_> = locations
+            .iter()
+            .map(|l| (l.uri.clone(), l.range.start.line, l.range.start.character))
+            .collect();
+        assert_eq!(
+            found,
+            vec![(file_uri(&enums), 0, 5), (uri.clone(), 4, 7)],
+            "the declaration in the imported file, then the field type"
+        );
+
+        let highlights = backend
+            .document_highlight(DocumentHighlightParams {
+                text_document_position_params: position(&uri, 4, 22),
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            })
+            .await
+            .expect("highlight result")
+            .expect("highlight payload");
+        assert_eq!(highlights.len(), 1, "only the mention in this file");
+        assert_eq!(highlights[0].range.start, Position::new(4, 21));
+        assert_eq!(highlights[0].kind, Some(DocumentHighlightKind::READ));
+    }
+
+    #[tokio::test]
+    async fn rename_edits_every_file_and_keeps_the_stored_label() {
+        let (service, uri, enums) = imported_enum_schema("rename").await;
+        let backend = service.inner();
+
+        let prepared = backend
+            .prepare_rename(position(&uri, 4, 23))
+            .await
+            .expect("prepare result")
+            .expect("a variant to rename");
+        let PrepareRenameResponse::RangeWithPlaceholder { range, placeholder } = prepared else {
+            panic!("expected a range with a placeholder");
+        };
+        assert_eq!(placeholder, "USER");
+        assert_eq!(
+            range,
+            Range::new(Position::new(4, 21), Position::new(4, 25))
+        );
+
+        let edit = backend
+            .rename(RenameParams {
+                text_document_position: position(&uri, 4, 23),
+                new_name: "MEMBER".to_string(),
+                work_done_progress_params: Default::default(),
+            })
+            .await
+            .expect("rename result")
+            .expect("workspace edit");
+        let changes = edit.changes.expect("changes");
+        assert_eq!(changes.len(), 2, "{changes:?}");
+        assert_eq!(
+            changes[&uri],
+            vec![TextEdit {
+                range: Range::new(Position::new(4, 21), Position::new(4, 25)),
+                new_text: "MEMBER".to_string(),
+            }]
+        );
+        assert_eq!(
+            changes[&file_uri(&enums)],
+            vec![TextEdit {
+                range: Range::new(Position::new(1, 2), Position::new(1, 6)),
+                new_text: "MEMBER @map(\"USER\")".to_string(),
+            }]
+        );
+
+        let refused = backend
+            .rename(RenameParams {
+                text_document_position: position(&uri, 4, 8),
+                new_name: "Int".to_string(),
+                work_done_progress_params: Default::default(),
+            })
+            .await
+            .expect_err("a built-in type name is refused");
+        assert!(refused.message.contains("built-in"), "{refused:?}");
+
+        let keyword = backend
+            .prepare_rename(position(&uri, 2, 2))
+            .await
+            .expect("prepare result");
+        assert_eq!(keyword, None, "the `model` keyword is not a name");
+
+        // The imported file starts after the one importing it in the
+        // assembled schema, so its offsets are not the schema's.
+        let enums_uri = file_uri(&enums);
+        backend
+            .did_open(DidOpenTextDocumentParams {
+                text_document: TextDocumentItem {
+                    uri: enums_uri.clone(),
+                    language_id: "nautilus".to_string(),
+                    version: 1,
+                    text: "enum Role {\n  USER\n  ADMIN\n}\n".to_string(),
+                },
+            })
+            .await;
+        let prepared = backend
+            .prepare_rename(position(&enums_uri, 2, 4))
+            .await
+            .expect("prepare result")
+            .expect("a variant to rename");
+        assert_eq!(
+            prepared,
+            PrepareRenameResponse::RangeWithPlaceholder {
+                range: Range::new(Position::new(2, 2), Position::new(2, 7)),
+                placeholder: "ADMIN".to_string(),
+            }
+        );
+        let edit = backend
+            .rename(RenameParams {
+                text_document_position: position(&enums_uri, 2, 4),
+                new_name: "OWNER".to_string(),
+                work_done_progress_params: Default::default(),
+            })
+            .await
+            .expect("rename result")
+            .expect("workspace edit");
+        assert_eq!(
+            edit.changes.expect("changes")[&enums_uri],
+            vec![TextEdit {
+                range: Range::new(Position::new(2, 2), Position::new(2, 7)),
+                new_text: "OWNER @map(\"ADMIN\")".to_string(),
+            }]
+        );
+    }
+
+    #[tokio::test]
+    async fn outline_folding_and_workspace_symbols() {
+        let (service, uri, enums) = imported_enum_schema("symbols").await;
+        let backend = service.inner();
+        backend
+            .did_open(DidOpenTextDocumentParams {
+                text_document: TextDocumentItem {
+                    uri: file_uri(&enums),
+                    language_id: "nautilus".to_string(),
+                    version: 1,
+                    text: "enum Role {\n  USER\n  ADMIN\n}\n".to_string(),
+                },
+            })
+            .await;
+
+        let outline = backend
+            .document_symbol(DocumentSymbolParams {
+                text_document: TextDocumentIdentifier { uri: uri.clone() },
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            })
+            .await
+            .expect("outline result")
+            .expect("outline payload");
+        let DocumentSymbolResponse::Nested(outline) = outline else {
+            panic!("expected nested symbols");
+        };
+        assert_eq!(outline.len(), 1, "the import is not a symbol");
+        assert_eq!(outline[0].name, "User");
+        assert_eq!(outline[0].kind, SymbolKind::STRUCT);
+        assert_eq!(outline[0].range.start, Position::new(2, 0));
+        assert_eq!(outline[0].selection_range.start, Position::new(2, 6));
+        let fields: Vec<_> = outline[0]
+            .children
+            .iter()
+            .flatten()
+            .map(|f| (f.name.as_str(), f.detail.as_deref()))
+            .collect();
+        assert_eq!(fields, vec![("id", Some("Int")), ("role", Some("Role"))]);
+
+        let folds = backend
+            .folding_range(FoldingRangeParams {
+                text_document: TextDocumentIdentifier { uri: uri.clone() },
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            })
+            .await
+            .expect("folding result")
+            .expect("folding payload");
+        let folds: Vec<_> = folds.iter().map(|f| (f.start_line, f.end_line)).collect();
+        assert_eq!(folds, vec![(2, 4)]);
+
+        let symbols = backend
+            .symbol(WorkspaceSymbolParams {
+                query: "rol".to_string(),
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            })
+            .await
+            .expect("symbol result")
+            .expect("symbol payload");
+        let WorkspaceSymbolResponse::Nested(symbols) = symbols else {
+            panic!("expected workspace symbols");
+        };
+        let mut found: Vec<_> = symbols
+            .iter()
+            .map(|s| (s.name.as_str(), s.container_name.as_deref()))
+            .collect();
+        found.sort();
+        assert_eq!(
+            found,
+            vec![("Role", None), ("role", Some("User"))],
+            "each declaration once, though both files are open"
         );
     }
 }

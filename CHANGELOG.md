@@ -512,6 +512,28 @@ for non-local PostgreSQL and MySQL connections. If a script already uses
 
 ### Added
 
+- **Find references, rename, outline and folding in the editor.** The
+  language server finds every mention of a model, enum, composite type, field
+  or enum variant, across imported files: field types, `fields` and
+  `references` in `@relation`, `@@id`, `@@unique`, `@@index` (its `where`
+  too), `@check`, `@@check`, `@computed`, and enum values in defaults and
+  `IN` lists. Go to definition now starts from any of those mentions, and the
+  editor highlights the mentions of the name under the cursor.
+  Rename edits every mention and keeps the database as it is: a model, view,
+  composite type, field or variant without `@@map` / `@map` gets one holding
+  its old name. Enums cannot be mapped, so renaming one renames its PostgreSQL
+  type. A rename is refused while the schema has syntax errors, when the new
+  name is not an identifier, is a built-in type or would make the schema
+  invalid, and when it would move or swap the columns of the join table of an
+  implicit many-to-many relation.
+  The server also answers document symbols (the outline), workspace symbols
+  for the schemas of the open files, and folding ranges for blocks,
+  multi-line brackets, comment runs, consecutive imports and
+  `// #region` … `// #endregion`.
+  For crates that depend on Nautilus directly: `references`, `rename`,
+  `prepare_rename_with_analysis`, `document_symbols` and `folding_ranges` in
+  `nautilus_schema::analysis`.
+
 - Generated Python, JavaScript and Java clients start a new engine on the next
   operation after a subprocess crash. They restore query listeners and report
   interrupted operations as failed without replaying them. Configure the startup
