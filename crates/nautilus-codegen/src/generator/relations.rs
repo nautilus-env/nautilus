@@ -80,6 +80,7 @@ pub(super) fn build_relation_fields(
                 is_computed: false,
                 accepts_arithmetic: false,
                 value_ctor: "from",
+                native_composite_array: false,
                 takes_list_filters: false,
                 element_rust_type: String::new(),
                 array_element_type: "",

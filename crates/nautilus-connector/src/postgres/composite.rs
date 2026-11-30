@@ -4,36 +4,40 @@
 //! text mode, so a binary answer is decoded field by field and written back
 //! into that same literal form.
 
-use nautilus_core::Value;
-use sqlx::postgres::{PgRow, PgTypeInfo, PgTypeKind as SqlxPgTypeKind, PgValueFormat};
-use sqlx::{TypeInfo, ValueRef};
+use sqlx::postgres::{PgTypeInfo, PgTypeKind as SqlxPgTypeKind, PgValueFormat, PgValueRef};
+use sqlx::{Decode, Postgres, Type, TypeInfo, ValueRef, error::BoxDynError};
 
 use super::binary::{decode_pg_binary_field_text, read_pg_i32, read_pg_u32, take_pg_bytes};
 use crate::error::{ConnectorError as Error, Result};
 
-pub(super) fn decode_pg_composite_literal(
-    row: &PgRow,
-    idx: usize,
-    type_info: &PgTypeInfo,
-) -> Result<Value> {
-    let raw = sqlx::Row::try_get_raw(row, idx)
-        .map_err(|e| Error::row_decode(e, "Failed to read composite value"))?;
+pub(super) struct PgRecordLiteral(pub String);
 
-    if raw.is_null() {
-        return Ok(Value::Null);
+impl Type<Postgres> for PgRecordLiteral {
+    fn type_info() -> PgTypeInfo {
+        <String as Type<Postgres>>::type_info()
     }
 
+    fn compatible(type_info: &PgTypeInfo) -> bool {
+        matches!(type_info.kind(), SqlxPgTypeKind::Composite(_))
+    }
+}
+
+impl<'r> Decode<'r, Postgres> for PgRecordLiteral {
+    fn decode(raw: PgValueRef<'r>) -> std::result::Result<Self, BoxDynError> {
+        Ok(Self(decode_pg_composite_literal(raw)?))
+    }
+}
+
+pub(super) fn decode_pg_composite_literal(raw: PgValueRef<'_>) -> Result<String> {
+    let type_info = raw.type_info();
     if raw.format() == PgValueFormat::Text {
-        return raw
-            .as_str()
-            .map(|value| Value::String(value.to_string()))
-            .map_err(|e| {
-                Error::row_decode_msg(format!(
-                    "Failed to decode composite '{}' as text: {}",
-                    type_info.name(),
-                    e
-                ))
-            });
+        return raw.as_str().map(str::to_owned).map_err(|e| {
+            Error::row_decode_msg(format!(
+                "Failed to decode composite '{}' as text: {}",
+                type_info.name(),
+                e
+            ))
+        });
     }
 
     let SqlxPgTypeKind::Composite(fields) = type_info.kind() else {
@@ -114,7 +118,7 @@ pub(super) fn decode_pg_composite_literal(
         )));
     }
 
-    Ok(Value::String(pg_record_literal_from_fields(&values)))
+    Ok(pg_record_literal_from_fields(&values))
 }
 
 fn pg_record_literal_from_fields(fields: &[Option<String>]) -> String {

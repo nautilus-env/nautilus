@@ -2,7 +2,10 @@
 
 use anyhow::Result;
 use heck::ToSnakeCase;
-use nautilus_schema::ir::{ResolvedFieldType, SchemaIr};
+use nautilus_schema::{
+    ast::StorageStrategy,
+    ir::{ResolvedFieldType, SchemaIr},
+};
 use serde::Serialize;
 use tera::Context;
 
@@ -14,6 +17,7 @@ use crate::type_helpers::scalar_to_rust_type;
 struct CompositeFieldContext {
     name: String,
     rust_type: String,
+    serde_name: Option<String>,
 }
 
 fn composite_field_rust_type(
@@ -64,18 +68,32 @@ pub(crate) fn generate_all_composite_types_with_registry(
         let ctype = &ir.composite_types[name];
         let mut context = Context::new();
         context.insert("type_name", &ctype.logical_name);
+        context.insert("type_name_literal", &format!("{:?}", ctype.logical_name));
+        context.insert("db_name_literal", &format!("{:?}", ctype.db_name));
+        let native_array = ir.models.values().any(|model| {
+            model.scalar_fields().any(|field| {
+                field.is_array && field.storage_strategy != Some(StorageStrategy::Json)
+                    && matches!(&field.field_type, ResolvedFieldType::CompositeType { type_name, .. } if type_name == name)
+            })
+        });
+        context.insert("native_array", &native_array);
 
         let fields: Vec<CompositeFieldContext> = ctype
             .fields
             .iter()
-            .map(|f| CompositeFieldContext {
-                name: f.logical_name.to_snake_case(),
-                rust_type: composite_field_rust_type(
-                    &f.field_type,
-                    f.is_required,
-                    f.is_array,
-                    extensions,
-                ),
+            .map(|f| {
+                let name = f.logical_name.to_snake_case();
+                CompositeFieldContext {
+                    serde_name: (native_array && name != f.logical_name)
+                        .then(|| format!("{:?}", f.logical_name)),
+                    name,
+                    rust_type: composite_field_rust_type(
+                        &f.field_type,
+                        f.is_required,
+                        f.is_array,
+                        extensions,
+                    ),
+                }
             })
             .collect();
 

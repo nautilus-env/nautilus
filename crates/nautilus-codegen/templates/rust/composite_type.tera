@@ -2,6 +2,9 @@
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct {{ type_name }} {
 {%- for field in fields %}
+{%- if field.serde_name %}
+    #[serde(rename = {{ field.serde_name }}, alias = "{{ field.name }}")]
+{%- endif %}
     pub {{ field.name }}: {{ field.rust_type }},
 {%- endfor %}
 }
@@ -9,6 +12,18 @@ pub struct {{ type_name }} {
 impl nautilus_core::FromValue for {{ type_name }} {
     fn from_value(value: &nautilus_core::Value) -> nautilus_core::Result<Self> {
         match value {
+{%- if native_array %}
+            nautilus_core::Value::String(_) => {
+                let schema = crate::runtime::generated_schema_ir()?;
+                let composite = schema.get_composite_type({{ type_name_literal }}).ok_or_else(|| {
+                    nautilus_core::Error::TypeError("Missing composite type {{ type_name }}".to_string())
+                })?;
+                let value = nautilus_engine::conversion::normalize_composite_value(
+                    {{ type_name_literal }}, 0, value.clone(), composite,
+                ).map_err(|error| nautilus_core::Error::TypeError(error.to_string()))?;
+                Self::from_value(&value)
+            }
+{%- endif %}
             nautilus_core::Value::Json(json) => {
                 serde_json::from_value(json.clone()).map_err(|e| {
                     nautilus_core::Error::TypeError(format!(
@@ -36,4 +51,21 @@ impl From<{{ type_name }}> for nautilus_core::Value {
 }
 
 impl nautilus_core::ExtensionScalar for {{ type_name }} {}
+{%- if native_array %}
+
+impl {{ type_name }} {
+    pub(crate) fn into_postgres_array(items: Vec<Self>) -> nautilus_core::Value {
+        nautilus_core::Value::Array(
+            items.into_iter().map(|item| nautilus_core::Value::Composite {
+                type_name: {{ db_name_literal }}.to_string(),
+                fields: vec![
+{%- for field in fields %}
+                    nautilus_core::Value::from(item.{{ field.name }}),
+{%- endfor %}
+                ],
+            }).collect()
+        )
+    }
+}
+{%- endif %}
 

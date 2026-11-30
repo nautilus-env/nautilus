@@ -6,11 +6,11 @@
 use nautilus_core::{Interval, Value};
 use sqlx::postgres::PgRow;
 use sqlx::postgres::types::{PgHstore, PgInterval};
-use sqlx::{Column, Row as SqlxRow, ValueRef};
+use sqlx::{Row as SqlxRow, ValueRef};
 use uuid::Uuid;
 
 use super::arrays::parse_pg_2d_array;
-use super::composite::decode_pg_composite_literal;
+use super::composite::{PgRecordLiteral, decode_pg_composite_literal};
 use super::decode_plan::{PgArrayElem, PgColumnDecode, PgColumnPlan};
 use super::inet::PgInet;
 use super::ltree::PgLtree;
@@ -68,9 +68,17 @@ fn decode_value(row: &PgRow, idx: usize, kind: &PgColumnDecode) -> Result<Value>
     }
 
     match kind {
-        PgColumnDecode::Composite => {
-            decode_pg_composite_literal(row, idx, row.columns()[idx].type_info())
-        }
+        PgColumnDecode::Composite => row
+            .try_get_raw(idx)
+            .map_err(|e| Error::row_decode(e, "Failed to read composite value"))
+            .and_then(decode_pg_composite_literal)
+            .map(Value::String),
+        PgColumnDecode::CompositeArray => decode_array(
+            row,
+            idx,
+            "Failed to decode composite array",
+            |item: PgRecordLiteral| Value::String(item.0),
+        ),
 
         PgColumnDecode::Bool => sqlx::Row::try_get_unchecked::<bool, _>(row, idx)
             .map(Value::Bool)

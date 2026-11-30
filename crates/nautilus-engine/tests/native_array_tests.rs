@@ -376,6 +376,96 @@ async fn postgres_native_arrays_round_trip() {
 }
 
 #[tokio::test]
+#[ignore = "requires PostgreSQL; set NAUTILUS_TEST_POSTGRES_URL"]
+async fn postgres_composite_arrays_round_trip() {
+    let url = std::env::var("NAUTILUS_TEST_POSTGRES_URL").expect("set NAUTILUS_TEST_POSTGRES_URL");
+    let run = uuid::Uuid::new_v4().simple().to_string();
+    let table = format!("deliveries_{run}");
+    let address_type = format!("Address_{run}");
+    let ir = parse_ir(&format!(
+        r#"
+datasource db {{
+  provider = "postgresql"
+  url = env("DATABASE_URL")
+}}
+
+type Address {{
+  streetName String @map("street_name")
+  unit Int?
+  verified Boolean
+  @@map("{address_type}")
+}}
+
+model Delivery {{
+  id Int @id
+  addresses Address[]
+  @@map("{table}")
+}}
+"#
+    ));
+    let ddl = DdlGenerator::new(DatabaseProvider::Postgres)
+        .generate_create_tables(&ir)
+        .unwrap();
+    let state = EngineState::new(ir, url, None).await.unwrap();
+    state.execute_ddl_sql(ddl).await.unwrap();
+
+    let addresses = json!([
+        { "streetName": "Main, \"North\" \\ 東京", "unit": null, "verified": false },
+        { "streetName": "", "unit": 42, "verified": true }
+    ]);
+    let column = format!("{table}__addresses");
+    let created = call_rpc_json(
+        &state,
+        QUERY_CREATE_MANY,
+        json!({ "protocolVersion": PROTOCOL_VERSION, "model": "Delivery", "data": [
+            { "id": 1, "addresses": addresses }, { "id": 2, "addresses": [] }
+        ] }),
+    )
+    .await;
+    assert_eq!(created["data"][0][&column], addresses);
+    assert_eq!(created["data"][1][&column], json!([]));
+
+    let updated = call_rpc_json(
+        &state,
+        QUERY_UPDATE,
+        json!({ "protocolVersion": PROTOCOL_VERSION, "model": "Delivery",
+                "filter": { "id": 2 }, "data": { "addresses": { "set": addresses } } }),
+    )
+    .await;
+    assert_eq!(updated["data"][0][&column], addresses);
+
+    for bad in [json!([null]), json!(["invalid"])] {
+        let result = call_rpc_response(
+            &state,
+            QUERY_UPDATE,
+            json!({ "protocolVersion": PROTOCOL_VERSION,
+                "model": "Delivery", "filter": { "id": 2 }, "data": { "addresses": bad }
+            }),
+        )
+        .await;
+        assert_eq!(
+            result.error.expect("invalid element should fail").code,
+            9003
+        );
+    }
+    let found = call_rpc_json(
+        &state,
+        QUERY_FIND_UNIQUE,
+        json!({ "protocolVersion": PROTOCOL_VERSION, "model": "Delivery", "filter": { "id": 2 } }),
+    )
+    .await;
+    assert_eq!(found["data"][0][&column], addresses);
+
+    state
+        .execute_ddl_sql(vec![
+            format!("DROP TABLE \"{table}\""),
+            format!("DROP TYPE \"{address_type}\""),
+        ])
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
 #[ignore = "requires MySQL; set NAUTILUS_TEST_MYSQL_URL"]
 async fn mysql_json_arrays_round_trip() {
     let url = std::env::var("NAUTILUS_TEST_MYSQL_URL").expect("set NAUTILUS_TEST_MYSQL_URL");

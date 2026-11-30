@@ -1495,7 +1495,7 @@ fn parse_generated_schema() -> nautilus_core::Result<nautilus_schema::ir::Schema
         .map_err(|e| Error::Other(format!("failed to validate embedded schema: {}", e)))
 }
 
-fn generated_schema_ir() -> nautilus_core::Result<Arc<nautilus_schema::ir::SchemaIr>> {
+pub(crate) fn generated_schema_ir() -> nautilus_core::Result<Arc<nautilus_schema::ir::SchemaIr>> {
     if let Some(schema) = GENERATED_SCHEMA_IR.get() {
         return Ok(Arc::clone(schema));
     }

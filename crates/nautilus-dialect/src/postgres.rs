@@ -531,8 +531,8 @@ fn postgres_param_cast(value: &Value) -> Option<ParamCast> {
     }
 }
 
-/// Enum labels and extension values bind as `text[]`, so a homogeneous list
-/// needs a cast to the array of its named type, just as a scalar does.
+/// Enum labels, extension values and composite literals bind as `text[]`.
+/// A homogeneous list needs a cast to the array of its named type.
 fn homogeneous_text_array_type(items: &[Value]) -> Option<String> {
     let first = items.first()?;
     if let Some((_, type_name)) = first.enum_binding() {
@@ -545,7 +545,7 @@ fn homogeneous_text_array_type(items: &[Value]) -> Option<String> {
             .then(|| type_name.to_owned());
     }
     let type_name = match first {
-        Value::Extension { type_name, .. } => type_name,
+        Value::Extension { type_name, .. } | Value::Composite { type_name, .. } => type_name,
         _ => return None,
     };
     items
@@ -554,6 +554,12 @@ fn homogeneous_text_array_type(items: &[Value]) -> Option<String> {
             (
                 Value::Extension { .. },
                 Value::Extension {
+                    type_name: other, ..
+                },
+            )
+            | (
+                Value::Composite { .. },
+                Value::Composite {
                     type_name: other, ..
                 },
             ) => other == type_name,

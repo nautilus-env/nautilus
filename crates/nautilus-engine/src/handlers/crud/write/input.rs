@@ -351,9 +351,28 @@ fn convert_field_input(
     )?;
     if let ResolvedFieldType::CompositeType { type_name, .. } = &field.field_type
         && state.uses_native_composite_types()
+        && field.storage_strategy != Some(StorageStrategy::Json)
         && !json_val.is_null()
         && let Some(composite) = state.schema().get_composite_type(type_name)
     {
+        if field.is_array
+            && let JsonValue::Array(items) = json_val
+        {
+            return items
+                .iter()
+                .enumerate()
+                .map(|(index, item)| {
+                    if item.is_null() {
+                        return Err(ProtocolError::InvalidParams(format!(
+                            "List field '{}' does not accept NULL at index {}",
+                            field.logical_name, index
+                        )));
+                    }
+                    crate::conversion::json_to_value_composite(item, composite)
+                })
+                .collect::<Result<_, _>>()
+                .map(Value::Array);
+        }
         return crate::conversion::json_to_value_composite(json_val, composite);
     }
     // A JSON document may itself be an array. Converted on its own it would

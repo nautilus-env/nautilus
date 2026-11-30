@@ -187,11 +187,10 @@ pub(crate) fn field_value_hint(
         ResolvedFieldType::Scalar(ScalarType::Uuid) => Some(ValueHint::Uuid),
         ResolvedFieldType::Scalar(ScalarType::Geometry) => Some(ValueHint::Geometry),
         ResolvedFieldType::Scalar(ScalarType::Geography) => Some(ValueHint::Geography),
-        // Native (PostgreSQL) composites come back as a record-literal string and
-        // need schema-aware decoding; non-array fields only. JSON-stored
+        // Native PostgreSQL composites arrive as record literals; JSON-stored
         // composites round-trip as ordinary JSON.
         ResolvedFieldType::CompositeType { type_name, .. }
-            if native_composites && !field.is_array =>
+            if native_composites && field.storage_strategy != Some(StorageStrategy::Json) =>
         {
             composite_types
                 .get(type_name)

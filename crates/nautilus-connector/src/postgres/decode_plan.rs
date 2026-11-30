@@ -49,6 +49,7 @@ pub(super) enum PgColumnDecode {
     Array(PgArrayElem),
     Array2D(String),
     Composite,
+    CompositeArray,
     Unknown(String),
 }
 
@@ -95,6 +96,11 @@ impl PgColumnPlan {
 pub(super) fn plan_column(type_info: &PgTypeInfo) -> PgColumnDecode {
     match type_info.kind() {
         SqlxPgTypeKind::Composite(_) => return PgColumnDecode::Composite,
+        SqlxPgTypeKind::Array(element)
+            if matches!(element.kind(), SqlxPgTypeKind::Composite(_)) =>
+        {
+            return PgColumnDecode::CompositeArray;
+        }
         // An enum array is named after its enum, which no alias matches; its
         // labels travel as text, as a single enum value does.
         SqlxPgTypeKind::Array(element) if matches!(element.kind(), SqlxPgTypeKind::Enum(_)) => {

@@ -8,7 +8,6 @@ pub enum {{ enum_name }} {
 
 impl nautilus_core::FromValue for {{ enum_name }} {
     fn from_value(value: &nautilus_core::Value) -> nautilus_core::Result<Self> {
-{%- if db_labels is defined %}
         if let nautilus_core::Value::MappedEnum(mapped) = value {
             return match mapped.logical_name.as_str() {
 {%- for variant in variants %}
@@ -19,7 +18,6 @@ impl nautilus_core::FromValue for {{ enum_name }} {
                 )),
             };
         }
-{%- endif %}
         match value {
             nautilus_core::Value::String(s) => match s.as_str() {
 {%- for variant in variants %}
@@ -42,15 +40,9 @@ impl nautilus_core::FromValue for {{ enum_name }} {
 impl From<{{ enum_name }}> for nautilus_core::Value {
     fn from(e: {{ enum_name }}) -> Self {
         match e {
-{%- if db_labels is defined %}
 {%- for variant in db_labels %}
             {{ enum_name }}::{{ variant.0 }} => nautilus_core::Value::mapped_enum("{{ variant.0 }}", {{ variant.1 }}, "{{ db_type }}"),
 {%- endfor %}
-{%- else %}
-{%- for variant in variants %}
-            {{ enum_name }}::{{ variant }} => nautilus_core::Value::String("{{ variant }}".to_string()),
-{%- endfor %}
-{%- endif %}
         }
     }
 }

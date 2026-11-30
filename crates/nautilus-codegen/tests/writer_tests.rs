@@ -564,7 +564,7 @@ fn test_write_rust_code_standalone_generated_client_compiles() {
 datasource db {{ provider = "postgresql" url = env("DATABASE_URL") }}
 enum Role {{ Admin Member }}
 type Address {{
-  city String
+  postalCity String @map("postal_city")
   role Role
 }}
 model Profile {{
@@ -596,6 +596,10 @@ model Profile {{
         true,
     )
     .expect("write_rust_code failed");
+    let composite = std::fs::read_to_string(tmp.path().join("src/types.rs")).unwrap();
+    assert!(composite.contains("serde(rename = \"postalCity\", alias = \"postal_city\")"));
+    assert!(composite.contains("fn into_postgres_array(items: Vec<Self>)"));
+    assert!(composite.contains("normalize_composite_value("));
     append_local_nautilus_patch(&tmp.path().join("Cargo.toml"), &workspace_root);
     seed_workspace_lockfile(tmp.path(), &workspace_root);
 

@@ -14,6 +14,16 @@ pub enum Status {
 
 impl nautilus_core::FromValue for Status {
     fn from_value(value: &nautilus_core::Value) -> nautilus_core::Result<Self> {
+        if let nautilus_core::Value::MappedEnum(mapped) = value {
+            return match mapped.logical_name.as_str() {
+                "ACTIVE" => Ok(Self::ACTIVE),
+                "INACTIVE" => Ok(Self::INACTIVE),
+                "PENDING" => Ok(Self::PENDING),
+                other => Err(nautilus_core::Error::TypeError(
+                    format!("Invalid Status variant: {}", other)
+                )),
+            };
+        }
         match value {
             nautilus_core::Value::String(s) => match s.as_str() {
                 "ACTIVE" => Ok(Status::ACTIVE),
@@ -36,9 +46,9 @@ impl nautilus_core::FromValue for Status {
 impl From<Status> for nautilus_core::Value {
     fn from(e: Status) -> Self {
         match e {
-            Status::ACTIVE => nautilus_core::Value::String("ACTIVE".to_string()),
-            Status::INACTIVE => nautilus_core::Value::String("INACTIVE".to_string()),
-            Status::PENDING => nautilus_core::Value::String("PENDING".to_string()),
+            Status::ACTIVE => nautilus_core::Value::mapped_enum("ACTIVE", "ACTIVE", "status"),
+            Status::INACTIVE => nautilus_core::Value::mapped_enum("INACTIVE", "INACTIVE", "status"),
+            Status::PENDING => nautilus_core::Value::mapped_enum("PENDING", "PENDING", "status"),
         }
     }
 }

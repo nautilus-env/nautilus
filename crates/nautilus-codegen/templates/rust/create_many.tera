@@ -98,7 +98,11 @@ where
         for entry in &self.entries {
             let row = vec![
 {%- for field in create_fields %}
+{%- if field.native_composite_array %}
+                {{ field.element_rust_type }}::into_postgres_array(entry.{{ field.name }}.clone()),
+{%- else %}
                 Value::{{ field.value_ctor }}(entry.{{ field.name }}.clone()),
+{%- endif %}
 {%- endfor %}
             ];
             rows.push(row);

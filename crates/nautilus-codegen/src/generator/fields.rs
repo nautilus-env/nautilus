@@ -45,6 +45,8 @@ pub(super) struct FieldContext {
     /// or `float4_list` for a `Float4[]`, whose `Vec<f32>` would otherwise
     /// become a pgvector value.
     pub(super) value_ctor: &'static str,
+    /// Whether direct writes need to bind this field as native composite records.
+    pub(super) native_composite_array: bool,
     /// `true` for a list whose update takes `ListUpdate`: its elements are
     /// ones the list filters compare.
     pub(super) takes_list_filters: bool,
@@ -232,6 +234,8 @@ pub(super) fn scalar_field_context(
         } else {
             "from"
         },
+        native_composite_array: native_array
+            && matches!(field.field_type, ResolvedFieldType::CompositeType { .. }),
         takes_list_filters: scalar.takes_list_filters(),
         element_rust_type: element_type,
         array_element_type: match &field.field_type {

@@ -74,6 +74,18 @@ fn bindable_pg_array(items: &[Value]) -> Result<Option<PgArrayBinding>> {
         Value::Enum { .. } | Value::MappedEnum(_) => {
             PgArrayBinding::Strings(collect_pg_enum_array(items)?)
         }
+        Value::Composite { .. } => PgArrayBinding::Strings(
+            items
+                .iter()
+                .enumerate()
+                .map(|(index, item)| match item {
+                    Value::Composite { fields, .. } => encode_pg_composite_literal(fields),
+                    _ => Err(Error::database_msg(format!(
+                        "PostgreSQL array element at index {index} must be a composite"
+                    ))),
+                })
+                .collect::<Result<_>>()?,
+        ),
         Value::Hstore(_) => PgArrayBinding::Hstores(
             collect_pg_array!(items, Hstore, v => PgHstore(v.clone()), "Hstore"),
         ),

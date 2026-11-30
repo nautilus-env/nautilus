@@ -46,7 +46,11 @@ where
 {%- else %}
         if let Some(value) = self.{{ field.name }} {
             columns.push(ColumnMarker::from_static("{{ table_name }}", "{{ field.db_name }}"));
+{%- if field.native_composite_array %}
+            values.push({{ field.element_rust_type }}::into_postgres_array(value));
+{%- else %}
             values.push(Value::{{ field.value_ctor }}(value));
+{%- endif %}
         }
 {%- endif %}
 {%- endfor %}

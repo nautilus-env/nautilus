@@ -48,7 +48,7 @@ pub fn json_to_value_composite(
 /// Decode a PostgreSQL composite column (returned by the connector as the raw
 /// record-literal text, e.g. `(0,3,1.5)`) into a [`Value::Json`] object keyed by
 /// the composite type's field names, with each field coerced to its schema type.
-pub(super) fn normalize_composite_value(
+pub fn normalize_composite_value(
     column: &str,
     index: usize,
     value: Value,
@@ -56,6 +56,13 @@ pub(super) fn normalize_composite_value(
 ) -> Result<Value, ProtocolError> {
     let raw = match value {
         Value::String(raw) => raw,
+        Value::Array(items) => {
+            return items
+                .into_iter()
+                .map(|item| normalize_composite_value(column, index, item, composite))
+                .collect::<Result<_, _>>()
+                .map(Value::Array);
+        }
         // Already an object (e.g. a JSON-stored composite) or an otherwise
         // structured value — leave it untouched.
         other => return Ok(other),

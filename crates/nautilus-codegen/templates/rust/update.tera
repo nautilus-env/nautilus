@@ -53,6 +53,8 @@ where
                 Some(v) => nautilus_core::Value::from(v),
                 None => nautilus_core::Value::Null,
             });
+{%- elif field.native_composite_array %}
+            let assignment = nautilus_core::Assignment::Value({{ field.element_rust_type }}::into_postgres_array(outer));
 {%- else %}
             let assignment = nautilus_core::Assignment::Value(nautilus_core::Value::{{ field.value_ctor }}(outer));
 {%- endif %}
