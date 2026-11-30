@@ -917,6 +917,12 @@ for non-local PostgreSQL and MySQL connections. If a script already uses
   `_count` of a self relation whose `where` holds one reads the right row as
   well. This was already the case in 1.4.2, for `Expr::Relation` rendered by
   the dialect too.
+- **Two conditions on one field in Java.** A `Where` kept one condition per
+  field and operator: `w.idGt(3).id(2)` sent only `id = 2`, `w.id(2).idGt(3)`
+  only `id > 3`, `w.idLt(2).idLt(4)` only the second bound, and a second
+  `not(…)` replaced the first, all without an error. A condition the field's
+  object cannot hold now goes into an `AND` beside it, so every one applies.
+  This was already the case in 1.4.2.
 
 - **A child field stored in a column whose name ends in `_json`.** Each child
   object of an include in a version 1 result held such a field twice, the second

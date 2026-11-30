@@ -9,8 +9,19 @@ public final class Filters {
     private Filters() {
     }
 
+    /**
+     * Requires {@code field} to equal {@code value}. When the field already
+     * holds a condition, the equality goes into an {@code AND} beside it.
+     */
     public static void equals(ObjectNode node, String field, Object value) {
-        node.set(field, JsonSupport.toJsonNode(value));
+        JsonNode condition = JsonSupport.toJsonNode(value);
+        if (node.has(field)) {
+            ObjectNode child = JsonSupport.object();
+            child.set(field, condition);
+            append(node, "AND", child);
+            return;
+        }
+        node.set(field, condition);
     }
 
     public static void operator(ObjectNode node, String field, String operator, Object value) {
@@ -26,29 +37,32 @@ public final class Filters {
     }
 
     /**
-     * The mode applies to every operator of a field's object, so an operator
-     * of the other mode goes into an {@code AND} of its own.
+     * Adds the operator to the field's object when it can hold it. The mode
+     * applies to every operator of that object and each operator appears in
+     * it once, so an operator of the other mode, one the object already has,
+     * or one beside an equality goes into an {@code AND} of its own.
      */
     private static void fieldOperator(
         ObjectNode node, String field, String operator, Object value, boolean ignoreCase
     ) {
         JsonNode existing = node.get(field);
-        if (existing instanceof ObjectNode existingNode && isInsensitive(existingNode) != ignoreCase) {
-            ObjectNode child = JsonSupport.object();
-            ObjectNode childField = JsonSupport.object();
-            child.set(field, childField);
-            setOperator(childField, operator, value, ignoreCase);
-            append(node, "AND", child);
+        if (existing == null) {
+            ObjectNode fieldNode = JsonSupport.object();
+            setOperator(fieldNode, operator, value, ignoreCase);
+            node.set(field, fieldNode);
             return;
         }
-        ObjectNode fieldNode;
-        if (existing instanceof ObjectNode objectNode) {
-            fieldNode = objectNode;
-        } else {
-            fieldNode = JsonSupport.object();
-            node.set(field, fieldNode);
+        if (existing instanceof ObjectNode existingNode
+            && isInsensitive(existingNode) == ignoreCase
+            && !existingNode.has(operator)) {
+            setOperator(existingNode, operator, value, ignoreCase);
+            return;
         }
-        setOperator(fieldNode, operator, value, ignoreCase);
+        ObjectNode child = JsonSupport.object();
+        ObjectNode childField = JsonSupport.object();
+        child.set(field, childField);
+        setOperator(childField, operator, value, ignoreCase);
+        append(node, "AND", child);
     }
 
     private static void setOperator(ObjectNode fieldNode, String operator, Object value, boolean ignoreCase) {
@@ -70,7 +84,14 @@ public final class Filters {
         append(node, "OR", child);
     }
 
+    /** Negates {@code child}; a second negation goes into an {@code AND}. */
     public static void not(ObjectNode node, ObjectNode child) {
+        if (node.has("NOT")) {
+            ObjectNode negation = JsonSupport.object();
+            negation.set("NOT", child);
+            append(node, "AND", negation);
+            return;
+        }
         node.set("NOT", child);
     }
 

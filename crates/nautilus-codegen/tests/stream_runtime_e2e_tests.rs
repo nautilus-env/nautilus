@@ -2390,6 +2390,27 @@ fn generated_java_filters_ignore_case() {
     assert_eq!(values.get("ignore_case").map(String::as_str), Some("ok"));
 }
 
+/// Conditions written one after another on the same field of a Java `Where`
+/// all hold: an equality beside an operator, an operator given twice and a
+/// second `not` go into an `AND` instead of replacing what was there.
+#[test]
+fn generated_java_where_keeps_every_condition() {
+    let Some(values) = run_generated_java(
+        ROWS_MODELS,
+        (
+            "WhereConditionsE2e",
+            include_str!("fixtures/stream_runtime_e2e/WhereConditionsE2e.java.tpl"),
+        ),
+        "java where conditions",
+    ) else {
+        return;
+    };
+    assert_eq!(
+        values.get("where_conditions").map(String::as_str),
+        Some("ok")
+    );
+}
+
 const LIST_MODELS: &str = r#"
 enum Role {
   ADMIN
