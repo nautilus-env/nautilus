@@ -79,7 +79,6 @@ if TYPE_CHECKING:
         {{ field.target_model }}OmitInput,
         {{ field.target_model }}OrderByInput,
         {{ field.target_model }}ScalarFieldKeys,
-        {{ field.target_model }}ComparableFieldKeys,
 {%- for depth in range(end=recursive_type_depth) %}
         {{ field.target_model }}IncludeRecursive{{ depth + 1 }},
 {%- endfor %}

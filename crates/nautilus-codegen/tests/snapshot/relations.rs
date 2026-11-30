@@ -190,6 +190,7 @@ model Author {
   posts Post[]
 }
 
+
 model Post {
   id       Int      @id @default(autoincrement())
   authorId Int      @map("author_id")
@@ -250,4 +251,28 @@ model Post {
         author_py.contains("from .post import _serialize_post_include_args"),
         "each relation must be prepared by the model it loads:\n{author_py}"
     );
+}
+
+#[test]
+fn include_types_offer_only_supported_pagination() {
+    let ir = validate(BLOG_RELATIONS_SCHEMA);
+    let (_, declarations) = generate_all_js_models(&ir).unwrap();
+    let (_, user) = declarations
+        .iter()
+        .find(|(name, _)| name == "user.d.ts")
+        .unwrap();
+    let include_args = section_until(user, "interface FindManyPostArgsFromUser", "\n}");
+    assert!(include_args.contains("take?:") && include_args.contains("skip?:"));
+    assert!(!include_args.contains("cursor?:") && !include_args.contains("distinct?:"));
+
+    let models = generate_all_python_models(&ir, false, 2).unwrap();
+    let (_, user) = models.iter().find(|(name, _)| name == "user.py").unwrap();
+    for name in [
+        "FindManyPostArgsFromUser",
+        "FindManyPostArgsFromUserRecursive1",
+    ] {
+        let include_args = section_until(user, &format!("class {name}("), "\n\n");
+        assert!(include_args.contains("take:") && include_args.contains("skip:"));
+        assert!(!include_args.contains("cursor:") && !include_args.contains("distinct:"));
+    }
 }

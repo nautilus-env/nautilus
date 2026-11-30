@@ -305,8 +305,6 @@ export interface FindMany{{ field.target_model }}ArgsFrom{{ model_name }} {
 {%- if field.is_array %}
   take?:     number;
   skip?:     number;
-  cursor?:   Record<string, unknown>;
-  distinct?: {{ field.target_model }}ComparableFieldKeys[];
 {%- endif %}
   include?:  {{ field.target_model }}IncludeInput;
   omit?:     {{ field.target_model }}OmitInput;

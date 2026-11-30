@@ -139,12 +139,6 @@ fn include_relation_field_count(include: &IncludeRelation) -> usize {
     if include.skip.is_some() {
         count += 1;
     }
-    if include.cursor.is_some() {
-        count += 1;
-    }
-    if !include.distinct.is_empty() {
-        count += 1;
-    }
     if !include.include.is_empty() || !include.count.is_none() {
         count += 1;
     }
@@ -218,20 +212,6 @@ fn include_relation_to_json_object(
 
     if let Some(skip) = include.skip {
         result.insert("skip".to_string(), JsonValue::from(skip));
-    }
-
-    if let Some(cursor) = &include.cursor {
-        result.insert(
-            "cursor".to_string(),
-            JsonValue::Object(cursor_map_to_json_object(cursor)),
-        );
-    }
-
-    if !include.distinct.is_empty() {
-        result.insert(
-            "distinct".to_string(),
-            JsonValue::Array(distinct_fields_to_json(&include.distinct)),
-        );
     }
 
     let counts = relation_counts_to_json(&include.count)?;

@@ -537,6 +537,13 @@ those arguments to `query.findUnique`, which accepts them in a new optional
 `args` object; an engine older than this release refuses that field, so
 upgrade the engine with the clients.
 
+### ⚠️ Breaking — relation includes use offset pagination
+
+Python and TypeScript include types no longer offer `cursor` or `distinct`,
+which the engine rejects inside an include. Rust removes the corresponding
+fields and builder methods from `IncludeRelation`. Use `take` and `skip` to
+page children within an include.
+
 ### Added
 
 - **Find references, rename, outline and folding in the editor.** The

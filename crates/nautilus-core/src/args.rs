@@ -116,10 +116,6 @@ pub struct IncludeRelation {
     pub take: Option<i32>,
     /// Number of child rows to skip.
     pub skip: Option<u32>,
-    /// Optional cursor for child pagination.
-    pub cursor: Option<HashMap<String, Value>>,
-    /// Columns to deduplicate child rows on.
-    pub distinct: Vec<String>,
     /// Nested relations to include under this child relation.
     pub include: HashMap<String, IncludeRelation>,
     /// Relations of the child records to count, under their `_count`.
@@ -155,18 +151,6 @@ impl IncludeRelation {
     /// Set the child OFFSET.
     pub fn with_skip(mut self, skip: u32) -> Self {
         self.skip = Some(skip);
-        self
-    }
-
-    /// Set the child cursor.
-    pub fn with_cursor(mut self, cursor: HashMap<String, Value>) -> Self {
-        self.cursor = Some(cursor);
-        self
-    }
-
-    /// Set child DISTINCT columns.
-    pub fn with_distinct(mut self, distinct: Vec<String>) -> Self {
-        self.distinct = distinct;
         self
     }
 
@@ -323,23 +307,18 @@ mod tests {
 
     #[test]
     fn include_relation_builder_methods_populate_all_fields() {
-        let cursor = HashMap::from([("id".to_string(), Value::I64(5))]);
         let include = IncludeRelation::with_filter(
             Expr::qualified_column("posts", "published").eq(Expr::param(true)),
         )
         .with_order_by(OrderBy::desc(ColumnRef::qualified("posts", "created_at")))
         .with_take(10)
         .with_skip(2)
-        .with_cursor(cursor.clone())
-        .with_distinct(vec!["title".to_string()])
         .with_include("comments", IncludeRelation::plain());
 
         assert!(include.where_.is_some());
         assert_eq!(include.order_by.len(), 1);
         assert_eq!(include.take, Some(10));
         assert_eq!(include.skip, Some(2));
-        assert_eq!(include.cursor, Some(cursor));
-        assert_eq!(include.distinct, vec!["title"]);
         assert!(include.include.contains_key("comments"));
     }
 
