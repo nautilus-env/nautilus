@@ -895,6 +895,9 @@ standard library's `typing` module.
 
 ### Fixed
 
+- Python `explain` accepts and serializes `include` and `omit`, so its plan
+  reflects the same parent statement as `find_many`.
+
 - TypeScript filters for UUID, decimal and spatial fields expose their
   supported operators. PostgreSQL applies `contains`, `startsWith`,
   `endsWith`, and `like` to the text of an `Ltree` path.

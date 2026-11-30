@@ -78,6 +78,16 @@ async def main() -> None:
         assert articles == [(10, None, "body 10", 1), (11, None, "body 11", 1)], articles
         assert members[0].posts[0].model_fields_set == {"id", "body", "member_id"}, members[0].posts[0]
 
+        explanation = await db.member.explain(
+            where={"id": 1},
+            include={"posts": True, "_count": {"select": {"posts": {"where": {"id": 10}}}}},
+            omit={"email": True, "password_hash": False},
+        )
+        assert '"_count"' in explanation["sql"], explanation
+        assert '"members__password_hash"' in explanation["sql"], explanation
+        assert '"members__email"' not in explanation["sql"], explanation
+        assert 10 in explanation["params"] and explanation["plan"], explanation
+
         authored = await db.article.find_many(order_by={"id": "asc"}, include={"member": {"omit": {"password_hash": False}}})
         assert [(a.member_id, a.member.id, a.member.password_hash) for a in authored] == [
             (None, 1, "h1"), (None, 1, "h1"), (None, 2, "h2")

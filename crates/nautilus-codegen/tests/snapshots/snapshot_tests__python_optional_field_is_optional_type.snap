@@ -1751,6 +1751,8 @@ class PostDelegate:
         take: Optional[int] = None,
         skip: Optional[int] = None,
         select: Optional[PostSelectInput] = None,
+        include: Optional[Dict[str, Any]] = None,
+        omit: Optional[PostOmitInput] = None,
         cursor: Optional[Dict[str, Any]] = None,
         distinct: Optional[List[PostComparableFieldKeys]] = None,
         analyze: bool = False,
@@ -1763,6 +1765,8 @@ class PostDelegate:
             take: Row limit (LIMIT).
             skip: Rows to skip (OFFSET).
             select: Scalar field projection.
+            include: Relations whose keys or counts the parent statement needs.
+            omit: Fields to leave out or to bring back when marked ``@omit``.
             cursor: Keyset cursor.
             distinct: Field names to deduplicate on.
             analyze: Execute the statement to collect real timings. PostgreSQL
@@ -1786,6 +1790,10 @@ class PostDelegate:
             args["skip"] = skip
         if select is not None:
             args["select"] = _serialize_post_select(select)
+        if include is not None:
+            args["include"] = _serialize_post_include(include)
+        if omit is not None:
+            args["omit"] = _serialize_post_omit(omit)
         if cursor is not None:
             args["cursor"] = cursor
         if distinct is not None:

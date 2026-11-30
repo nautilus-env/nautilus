@@ -7,6 +7,8 @@
         {% endif %}take: Optional[int] = None,
         skip: Optional[int] = None,
         select: Optional[{{ model_name }}SelectInput] = None,
+        include: Optional[{% if has_includes %}{{ model_name }}IncludeInput{% else %}Dict[str, Any]{% endif %}] = None,
+        omit: Optional[{{ model_name }}OmitInput] = None,
         cursor: Optional[Dict[str, Any]] = None,
         distinct: Optional[List[{{ model_name }}ComparableFieldKeys]] = None,
         analyze: bool = False,
@@ -20,6 +22,8 @@
             {% endif %}take: Row limit (LIMIT).
             skip: Rows to skip (OFFSET).
             select: Scalar field projection.
+            include: Relations whose keys or counts the parent statement needs.
+            omit: Fields to leave out or to bring back when marked ``@omit``.
             cursor: Keyset cursor.
             distinct: Field names to deduplicate on.
             analyze: Execute the statement to collect real timings. PostgreSQL
@@ -47,6 +51,10 @@
             args["skip"] = skip
         if select is not None:
             args["select"] = _serialize_{{ snake_name }}_select(select)
+        if include is not None:
+            args["include"] = _serialize_{{ snake_name }}_include(include)
+        if omit is not None:
+            args["omit"] = _serialize_{{ snake_name }}_omit(omit)
         if cursor is not None:
             args["cursor"] = cursor
         if distinct is not None:
