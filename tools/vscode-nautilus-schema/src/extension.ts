@@ -1,4 +1,3 @@
-import * as cp from "child_process";
 import * as crypto from "crypto";
 import * as fs from "fs";
 import * as https from "https";
@@ -11,10 +10,10 @@ import {
   ServerOptions,
   TransportKind,
 } from "vscode-languageclient/node";
+import { resolveNpmLsp } from "./npm";
 
 const GITHUB_REPO = "nautilus-env/nautilus";
 const BIN_NAME = process.platform === "win32" ? "nautilus-lsp.exe" : "nautilus-lsp";
-const NPM_PACKAGE = "nautilus-orm-lsp";
 const DOWNLOADED_RELEASE_TAG_KEY = "nautilus.downloadedLspReleaseTag";
 
 interface GitHubReleaseAsset {
@@ -155,8 +154,14 @@ async function resolveServerOptions(
     return binaryServerOptions(localBin);
   }
 
-  if (isInstalledVianpm()) {
-    return npxServerOptions();
+  const folders = vscode.workspace.workspaceFolders?.map((folder) => folder.uri.fsPath);
+  const npmServers = await Promise.all([
+    ...(folders?.length ? folders : [undefined]).map((cwd) => resolveNpmLsp(cwd)),
+    resolveNpmLsp(undefined, true),
+  ]);
+  const npmServer = npmServers.find((candidate) => candidate !== undefined);
+  if (npmServer) {
+    return { ...npmServer, transport: TransportKind.stdio };
   }
 
   const downloaded = await downloadLsp(context);
@@ -175,15 +180,6 @@ function cargoServerOptions(cargo: string, repoRoot: string): ServerOptions {
     command: cargo,
     args: ["run", "--quiet", "--locked", "-p", "nautilus-orm-lsp", "--"],
     options: { cwd: repoRoot },
-    transport: TransportKind.stdio,
-  };
-}
-
-function npxServerOptions(): ServerOptions {
-  const npx = process.platform === "win32" ? "npx.cmd" : "npx";
-  return {
-    command: npx,
-    args: [NPM_PACKAGE],
     transport: TransportKind.stdio,
   };
 }
@@ -220,37 +216,6 @@ function findInNodeModules(): string | undefined {
     }
   }
   return undefined;
-}
-
-/**
- * Returns `true` when the `nautilus-orm-lsp` npm package is already installed
- * locally or globally and can be invoked without downloading.
- *
- * Uses `npm ls` so no extra binary is fetched; errors are silently ignored.
- */
-function isInstalledVianpm(): boolean {
-  try {
-    const npm = process.platform === "win32" ? "npm.cmd" : "npm";
-    // Check local install first, then global (-g).
-    for (const extra of [[], ["-g"]]) {
-      const result = cp.spawnSync(
-        npm,
-        ["ls", "--depth=0", "--json", NPM_PACKAGE, ...extra],
-        { encoding: "utf8", timeout: 5000 }
-      );
-      if (result.status === 0 && result.stdout) {
-        const data = JSON.parse(result.stdout) as {
-          dependencies?: Record<string, unknown>;
-        };
-        if (data.dependencies && NPM_PACKAGE in data.dependencies) {
-          return true;
-        }
-      }
-    }
-  } catch {
-    // npm not available or parse error - fall through
-  }
-  return false;
 }
 
 // Auto-download

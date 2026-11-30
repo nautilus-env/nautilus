@@ -893,6 +893,9 @@ standard library's `typing` module.
 
 ### Fixed
 
+- The VS Code extension checks for an installed npm language server
+  asynchronously and can launch the npm entry point on Windows.
+
 - MySQL schema diff treats zero-padded `TIME` default fractions returned by
   the database as the same time literal.
 

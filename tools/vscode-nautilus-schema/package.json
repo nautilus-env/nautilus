@@ -32,7 +32,7 @@
     "bundle": "esbuild src/extension.ts --bundle --outfile=out/extension.js --external:vscode --format=cjs --platform=node --minify",
     "compile": "tsc -p ./",
     "watch": "tsc -watch -p ./",
-    "test": "node --test test/grammar.test.mjs"
+    "test": "node --test test/grammar.test.mjs test/npm.test.mjs"
   },
   "dependencies": {
     "vscode-languageclient": "^9.0.1"
