@@ -38,6 +38,17 @@ async fn execute_count_params(
 ) -> Result<i64, ProtocolError> {
     check_protocol_version(params.protocol_version)?;
     let tx_id = params.transaction_id;
+    // The read arguments parse with the same parser as `findMany`, which
+    // takes a projection and an order too; a count would drop them silently.
+    if let Some(serde_json::Value::Object(args)) = &params.args
+        && let Some(key) = args
+            .keys()
+            .find(|key| !matches!(key.as_str(), "where" | "take" | "skip" | "cursor"))
+    {
+        return Err(ProtocolError::InvalidParams(format!(
+            "count takes where, take, skip and cursor; '{key}' does not apply to a count"
+        )));
+    }
 
     let model = get_model_or_error(state, &params.model)?;
     let metadata = state.model_metadata(model);

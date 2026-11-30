@@ -966,6 +966,11 @@ upgrade the engine with the clients.
   writes, `push` and the list filters; the list is stored with the spelling it
   was sent with, which the rows already stored and the list filters rely on.
   PostgreSQL arrays were already checked element by element.
+- **Arguments a `count` ignored.** `query.count` read its arguments with the
+  parser of `findMany` and dropped what a count has no use for, so `select`,
+  `include`, `omit`, `orderBy` or `distinct` were accepted and silently
+  ignored; a `distinct` count counted every row. It now takes `where`, `take`,
+  `skip` and `cursor`, the arguments every client sends, and refuses the rest.
 
 - **A child field stored in a column whose name ends in `_json`.** Each child
   object of an include in a version 1 result held such a field twice, the second

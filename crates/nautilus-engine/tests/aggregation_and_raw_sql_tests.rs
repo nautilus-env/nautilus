@@ -76,6 +76,48 @@ async fn count_uses_logical_field_names_and_pagination_window() {
 }
 
 #[tokio::test]
+async fn count_refuses_the_read_arguments_it_would_ignore() {
+    let (state, _dir) = sqlite_state("count-args", schema_source()).await;
+    seed_entries(&state).await;
+
+    for key in [
+        "select", "include", "omit", "orderBy", "distinct", "nearest",
+    ] {
+        let response = common::call_rpc_response(
+            &state,
+            QUERY_COUNT,
+            json!({
+                "protocolVersion": PROTOCOL_VERSION,
+                "model": "Entry",
+                "args": { "where": { "priority": { "gte": 20 } }, key: {} },
+            }),
+        )
+        .await;
+        let error = response
+            .error
+            .unwrap_or_else(|| panic!("count accepted {key}"));
+        assert!(
+            error
+                .message
+                .contains(&format!("'{key}' does not apply to a count")),
+            "{key}: {error:?}"
+        );
+    }
+
+    let counted = call_rpc_json(
+        &state,
+        QUERY_COUNT,
+        json!({
+            "protocolVersion": PROTOCOL_VERSION,
+            "model": "Entry",
+            "args": { "where": { "priority": { "gte": 20 } }, "cursor": { "id": 2 }, "take": 5 },
+        }),
+    )
+    .await;
+    assert!(counted["count"].as_i64().is_some(), "{counted}");
+}
+
+#[tokio::test]
 async fn query_raw_binds_params_and_returns_row_objects() {
     let (state, temp_dir) = sqlite_state("aggregation-and-raw-sql-tests", schema_source()).await;
     seed_entries(&state).await;
