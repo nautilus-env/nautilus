@@ -77,6 +77,27 @@ fn test_format_array_default_literal() {
 }
 
 #[test]
+fn formatting_preserves_signed_numeric_defaults() {
+    let source = r#"model Meter {
+  id Int @id
+  quantity BigInt @default(-9007199254740993)
+  offset Decimal(8, 2) @default(-12.50)
+  ratio Float @default(-1.5e-10)
+  values Int[] @default([-3, +4])
+}"#;
+    let out = round_trip(source);
+    for default in ["-9007199254740993", "-12.50", "-1.5e-10", "[-3, 4]"] {
+        assert!(out.contains(&format!("@default({default})")), "{out}");
+    }
+    assert!(
+        nautilus_schema::validate_schema_source(
+            "model Meter { id Int @id value Int @default(-true) }"
+        )
+        .is_err()
+    );
+}
+
+#[test]
 fn formatting_preserves_escaped_string_values() {
     let source = r#"import "dir\\other.nautilus"
 datasource db {

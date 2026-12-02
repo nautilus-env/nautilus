@@ -293,6 +293,21 @@ impl<'a> Lexer<'a> {
                 }
             }
         }
+        if matches!(self.peek(), Some('e' | 'E')) {
+            let signed = matches!(self.peek_n(1), Some('+' | '-'));
+            if self
+                .peek_n(1 + usize::from(signed))
+                .is_some_and(|ch| ch.is_ascii_digit())
+            {
+                self.advance();
+                if signed {
+                    self.advance();
+                }
+                while self.peek().is_some_and(|ch| ch.is_ascii_digit()) {
+                    self.advance();
+                }
+            }
+        }
 
         let text = &self.source[start..self.pos];
 

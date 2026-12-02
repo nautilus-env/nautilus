@@ -1,13 +1,16 @@
 //! `DEFAULT` expressions: the form introspection stores, and the form the diff
 //! compares.
 
-use super::sql_text::{collapse_whitespace, quoted_sql_prefix_len, strip_casts};
+use super::sql_text::{
+    collapse_whitespace, quoted_sql_prefix_len, strip_casts, unquote_numeric_cast_literals,
+};
 use crate::provider::DatabaseProvider;
 use crate::utils::strip_outer_parens;
 
 /// Strip Postgres-generated type casts from a default expression.
 pub(crate) fn normalize_pg_default(default: &str) -> String {
-    let s = strip_casts(default.trim());
+    let s = unquote_numeric_cast_literals(default.trim());
+    let s = strip_casts(&s);
     collapse_whitespace(&s)
 }
 
@@ -26,6 +29,19 @@ pub(crate) fn normalize_sqlite_default(raw: &str) -> String {
 pub(crate) fn normalize_default(s: &str) -> String {
     let lowered = s.trim().to_lowercase();
     strip_outer_parens(&lowered)
+}
+
+pub(crate) fn normalize_float_default(s: &str, single_precision: bool) -> String {
+    let s = normalize_default(s);
+    if single_precision {
+        s.parse::<f32>()
+            .map(|number| number.to_string())
+            .unwrap_or(s)
+    } else {
+        s.parse::<f64>()
+            .map(|number| number.to_string())
+            .unwrap_or(s)
+    }
 }
 
 /// MySQL pads literal TIME defaults to the precision of the column.
@@ -96,6 +112,35 @@ mod tests {
     #[test]
     fn pg_default_strips_cast() {
         assert_eq!(normalize_pg_default("'hello'::text"), "'hello'");
+    }
+
+    #[test]
+    fn pg_numeric_default_casts_preserve_literal_precision_and_type() {
+        assert_eq!(normalize_pg_default("'-3'::integer"), "-3");
+        assert_eq!(
+            normalize_pg_default("'9007199254740993'::bigint"),
+            "9007199254740993"
+        );
+        assert_eq!(normalize_pg_default("'-12.50'::numeric"), "-12.50");
+        assert_eq!(
+            normalize_pg_default("'-1.5e-10'::double precision"),
+            "-1.5e-10"
+        );
+        assert_eq!(normalize_pg_default("'-3'::text"), "'-3'");
+    }
+
+    #[test]
+    fn equivalent_float_default_notations_compare_equal() {
+        for single_precision in [false, true] {
+            assert_eq!(
+                normalize_float_default("-1.5e-10", single_precision),
+                normalize_float_default("-0.00000000015", single_precision)
+            );
+            assert_ne!(
+                normalize_float_default("-1.5e-10", single_precision),
+                normalize_float_default("-1.6e-10", single_precision)
+            );
+        }
     }
 
     #[test]

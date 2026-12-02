@@ -8,7 +8,8 @@ use crate::change::Change;
 use crate::ddl::DatabaseProvider;
 use crate::live::LiveTable;
 use crate::normalize::defaults::{
-    normalize_default, normalize_enum_default, normalize_mysql_time_default,
+    normalize_default, normalize_enum_default, normalize_float_default,
+    normalize_mysql_time_default,
 };
 use crate::normalize::predicates::{normalize_check_expr, normalize_generated_expr};
 use crate::normalize::types::column_types_match;
@@ -118,6 +119,12 @@ impl DiffAccumulator {
                 let normalize = |sql: &str| {
                     if matches!(field.field_type, ResolvedFieldType::Enum { .. }) {
                         normalize_enum_default(sql, self.provider)
+                    } else if let ResolvedFieldType::Scalar(
+                        scalar @ (ScalarType::Float | ScalarType::Float4),
+                    ) = field.field_type
+                        && !field.is_array
+                    {
+                        normalize_float_default(sql, scalar == ScalarType::Float4)
                     } else if self.provider == DatabaseProvider::Mysql
                         && matches!(
                             field.field_type,

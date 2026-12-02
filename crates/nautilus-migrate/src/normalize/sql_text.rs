@@ -104,11 +104,19 @@ pub(crate) fn unquote_numeric_cast_literals(s: &str) -> String {
         let literal = &after_open[..len];
         let after_close = &after_open[len + 1..];
         let is_number = {
-            let digits = literal.strip_prefix('-').unwrap_or(literal);
-            !digits.is_empty()
-                && digits.chars().all(|c| c.is_ascii_digit() || c == '.')
+            let (mantissa, exponent) = literal
+                .split_once(['e', 'E'])
+                .map_or((literal, None), |(mantissa, exponent)| {
+                    (mantissa, Some(exponent))
+                });
+            let digits = mantissa.strip_prefix(['-', '+']).unwrap_or(mantissa);
+            digits.chars().all(|c| c.is_ascii_digit() || c == '.')
                 && digits.chars().filter(|&c| c == '.').count() <= 1
                 && digits.chars().any(|c| c.is_ascii_digit())
+                && exponent.is_none_or(|exponent| {
+                    let digits = exponent.strip_prefix(['-', '+']).unwrap_or(exponent);
+                    !digits.is_empty() && digits.bytes().all(|digit| digit.is_ascii_digit())
+                })
         };
         let numeric_cast = after_close.strip_prefix("::").is_some_and(|cast| {
             let cast = cast.to_ascii_lowercase();

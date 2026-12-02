@@ -132,9 +132,15 @@ impl<'a> Parser<'a> {
                 let span = self.previous_span();
                 Ok(Expr::Literal(Literal::String(s, span)))
             }
-            Some(TokenKind::Number(_)) => {
+            Some(TokenKind::Number(_) | TokenKind::Minus | TokenKind::Plus) => {
+                let start = self.current_span();
+                let negative = self.check(TokenKind::Minus);
+                if negative || self.check(TokenKind::Plus) {
+                    self.advance();
+                }
                 let n = self.parse_number()?;
-                let span = self.previous_span();
+                let n = if negative { format!("-{n}") } else { n };
+                let span = start.merge(self.previous_span());
                 Ok(Expr::Literal(Literal::Number(n, span)))
             }
             Some(TokenKind::True) => {

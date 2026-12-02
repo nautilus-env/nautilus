@@ -808,7 +808,7 @@ Expr ::= Literal
        | Ident
 
 Literal ::= String
-          | Number
+          | ('+' | '-')? Number
           | Boolean
 
 Boolean ::= 'true' | 'false'
@@ -901,7 +901,7 @@ String ::= '"' StringChar* '"'
 StringChar ::= [^"\\\n] | EscapeSeq
 EscapeSeq ::= '\\' ( '"' | 'n' | 't' | 'r' | '\\' )
 
-Number ::= Digit+ ( '.' Digit+ )?
+Number ::= Digit+ ( '.' Digit+ )? ( ('e' | 'E') ('+' | '-')? Digit+ )?
 Digit ::= [0-9]
 
 Punctuation ::= '{' | '}' | '[' | ']' | '(' | ')'
