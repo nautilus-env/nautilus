@@ -261,6 +261,11 @@ fn field_assignment(
             field.logical_name
         )));
     }
+    let op = if op == BinaryOp::Div && matches!(operand, Value::I32(_) | Value::I64(_)) {
+        BinaryOp::IntDiv
+    } else {
+        op
+    };
     Ok(Some(Assignment::Expr(Expr::Binary {
         left: Box::new(Expr::column(&field.db_name)),
         op,

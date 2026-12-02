@@ -409,7 +409,11 @@ fn render_expr_owned(ctx: &mut RenderContext, expr: &mut Expr) {
                 ctx.sql.push('(');
                 render_expr_owned(ctx, left.as_mut());
                 ctx.sql.push(' ');
-                ctx.sql.push_str(crate::expr::binary_op_sql(op));
+                ctx.sql.push_str(if *op == BinaryOp::IntDiv {
+                    "DIV"
+                } else {
+                    crate::expr::binary_op_sql(op)
+                });
                 ctx.sql.push(' ');
                 render_expr_owned(ctx, right.as_mut());
                 if matches!(*op, BinaryOp::LikeEscape) {
@@ -578,6 +582,33 @@ mod tests {
 
         assert_eq!(sql.text, "DELETE FROM `users` WHERE (`id` = ?)");
         assert!(!sql.text.contains("RETURNING"));
+    }
+
+    #[test]
+    fn integer_division_uses_div_and_fractional_division_uses_slash() {
+        for (op, operand, sql_operator) in [
+            (BinaryOp::IntDiv, Value::I64(2), "DIV"),
+            (BinaryOp::Div, Value::F64(2.0), "/"),
+        ] {
+            let select = Select::from_table("counters")
+                .computed(
+                    Expr::Binary {
+                        left: Box::new(Expr::column("count")),
+                        op,
+                        right: Box::new(Expr::param(operand.clone())),
+                    },
+                    "result",
+                )
+                .build()
+                .unwrap();
+            let sql = MysqlDialect.render_select(&select).unwrap();
+            assert!(
+                sql.text.contains(&format!("(`count` {sql_operator} ?)")),
+                "{}",
+                sql.text
+            );
+            assert_eq!(sql.params, [operand]);
+        }
     }
 
     #[test]

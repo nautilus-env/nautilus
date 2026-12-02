@@ -45,7 +45,7 @@ pub(crate) fn binary_op_sql(op: &nautilus_core::BinaryOp) -> &'static str {
         nautilus_core::BinaryOp::Add => "+",
         nautilus_core::BinaryOp::Sub => "-",
         nautilus_core::BinaryOp::Mul => "*",
-        nautilus_core::BinaryOp::Div => "/",
+        nautilus_core::BinaryOp::Div | nautilus_core::BinaryOp::IntDiv => "/",
         nautilus_core::BinaryOp::ArrayContains
         | nautilus_core::BinaryOp::ArrayContainedBy
         | nautilus_core::BinaryOp::ArrayOverlaps

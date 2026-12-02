@@ -162,6 +162,8 @@ pub enum BinaryOp {
     Mul,
     /// Arithmetic division (`/`), as an atomic `divide` renders to.
     Div,
+    /// Integer division truncated toward zero.
+    IntDiv,
 }
 
 /// A SQL fragment emitted verbatim into the query text, **not** bound as a
