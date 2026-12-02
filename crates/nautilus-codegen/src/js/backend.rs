@@ -11,11 +11,10 @@ impl LanguageBackend for JsBackend {
     fn scalar_to_type(&self, scalar: &ScalarType) -> &'static str {
         match scalar {
             ScalarType::String => "string",
-            ScalarType::Int
-            | ScalarType::BigInt
-            | ScalarType::SmallInt
-            | ScalarType::Float
-            | ScalarType::Float4 => "number",
+            ScalarType::Int | ScalarType::SmallInt | ScalarType::Float | ScalarType::Float4 => {
+                "number"
+            }
+            ScalarType::BigInt => "number | bigint",
             ScalarType::Decimal { .. } => "string", // preserve precision; no decimal.js dependency
             ScalarType::Boolean => "boolean",
             ScalarType::DateTime | ScalarType::DateTimeTz => "Date",
@@ -39,7 +38,11 @@ impl LanguageBackend for JsBackend {
     }
 
     fn array_type(&self, inner: &str) -> String {
-        format!("{}[]", inner)
+        if inner.contains('|') {
+            format!("({inner})[]")
+        } else {
+            format!("{inner}[]")
+        }
     }
 
     fn optional_type(&self, inner: &str) -> String {

@@ -893,6 +893,10 @@ standard library's `typing` module.
 
 ### Fixed
 
+- Generated JavaScript clients preserve 64-bit integer keys across reads,
+  filters, and writes. `BigInt` fields accept `number` or `bigint`. Integers
+  outside JavaScript's safe range are returned as `bigint`.
+
 - Client generation on Windows briefly retries directory renames blocked by
   transient file handles during publication or restoration.
 

@@ -1,6 +1,8 @@
 //! TypeScript input and output expressions, enum and composite declarations.
 
+use crate::backend::LanguageBackend;
 use crate::extension_types::{ExtensionRegistry, ts_input_type_for_extension};
+use crate::js::JsBackend;
 use crate::js::type_mapper::scalar_to_ts_type;
 use anyhow::Result;
 use nautilus_schema::ir::{CompositeTypeIr, EnumIr, ResolvedFieldType};
@@ -57,7 +59,7 @@ pub(super) fn exact_output_ts_type(
     base_type: String,
 ) -> String {
     if field.is_array {
-        format!("{}[]", base_type)
+        JsBackend.array_type(&base_type)
     } else if !field.is_required {
         format!("{} | null", base_type)
     } else {
@@ -69,10 +71,8 @@ pub(super) fn exact_input_ts_type(
     field: &nautilus_schema::ir::FieldIr,
     base_type: String,
 ) -> String {
-    if field.is_array && base_type.contains('|') {
-        format!("({})[]", base_type)
-    } else if field.is_array {
-        format!("{}[]", base_type)
+    if field.is_array {
+        JsBackend.array_type(&base_type)
     } else if !field.is_required {
         format!("{} | null", base_type)
     } else {
@@ -116,7 +116,7 @@ pub fn generate_js_composite_types(
                         ResolvedFieldType::Relation(_) => "unknown".to_string(),
                     };
                     let ts_type = if f.is_array {
-                        format!("{}[]", base)
+                        JsBackend.array_type(&base)
                     } else if !f.is_required {
                         format!("{} | null", base)
                     } else {

@@ -2,7 +2,7 @@ import type { EnginePoolOptions } from './_engine.js';
 import type { JsonRpcRequest, JsonRpcResponse } from './_protocol.js';
 import * as readline from 'readline';
 import type { Writable } from 'stream';
-import { PROTOCOL_VERSION, keyedRows } from './_protocol.js';
+import { PROTOCOL_VERSION, decodeEngineJson, encodeEngineRequest, keyedRows } from './_protocol.js';
 import { EngineProcess } from './_engine.js';
 import { IsolationLevel, TransactionClient } from './_transaction.js';
 import { errorFromCode, HandshakeError, ProtocolError } from './_errors.js';
@@ -71,20 +71,6 @@ interface PendingStreamRequest {
 
 const RPC_TIMEOUT_MS = 30000;
 const STREAM_END = Symbol('nautilus.stream.end');
-
-/**
- * Write a `Buffer` (any `Uint8Array`) as base64, the spelling of a `Bytes` value.
- *
- * `JSON.stringify` hands a replacer what `toJSON` returned, which for a `Buffer`
- * is `{ type: 'Buffer', data: [...] }`, so the value is read from its holder.
- */
-function jsonReplacer(this: unknown, key: string, value: unknown): unknown {
-  const original = (this as Record<string, unknown>)[key];
-  if (original instanceof Uint8Array) {
-    return Buffer.from(original.buffer, original.byteOffset, original.byteLength).toString('base64');
-  }
-  return value;
-}
 
 export class NautilusClient {
   declare protected readonly engine: EngineProcess;
@@ -314,7 +300,7 @@ export class NautilusClient {
       throw new ProtocolError('Engine is not running. Call connect() first.');
     }
 
-    const payload = JSON.stringify(request, jsonReplacer) + '\n';
+    const payload = encodeEngineRequest(request) + '\n';
 
     await new Promise<void>((resolve, reject) => {
       stdin.write(payload, (err) => {
@@ -443,7 +429,7 @@ export class NautilusClient {
 
       let response;
       try {
-        response = JSON.parse(trimmed);
+        response = decodeEngineJson(trimmed);
       } catch {
         console.error(`[nautilus-js] Failed to parse a ${trimmed.length}-character engine response`);
         return;

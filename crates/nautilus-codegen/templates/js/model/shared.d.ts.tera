@@ -6,7 +6,7 @@ import type { HstoreInput } from '../extensions/hstore/types.js';
 import type { VectorInput } from '../extensions/vector/types.js';
 {%- endif %}
 
-export type JsonPrimitive = string | number | boolean | null;
+export type JsonPrimitive = string | number | bigint | boolean | null;
 export type JsonValue = JsonPrimitive | JsonObject | JsonValue[];
 export interface JsonObject {
   [key: string]: JsonValue;

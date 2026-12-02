@@ -2975,6 +2975,50 @@ fn generated_js_create_many() {
     assert_eq!(values.get("create_many").map(String::as_str), Some("ok"));
 }
 
+const BIGINT_MODEL: &str = r#"model Ledger {
+  id      BigInt @id
+  label   String
+  samples BigInt[] @store(json)
+  payload Json?
+}"#;
+
+#[test]
+fn generated_js_preserves_exact_bigint_keys() {
+    let Some(values) = run_generated_js(
+        BIGINT_MODEL,
+        (
+            "run_js_bigint.mjs",
+            include_str!("fixtures/stream_runtime_e2e/run_js_bigint.mjs"),
+        ),
+        "JavaScript BigInt keys",
+    ) else {
+        return;
+    };
+    assert_eq!(values.get("bigint_keys").map(String::as_str), Some("ok"));
+}
+
+#[test]
+fn generated_js_bigint_declarations_compile() {
+    let Some(dependencies) = typescript_dependencies() else {
+        return;
+    };
+    check_typescript_consumer(
+        &dependencies,
+        &validate(BIGINT_MODEL),
+        r#"
+import { Nautilus, type LedgerModel } from './jsclient/index.js';
+const db = new Nautilus();
+async function copy(row: LedgerModel) {
+    const id: number | bigint = row.id;
+    const samples: (number | bigint)[] = row.samples;
+    await db.ledger.create({ data: { id, label: row.label, samples, payload: { id } } });
+    await db.ledger.findMany({ where: { id: { gt: 9007199254740992n } } });
+}
+"#,
+        "generated BigInt declarations",
+    );
+}
+
 /// [`generated_python_create_many`] through `createManySkipDuplicates` of the
 /// Java client, with and without `omit`.
 #[test]

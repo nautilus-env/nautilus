@@ -25,6 +25,59 @@ export interface JsonRpcResponse {
 /** Rust generation replaces this placeholder with nautilus_protocol::PROTOCOL_VERSION. */
 export const PROTOCOL_VERSION: 0 = 0;
 
+const JSON_TOKENS = /"[^"\\]*(?:\\[\s\S][^"\\]*)*"|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/g;
+const INTEGER_MARKER = '\\u0000';
+
+/** Read unsafe JSON integer tokens as bigint on Node versions with or without a JSON reviver source. */
+export function decodeEngineJson(text: string): ReturnType<typeof JSON.parse> {
+  if (!/\d{16}/.test(text)) return JSON.parse(text);
+
+  const integers: bigint[] = [];
+  const encoded = text.replace(JSON_TOKENS, (token: string, offset: number) => {
+    if (token[0] === '"') {
+      // Protect a real string beginning with the marker, without changing object keys.
+      return token.startsWith(`"${INTEGER_MARKER}`) && !/^\s*:/.test(text.slice(offset + token.length))
+        ? `"${INTEGER_MARKER}${token.slice(1)}` : token;
+    }
+    if (token.length < 16 || /[.eE]/.test(token) || Number.isSafeInteger(Number(token))) return token;
+    const index = integers.push(BigInt(token)) - 1;
+    return `"${INTEGER_MARKER}${index}"`;
+  });
+  return JSON.parse(encoded, (_key, value: unknown) => {
+    if (typeof value !== 'string' || value[0] !== '\0') return value;
+    return value[1] === '\0' ? value.slice(1) : integers[Number(value.slice(1))];
+  });
+}
+
+/** Write bigint as an exact JSON integer and Bytes as base64. */
+export function encodeEngineRequest(request: JsonRpcRequest): string {
+  const integers: string[] = [];
+  let hasEscapedStrings = false;
+  const json = JSON.stringify(request, function (this: Record<string, unknown>, key, value: unknown) {
+    const original = this[key];
+    // Buffer.toJSON runs before the replacer, so inspect the original value.
+    if (original instanceof Uint8Array) {
+      return Buffer.from(original.buffer, original.byteOffset, original.byteLength).toString('base64');
+    }
+    if (typeof value === 'bigint') {
+      const index = integers.push(value.toString()) - 1;
+      return `\0${index}`;
+    }
+    if (typeof value === 'string' && value[0] === '\0') {
+      hasEscapedStrings = true;
+      return `\0${value}`;
+    }
+    return value;
+  });
+  if (integers.length === 0 && !hasEscapedStrings) return json;
+
+  return json.replace(JSON_TOKENS, (token: string, offset: number) => {
+    if (!token.startsWith(`"${INTEGER_MARKER}`) || json[offset + token.length] === ':') return token;
+    const body = token.slice(1 + INTEGER_MARKER.length);
+    return body.startsWith(INTEGER_MARKER) ? `"${body}` : integers[Number(body.slice(0, -1))]!;
+  });
+}
+
 /** A column of a row set: its name, or the layout of a relation include. */
 export type RowColumn = string | IncludeColumn;
 

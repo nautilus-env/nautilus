@@ -280,6 +280,9 @@ fn extension_wire_adapter(
 fn scalar_where_ts_type(field: &FieldIr, is_nullable: bool) -> Option<String> {
     let null = if is_nullable { " | null" } else { "" };
     match field.field_type {
+        ResolvedFieldType::Scalar(ScalarType::BigInt) => Some(format!(
+            "number | bigint{null} | ComparableFilter<number | bigint>"
+        )),
         ResolvedFieldType::Scalar(ScalarType::Xml) => Some("NullFilter".to_string()),
         ResolvedFieldType::Scalar(ScalarType::Date | ScalarType::Time) => {
             Some(format!("string{null} | ComparableFilter<string>"))

@@ -22,6 +22,10 @@ export interface JsonRpcResponse {
 }
 /** Rust generation replaces this placeholder with nautilus_protocol::PROTOCOL_VERSION. */
 export declare const PROTOCOL_VERSION: {{ protocol_version }};
+/** Read unsafe JSON integer tokens as bigint on Node versions with or without a JSON reviver source. */
+export declare function decodeEngineJson(text: string): ReturnType<typeof JSON.parse>;
+/** Write bigint as an exact JSON integer and Bytes as base64. */
+export declare function encodeEngineRequest(request: JsonRpcRequest): string;
 /** A column of a row set: its name, or the layout of a relation include. */
 export type RowColumn = string | IncludeColumn;
 /** The column of a relation include and the layout of its child rows. */
