@@ -143,6 +143,58 @@ model Job { id Int @id stage Stage }
 }
 
 #[test]
+fn postgres_rewrites_enum_array_columns_and_their_defaults() {
+    let target =
+        common::parse("enum Stage { LOW HIGH } model Job { id Int @id stages Stage[] }").unwrap();
+    let table = TableName::with_schema(Some("ops".to_string()), "Job");
+    let mut live = common::make_live_schema(vec![LiveTable {
+        name: table.clone(),
+        columns: vec![LiveColumn {
+            name: "stages".into(),
+            col_type: "stage[]".into(),
+            nullable: false,
+            default_value: Some("ARRAY['LOW', 'HIGH']".into()),
+            generated_expr: None,
+            computed_kind: None,
+            check_expr: None,
+            auto_increment: false,
+            self_updating: false,
+        }],
+        primary_key: vec!["id".into()],
+        foreign_keys: vec![],
+        indexes: vec![],
+        check_constraints: vec![],
+    }]);
+    live.enums.insert(
+        "stage".into(),
+        vec!["LOW".into(), "UNUSED".into(), "HIGH".into()],
+    );
+    let provider = DatabaseProvider::Postgres;
+    let ddl = DdlGenerator::new(provider);
+    let applier = DiffApplier::new(provider, &ddl, &target, &live);
+    let sql = applier
+        .sql_for(&Change::AlterEnum {
+            name: "stage".into(),
+            added_variants: vec![],
+            removed_variants: vec!["UNUSED".into()],
+            reordered: false,
+        })
+        .unwrap();
+
+    assert_eq!(
+        sql,
+        [
+            r#"ALTER TYPE "stage" RENAME TO "stage_old""#,
+            r#"CREATE TYPE "stage" AS ENUM ('LOW', 'HIGH')"#,
+            r#"ALTER TABLE "ops"."Job" ALTER COLUMN "stages" DROP DEFAULT"#,
+            r#"ALTER TABLE "ops"."Job" ALTER COLUMN "stages" TYPE "stage"[] USING "stages"::text::"stage"[]"#,
+            r#"ALTER TABLE "ops"."Job" ALTER COLUMN "stages" SET DEFAULT (ARRAY['LOW', 'HIGH'])::"stage"[]"#,
+            r#"DROP TYPE "stage_old""#,
+        ]
+    );
+}
+
+#[test]
 fn enum_phases_keep_change_origin_and_partial_outcomes_across_file_export() {
     let plan = plan(
         DatabaseProvider::Postgres,

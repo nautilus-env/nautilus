@@ -140,10 +140,23 @@ impl DiffApplier<'_> {
 
         for (table_name, table) in &self.live.tables {
             for col in &table.columns {
-                if col.col_type != *name {
+                let suffix = if col.col_type == name {
+                    ""
+                } else if col.col_type.strip_suffix("[]") == Some(name) {
+                    "[]"
+                } else {
                     continue;
-                }
-                stmts.extend(self.recast_enum_column(table_name, col, name, &old_name));
+                };
+                let new_type = format!("{}{suffix}", self.type_q(name));
+                let old_type = format!("{}{suffix}", self.type_q(&old_name));
+                let old_type_unquoted = format!("{old_name}{suffix}");
+                stmts.extend(self.recast_enum_column(
+                    table_name,
+                    col,
+                    &new_type,
+                    &old_type,
+                    &old_type_unquoted,
+                ));
             }
         }
 
@@ -157,8 +170,9 @@ impl DiffApplier<'_> {
         &self,
         table_name: &TableName,
         col: &crate::live::LiveColumn,
-        enum_name: &str,
-        old_name: &str,
+        new_type: &str,
+        old_type: &str,
+        old_type_unquoted: &str,
     ) -> Vec<String> {
         let mut stmts = Vec::new();
 
@@ -175,25 +189,20 @@ impl DiffApplier<'_> {
              USING {}::text::{}",
             self.q_table(table_name),
             self.q(&col.name),
-            self.type_q(enum_name),
+            new_type,
             self.q(&col.name),
-            self.type_q(enum_name),
+            new_type,
         ));
 
         if let Some(default) = &col.default_value {
-            let new_default = if let Some(val) = default.strip_suffix(&format!("::{}", old_name)) {
-                format!("{}::{}", val, enum_name)
-            } else if let Some(val) = default.strip_suffix(&format!("::{}", self.type_q(old_name)))
-            {
-                format!("{}::{}", val, enum_name)
-            } else {
-                default.clone()
-            };
+            let expression = default
+                .strip_suffix(&format!("::{old_type_unquoted}"))
+                .or_else(|| default.strip_suffix(&format!("::{old_type}")))
+                .unwrap_or(default);
             stmts.push(format!(
-                "ALTER TABLE {} ALTER COLUMN {} SET DEFAULT {}",
+                "ALTER TABLE {} ALTER COLUMN {} SET DEFAULT ({expression})::{new_type}",
                 self.q_table(table_name),
                 self.q(&col.name),
-                new_default,
             ));
         }
 
