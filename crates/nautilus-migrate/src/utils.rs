@@ -197,7 +197,15 @@ pub(crate) fn schema_bool_expr_to_sql(expr: &str) -> String {
     loop {
         match lexer.next_token() {
             Ok(token) if matches!(token.kind, nautilus_schema::TokenKind::Eof) => break,
-            Ok(token) => tokens.push(token),
+            Ok(mut token) => {
+                let source = &expr[token.span.start..token.span.end];
+                if matches!(token.kind, nautilus_schema::TokenKind::String(_))
+                    && source.starts_with('"')
+                {
+                    token.kind = nautilus_schema::TokenKind::Ident(source.to_owned());
+                }
+                tokens.push(token);
+            }
             Err(_) => return expr.to_string(),
         }
     }

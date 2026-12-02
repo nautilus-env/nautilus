@@ -1,4 +1,4 @@
-use super::snapshot::create_table_sql_from_live;
+use super::snapshot::{create_table_sql_from_live, foreign_key_definition};
 use super::{ChangeReverser, cannot_reverse, missing_snapshot};
 use crate::ddl::DatabaseProvider;
 use crate::plan::ReversalPlan;
@@ -14,10 +14,21 @@ impl ChangeReverser<'_> {
     }
 
     pub(super) fn reverse_dropped_table(&self, table: &TableName) -> ReversalPlan {
-        match self.live.tables.get(table) {
-            Some(live_table) => create_table_sql_from_live(live_table, self.provider).into(),
-            None => missing_snapshot(format!("table {} was dropped", table)),
+        let Some(live_table) = self.live.tables.get(table) else {
+            return missing_snapshot(format!("table {} was dropped", table));
+        };
+        let statements = create_table_sql_from_live(live_table, self.live, self.provider);
+        let mut plan = ReversalPlan::from(statements);
+        if self.provider != DatabaseProvider::Sqlite {
+            plan = plan.with_deferred_foreign_keys(live_table.foreign_keys.iter().map(|fk| {
+                format!(
+                    "ALTER TABLE {} ADD {}",
+                    self.quote_table(table),
+                    foreign_key_definition(fk, self.provider)
+                )
+            }));
         }
+        plan
     }
 
     pub(super) fn reverse_primary_key_change(&self, table: &TableName) -> ReversalPlan {

@@ -221,12 +221,14 @@ impl ApplyPlan {
     /// Export generated changes to the existing SQL-only migration format.
     /// Down groups reverse dependency order and preserve manual placeholders.
     pub fn into_migration(self, name: String) -> Migration {
-        let down = self
-            .changes
-            .into_iter()
-            .rev()
-            .flat_map(|change| change.reversal.into_statements())
-            .collect();
+        let mut down = Vec::new();
+        let mut foreign_keys = Vec::new();
+        for change in self.changes.into_iter().rev() {
+            let (mut statements, mut deferred) = change.reversal.into_statement_groups();
+            down.append(&mut statements);
+            foreign_keys.append(&mut deferred);
+        }
+        down.append(&mut foreign_keys);
         Migration::new(name, self.statements, down)
     }
 

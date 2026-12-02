@@ -4,6 +4,7 @@
 pub struct ReversalPlan {
     statements: Vec<String>,
     automatic: bool,
+    deferred_foreign_keys: usize,
 }
 
 impl ReversalPlan {
@@ -22,11 +23,25 @@ impl ReversalPlan {
         Self {
             statements,
             automatic: false,
+            deferred_foreign_keys: 0,
         }
     }
 
-    pub(crate) fn into_statements(self) -> Vec<String> {
-        self.statements
+    pub(crate) fn with_deferred_foreign_keys(
+        mut self,
+        statements: impl Iterator<Item = String>,
+    ) -> Self {
+        let start = self.statements.len();
+        self.statements.extend(statements);
+        self.deferred_foreign_keys = self.statements.len() - start;
+        self
+    }
+
+    pub(crate) fn into_statement_groups(mut self) -> (Vec<String>, Vec<String>) {
+        let foreign_keys = self
+            .statements
+            .split_off(self.statements.len() - self.deferred_foreign_keys);
+        (self.statements, foreign_keys)
     }
 }
 
@@ -35,6 +50,7 @@ impl From<Vec<String>> for ReversalPlan {
         Self {
             statements,
             automatic: true,
+            deferred_foreign_keys: 0,
         }
     }
 }
