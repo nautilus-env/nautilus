@@ -378,6 +378,12 @@ async fn distinct_on_an_unselected_field(state: &EngineState) {
     );
 }
 
+async fn distinct_with_zero_take_returns_no_rows(state: &EngineState) {
+    let rows = find_many(state, "Post", json!({"distinct": ["authorId"], "take": 0})).await;
+
+    assert!(rows.is_empty());
+}
+
 async fn streamed_chunks_leave_out_omit_fields(state: &EngineState) {
     for args in [
         json!({ "orderBy": BY_ID() }),
@@ -708,6 +714,7 @@ async fn run(state: &EngineState) {
     includes_leave_out_omit_fields_at_every_depth(state).await;
     distinct_on_an_omit_field(state).await;
     distinct_on_an_unselected_field(state).await;
+    distinct_with_zero_take_returns_no_rows(state).await;
     streamed_chunks_leave_out_omit_fields(state).await;
     both_row_formats_leave_out_the_same_columns(state).await;
     the_plan_cache_keeps_projections_apart(state).await;

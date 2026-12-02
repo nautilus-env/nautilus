@@ -47,9 +47,8 @@ pub(super) struct FindManyPlan {
 ///
 /// `SELECT DISTINCT` compares whole rows, and the engine always projects the
 /// primary key, so on SQLite and MySQL nothing would ever collapse. The query
-/// is therefore rendered without `LIMIT`/`OFFSET` and both the deduplication
-/// and the window are applied to the decoded rows, in the order the database
-/// already sorted them.
+/// applies deduplication and pagination to decoded rows in database order.
+/// A zero limit can be applied directly in SQL.
 pub(super) struct DistinctFallback {
     columns: Vec<String>,
     skip: u32,
@@ -265,7 +264,7 @@ pub(super) fn build_find_many_plan(
             }
         });
 
-    if distinct_fallback.is_none() {
+    if distinct_fallback.is_none() || take == Some(0) {
         if let Some(take) = take {
             builder = builder.take(take);
         }
