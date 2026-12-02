@@ -15,7 +15,7 @@ use nautilus_connector::Row;
 
 use crate::conversion::{ValueHint, data_result};
 use crate::filter::{
-    aggregate_call, parse_group_by_order_by, parse_having, qualify_filter_columns,
+    aggregate_call, parse_group_by_order_by, parse_having, parse_int, qualify_filter_columns,
 };
 use crate::handlers::{get_model_or_error, parse_params};
 use crate::state::EngineState;
@@ -141,6 +141,19 @@ pub(super) async fn execute_group_by_rows(
 
     ensure_aggregate_arg_keys(args, "groupBy", &GROUP_BY_ARG_KEYS)?;
 
+    let take = args
+        .and_then(|value| value.get("take"))
+        .map(|value| {
+            i32::try_from(parse_int(value, "take")?).map_err(|_| {
+                ProtocolError::InvalidParams("take must fit in a 32-bit integer".to_string())
+            })
+        })
+        .transpose()?;
+    let skip = args
+        .and_then(|value| value.get("skip"))
+        .map(|value| parse_int(value, "skip"))
+        .transpose()?;
+
     let by_fields = parse_by_fields(args)?;
     for field in &by_fields {
         crate::filter::ensure_xml_comparable(field, metadata.field_types(), "groupBy")?;
@@ -181,14 +194,8 @@ pub(super) async fn execute_group_by_rows(
         filter: qualified_filter,
         having: having_expr,
         orders: group_orders,
-        take: args
-            .and_then(|value| value.get("take"))
-            .and_then(|value| value.as_i64())
-            .map(|value| value as i32),
-        skip: args
-            .and_then(|value| value.get("skip"))
-            .and_then(|value| value.as_u64())
-            .map(|value| value as u32),
+        take,
+        skip,
     })?;
 
     let sql = state

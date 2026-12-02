@@ -398,7 +398,7 @@ pub(crate) fn parse_having(
     combine_conditions(conditions, BinaryOp::And)
 }
 
-pub(super) fn parse_int(value: &JsonValue, field_name: &str) -> Result<u32, ProtocolError> {
+pub(crate) fn parse_int(value: &JsonValue, field_name: &str) -> Result<u32, ProtocolError> {
     value
         .as_u64()
         .and_then(|n| u32::try_from(n).ok())

@@ -26,7 +26,7 @@ pub(crate) use context::SchemaContext;
 pub(crate) use include::{RELATION_COUNT_KEY, parse_omit};
 pub(crate) use json_args::ensure_known_arg_keys;
 pub(crate) use ordering::{
-    GroupByOrderItem, aggregate_call, parse_group_by_order_by, parse_having,
+    GroupByOrderItem, aggregate_call, parse_group_by_order_by, parse_having, parse_int,
 };
 pub(crate) use types::{FieldTypeMap, FilterFieldType};
 pub(crate) use validate::ensure_xml_comparable;

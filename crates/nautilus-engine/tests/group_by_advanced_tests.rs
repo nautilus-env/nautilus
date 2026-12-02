@@ -2,7 +2,7 @@ mod common;
 
 use common::{call_rpc_json, call_rpc_response, sqlite_state};
 use nautilus_engine::EngineState;
-use nautilus_protocol::{PROTOCOL_VERSION, QUERY_CREATE, QUERY_GROUP_BY};
+use nautilus_protocol::{PROTOCOL_VERSION, ProtocolError, QUERY_CREATE, QUERY_GROUP_BY};
 use serde_json::json;
 
 fn schema_source() -> &'static str {
@@ -184,6 +184,44 @@ async fn group_by_rejects_the_prisma_aggregate_spelling() {
 
     drop(state);
     drop(temp_dir);
+}
+
+#[tokio::test]
+async fn group_by_validates_pagination_types_and_ranges() {
+    let (state, _temp_dir) = sqlite_state("group-by-pagination", schema_source()).await;
+    seed_metrics(&state).await;
+    let params = |limits: serde_json::Value| {
+        let mut args = json!({"by": ["bucket"], "orderBy": [{"bucket": "asc"}]});
+        args.as_object_mut()
+            .unwrap()
+            .extend(limits.as_object().unwrap().clone());
+        json!({"protocolVersion": PROTOCOL_VERSION, "model": "Metric", "args": args})
+    };
+
+    let rows = call_rpc_json(
+        &state,
+        QUERY_GROUP_BY,
+        params(json!({"take": 1, "skip": 1})),
+    )
+    .await;
+    assert_eq!(rows["data"], json!([{"bucket": "gold"}]));
+
+    for (field, invalid) in [
+        ("take", json!("1")),
+        ("take", json!(-1)),
+        ("take", json!(i64::from(i32::MAX) + 1)),
+        ("skip", json!(-1)),
+        ("skip", json!(u64::from(u32::MAX) + 1)),
+    ] {
+        let response =
+            call_rpc_response(&state, QUERY_GROUP_BY, params(json!({field: invalid}))).await;
+        let error = response.error.unwrap();
+        assert_eq!(
+            error.code,
+            ProtocolError::InvalidParams(String::new()).code()
+        );
+        assert!(error.message.contains(field), "{}", error.message);
+    }
 }
 
 #[tokio::test]
