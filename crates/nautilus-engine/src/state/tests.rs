@@ -114,14 +114,19 @@ async fn cancelled_implicit_transaction_leaves_the_registry_and_rolls_back() {
     inserted_rx
         .await
         .expect("the insert should run before the cancel");
+    let registry = state.transactions.lock().await;
+    assert_eq!(registry.len(), 1);
     task.abort();
     let _ = task.await;
+    drop(registry);
 
-    assert_eq!(
-        state.metrics_snapshot(false).await.active_transactions,
-        0,
-        "the abandoned implicit transaction must not wait for the reaper"
-    );
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while state.metrics_snapshot(false).await.active_transactions != 0 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the abandoned implicit transaction must not wait for the reaper");
     assert_eq!(count_users(&state).await, 0);
 
     drop(state);

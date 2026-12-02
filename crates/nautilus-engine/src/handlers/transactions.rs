@@ -104,20 +104,21 @@ pub(super) async fn handle_transaction_batch(
 
     let timeout = std::time::Duration::from_millis(params.timeout_ms.unwrap_or(5000));
 
-    let tx_id = uuid::Uuid::new_v4().to_string();
-    tracing::debug!(
-        transaction_id = %tx_id,
-        operations = params.operations.len(),
-        "starting batch transaction"
-    );
-
-    state
-        .begin_transaction(tx_id.clone(), timeout, params.isolation_level)
+    let results = state
+        .in_new_transaction(timeout, params.isolation_level, |tx_id| {
+            run_batch_operations(state, params.operations, tx_id)
+        })
         .await?;
+    Ok(TransactionBatchResult { results }.to_result_json())
+}
 
-    let mut results: Vec<ResultJson> = Vec::with_capacity(params.operations.len());
-
-    for (i, op) in params.operations.into_iter().enumerate() {
+async fn run_batch_operations(
+    state: &EngineState,
+    operations: Vec<BatchOperation>,
+    tx_id: String,
+) -> Result<Vec<ResultJson>, ProtocolError> {
+    let mut results = Vec::with_capacity(operations.len());
+    for (i, op) in operations.into_iter().enumerate() {
         let BatchOperation { method, mut params } = op;
         if let serde_json::Value::Object(ref mut m) = params {
             m.insert("transactionId".into(), serde_json::json!(tx_id));
@@ -143,7 +144,6 @@ pub(super) async fn handle_transaction_batch(
                     error = ?e,
                     "batch operation failed, rolling back"
                 );
-                let _ = state.rollback_transaction(&tx_id).await;
                 return Err(ProtocolError::BatchOperationFailed {
                     index: i,
                     method,
@@ -153,7 +153,5 @@ pub(super) async fn handle_transaction_batch(
         }
     }
 
-    state.commit_transaction(&tx_id).await?;
-
-    Ok(TransactionBatchResult { results }.to_result_json())
+    Ok(results)
 }

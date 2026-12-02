@@ -1,6 +1,7 @@
 //! Interactive transactions: their registry, lifetime and the implicit
 //! transaction the engine opens around a multi-statement write.
 
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use nautilus_connector::transaction::SavepointCommand;
@@ -33,10 +34,7 @@ pub struct ActiveTransaction {
 /// A transaction-scoped database client shared across all backends.
 pub type TransactionClient = Client<TransactionExecutor>;
 
-/// Deregisters the implicit transaction of [`EngineState::in_transaction`]
-/// when its future is dropped mid-way (e.g. by `request.cancel`), so sqlx
-/// rolls it back now instead of the reaper doing it after the timeout.
-/// `Drop` cannot await: if the registry lock is busy, the reaper still applies.
+/// Deregisters an engine-owned transaction if its future is cancelled.
 struct ImplicitTransactionGuard<'a> {
     state: &'a EngineState,
     id: &'a str,
@@ -44,13 +42,14 @@ struct ImplicitTransactionGuard<'a> {
 
 impl Drop for ImplicitTransactionGuard<'_> {
     fn drop(&mut self) {
-        if let Ok(mut registry) = self.state.transactions.try_lock()
-            && registry.remove(self.id).is_some()
-        {
-            tracing::debug!(
-                transaction_id = %self.id,
-                "implicit transaction abandoned, rolling back"
-            );
+        if let Ok(mut registry) = self.state.transactions.try_lock() {
+            registry.remove(self.id);
+        } else {
+            let registry = Arc::clone(&self.state.transactions);
+            let id = self.id.to_owned();
+            tokio::spawn(async move {
+                registry.lock().await.remove(&id);
+            });
         }
     }
 }
@@ -78,8 +77,23 @@ impl EngineState {
             return operation(id.to_string()).await;
         }
 
+        self.in_new_transaction(IMPLICIT_TRANSACTION_TIMEOUT, None, operation)
+            .await
+    }
+
+    /// Run an operation in an engine-owned transaction with its own deadline.
+    pub(crate) async fn in_new_transaction<T, F, Fut>(
+        &self,
+        timeout: Duration,
+        isolation: Option<nautilus_protocol::IsolationLevel>,
+        operation: F,
+    ) -> Result<T, ProtocolError>
+    where
+        F: FnOnce(String) -> Fut,
+        Fut: std::future::Future<Output = Result<T, ProtocolError>>,
+    {
         let id = uuid::Uuid::new_v4().to_string();
-        self.begin_transaction(id.clone(), IMPLICIT_TRANSACTION_TIMEOUT, None)
+        self.begin_transaction(id.clone(), timeout, isolation)
             .await?;
         let guard = ImplicitTransactionGuard {
             state: self,

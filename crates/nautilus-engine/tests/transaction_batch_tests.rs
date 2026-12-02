@@ -1,6 +1,9 @@
 mod common;
 
-use common::sqlite_state;
+use std::sync::Arc;
+use std::time::Duration;
+
+use common::{call_rpc_json, sqlite_state};
 use nautilus_dialect::Sql;
 use nautilus_engine::{EngineState, handlers};
 use nautilus_protocol::{
@@ -139,6 +142,56 @@ fn create_user_op(email: &str) -> serde_json::Value {
             "data": { "email": email, "name": "Someone" }
         }
     })
+}
+
+#[tokio::test]
+async fn cancelling_a_batch_releases_its_transaction() {
+    let (state, _dir) = sqlite_state("cancelled-batch", schema_source()).await;
+    let state = Arc::new(state);
+    state
+        .begin_transaction("blocker".into(), Duration::from_secs(10), None)
+        .await
+        .unwrap();
+    let lock = Sql::new(
+        r#"INSERT INTO "User" ("email", "name") VALUES ('blocker@example.com', 'Blocker')"#,
+        vec![],
+    );
+    state
+        .execute_affected_on(&lock, "lock table", Some("blocker"))
+        .await
+        .unwrap();
+
+    let task_state = Arc::clone(&state);
+    let task = tokio::spawn(async move {
+        transaction_batch_response(
+            &task_state,
+            json!([create_user_op("cancelled@example.com")]),
+        )
+        .await
+    });
+    let active_transactions = || async {
+        call_rpc_json(
+            &state,
+            "engine.metrics",
+            json!({"protocolVersion": PROTOCOL_VERSION}),
+        )
+        .await["activeTransactions"]
+            .as_u64()
+            .unwrap()
+    };
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while active_transactions().await != 2 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("batch should start while the blocker is active");
+
+    task.abort();
+    assert!(task.await.unwrap_err().is_cancelled());
+    assert_eq!(active_transactions().await, 1);
+    state.rollback_transaction("blocker").await.unwrap();
+    assert_eq!(count_users(&state).await, 0);
 }
 
 #[tokio::test]
