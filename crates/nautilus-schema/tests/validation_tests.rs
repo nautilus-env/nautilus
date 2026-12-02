@@ -1009,6 +1009,25 @@ model Person {
 }
 
 #[test]
+fn sqlite_physical_table_names_are_ascii_case_insensitive() {
+    let source = r#"
+datasource db {
+  provider = "sqlite"
+  url      = "sqlite:example.db"
+}
+
+model Current { id Int @id @@map("Inventory") }
+model Archived { id Int @id @@map("inventory") }
+"#;
+    let error = nautilus_schema::validate_schema_source(source).unwrap_err();
+    assert!(error.to_string().contains("Physical table name"));
+    assert!(
+        nautilus_schema::validate_schema_source(&source.replace("\"inventory\"", "\"archive\""))
+            .is_ok()
+    );
+}
+
+#[test]
 fn test_physical_column_name_collision() {
     let source = r#"
 model User {

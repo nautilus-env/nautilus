@@ -124,13 +124,24 @@ impl SchemaValidator<'_> {
     }
 
     pub(super) fn check_physical_name_collisions(&mut self) {
+        let sqlite = self.schema.datasource().and_then(|ds| ds.provider()) == Some("sqlite");
+        let lookup_key = |name: &str| {
+            if sqlite {
+                name.to_ascii_lowercase()
+            } else {
+                name.to_owned()
+            }
+        };
         // The key carries the owning schema, so `analytics.events` and
         // `public.events` are two tables rather than a collision.
         let mut table_names: HashMap<(Option<String>, String), (String, Span)> = HashMap::new();
         for decl in &self.schema.declarations {
             if let Declaration::Model(model) = decl {
                 let table_name = model.table_name().to_string();
-                let key = (model.schema_name().map(str::to_string), table_name.clone());
+                let key = (
+                    model.schema_name().map(str::to_string),
+                    lookup_key(&table_name),
+                );
                 if let Some((existing_model, existing_span)) = table_names.get(&key) {
                     self.errors.push_back(SchemaError::Validation(
                         format!(
