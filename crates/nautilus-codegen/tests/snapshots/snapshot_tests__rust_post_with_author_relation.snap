@@ -2396,37 +2396,8 @@ where
             }
         }
 
-        // Cursor predicate
-        // Build an inclusive keyset WHERE clause from the cursor map and merge
-        // it with any caller-supplied filter.
-        let effective_filter = if let Some(ref cursor_map) = cursor {
-            // Static PK field (cursor-map-key, column) pairs - generated
-            // at code-generation time from the model's primary-key definition.
-            let pk_pairs: &[(&str, ColumnRef)] = &[
-                ("id", ColumnRef::from_static("Post", "id")),
-            ];
-            let cursor_pred =
-                nautilus_core::build_cursor_predicate(pk_pairs, cursor_map, backward)?;
-
-            // Auto-add any PK column that is not yet in order_by so that the
-            // keyset predicate is unambiguous.
-            let existing_cols: std::collections::HashSet<&str> =
-                order_by.iter().map(|o| o.column.name()).collect();
-            if !existing_cols.contains("id") {
-                let dir = if backward { OrderDir::Desc } else { OrderDir::Asc };
-                builder = builder.order_by(ColumnRef::new("id"), dir);
-            }
-
-            Some(match filter {
-                Some(f) => f.and(cursor_pred),
-                None => cursor_pred,
-            })
-        } else {
-            filter
-        };
-
-        if let Some(f) = effective_filter {
-            builder = builder.filter(f);
+        if let Some(filter) = filter {
+            builder = builder.filter(filter);
         }
 
         if let Some(nearest) = nearest {
@@ -2464,7 +2435,15 @@ where
             builder = builder.distinct(distinct);
         }
 
-        let select = builder.build()?;
+        let mut select = builder.build()?;
+        if let Some(cursor) = &cursor {
+            let pk_fields = &[
+                ("id", ColumnRef::from_static("Post", "id")),
+            ];
+            apply_ordered_cursor(
+                &mut select, pk_fields, cursor, backward, client.dialect().nulls_first_ascending(),
+            )?;
+        }
         let sql = client.dialect().render_select_output_owned(select)?;
 
         Ok((client, sql, row_hints, decode_slots, backward))
@@ -2526,30 +2505,8 @@ where
             }
         }
 
-        let effective_filter = if let Some(ref cursor_map) = cursor {
-            let pk_pairs: &[(&str, ColumnRef)] = &[
-                ("id", ColumnRef::from_static("Post", "id")),
-            ];
-            let cursor_pred =
-                nautilus_core::build_cursor_predicate(pk_pairs, cursor_map, backward)?;
-
-            let existing_cols: std::collections::HashSet<&str> =
-                order_by.iter().map(|o| o.column.name()).collect();
-            if !existing_cols.contains("id") {
-                let dir = if backward { OrderDir::Desc } else { OrderDir::Asc };
-                builder = builder.order_by(ColumnRef::new("id"), dir);
-            }
-
-            Some(match filter {
-                Some(f) => f.and(cursor_pred),
-                None => cursor_pred,
-            })
-        } else {
-            filter
-        };
-
-        if let Some(f) = effective_filter {
-            builder = builder.filter(f);
+        if let Some(filter) = filter {
+            builder = builder.filter(filter);
         }
 
         if let Some(nearest) = nearest {
@@ -2584,7 +2541,15 @@ where
             builder = builder.distinct(distinct);
         }
 
-        let select = builder.build()?;
+        let mut select = builder.build()?;
+        if let Some(cursor) = &cursor {
+            let pk_fields = &[
+                ("id", ColumnRef::from_static("Post", "id")),
+            ];
+            apply_ordered_cursor(
+                &mut select, pk_fields, cursor, backward, client.dialect().nulls_first_ascending(),
+            )?;
+        }
         let sql = client.dialect().render_select_output_owned(select)?;
 
         Ok((client, sql, row_hints, backward))

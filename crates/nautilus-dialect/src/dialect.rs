@@ -127,6 +127,11 @@ pub trait Dialect {
         false
     }
 
+    /// Whether an ascending ORDER BY sorts NULL before non-NULL values.
+    fn nulls_first_ascending(&self) -> bool {
+        true
+    }
+
     /// Whether a SELECT that skips `skip` rows binds its offset, so the pages
     /// of a listing share one statement text, rather than writing it into the
     /// text. A statement with a written-in offset cannot be replayed for

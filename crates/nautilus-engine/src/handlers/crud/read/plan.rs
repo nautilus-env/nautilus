@@ -18,7 +18,6 @@ use super::counts::{relation_count_column, relation_count_order};
 use super::ordering::{ResolvedOrderTarget, resolve_order_target};
 use crate::conversion::ValueHint;
 use crate::filter::{IncludeNode, QueryArgs, qualify_filter_columns};
-use crate::handlers::crud::common::cursor_predicate;
 use crate::state::EngineState;
 
 /// Pre-execution artefact produced by [`build_find_many_plan`].
@@ -166,31 +165,7 @@ pub(super) fn build_find_many_plan(
         row_hints.push(hint);
     }
 
-    let combined_filter = if let Some(ref cursor_map) = cursor {
-        let cursor_pred = cursor_predicate(pk_fields, cursor_map, backward)?;
-
-        let existing_order_cols: std::collections::HashSet<&str> =
-            order_by.iter().map(|order| order.column.name()).collect();
-        for pk_field in pk_fields {
-            if !existing_order_cols.contains(pk_field.db_name()) {
-                let dir = if backward {
-                    OrderDir::Desc
-                } else {
-                    OrderDir::Asc
-                };
-                builder = builder.order_by(ColumnRef::new(pk_field.db_name()), dir);
-            }
-        }
-
-        Some(match qualified_filter {
-            Some(existing) => existing.and(cursor_pred),
-            None => cursor_pred,
-        })
-    } else {
-        qualified_filter
-    };
-
-    if let Some(filter_expr) = combined_filter {
+    if let Some(filter_expr) = qualified_filter {
         builder = builder.filter(filter_expr);
     }
 
@@ -303,9 +278,24 @@ pub(super) fn build_find_many_plan(
         builder = builder.join(join.clause);
     }
 
-    let select = builder
+    let mut select = builder
         .build()
         .map_err(|e| ProtocolError::QueryPlanning(format!("Failed to build query: {}", e)))?;
+
+    if let Some(cursor) = &cursor {
+        let pk_refs: Vec<_> = pk_fields
+            .iter()
+            .map(|field| (field.logical_name(), field.column().clone()))
+            .collect();
+        nautilus_core::apply_ordered_cursor(
+            &mut select,
+            &pk_refs,
+            cursor,
+            backward,
+            state.dialect().nulls_first_ascending(),
+        )
+        .map_err(|error| ProtocolError::InvalidParams(format!("Invalid cursor: {error}")))?;
+    }
 
     let sql = state
         .dialect()

@@ -39,7 +39,7 @@ pub use column::{
     Column, ColumnMarker, ColumnRef, ExtensionScalar, FromValue, OrderField, RowAccess,
     SelectColumns,
 };
-pub use cursor::build_cursor_predicate;
+pub use cursor::{apply_ordered_cursor, build_cursor_predicate};
 pub use delete::{Delete, DeleteBuilder, DeleteCapacity};
 pub use error::{Error, Result};
 pub use expr::{BinaryOp, Expr, JsonPathCast, LiteralSql, RelationFilterOp, RelationJoinTable};

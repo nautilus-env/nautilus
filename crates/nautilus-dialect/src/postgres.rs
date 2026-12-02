@@ -30,6 +30,10 @@ impl Dialect for PostgresDialect {
         true
     }
 
+    fn nulls_first_ascending(&self) -> bool {
+        false
+    }
+
     fn numbers_placeholders(&self) -> bool {
         true
     }

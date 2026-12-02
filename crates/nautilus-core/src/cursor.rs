@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use crate::error::{Error, Result};
-use crate::{ColumnRef, Expr, Value};
+use crate::{ColumnRef, Expr, OrderBy, OrderByItem, OrderDir, Select, Value};
 
 /// Build an inclusive cursor predicate for stable forward or backward pagination.
 ///
@@ -89,6 +89,157 @@ fn build_cursor_recursive(
         )?);
         Ok(strict.or(eq_and_rest))
     }
+}
+
+/// Bound a select at an inclusive cursor in its actual sort order and append
+/// any missing primary-key columns after the caller's sort terms.
+///
+/// The sort directions in `select` are already reversed for a backward page.
+/// A non-key sort looks up the cursor row within the same SQL statement.
+pub fn apply_ordered_cursor(
+    select: &mut Select,
+    pk_fields: &[(&str, ColumnRef)],
+    cursor: &HashMap<String, Value>,
+    backward: bool,
+    nulls_first_ascending: bool,
+) -> Result<()> {
+    if pk_fields.is_empty() {
+        return Err(Error::InvalidQuery("cursor requires a primary key".into()));
+    }
+
+    let keys = pk_fields
+        .iter()
+        .map(|(key, column)| {
+            let value = cursor.get(*key).ok_or_else(|| {
+                Error::InvalidQuery(format!("cursor missing required primary-key field '{key}'"))
+            })?;
+            Ok((column, value))
+        })
+        .collect::<Result<Vec<_>>>()?;
+
+    if select.order_by_items.is_empty() {
+        select
+            .order_by_items
+            .extend(select.order_by.iter().cloned().map(OrderByItem::Column));
+        select.order_by_items.extend(
+            select
+                .order_by_exprs
+                .iter()
+                .cloned()
+                .map(|(expr, direction)| OrderByItem::Expr(expr, direction)),
+        );
+    }
+
+    let default_direction = if backward {
+        OrderDir::Desc
+    } else {
+        OrderDir::Asc
+    };
+    for (column, _) in &keys {
+        if !select
+            .order_by
+            .iter()
+            .any(|order| order.column.name() == column.name())
+        {
+            let order = OrderBy::new((*column).clone(), default_direction);
+            select.order_by.push(order.clone());
+            select.order_by_items.push(OrderByItem::Column(order));
+        }
+    }
+
+    let table = select.table_alias.as_deref().unwrap_or(&select.table.name);
+    let anchor = if table == "nautilus__cursor" {
+        "nautilus__cursor_row"
+    } else {
+        "nautilus__cursor"
+    };
+    let mut needs_anchor = false;
+    let mut boundary = None;
+    for item in select.order_by_items.iter().rev() {
+        let (row, anchor_value, direction, nullable) = match item {
+            OrderByItem::Column(order) => {
+                let column = order.column.name();
+                let row = Expr::qualified_column(order.column.table().unwrap_or(table), column);
+                let value = keys.iter().find(|(key, _)| key.name() == column);
+                if let Some((_, value)) = value {
+                    (row, Expr::param((*value).clone()), order.direction, false)
+                } else {
+                    (
+                        row,
+                        Expr::qualified_column(anchor, column),
+                        order.direction,
+                        true,
+                    )
+                }
+            }
+            OrderByItem::Expr(expr, direction) => {
+                let mut anchor_expr = expr.clone();
+                anchor_expr.requalify_table(table, anchor);
+                (expr.clone(), anchor_expr, *direction, true)
+            }
+        };
+        needs_anchor |= nullable;
+        if boundary.is_none() && !nullable {
+            boundary = Some(if direction == OrderDir::Asc {
+                row.ge(anchor_value)
+            } else {
+                row.le(anchor_value)
+            });
+            continue;
+        }
+        let after = if direction == OrderDir::Asc {
+            row.clone().gt(anchor_value.clone())
+        } else {
+            row.clone().lt(anchor_value.clone())
+        };
+        let equals = row.clone().eq(anchor_value.clone());
+        let (after, equals) = if nullable {
+            let nulls_first = (direction == OrderDir::Asc) == nulls_first_ascending;
+            let after_null = if nulls_first {
+                row.clone()
+                    .is_not_null()
+                    .and(anchor_value.clone().is_null())
+            } else {
+                row.clone()
+                    .is_null()
+                    .and(anchor_value.clone().is_not_null())
+            };
+            (
+                after.or(after_null),
+                equals.or(row.is_null().and(anchor_value.is_null())),
+            )
+        } else {
+            (after, equals)
+        };
+        boundary = Some(after.or(match boundary {
+            Some(rest) => equals.and(rest),
+            None => equals,
+        }));
+    }
+
+    let boundary = boundary.expect("the ordering contains the primary key");
+    let predicate = if needs_anchor {
+        let anchor_key = keys
+            .into_iter()
+            .map(|(column, value)| {
+                Expr::qualified_column(anchor, column.name()).eq(Expr::param(value.clone()))
+            })
+            .reduce(Expr::and)
+            .expect("the cursor has a primary key");
+        Expr::exists(
+            Select::from_table(&select.table)
+                .table_alias(anchor)
+                .filter(anchor_key.and(boundary))
+                .build()?,
+        )
+    } else {
+        boundary
+    };
+    select.filter = Some(match select.filter.take() {
+        Some(filter) => filter.and(predicate),
+        None => predicate,
+    });
+    Ok(())
 }
 
 #[cfg(test)]

@@ -38,6 +38,7 @@ model Reading {{
 model Item {{
   id    Int    @id
   label String
+  rank  Int?   @map("sort_rank")
   @@map("{table}_items")
 }}
 
@@ -247,10 +248,58 @@ async fn count_follows_the_cursor(state: &EngineState) {
 }
 
 /// The scenarios a server database runs, each on tables of its own.
+async fn ordered_pages_follow_the_cursor(state: &EngineState, table: &str, nulls_first: bool) {
+    create(
+        state,
+        "Item",
+        json!([
+            {"id": 1, "label": "one", "rank": 30},
+            {"id": 2, "label": "two", "rank": 10},
+            {"id": 3, "label": "three", "rank": 20},
+            {"id": 4, "label": "four", "rank": 40},
+            {"id": 5, "label": "five", "rank": null},
+            {"id": 6, "label": "six", "rank": 10}
+        ]),
+    )
+    .await;
+
+    for (id, order, take, expected) in [
+        (3, json!([{"id": "desc"}]), 2, vec![3, 2]),
+        (2, json!([{"rank": "asc"}]), 4, vec![2, 6, 3, 1]),
+        (3, json!([{"sort_rank": "asc"}]), -3, vec![2, 6, 3]),
+        (
+            5,
+            json!([{"rank": "asc"}]),
+            3,
+            if nulls_first { vec![5, 2, 6] } else { vec![5] },
+        ),
+        (99, json!([{"rank": "asc"}]), 3, vec![]),
+    ] {
+        let rows = call_rpc_json(
+            state,
+            QUERY_FIND_MANY,
+            json!({
+                "protocolVersion": PROTOCOL_VERSION, "model": "Item",
+                "args": {"cursor": {"id": id}, "orderBy": order, "take": take,
+                         "select": {"id": true}}
+            }),
+        )
+        .await;
+        let ids = rows["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row[format!("{table}_items__id")].as_i64().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(ids, expected, "cursor {id}, order {order}, take {take}");
+    }
+}
+
 #[derive(Clone, Copy)]
 enum Scenario {
     KeyTypes,
     Count,
+    Ordered,
 }
 
 async fn on_server(
@@ -269,6 +318,10 @@ async fn on_server(
     match scenario {
         Scenario::KeyTypes => cursors_bind_as_the_key_type(&state, &table).await,
         Scenario::Count => count_follows_the_cursor(&state).await,
+        Scenario::Ordered => {
+            ordered_pages_follow_the_cursor(&state, &table, provider != DatabaseProvider::Postgres)
+                .await
+        }
     }
     let quote = if schema_provider == "mysql" { '`' } else { '"' };
     state
@@ -318,6 +371,36 @@ async fn mysql_cursors_bind_as_the_key_type() {
         "mysql",
         mysql_url(),
         Scenario::KeyTypes,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn sqlite_ordered_pages_follow_the_cursor() {
+    let (state, _dir) = sqlite_state("cursor-order", &schema_source("sqlite", "tokens")).await;
+    ordered_pages_follow_the_cursor(&state, "tokens", true).await;
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL; set NAUTILUS_TEST_POSTGRES_URL"]
+async fn postgres_ordered_pages_follow_the_cursor() {
+    on_server(
+        DatabaseProvider::Postgres,
+        "postgresql",
+        postgres_url(),
+        Scenario::Ordered,
+    )
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "requires MySQL; set NAUTILUS_TEST_MYSQL_URL"]
+async fn mysql_ordered_pages_follow_the_cursor() {
+    on_server(
+        DatabaseProvider::Mysql,
+        "mysql",
+        mysql_url(),
+        Scenario::Ordered,
     )
     .await;
 }
