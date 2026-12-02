@@ -146,11 +146,12 @@ pub(super) fn row_key_values(
     state: &EngineState,
     model: &ModelIr,
     row: &Row,
-    fields: &[String],
+    fields: &[impl AsRef<str>],
 ) -> Result<Vec<Value>, ProtocolError> {
     fields
         .iter()
-        .map(|logical_name| {
+        .map(|field| {
+            let logical_name = field.as_ref();
             let db_name = state
                 .model_metadata(model)
                 .logical_to_db()
@@ -175,14 +176,14 @@ pub(super) fn row_key_values(
 
 /// A relation key, usable as data or a filter only when all its values exist.
 pub(super) fn linked_key(
-    fields: &[String],
+    fields: &[impl AsRef<str>],
     values: &[Value],
 ) -> Option<JsonMap<String, JsonValue>> {
     (!values.contains(&Value::Null)).then(|| {
         fields
             .iter()
             .zip(values)
-            .map(|(name, value)| (name.clone(), value.to_json_plain()))
+            .map(|(name, value)| (name.as_ref().to_owned(), value.to_json_plain()))
             .collect()
     })
 }

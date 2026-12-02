@@ -463,6 +463,49 @@ async fn update_many_and_delete_many_cannot_reach_another_parents_rows() {
 }
 
 #[tokio::test]
+async fn set_keeps_required_children_and_rejects_removing_them() {
+    let (state, _dir) = sqlite_state("nested-required-set", schema_source()).await;
+    for (id, name) in [(1, "Alice"), (2, "Bob")] {
+        call_rpc_json(
+            &state,
+            QUERY_CREATE,
+            json!({"protocolVersion": PROTOCOL_VERSION, "model": "User",
+                   "data": {"id": id, "email": format!("{id}@example.com"), "name": name}}),
+        )
+        .await;
+    }
+    call_rpc_json(
+        &state,
+        QUERY_CREATE,
+        json!({"protocolVersion": PROTOCOL_VERSION, "model": "Profile",
+               "data": {"id": 10, "bio": "existing", "userId": 2}}),
+    )
+    .await;
+    let update = |id, set| {
+        json!({"protocolVersion": PROTOCOL_VERSION, "model": "User", "filter": {"id": id},
+               "data": {"profile": {"set": set}}})
+    };
+
+    for set in [json!({"bio": "existing"}), json!({"id": 10})] {
+        let result = call_rpc_response(&state, QUERY_UPDATE, update(1, set)).await;
+        assert!(result.error.is_none(), "{:?}", result.error);
+        assert_eq!(
+            column(&state, "Profile", json!({"id": 10}), "user_id").await,
+            json!(1)
+        );
+    }
+
+    for set in [json!([]), json!({"id": 99})] {
+        let result = call_rpc_response(&state, QUERY_UPDATE, update(1, set)).await;
+        assert!(result.error.is_some());
+        assert_eq!(
+            column(&state, "Profile", json!({"id": 10}), "user_id").await,
+            json!(1)
+        );
+    }
+}
+
+#[tokio::test]
 async fn set_replaces_the_members_of_a_relation() {
     let (state, _dir) = sqlite_state("nested-set", schema_source()).await;
 
