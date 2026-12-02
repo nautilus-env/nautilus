@@ -194,7 +194,7 @@ generator client {
   provider            = "nautilus-client-py"
   output              = "../generated"
   interface           = "async"
-  recursive_type_depth  = 3   # default is 5
+  recursive_type_depth  = 3   // default is 5
 }
 ```
 

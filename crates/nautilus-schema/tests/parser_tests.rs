@@ -6,6 +6,49 @@ use common::parse_schema as parse;
 use nautilus_schema::ast::*;
 
 #[test]
+fn parser_accepts_line_breaks_in_relation_and_index_arguments() {
+    let source = r#"
+datasource db {
+  provider = "postgresql"
+  url = env("DATABASE_URL")
+}
+model Parent {
+  id Int @id
+  children Child[] @relation("Members")
+}
+model Child {
+  id Int @id
+  parentId Int
+  label String
+  parent Parent @relation(
+    "Members",
+    fields: [
+      parentId,
+    ],
+    references: [id],
+    onDelete:
+      Cascade,
+  )
+
+  @@index(
+    [parentId, label],
+    where:
+      label <> 'missing',
+    map: "child_parent_label_idx",
+  )
+}
+"#;
+    let outcome = nautilus_schema::validate_schema_source(source).unwrap();
+    let formatted = nautilus_schema::format_schema(&outcome.ast, source);
+    assert!(formatted.contains("onDelete: Cascade"), "{formatted}");
+    assert!(
+        formatted.contains("map: \"child_parent_label_idx\""),
+        "{formatted}"
+    );
+    nautilus_schema::validate_schema_source(&formatted).unwrap();
+}
+
+#[test]
 fn test_parse_multiple_models() {
     let source = r#"
 model User {

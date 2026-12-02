@@ -189,6 +189,7 @@ impl<'a> Parser<'a> {
             "relation" => {
                 let start = name.span;
                 self.expect(TokenKind::LParen)?;
+                self.skip_newlines();
 
                 let mut rel_name = None;
                 let mut fields = None;
@@ -198,15 +199,19 @@ impl<'a> Parser<'a> {
 
                 if matches!(self.peek_kind(), Some(TokenKind::String(_))) {
                     rel_name = Some(self.parse_string()?);
+                    self.skip_newlines();
 
                     if self.check(TokenKind::Comma) {
                         self.advance();
+                        self.skip_newlines();
                     }
                 }
 
                 while !self.check(TokenKind::RParen) && !self.is_at_end() {
                     let arg_name = self.parse_ident()?;
+                    self.skip_newlines();
                     self.expect(TokenKind::Colon)?;
+                    self.skip_newlines();
 
                     match arg_name.value.as_str() {
                         "name" => rel_name = Some(self.parse_string()?),
@@ -222,8 +227,10 @@ impl<'a> Parser<'a> {
                         }
                     }
 
+                    self.skip_newlines();
                     if self.check(TokenKind::Comma) {
                         self.advance();
+                        self.skip_newlines();
                     }
                 }
 
@@ -307,7 +314,9 @@ impl<'a> Parser<'a> {
             "index" => {
                 let start = name.span;
                 self.expect(TokenKind::LParen)?;
+                self.skip_newlines();
                 let fields = self.parse_ident_array()?;
+                self.skip_newlines();
                 let mut index_type: Option<Ident> = None;
                 let mut opclass: Option<Ident> = None;
                 let mut m: Option<u32> = None;
@@ -318,11 +327,14 @@ impl<'a> Parser<'a> {
                 let mut predicate: Option<crate::bool_expr::BoolExpr> = None;
                 while self.check(TokenKind::Comma) {
                     self.advance();
+                    self.skip_newlines();
                     if self.check(TokenKind::RParen) {
                         break;
                     }
                     let key = self.parse_ident()?;
+                    self.skip_newlines();
                     self.expect(TokenKind::Colon)?;
+                    self.skip_newlines();
                     match key.value.as_str() {
                         "type" => {
                             index_type = Some(self.parse_ident()?);
@@ -355,6 +367,7 @@ impl<'a> Parser<'a> {
                             ));
                         }
                     }
+                    self.skip_newlines();
                 }
                 let end = self.expect(TokenKind::RParen)?.span;
                 Ok(ModelAttribute::Index {
@@ -399,12 +412,15 @@ impl<'a> Parser<'a> {
     /// Parses an array of identifiers [a, b, c].
     pub(super) fn parse_ident_array(&mut self) -> Result<Vec<Ident>> {
         self.expect(TokenKind::LBracket)?;
+        self.skip_newlines();
         let mut idents = Vec::new();
 
         while !self.check(TokenKind::RBracket) && !self.is_at_end() {
             idents.push(self.parse_ident()?);
+            self.skip_newlines();
             if self.check(TokenKind::Comma) {
                 self.advance();
+                self.skip_newlines();
             }
         }
 
