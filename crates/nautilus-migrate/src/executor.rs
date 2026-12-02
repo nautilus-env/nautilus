@@ -7,6 +7,7 @@ use crate::live::LiveSchema;
 use crate::lock::Lock;
 use crate::migration::Migration;
 use crate::plan::{ApplyPlan, TransactionRequirement};
+use crate::reverse::MANUAL_REVERSAL;
 use crate::tracker::{MigrationDrift, MigrationTracker};
 use nautilus_schema::ir::SchemaIr;
 use sqlx::pool::PoolConnection;
@@ -274,6 +275,20 @@ impl MigrationSession<'_> {
                 expected,
                 found: migration.checksum.clone(),
             });
+        }
+
+        if let Some(placeholder) = migration
+            .down_sql
+            .iter()
+            .filter(|sql| is_comment_only(sql))
+            .flat_map(|sql| sql.lines().map(str::trim))
+            .find_map(|line| line.strip_prefix(MANUAL_REVERSAL))
+        {
+            return Err(MigrationError::UnsupportedChange(format!(
+                "Rollback of '{}' requires manual SQL: {}",
+                migration.name,
+                placeholder.trim_start_matches(':').trim(),
+            )));
         }
 
         let outcome = self.run_phases(&migration.down_sql).await;
@@ -771,6 +786,30 @@ model Post {
             .fetch_one(session.conn())
             .await?;
         assert_eq!(parent, 1);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_manual_down_step_stops_rollback_before_any_sql_or_history_changes() -> Result<()> {
+        let pool = sqlite_test_pool().await?;
+        let executor = MigrationExecutor::new(pool, DatabaseProvider::Sqlite);
+        let mut session = executor.lock().await?;
+        session.init().await?;
+        let migration = Migration::new(
+            "manual_down".into(),
+            vec!["CREATE TABLE still_applied (id INTEGER)".into()],
+            vec![
+                "DROP TABLE still_applied".into(),
+                format!("{MANUAL_REVERSAL} CHECK constraint change on still_applied.id"),
+            ],
+        );
+        session.apply_migration(&migration).await?;
+        assert!(matches!(
+            session.rollback_migration(&migration).await,
+            Err(MigrationError::UnsupportedChange(_))
+        ));
+        assert!(session.is_applied(&migration.name).await?);
+        execute_sql(session.conn(), "INSERT INTO still_applied VALUES (1)").await?;
         Ok(())
     }
 

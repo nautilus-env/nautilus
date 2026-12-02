@@ -10,6 +10,8 @@ mod indexes;
 mod snapshot;
 mod tables;
 
+pub(crate) const MANUAL_REVERSAL: &str = "-- Cannot auto-reverse";
+
 /// Builds best-effort down-SQL for a single [`Change`].
 ///
 /// Reversal is deliberately partial: a destructive change carries only the
@@ -168,12 +170,12 @@ impl<'a> ChangeReverser<'a> {
 }
 
 fn cannot_reverse(detail: String) -> ReversalPlan {
-    ReversalPlan::manual(vec![format!("-- Cannot auto-reverse {}", detail)])
+    ReversalPlan::manual(vec![format!("{MANUAL_REVERSAL} {detail}")])
 }
 
 fn missing_snapshot(detail: String) -> ReversalPlan {
     ReversalPlan::manual(vec![format!(
-        "-- Cannot auto-reverse: {} (no live snapshot)",
+        "{MANUAL_REVERSAL}: {} (no live snapshot)",
         detail
     )])
 }
