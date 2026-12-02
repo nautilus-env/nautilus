@@ -40,6 +40,19 @@ impl DdlGenerator {
         model: &ModelIr,
         schema: &SchemaIr,
     ) -> Result<String> {
+        self.create_table(model, schema, "CREATE TABLE IF NOT EXISTS")
+    }
+
+    /// A rebuild must fail if its replacement name is already in use.
+    pub(crate) fn generate_replacement_table(
+        &self,
+        model: &ModelIr,
+        schema: &SchemaIr,
+    ) -> Result<String> {
+        self.create_table(model, schema, "CREATE TABLE")
+    }
+
+    fn create_table(&self, model: &ModelIr, schema: &SchemaIr, create: &str) -> Result<String> {
         let mut lines = Vec::new();
         let sqlite_inline_pk = self.sqlite_inline_primary_key(model);
         let autoincrement_pk = Self::autoincrement_primary_key(model);
@@ -155,7 +168,7 @@ impl DdlGenerator {
         }
 
         let table_sql = format!(
-            "CREATE TABLE IF NOT EXISTS {} (\n{}\n)",
+            "{create} {} (\n{}\n)",
             self.quote_table(&model_table(model)),
             lines.join(",\n")
         );

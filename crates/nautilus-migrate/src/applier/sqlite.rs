@@ -1,7 +1,6 @@
 use super::DiffApplier;
 use crate::error::{MigrationError, Result};
 use nautilus_core::TableName;
-use nautilus_schema::ir::ResolvedFieldType;
 use std::collections::HashSet;
 
 // Kept in SQL migration files so the executor applies the same transaction
@@ -22,14 +21,46 @@ impl DiffApplier<'_> {
             .get(table)
             .ok_or_else(|| MigrationError::Other(format!("Live table not found: {}", table)))?;
 
-        let tmp_name = format!("__tmp_{}", table.name);
+        let occupied: HashSet<_> = self
+            .live
+            .tables
+            .keys()
+            .chain(self.live.views.keys())
+            .map(|name| name.name.as_str())
+            .chain(
+                self.live
+                    .tables
+                    .values()
+                    .flat_map(|table| table.indexes.iter().map(|index| index.name.as_str())),
+            )
+            .chain(
+                self.schema
+                    .models
+                    .values()
+                    .map(|model| model.db_name.as_str()),
+            )
+            .chain(self.schema.models.values().flat_map(|model| {
+                model
+                    .indexes
+                    .iter()
+                    .filter_map(|index| index.map.as_deref())
+            }))
+            .map(str::to_ascii_lowercase)
+            .collect();
+        let base = format!("__tmp_{}", table.name);
+        let mut tmp_name = base.clone();
+        for suffix in 1.. {
+            if !occupied.contains(&tmp_name.to_ascii_lowercase()) {
+                break;
+            }
+            tmp_name = format!("{base}_{suffix}");
+        }
         let mut tmp_model = model.clone();
         tmp_model.db_name = tmp_name.clone();
-        let create_tmp = self.ddl.generate_create_table(&tmp_model, self.schema)?;
-        let target_cols: HashSet<&str> = model
-            .fields
-            .iter()
-            .filter(|f| !matches!(f.field_type, ResolvedFieldType::Relation(_)))
+        let create_tmp = self
+            .ddl
+            .generate_replacement_table(&tmp_model, self.schema)?;
+        let target_cols: HashSet<&str> = crate::ddl::managed_scalar_fields(model)
             .filter(|f| f.computed.is_none())
             .map(|f| f.db_name.as_str())
             .collect();
@@ -45,7 +76,6 @@ impl DiffApplier<'_> {
         let cols_sql = common_cols.join(", ");
 
         Ok(vec![
-            format!("DROP TABLE IF EXISTS {}", self.q(&tmp_name)),
             format!("{SQLITE_REBUILD_MARKER}\n{create_tmp}"),
             format!(
                 "INSERT INTO {} ({}) SELECT {} FROM {}",

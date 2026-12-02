@@ -199,7 +199,13 @@ fn drop_column_postgres() {
 
 #[test]
 fn drop_column_sqlite_triggers_rebuild() {
-    let ir = common::parse("model User { id Int @id }").unwrap();
+    let ir = common::parse(
+        r#"
+model User { id Int @id }
+model Archive { id Int @id @@map("__TMP_USER") }
+"#,
+    )
+    .unwrap();
     let live = common::make_live_schema(vec![LiveTable {
         name: TableName::new("User".to_string()),
         columns: vec![
@@ -244,20 +250,19 @@ fn drop_column_sqlite_triggers_rebuild() {
     let plan = ApplyPlan::from_changes(DatabaseProvider::Sqlite, vec![change]);
     let stmts = plan.statements();
     assert_eq!(plan.phases().len(), 1);
-    assert_eq!(plan.phases()[0].statement_range(), 0..5);
+    assert_eq!(plan.phases()[0].statement_range(), 0..4);
     assert_eq!(
         plan.phases()[0].transaction(),
         TransactionRequirement::Shared
     );
     assert_eq!(plan.phases()[0].rollback(), RollbackBehavior::Transactional);
     assert!(!plan.changes()[0].reversal().is_automatic());
-    assert_eq!(stmts.len(), 5);
-    assert!(stmts[0].contains("DROP TABLE IF EXISTS"));
-    assert!(stmts[0].contains("__tmp_User"));
-    assert!(stmts[1].contains("CREATE TABLE"));
-    assert!(stmts[1].contains("__tmp_User"));
-    assert!(stmts[3].contains("DROP TABLE"));
-    assert!(stmts[4].contains("RENAME TO"));
+    assert_eq!(stmts.len(), 4);
+    assert!(stmts[0].contains("CREATE TABLE \"__tmp_User_1\""));
+    assert!(stmts[1].starts_with("INSERT INTO \"__tmp_User_1\""));
+    assert_eq!(stmts[2], "DROP TABLE \"User\"");
+    assert_eq!(stmts[3], "ALTER TABLE \"__tmp_User_1\" RENAME TO \"User\"");
+
 }
 
 #[test]
@@ -819,4 +824,5 @@ fn sqlite_rebuild_does_not_insert_into_a_generated_column() {
             "the rebuild must still copy {column}: {insert}"
         );
     }
+
 }

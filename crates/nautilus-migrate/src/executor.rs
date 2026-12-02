@@ -423,7 +423,17 @@ async fn execute_transaction(
         )
     })?;
     for (attempted, sql) in stmts.iter().enumerate() {
-        let result = execute_sql(&mut tx, sql).await;
+        let result = if sqlite_rebuild && legacy_sqlite_rebuild(&stmts[attempted..]) {
+            // Legacy files used DROP IF EXISTS before creating the copy.
+            // Let the strict CREATE fail if that name is occupied.
+            continue;
+        } else if sqlite_rebuild && attempted > 0 && legacy_sqlite_rebuild(&stmts[attempted - 1..])
+        {
+            let strict = sql.replacen("CREATE TABLE IF NOT EXISTS ", "CREATE TABLE ", 1);
+            execute_sql(&mut tx, &strict).await
+        } else {
+            execute_sql(&mut tx, sql).await
+        };
         if let Err(e) = result {
             let _ = tx.rollback().await;
             return Err((
@@ -725,15 +735,17 @@ model Post {
     }
 
     #[tokio::test]
-    async fn sqlite_legacy_rebuild_preserves_children() -> Result<()> {
+    async fn sqlite_legacy_rebuild_preserves_children_and_refuses_a_name_collision() -> Result<()> {
         let pool = sqlite_test_pool().await?;
         let executor = MigrationExecutor::new(pool, DatabaseProvider::Sqlite);
         let mut session = executor.lock().await?;
         for sql in [
             "CREATE TABLE parent (id INTEGER PRIMARY KEY)",
             "CREATE TABLE child (parent_id INTEGER REFERENCES parent(id) ON DELETE CASCADE)",
+            "CREATE TABLE __tmp_parent (marker INTEGER)",
             "INSERT INTO parent VALUES (1)",
             "INSERT INTO child VALUES (1)",
+            "INSERT INTO __tmp_parent VALUES (42)",
         ] {
             execute_sql(session.conn(), sql).await?;
         }
@@ -745,6 +757,14 @@ model Post {
             r#"ALTER TABLE "__tmp_parent" RENAME TO "parent""#,
         ]
         .map(str::to_owned);
+        let outcome = session.run_phases(&legacy).await;
+        assert!(!outcome.succeeded());
+        let marker: i64 = sqlx::query_scalar("SELECT marker FROM __tmp_parent")
+            .fetch_one(session.conn())
+            .await?;
+        assert_eq!(marker, 42);
+
+        execute_sql(session.conn(), "DROP TABLE __tmp_parent").await?;
         let outcome = session.run_phases(&legacy).await;
         assert!(outcome.succeeded(), "{outcome:?}");
         let parent: i64 = sqlx::query_scalar("SELECT parent_id FROM child")
