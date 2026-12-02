@@ -397,9 +397,7 @@ fn build_columns(rows: &[PgRow], table_name: &str) -> Result<Vec<LiveColumn>> {
                 describe("generation_expression")
             })?;
 
-        let generated_expr = generation_expression
-            .filter(|expr| !expr.is_empty())
-            .map(|expr| normalize_pg_default(&expr));
+        let generated_expr = generation_expression.filter(|expr| !expr.is_empty());
 
         columns.push(LiveColumn {
             name: col_name,

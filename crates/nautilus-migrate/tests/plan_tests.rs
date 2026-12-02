@@ -1,6 +1,7 @@
 mod common;
 
 use nautilus_core::TableName;
+use nautilus_migrate::live::{ComputedKind, LiveColumn, LiveTable};
 use nautilus_migrate::{
     ApplyFailure, ApplyPlan, Change, DatabaseProvider, DdlGenerator, DiffApplier, GroupStatus,
     LiveSchema, MigrationFileStore, RollbackBehavior, TransactionRequirement,
@@ -18,6 +19,55 @@ fn plan(provider: DatabaseProvider, changes: &[Change]) -> ApplyPlan {
             .map(|c| applier.plan_for(c).unwrap())
             .collect(),
     )
+}
+
+#[test]
+fn dropping_a_computed_column_preserves_its_expression_and_storage_in_down_sql() {
+    let target = common::parse("model Invoice { id Int @id }").unwrap();
+    let table = TableName::new("Invoice");
+    let change = Change::DroppedColumn {
+        table: table.clone(),
+        column: "total".into(),
+    };
+
+    for (provider, expr, kind, expected) in [
+        (
+            DatabaseProvider::Postgres,
+            "(base::numeric * 2)",
+            ComputedKind::Stored,
+            r#"ALTER TABLE "Invoice" ADD COLUMN "total" decimal(10, 2) GENERATED ALWAYS AS ((base::numeric * 2)) STORED NOT NULL"#,
+        ),
+        (
+            DatabaseProvider::Mysql,
+            "(`base` * 2)",
+            ComputedKind::Virtual,
+            "ALTER TABLE `Invoice` ADD COLUMN `total` decimal(10, 2) GENERATED ALWAYS AS ((`base` * 2)) VIRTUAL NOT NULL",
+        ),
+    ] {
+        let live = common::make_live_schema(vec![LiveTable {
+            name: table.clone(),
+            columns: vec![LiveColumn {
+                name: "total".into(),
+                col_type: "decimal(10, 2)".into(),
+                nullable: false,
+                default_value: None,
+                generated_expr: Some(expr.into()),
+                computed_kind: Some(kind),
+                check_expr: None,
+                auto_increment: false,
+                self_updating: false,
+            }],
+            primary_key: vec!["id".into()],
+            foreign_keys: vec![],
+            indexes: vec![],
+            check_constraints: vec![],
+        }]);
+        let ddl = DdlGenerator::new(provider);
+        let applier = DiffApplier::new(provider, &ddl, &target, &live);
+        let migration = ApplyPlan::from_changes(provider, vec![applier.plan_for(&change).unwrap()])
+            .into_migration("drop_computed".into());
+        assert_eq!(migration.down_sql, [expected]);
+    }
 }
 
 #[test]

@@ -131,6 +131,7 @@ pub fn serialize_live_schema_with_options(
     for table_name in &table_names {
         parts.push(render_model_block(
             live,
+            provider,
             table_name,
             &table_naming,
             slice_for(&forward_relations, table_name),
@@ -140,7 +141,7 @@ pub fn serialize_live_schema_with_options(
     }
 
     for view_name in &view_names {
-        parts.push(render_view_block(live, view_name, &table_naming));
+        parts.push(render_view_block(live, provider, view_name, &table_naming));
     }
 
     let mut out = parts.join("\n\n");

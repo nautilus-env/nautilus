@@ -150,7 +150,7 @@ pub struct LiveColumn {
     pub nullable: bool,
     /// Raw DEFAULT expression as returned by the database, lower-cased.
     pub default_value: Option<String>,
-    /// Generation expression for computed/generated columns, lower-cased.
+    /// Database SQL expression for a computed column.
     /// `None` for regular (non-generated) columns.
     pub generated_expr: Option<String>,
     /// Storage kind for computed columns. Always `Some` when `generated_expr` is `Some`.

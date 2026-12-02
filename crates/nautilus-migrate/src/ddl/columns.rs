@@ -2,6 +2,22 @@ use super::{DatabaseProvider, DdlGenerator, field_is_autoincrement};
 use crate::error::{MigrationError, Result};
 use nautilus_schema::ir::{ComputedKind, FieldIr, ResolvedFieldType, ScalarType, SchemaIr};
 
+pub(crate) fn generated_column_clause(
+    provider: DatabaseProvider,
+    expr: &str,
+    kind: ComputedKind,
+) -> String {
+    let prefix = match provider {
+        DatabaseProvider::Sqlite => "AS",
+        DatabaseProvider::Postgres | DatabaseProvider::Mysql => "GENERATED ALWAYS AS",
+    };
+    let storage = match (provider, kind) {
+        (DatabaseProvider::Postgres, _) | (_, ComputedKind::Stored) => "STORED",
+        (_, ComputedKind::Virtual) => "VIRTUAL",
+    };
+    format!("{prefix} ({expr}) {storage}")
+}
+
 impl DdlGenerator {
     /// Render a managed column, or `None` for a relation or ignored field.
     ///
@@ -70,31 +86,8 @@ impl DdlGenerator {
             let col_name = self.quote_identifier(&field.db_name);
             let col_type =
                 self.generate_column_type(&field.field_type, !field.is_required, false, None)?;
-            let sql = match self.provider {
-                DatabaseProvider::Postgres => {
-                    format!(
-                        "{} {} GENERATED ALWAYS AS ({}) STORED",
-                        col_name, col_type, expr
-                    )
-                }
-                DatabaseProvider::Mysql => {
-                    let kind_str = match kind {
-                        ComputedKind::Stored => "STORED",
-                        ComputedKind::Virtual => "VIRTUAL",
-                    };
-                    format!(
-                        "{} {} GENERATED ALWAYS AS ({}) {}",
-                        col_name, col_type, expr, kind_str
-                    )
-                }
-                DatabaseProvider::Sqlite => {
-                    let kind_str = match kind {
-                        ComputedKind::Stored => "STORED",
-                        ComputedKind::Virtual => "VIRTUAL",
-                    };
-                    format!("{} {} AS ({}) {}", col_name, col_type, expr, kind_str)
-                }
-            };
+            let generated = generated_column_clause(self.provider, expr, kind);
+            let sql = format!("{col_name} {col_type} {generated}");
             if field.is_required {
                 return Ok(Some(format!("{} NOT NULL", sql)));
             }

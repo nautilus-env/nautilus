@@ -1,5 +1,5 @@
 use super::{ChangeReverser, cannot_reverse, missing_snapshot};
-use crate::ddl::DatabaseProvider;
+use crate::ddl::{DatabaseProvider, generated_column_clause};
 use crate::plan::ReversalPlan;
 use crate::provider::column_check_constraint_name;
 use nautilus_core::TableName;
@@ -35,19 +35,29 @@ impl ChangeReverser<'_> {
                 } else {
                     " NOT NULL"
                 };
-                let default_clause = live_column
-                    .default_value
-                    .as_deref()
-                    .map(|default| format!(" DEFAULT {}", default))
-                    .unwrap_or_default();
+                let column_definition = if let Some(expr) = &live_column.generated_expr {
+                    let Some(kind) = live_column.computed_kind else {
+                        return missing_snapshot(format!("storage kind of {}.{}", table, column));
+                    };
+                    let generated = generated_column_clause(self.provider, expr, kind);
+                    format!("{} {generated}{not_null}", live_column.col_type)
+                } else {
+                    let default_clause = live_column
+                        .default_value
+                        .as_deref()
+                        .map(|default| format!(" DEFAULT {}", default))
+                        .unwrap_or_default();
+                    format!(
+                        "{}{not_null}{default_clause}",
+                        live_column.col_type.to_uppercase()
+                    )
+                };
 
                 let mut statements = vec![format!(
-                    "ALTER TABLE {} ADD COLUMN {} {}{}{}",
+                    "ALTER TABLE {} ADD COLUMN {} {}",
                     self.quote_table(table),
                     self.quote(column),
-                    live_column.col_type.to_uppercase(),
-                    not_null,
-                    default_clause,
+                    column_definition,
                 )];
                 if let Some(expr) = &live_column.check_expr {
                     let name = column_check_constraint_name(&table.name, column);

@@ -18,6 +18,8 @@ use super::types::{
     render_column_type,
 };
 use crate::live::{ComputedKind, LiveIndexKind, LiveSchema, LiveTable};
+use crate::normalize::defaults::normalize_pg_default;
+use crate::provider::DatabaseProvider;
 use crate::utils::default_index_name;
 use nautilus_core::TableName;
 use nautilus_schema::ir::{BasicIndexType, PgvectorIndexOptions};
@@ -91,6 +93,7 @@ pub(super) fn render_enum_block(db_name: &str, variants: &[String]) -> String {
 
 pub(super) fn render_model_block(
     live: &LiveSchema,
+    provider: DatabaseProvider,
     table_name: &TableName,
     table_naming: &HashMap<TableName, TableNamingContext>,
     forward_relations: &[ForwardRelation],
@@ -101,7 +104,7 @@ pub(super) fn render_model_block(
     let naming = &table_naming[table_name];
 
     let mut lines = vec![format!("model {} {{", naming.model_name)];
-    lines.extend(render_column_lines(live, table, naming));
+    lines.extend(render_column_lines(live, provider, table, naming));
     lines.extend(render_forward_relation_lines(
         table,
         naming,
@@ -152,6 +155,7 @@ pub(super) fn render_model_block(
 /// carries its columns and the `@@map` that ties it back to the database name.
 pub(super) fn render_view_block(
     live: &LiveSchema,
+    provider: DatabaseProvider,
     view_name: &TableName,
     table_naming: &HashMap<TableName, TableNamingContext>,
 ) -> String {
@@ -159,7 +163,7 @@ pub(super) fn render_view_block(
     let naming = &table_naming[view_name];
 
     let mut lines = vec![format!("view {} {{", naming.model_name)];
-    lines.extend(render_column_lines(live, view, naming));
+    lines.extend(render_column_lines(live, provider, view, naming));
     lines.push(format!(
         "  @@map(\"{}\")",
         escape_schema_string(&view_name.name)
@@ -179,6 +183,7 @@ pub(super) fn render_view_block(
 
 fn render_column_lines(
     live: &LiveSchema,
+    provider: DatabaseProvider,
     table: &LiveTable,
     naming: &TableNamingContext,
 ) -> Vec<String> {
@@ -209,13 +214,18 @@ fn render_column_lines(
             attrs.push("@id".to_string());
         }
         if let (Some(expr), Some(kind)) = (&col.generated_expr, &col.computed_kind) {
+            let expr = if provider == DatabaseProvider::Postgres {
+                std::borrow::Cow::Owned(normalize_pg_default(expr))
+            } else {
+                std::borrow::Cow::Borrowed(expr.as_str())
+            };
             let kind_str = match kind {
                 ComputedKind::Stored => "Stored",
                 ComputedKind::Virtual => "Virtual",
             };
             attrs.push(format!(
                 "@computed({}, {})",
-                remap_sql_expr_identifiers(expr, &naming.db_to_logical_field),
+                remap_sql_expr_identifiers(&expr, &naming.db_to_logical_field),
                 kind_str
             ));
         } else if col.auto_increment && can_infer_autoincrement(&col.col_type) {

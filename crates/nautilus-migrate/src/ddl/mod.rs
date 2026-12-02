@@ -13,6 +13,7 @@ mod types;
 mod user_types;
 
 pub use crate::provider::DatabaseProvider;
+pub(crate) use columns::generated_column_clause;
 
 /// Every model Nautilus manages, i.e. everything except `@@ignore`d models and
 /// `view` blocks.
