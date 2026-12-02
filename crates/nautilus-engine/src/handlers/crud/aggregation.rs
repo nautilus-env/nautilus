@@ -51,6 +51,30 @@ impl AggDomain {
     }
 }
 
+fn selected_aggregate_fields<'a>(
+    value: &'a JsonValue,
+    aggregate: &str,
+) -> Result<Vec<&'a str>, ProtocolError> {
+    if value == &JsonValue::Bool(false) {
+        return Ok(Vec::new());
+    }
+    let fields = value.as_object().ok_or_else(|| {
+        ProtocolError::InvalidParams(format!(
+            "{aggregate} must be a boolean or an object of field selections"
+        ))
+    })?;
+    let mut selected = Vec::new();
+    for (field, flag) in fields {
+        let enabled = flag.as_bool().ok_or_else(|| {
+            ProtocolError::InvalidParams(format!("{aggregate}.{field} must be a boolean"))
+        })?;
+        if enabled {
+            selected.push(field.as_str());
+        }
+    }
+    Ok(selected)
+}
+
 /// Resolve the fields one aggregate applies to.
 ///
 /// `true` means "every field this aggregate can actually be computed over";
@@ -70,18 +94,11 @@ fn collect_agg_fields(
             .collect());
     }
 
-    let Some(obj) = value.as_object() else {
-        return Ok(vec![]);
-    };
-
     let mut fields = Vec::new();
-    for (field_name, flag) in obj {
-        if flag.as_bool() != Some(true) {
-            continue;
-        }
+    for field_name in selected_aggregate_fields(value, agg_key)? {
         let field = model
             .scalar_fields()
-            .find(|field| field.logical_name == *field_name || field.db_name == *field_name)
+            .find(|field| field.logical_name == field_name || field.db_name == field_name)
             .ok_or_else(|| {
                 ProtocolError::InvalidParams(format!(
                     "{}: model '{}' has no field '{}'",
@@ -96,7 +113,7 @@ fn collect_agg_fields(
                 field_name
             )));
         }
-        fields.push(field_name.clone());
+        fields.push(field_name.to_owned());
     }
     Ok(fields)
 }
@@ -286,11 +303,8 @@ fn build_aggregate_items(
     if let Some(count_val) = args.and_then(|value| value.get("count")) {
         if count_val.as_bool() == Some(true) {
             items.push(count_all_item());
-        } else if let Some(obj) = count_val.as_object() {
-            for (field, flag) in obj {
-                if flag.as_bool() != Some(true) {
-                    continue;
-                }
+        } else {
+            for field in selected_aggregate_fields(count_val, "count")? {
                 if field == "_all" {
                     items.push(count_all_item());
                 } else {

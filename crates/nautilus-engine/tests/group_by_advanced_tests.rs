@@ -2,7 +2,9 @@ mod common;
 
 use common::{call_rpc_json, call_rpc_response, sqlite_state};
 use nautilus_engine::EngineState;
-use nautilus_protocol::{PROTOCOL_VERSION, ProtocolError, QUERY_CREATE, QUERY_GROUP_BY};
+use nautilus_protocol::{
+    PROTOCOL_VERSION, ProtocolError, QUERY_AGGREGATE, QUERY_CREATE, QUERY_GROUP_BY,
+};
 use serde_json::json;
 
 fn schema_source() -> &'static str {
@@ -184,6 +186,50 @@ async fn group_by_rejects_the_prisma_aggregate_spelling() {
 
     drop(state);
     drop(temp_dir);
+}
+
+#[tokio::test]
+async fn aggregate_and_group_by_validate_each_projection() {
+    let (state, _temp_dir) = sqlite_state("aggregate-projections", schema_source()).await;
+    seed_metrics(&state).await;
+
+    for (method, grouped) in [(QUERY_AGGREGATE, false), (QUERY_GROUP_BY, true)] {
+        let params = |mut args: serde_json::Value| {
+            if grouped {
+                args["by"] = json!(["bucket"]);
+                args["orderBy"] = json!([{"bucket": "asc"}]);
+            }
+            json!({"protocolVersion": PROTOCOL_VERSION, "model": "Metric", "args": args})
+        };
+        let rows = call_rpc_json(
+            &state,
+            method,
+            params(json!({"count": {"_all": true, "label": false}, "max": false})),
+        )
+        .await;
+        assert_eq!(
+            rows["data"][0]["_count"],
+            json!({"_all": if grouped { 1 } else { 5 }})
+        );
+
+        for (invalid, arg) in [
+            ("count", json!({"count": "yes", "sum": {"points": true}})),
+            ("sum.points", json!({"sum": {"points": 1}, "count": true})),
+            ("max", json!({"max": ["points"], "count": true})),
+            (
+                "count.label",
+                json!({"count": {"_all": true, "label": null}}),
+            ),
+        ] {
+            let response = call_rpc_response(&state, method, params(arg)).await;
+            let error = response.error.unwrap();
+            assert_eq!(
+                error.code,
+                ProtocolError::InvalidParams(String::new()).code()
+            );
+            assert!(error.message.contains(invalid), "{}", error.message);
+        }
+    }
 }
 
 #[tokio::test]
