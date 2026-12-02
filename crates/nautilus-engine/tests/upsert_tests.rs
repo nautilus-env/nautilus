@@ -3,7 +3,7 @@ mod common;
 use common::{call_rpc_json, call_rpc_response, parse_ir, sqlite_state};
 use nautilus_engine::EngineState;
 use nautilus_migrate::{DatabaseProvider, DdlGenerator};
-use nautilus_protocol::{PROTOCOL_VERSION, QUERY_FIND_MANY, QUERY_UPSERT};
+use nautilus_protocol::{PROTOCOL_VERSION, ProtocolError, QUERY_FIND_MANY, QUERY_UPSERT};
 use serde_json::{Value, json};
 
 fn schema_source(provider: &str, table: &str) -> String {
@@ -276,6 +276,77 @@ async fn postgres_empty_update_returns_the_existing_row() {
         .execute_ddl_sql(vec![
             format!("DROP TABLE \"{table}_bookings\""),
             format!("DROP TABLE \"{table}\""),
+        ])
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires MySQL; set NAUTILUS_TEST_MYSQL_URL"]
+async fn mysql_upsert_updates_only_the_selected_unique_key() {
+    let url = std::env::var("NAUTILUS_TEST_MYSQL_URL").expect("set NAUTILUS_TEST_MYSQL_URL");
+    let table = format!("target_upsert_{}", uuid::Uuid::new_v4().simple());
+    let source = schema_source("mysql", &table)
+        .replace("email String", "email VarChar(100)")
+        .replace("room String", "room VarChar(100)");
+    let schema = parse_ir(&source);
+    let ddl = DdlGenerator::new(DatabaseProvider::Mysql)
+        .generate_create_tables(&schema)
+        .unwrap();
+    let state = EngineState::new(schema, url, None).await.unwrap();
+    state.execute_ddl_sql(ddl).await.unwrap();
+    upsert_requires_the_same_unique_key_in_where_and_create(&state, &table).await;
+
+    let original = upsert(
+        &state,
+        "Customer",
+        json!({"id": 1}),
+        json!({"id": 1, "email": "first@example.com", "note": "original"}),
+        json!({}),
+        true,
+    )
+    .await;
+    for return_data in [false, true] {
+        let response = call_rpc_response(
+            &state,
+            QUERY_UPSERT,
+            json!({
+                "protocolVersion": PROTOCOL_VERSION,
+                "model": "Customer", "filter": {"id": 2}, "returnData": return_data,
+                "create": {"id": 2, "email": "first@example.com", "note": "insert"},
+                "update": {"note": "wrong row"},
+            }),
+        )
+        .await;
+        assert_eq!(
+            response.error.unwrap().code,
+            ProtocolError::UniqueConstraintViolation(String::new()).code()
+        );
+    }
+    let rows = call_rpc_json(
+        &state,
+        QUERY_FIND_MANY,
+        json!({"protocolVersion": PROTOCOL_VERSION, "model": "Customer"}),
+    )
+    .await;
+    assert_eq!(rows["data"], original["data"]);
+
+    let changed = upsert(
+        &state,
+        "Customer",
+        json!({"email": "first@example.com"}),
+        json!({"id": 2, "email": "first@example.com", "note": "insert"}),
+        json!({"id": 3, "email": "changed@example.com", "note": "updated"}),
+        true,
+    )
+    .await;
+    assert_eq!(changed["data"][0][format!("{table}__id")], 3);
+    assert_eq!(changed["data"][0][format!("{table}__note")], "updated");
+
+    state
+        .execute_ddl_sql(vec![
+            format!("DROP TABLE `{table}_bookings`"),
+            format!("DROP TABLE `{table}`"),
         ])
         .await
         .unwrap();

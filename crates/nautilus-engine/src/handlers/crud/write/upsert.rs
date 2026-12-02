@@ -1,4 +1,4 @@
-//! `query.upsert`: one `INSERT ... ON CONFLICT DO UPDATE`.
+//! `query.upsert`: an insert or update scoped to one unique selector.
 //!
 //! The conflict target comes from the `where` filter, which therefore has to
 //! name a whole unique constraint and nothing else. The create half and the
@@ -7,6 +7,8 @@
 
 use nautilus_connector::Row;
 use nautilus_core::{Assignment, Expr, Insert, InsertCapacity, OnConflict};
+use nautilus_dialect::SqlOutput;
+use nautilus_migrate::DatabaseProvider;
 use nautilus_protocol::{
     ProtocolError, ResultJson, RowFormat, RpcRequest, UpsertParams, check_protocol_version,
 };
@@ -14,15 +16,16 @@ use nautilus_schema::ir::{FieldIr, ModelIr};
 use serde_json::{Map as JsonMap, Value as JsonValue};
 
 use super::input::{convert_field_input, insert_columns, update_assignments, with_generated_ids};
-use super::read_back::{current_rows_filter, read_back_upserted_row};
+use super::read_back::current_rows_filter;
+use super::update::update_selected_rows;
 use crate::conversion::hydrated::HydratedRows;
 use crate::conversion::{count_result, mutation_result};
 use crate::filter::{QueryArgs, SchemaContext, qualify_filter_columns};
 use crate::handlers::crud::common::{
     MutationResultData, execute_mutation_result, left_out_columns, matching_unique_constraint,
-    protocol_filter_body, unique_equality_operand,
+    parse_and_qualify_model_filter, protocol_filter_body, unique_equality_operand,
 };
-use crate::handlers::crud::read::execute_find_many_rows;
+use crate::handlers::crud::read::{execute_find_many_rows, find_rows_for_update};
 use crate::handlers::{field_marker, get_writable_model_or_error, parse_params};
 use crate::state::EngineState;
 
@@ -134,7 +137,32 @@ async fn execute_upsert(
         }
     }
 
+    let mysql = state.provider() == DatabaseProvider::Mysql;
     let returns_inline = params.return_data && state.dialect().supports_returning();
+    let mut builder = Insert::into_table(crate::metadata::model_table(model))
+        .with_capacity(InsertCapacity {
+            columns: columns.len(),
+            rows: 1,
+            returning: usize::from(returns_inline) * metadata.scalar_markers().len(),
+        })
+        .columns(columns)
+        .values(values);
+
+    if mysql {
+        let tx = tx_id.as_deref().ok_or_else(|| {
+            ProtocolError::Internal("MySQL upsert needs a transaction".to_string())
+        })?;
+        return mysql_upsert(
+            state,
+            model,
+            parse_and_qualify_model_filter(state, model, &params.filter)?,
+            render_insert(state, builder)?,
+            update_obj,
+            params.return_data,
+            tx,
+        )
+        .await;
+    }
 
     let assignments = if update_obj.is_empty() {
         if returns_inline {
@@ -167,50 +195,87 @@ async fn execute_upsert(
             .collect()
     };
 
-    let mut builder = Insert::into_table(crate::metadata::model_table(model))
-        .with_capacity(InsertCapacity {
-            columns: columns.len(),
-            rows: 1,
-            returning: usize::from(returns_inline) * metadata.scalar_markers().len(),
-        })
-        .columns(columns)
-        .values(values)
-        .on_conflict(OnConflict::do_update(
-            target_fields
-                .iter()
-                .map(|(field, _)| field_marker(model, field))
-                .collect(),
-            assignments,
-        ));
+    builder = builder.on_conflict(OnConflict::do_update(
+        target_fields
+            .iter()
+            .map(|(field, _)| field_marker(model, field))
+            .collect(),
+        assignments,
+    ));
     if returns_inline {
         builder = builder.returning(metadata.scalar_markers().to_vec());
     }
 
-    let insert = builder
-        .build()
-        .map_err(|e| ProtocolError::QueryPlanning(format!("Failed to build upsert: {}", e)))?;
-
-    let sql = state
-        .dialect()
-        .render_insert_output_owned(insert)
-        .map_err(|e| ProtocolError::QueryPlanning(format!("Failed to render SQL: {}", e)))?;
-
-    if params.return_data && !returns_inline {
-        state
-            .execute_affected_on(&sql, "Insert", tx_id.as_deref())
-            .await?;
-        return read_back_upserted_row(state, model, &params.filter, tx_id.as_deref()).await;
-    }
-
     execute_mutation_result(
         state,
-        &sql,
+        &render_insert(state, builder)?,
         "Insert",
         tx_id.as_deref(),
         metadata.scalar_hints(),
         returns_inline,
     )
     .await
+}
+
+fn render_insert(
+    state: &EngineState,
+    builder: nautilus_core::InsertBuilder,
+) -> Result<SqlOutput, ProtocolError> {
+    let insert = builder
+        .build()
+        .map_err(|e| ProtocolError::QueryPlanning(format!("Failed to build upsert: {}", e)))?;
+    state
+        .dialect()
+        .render_insert_output_owned(insert)
+        .map_err(|e| ProtocolError::QueryPlanning(format!("Failed to render SQL: {}", e)))
+}
+
+/// MySQL's ON DUPLICATE KEY UPDATE can fire on any unique constraint.
+/// A locking read scopes the update to the requested row. A plain insert
+/// lets MySQL reject collisions with other rows.
+async fn mysql_upsert(
+    state: &EngineState,
+    model: &ModelIr,
+    filter: Expr,
+    insert: SqlOutput,
+    update: &JsonMap<String, JsonValue>,
+    return_data: bool,
+    tx: &str,
+) -> Result<MutationResultData, ProtocolError> {
+    let assignments = if update.is_empty() {
+        Vec::new()
+    } else {
+        update_assignments(state, model, update)?
+    };
+    let selected = find_rows_for_update(state, model, filter.clone(), Some(1), tx).await?;
+    if !selected.is_empty() {
+        if assignments.is_empty() {
+            return Ok(if return_data {
+                MutationResultData::Rows(selected)
+            } else {
+                MutationResultData::Count(0)
+            });
+        }
+        return update_selected_rows(
+            state,
+            model,
+            &selected,
+            update,
+            &assignments,
+            return_data,
+            tx,
+        )
+        .await;
+    }
+
+    let count = state
+        .execute_affected_on(&insert, "Insert", Some(tx))
+        .await?;
+    Ok(if return_data {
+        MutationResultData::Rows(find_rows_for_update(state, model, filter, Some(1), tx).await?)
+    } else {
+        MutationResultData::Count(count as usize)
+    })
 }
 
 /// [`execute_upsert`] for a caller that answers with the returned rows, which
@@ -221,17 +286,21 @@ async fn upsert_result(
 ) -> Result<MutationResultData<HydratedRows>, ProtocolError> {
     let Some(include) = params.include.take() else {
         let hidden = left_out_columns(state, &params.model, params.omit.as_ref())?;
-        return Ok(
-            match execute_upsert(state, params)
+        let result = if state.provider() == DatabaseProvider::Mysql {
+            let tx_id = params.transaction_id.take();
+            state
+                .atomically(tx_id.as_deref(), |tx| async move {
+                    params.transaction_id = Some(tx);
+                    execute_upsert(state, params).await
+                })
                 .await?
-                .without_columns(&hidden)
-            {
-                MutationResultData::Rows(rows) => {
-                    MutationResultData::Rows(HydratedRows::flat(rows))
-                }
-                MutationResultData::Count(count) => MutationResultData::Count(count),
-            },
-        );
+        } else {
+            execute_upsert(state, params).await?
+        };
+        return Ok(match result.without_columns(&hidden) {
+            MutationResultData::Rows(rows) => MutationResultData::Rows(HydratedRows::flat(rows)),
+            MutationResultData::Count(count) => MutationResultData::Count(count),
+        });
     };
     check_protocol_version(params.protocol_version)?;
     if !params.return_data {

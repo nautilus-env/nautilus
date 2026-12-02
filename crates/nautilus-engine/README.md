@@ -85,7 +85,7 @@ only for the criterion benchmarks.
   [connector integration tests](../nautilus-connector/README.md#integration-test-strategy)
   for the real MySQL isolation and connection reuse checks.
 - `query.findMany` also supports protocol-level chunking via `chunkSize`; partial responses are emitted before the final response when the client opts in.
-- `query.upsert` runs as one atomic statement. Its `where` must give a non-null equality for each column of one unique constraint (or the primary key), and `create` must supply the same values for those columns.
+- `query.upsert` runs atomically. Its `where` must give a non-null equality for each column of one unique constraint (or the primary key), and `create` must supply the same values for those columns. MySQL locks the selected row before updating it and inserts normally when the selector has no match.
 - `query.update`, `query.updateMany` and the update half of `query.upsert`
   accept **atomic operators** in place of a value: `{"views": {"increment": 1}}`
   renders as `SET "views" = ("views" + $1)`, so the database derives the new

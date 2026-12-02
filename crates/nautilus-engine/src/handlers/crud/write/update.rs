@@ -137,9 +137,8 @@ fn render_update(
         .map_err(|e| ProtocolError::QueryPlanning(format!("Failed to render SQL: {}", e)))
 }
 
-/// MySQL cannot read the mutation's own table in a subquery of its predicate.
-/// Update the locked rows by primary key, keeping the SQL below the bind limit.
-async fn update_selected_rows(
+/// Update locked rows by primary key, keeping the SQL below the bind limit.
+pub(super) async fn update_selected_rows(
     state: &EngineState,
     model: &ModelIr,
     selected: &[Row],
@@ -158,7 +157,7 @@ async fn update_selected_rows(
         affected += state.execute_affected_on(&sql, "Update", Some(tx)).await?;
 
         if return_data && let Some(keys) = updated_rows_filter(state, model, batch, data)? {
-            rows.extend(find_rows_by_expr(state, model, Some(keys), None, Some(tx)).await?);
+            rows.extend(find_rows_for_update(state, model, keys, None, tx).await?);
         }
     }
     Ok(if return_data {

@@ -15,9 +15,6 @@ use nautilus_schema::ir::{DefaultValue, FieldIr, ModelIr};
 use serde_json::{Map as JsonMap, Value as JsonValue};
 
 use super::input::{FieldInputMode, field_input_value};
-use crate::conversion::normalize_rows_with_hints;
-use crate::handlers::crud::common::{MutationResultData, parse_and_qualify_model_filter};
-use crate::handlers::crud::read::{Projection, build_find_unique_sql};
 use crate::state::EngineState;
 
 /// Whether the database supplies this field's value on insert without being
@@ -195,27 +192,4 @@ pub(super) fn mutation_key_batch_size(state: &EngineState, model: &ModelIr) -> u
         .len()
         .max(1);
     (state.max_bind_parameters() / 2 / key_width).clamp(1, 256)
-}
-
-/// Fetch the upserted row on dialects without `RETURNING` (MySQL).
-///
-/// The write itself stays atomic; only the read is a second round-trip, so a
-/// concurrent writer can still change the row between the two statements unless
-/// the caller wraps the upsert in a transaction.
-pub(super) async fn read_back_upserted_row(
-    state: &EngineState,
-    model: &ModelIr,
-    filter: &JsonValue,
-    tx_id: Option<&str>,
-) -> Result<MutationResultData, ProtocolError> {
-    let qualified_filter = parse_and_qualify_model_filter(state, model, filter)?;
-
-    let (sql, row_hints) =
-        build_find_unique_sql(state, model, qualified_filter, Projection::Every)?;
-
-    let rows = normalize_rows_with_hints(
-        state.execute_output_on(&sql, "Query", tx_id).await?,
-        &row_hints,
-    )?;
-    Ok(MutationResultData::Rows(rows))
 }
