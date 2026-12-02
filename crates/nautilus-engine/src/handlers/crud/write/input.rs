@@ -247,6 +247,20 @@ fn field_assignment(
         Some(value) => value,
         None => json_to_value_field(operand, &field.field_type)?,
     };
+    if op == BinaryOp::Div
+        && match &operand {
+            Value::I32(0) | Value::I64(0) => true,
+            Value::F32(number) => *number == 0.0,
+            Value::F64(number) => *number == 0.0,
+            Value::Decimal(number) => number.is_zero(),
+            _ => false,
+        }
+    {
+        return Err(ProtocolError::InvalidParams(format!(
+            "'divide' on field '{}' requires a nonzero divisor",
+            field.logical_name
+        )));
+    }
     Ok(Some(Assignment::Expr(Expr::Binary {
         left: Box::new(Expr::column(&field.db_name)),
         op,

@@ -3,7 +3,7 @@ mod common;
 use common::{call_rpc_json, call_rpc_response, sqlite_state};
 use nautilus_engine::EngineState;
 use nautilus_protocol::{
-    PROTOCOL_VERSION, QUERY_CREATE, QUERY_FIND_MANY, QUERY_UPDATE, QUERY_UPDATE_MANY,
+    PROTOCOL_VERSION, ProtocolError, QUERY_CREATE, QUERY_FIND_MANY, QUERY_UPDATE, QUERY_UPDATE_MANY,
 };
 use serde_json::json;
 
@@ -20,6 +20,7 @@ model Post {
   views   Int            @default(0)
   ratio   Float          @default(1.0)
   balance Decimal(12, 2) @default(0)
+  rating  Int?
   tags    Json?
 }
 "#
@@ -79,6 +80,51 @@ async fn every_arithmetic_operator_applies_to_the_stored_value() {
 
     drop(state);
     drop(temp_dir);
+}
+
+#[tokio::test]
+async fn zero_divisors_leave_the_row_unchanged() {
+    let (state, _temp_dir) = sqlite_state("atomic-division-by-zero", schema_source()).await;
+    seed(&state).await;
+    call_rpc_json(
+        &state,
+        QUERY_UPDATE,
+        json!({"protocolVersion": PROTOCOL_VERSION, "model": "Post",
+               "filter": {"id": 1}, "data": {"rating": 5}}),
+    )
+    .await;
+
+    for (field, divisor) in [
+        ("rating", json!(0)),
+        ("ratio", json!(-0.0)),
+        ("balance", json!("0.00")),
+    ] {
+        let response = call_rpc_response(
+            &state,
+            QUERY_UPDATE_MANY,
+            json!({"protocolVersion": PROTOCOL_VERSION, "model": "Post",
+                   "filter": {"id": 1}, "data": {field: {"divide": divisor}, "views": 42}}),
+        )
+        .await;
+        let error = response.error.unwrap();
+        assert_eq!(
+            error.code,
+            ProtocolError::InvalidParams(String::new()).code()
+        );
+        assert!(error.message.contains(field), "{}", error.message);
+    }
+    let row = post(&state).await;
+    assert_eq!(row["Post__rating"], 5);
+    assert_eq!(row["Post__ratio"], 2.0);
+    assert_eq!(row["Post__views"], 10);
+    assert_eq!(
+        row["Post__balance"]
+            .as_str()
+            .unwrap()
+            .parse::<f64>()
+            .unwrap(),
+        10.0
+    );
 }
 
 #[tokio::test]
