@@ -46,7 +46,7 @@ pub(crate) fn strip_casts(s: &str) -> String {
 }
 
 /// Length of a quoted PostgreSQL literal or identifier at the start of `sql`.
-pub(super) fn quoted_sql_prefix_len(sql: &str, backslash_escapes: bool) -> usize {
+pub(crate) fn quoted_sql_prefix_len(sql: &str, backslash_escapes: bool) -> usize {
     let bytes = sql.as_bytes();
     let quote = bytes[0];
     let mut i = 1;

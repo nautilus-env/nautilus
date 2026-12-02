@@ -5,12 +5,14 @@
 mod common;
 
 use nautilus_core::TableName;
-use nautilus_migrate::{DatabaseProvider, DdlGenerator, SchemaInspector, serialize_live_schema};
+use nautilus_migrate::{
+    DatabaseProvider, DdlGenerator, SchemaDiff, SchemaInspector, serialize_live_schema,
+};
 
 const SOURCE: &str = r#"
 model Weird {
   id    Int    @id
-  label String @map("we\"ird`col")
+  label String @map("we\"ird`(, col") @check(label <> 'a)b,c(')
 
   @@map("we\"ird`table")
 }
@@ -49,8 +51,11 @@ async fn a_delimiter_in_a_name_survives_creation_and_introspection() {
         .get(&TableName::new("we\"ird`table"))
         .expect("introspection should find the table under its exact name");
     assert!(
-        table.columns.iter().any(|c| c.name == "we\"ird`col"),
-        "PRAGMA output was empty, so the table name did not survive quoting: {:?}",
+        table
+            .columns
+            .iter()
+            .any(|c| c.name == "we\"ird`(, col" && c.check_expr.is_some()),
+        "the quoted column and its CHECK must survive introspection: {:?}",
         table.columns
     );
     assert_eq!(table.primary_key, vec!["id".to_string()]);
@@ -63,4 +68,5 @@ async fn a_delimiter_in_a_name_survives_creation_and_introspection() {
             .values()
             .any(|m| m.db_name == "we\"ird`table")
     );
+    assert!(SchemaDiff::compute(&live, &reparsed, DatabaseProvider::Sqlite).is_empty());
 }

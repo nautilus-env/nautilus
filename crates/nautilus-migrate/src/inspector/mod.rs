@@ -11,6 +11,7 @@ use crate::ddl::DatabaseProvider;
 use crate::error::Result;
 use crate::live::{LiveForeignKey, LiveSchema};
 use crate::normalize::predicates::normalize_sqlite_check_expr;
+use crate::normalize::sql_text::quoted_sql_prefix_len;
 use nautilus_core::TableName;
 
 /// Inspects a live database and returns a snapshot of its current schema.
@@ -58,72 +59,14 @@ impl SchemaInspector {
 /// expression casing preserved.
 /// Looks for patterns like `col_name TYPE AS (expr) STORED` or `... VIRTUAL`.
 fn parse_sqlite_generated_exprs(create_sql: &str) -> std::collections::HashMap<String, String> {
-    let mut result = std::collections::HashMap::new();
-    let lower = create_sql.to_lowercase();
-
-    let start = match lower.find('(') {
-        Some(i) => i + 1,
-        None => return result,
-    };
-
-    let bytes = create_sql.as_bytes();
-    let mut depth = 0i32;
-    let mut seg_start = start;
-
-    for i in start..bytes.len() {
-        match bytes[i] {
-            b'(' => depth += 1,
-            b')' if depth == 0 => {
-                let seg = create_sql[seg_start..i].trim();
-                if let Some((name, expr)) = extract_generated_col(seg) {
-                    result.insert(name.to_lowercase(), expr);
-                }
-                break;
-            }
-            b')' => depth -= 1,
-            b',' if depth == 0 => {
-                let seg = create_sql[seg_start..i].trim();
-                if let Some((name, expr)) = extract_generated_col(seg) {
-                    result.insert(name.to_lowercase(), expr);
-                }
-                seg_start = i + 1;
-            }
-            _ => {}
-        }
-    }
-
-    result
-}
-
-/// Extract the generation expression from a single column definition segment.
-///
-/// Looks for `... AS (expr) STORED` or `... AS (expr) VIRTUAL` (case-insensitive).
-/// Returns `(column_name, expression)` with original casing preserved.
-fn extract_generated_col(col_def: &str) -> Option<(String, String)> {
-    let col_lower = col_def.to_lowercase();
-    let as_idx = col_lower.find(" as (")?;
-    let name = col_def
-        .split_whitespace()
-        .next()?
-        .trim_matches('"')
-        .to_string();
-
-    let expr_start = as_idx + 5;
-    let mut depth = 1i32;
-    for (i, ch) in col_def[expr_start..].char_indices() {
-        match ch {
-            '(' => depth += 1,
-            ')' => {
-                depth -= 1;
-                if depth == 0 {
-                    let expr = col_def[expr_start..expr_start + i].trim().to_string();
-                    return Some((name, expr));
-                }
-            }
-            _ => {}
-        }
-    }
-    None
+    sqlite_table_definitions(create_sql)
+        .into_iter()
+        .filter_map(|def| {
+            let (name, rest) = sqlite_column_definition(def)?;
+            let expr = sqlite_expression_clause(rest, "as")?;
+            Some((name.to_ascii_lowercase(), expr.trim().to_owned()))
+        })
+        .collect()
 }
 
 /// Parse CHECK constraints from a SQLite CREATE TABLE statement.
@@ -139,97 +82,135 @@ fn parse_sqlite_check_constraints(
         std::collections::HashMap::new();
     let mut table_checks: Vec<String> = Vec::new();
 
-    let lower = create_sql.to_lowercase();
-    let start = match lower.find('(') {
-        Some(i) => i + 1,
-        None => return (column_checks, table_checks),
-    };
-
-    let bytes = create_sql.as_bytes();
-    let mut depth = 0i32;
-    let mut seg_start = start;
-    let mut segments: Vec<String> = Vec::new();
-
-    for i in start..bytes.len() {
-        match bytes[i] {
-            b'(' => depth += 1,
-            b')' if depth == 0 => {
-                segments.push(create_sql[seg_start..i].trim().to_string());
-                break;
+    for def in sqlite_table_definitions(create_sql) {
+        if let Some((name, rest)) = sqlite_column_definition(def) {
+            if let Some(expr) = sqlite_expression_clause(rest, "check") {
+                column_checks.insert(name.to_ascii_lowercase(), normalize_sqlite_check_expr(expr));
             }
-            b')' => depth -= 1,
-            b',' if depth == 0 => {
-                segments.push(create_sql[seg_start..i].trim().to_string());
-                seg_start = i + 1;
-            }
-            _ => {}
-        }
-    }
-
-    for seg in &segments {
-        if seg.is_empty() {
-            continue;
-        }
-        let first_keyword: String = seg
-            .chars()
-            .skip_while(|c| c.is_whitespace())
-            .take_while(|c| c.is_ascii_alphabetic())
-            .map(|c| c.to_ascii_lowercase())
-            .collect();
-        let is_table_constraint = matches!(
-            first_keyword.as_str(),
-            "check" | "constraint" | "primary" | "unique" | "foreign"
-        );
-
-        if is_table_constraint {
-            if let Some(expr) = extract_sqlite_check_expr(seg) {
-                table_checks.push(normalize_sqlite_check_expr(&expr));
-            }
-        } else {
-            let col_name = seg
-                .split_whitespace()
-                .next()
-                .unwrap_or("")
-                .trim_matches('"')
-                .to_string();
-            if let Some(expr) = extract_sqlite_check_expr(seg) {
-                column_checks.insert(col_name.to_lowercase(), normalize_sqlite_check_expr(&expr));
-            }
+        } else if let Some(expr) = sqlite_expression_clause(def, "check") {
+            table_checks.push(normalize_sqlite_check_expr(expr));
         }
     }
 
     (column_checks, table_checks)
 }
 
-/// Extract the expression body from the first `CHECK (…)` or `CHECK(…)` pattern in `seg`.
-///
-/// The `CHECK` keyword is matched case-insensitively; the returned expression
-/// body preserves the original casing from `seg`. Both `CHECK (` (with space)
-/// and `CHECK(` (without space) are accepted, since SQLite stores the CREATE
-/// TABLE SQL verbatim as the user wrote it.
-fn extract_sqlite_check_expr(seg: &str) -> Option<String> {
-    let seg_lower = seg.to_lowercase();
-    let (check_pos, content_offset) = if let Some(p) = seg_lower.find("check (") {
-        (p, 7usize)
-    } else {
-        let p = seg_lower.find("check(")?;
-        (p, 6usize)
+fn sqlite_table_definitions(sql: &str) -> Vec<&str> {
+    let mut chars = sqlite_sql_chars(sql);
+    let Some((open, _)) = chars.find(|(_, ch)| *ch == '(') else {
+        return Vec::new();
     };
-    let after = &seg[check_pos + content_offset..];
-    let mut depth = 1i32;
-    for (i, ch) in after.char_indices() {
+    let mut start = open + 1;
+    let mut depth = 0;
+    let mut definitions = Vec::new();
+    for (pos, ch) in chars {
         match ch {
             '(' => depth += 1,
-            ')' => {
-                depth -= 1;
-                if depth == 0 {
-                    return Some(after[..i].to_string());
+            ')' | ',' if depth == 0 => {
+                definitions.push(sql[start..pos].trim());
+                if ch == ')' {
+                    break;
+                }
+                start = pos + 1;
+            }
+            ')' => depth -= 1,
+            _ => {}
+        }
+    }
+    definitions
+}
+
+fn sqlite_column_definition(def: &str) -> Option<(String, &str)> {
+    if let Some(len) = sqlite_quoted_len(def) {
+        if len < 2 {
+            return None;
+        }
+        let close = def.as_bytes()[len - 1] as char;
+        let name = def[1..len - 1].replace(&format!("{close}{close}"), &close.to_string());
+        return Some((name, &def[len..]));
+    }
+
+    let end = def
+        .find(|c: char| c.is_whitespace() || c == '(')
+        .unwrap_or(def.len());
+    let (name, rest) = def.split_at(end);
+    if matches!(
+        name.to_ascii_lowercase().as_str(),
+        "" | "check" | "constraint" | "primary" | "unique" | "foreign"
+    ) {
+        return None;
+    }
+    Some((name.to_owned(), rest))
+}
+
+fn sqlite_expression_clause<'a>(sql: &'a str, keyword: &str) -> Option<&'a str> {
+    let mut depth = 0;
+    for (pos, ch) in sqlite_sql_chars(sql) {
+        match ch {
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            _ if depth == 0
+                && (pos == 0 || !sqlite_identifier_byte(sql.as_bytes()[pos - 1]))
+                && sql[pos..]
+                    .get(..keyword.len())
+                    .is_some_and(|s| s.eq_ignore_ascii_case(keyword)) =>
+            {
+                if let Some(body) = sql[pos + keyword.len()..].trim_start().strip_prefix('(') {
+                    let mut depth = 0;
+                    for (end, ch) in sqlite_sql_chars(body) {
+                        match ch {
+                            '(' => depth += 1,
+                            ')' if depth == 0 => return Some(&body[..end]),
+                            ')' => depth -= 1,
+                            _ => {}
+                        }
+                    }
                 }
             }
             _ => {}
         }
     }
     None
+}
+
+fn sqlite_identifier_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'$') || !byte.is_ascii()
+}
+
+fn sqlite_quoted_len(sql: &str) -> Option<usize> {
+    match sql.as_bytes().first() {
+        Some(b'\'' | b'"' | b'`') => Some(quoted_sql_prefix_len(sql, false)),
+        Some(b'[') => Some(sql.find(']').map_or(sql.len(), |pos| pos + 1)),
+        _ => None,
+    }
+}
+
+fn sqlite_sql_chars(mut sql: &str) -> impl Iterator<Item = (usize, char)> + '_ {
+    let mut offset = 0;
+    std::iter::from_fn(move || {
+        while !sql.is_empty() {
+            let skipped = sqlite_quoted_len(sql)
+                .or_else(|| {
+                    sql.starts_with("--")
+                        .then(|| sql.find('\n').unwrap_or(sql.len()))
+                })
+                .or_else(|| {
+                    sql.strip_prefix("/*")
+                        .map(|rest| rest.find("*/").map_or(sql.len(), |pos| pos + 4))
+                });
+            if let Some(len) = skipped {
+                sql = &sql[len..];
+                offset += len;
+            } else {
+                let ch = sql.chars().next()?;
+                let start = offset;
+                sql = &sql[ch.len_utf8()..];
+                offset += ch.len_utf8();
+                return Some((start, ch));
+            }
+        }
+        None
+    })
 }
 
 /// Group raw PostgreSQL FK rows (one row per FK column) into

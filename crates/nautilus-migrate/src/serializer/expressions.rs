@@ -235,6 +235,13 @@ fn parse_schema_sql_expr(expr: &str) -> Option<SqlExpr> {
 
 fn parse_schema_bool_expr(expr: &str) -> Option<BoolExpr> {
     let tokens = lex_expression_tokens(expr).ok()?;
+    // Double quotes delimit identifiers in catalog SQL. The schema lexer
+    // treats them as string literals, so preserve the SQL verbatim instead.
+    if tokens.iter().any(|token| {
+        matches!(&token.kind, TokenKind::String(_)) && expr[token.span.start..].starts_with('"')
+    }) {
+        return None;
+    }
     parse_bool_expr(&tokens, Span::new(0, expr.len())).ok()
 }
 

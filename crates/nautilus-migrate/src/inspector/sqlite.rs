@@ -102,7 +102,7 @@ impl SchemaInspector {
                 }
 
                 let generated_expr = if hidden >= 2 {
-                    gen_exprs.get(&col_name.to_lowercase()).cloned()
+                    gen_exprs.get(&col_name.to_ascii_lowercase()).cloned()
                 } else {
                     None
                 };
@@ -121,7 +121,9 @@ impl SchemaInspector {
                     default_value: dflt_value.map(|s| normalize_sqlite_default(&s)),
                     generated_expr,
                     computed_kind,
-                    check_expr: column_check_map.get(&col_name.to_lowercase()).cloned(),
+                    check_expr: column_check_map
+                        .get(&col_name.to_ascii_lowercase())
+                        .cloned(),
                     auto_increment: is_pk && has_autoincrement,
                     self_updating: false,
                 });
