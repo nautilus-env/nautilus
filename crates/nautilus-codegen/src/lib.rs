@@ -24,6 +24,7 @@ pub mod java;
 pub mod js;
 mod load;
 pub(crate) mod model_view;
+mod names;
 pub(crate) mod package;
 pub(crate) mod publish;
 pub mod python;

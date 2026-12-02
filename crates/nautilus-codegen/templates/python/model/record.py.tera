@@ -61,7 +61,7 @@ class {{ model_name }}(BaseModel):
                     f"No Nautilus instance with auto_register=True found. "
                     f"Create one with: Nautilus(auto_register=True)"
                 )
-            return client.get_delegate("{{ snake_name }}")
+            return client.get_delegate("{{ delegate_property }}")
 
     @classmethod
     @overload

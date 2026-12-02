@@ -46,6 +46,38 @@ fn test_python_async_generates_async_defs() {
 /// Exercises `generate_python_client`: verifies the output contains the top-level
 /// `NautilusClient` class and per-model delegate attributes.
 #[test]
+fn generated_model_delegates_keep_client_properties_available() {
+    let ir = validate(
+        r#"
+model Connect { id Int @id }
+model ConnectModel { id Int @id }
+model Engine { id Int @id }
+"#,
+    );
+    let python = generate_python_client(&ir.models, "schema.nautilus", false).unwrap();
+    assert!(python.contains("self.connect_model2 = ConnectDelegate(self)"));
+    assert!(python.contains("self.connect_model = ConnectModelDelegate(self)"));
+    assert!(python.contains("self.engine_model = EngineDelegate(self)"));
+    let models = generate_all_python_models(&ir, false, 0).unwrap();
+    let (_, connect) = models
+        .iter()
+        .find(|(name, _)| name == "connect.py")
+        .unwrap();
+    assert!(connect.contains(r#"return client.get_delegate("connect_model2")"#));
+
+    let (js, declarations) = generate_js_client(&ir.models, "schema.nautilus").unwrap();
+    assert!(js.contains("this.connectModel2 = new ConnectDelegate(this)"));
+    assert!(js.contains("this.connectModel = new ConnectModelDelegate(this)"));
+    assert!(js.contains("this.engineModel = new EngineDelegate(this)"));
+    assert_eq!(
+        declarations
+            .matches("readonly connectModel2: ConnectDelegate")
+            .count(),
+        2
+    );
+}
+
+#[test]
 fn test_python_client_generation() {
     let ir = validate(USER_POST_SCHEMA);
     let client_sync = generate_python_client(&ir.models, "schema.nautilus", false)

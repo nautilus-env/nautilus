@@ -30,7 +30,42 @@ pub fn generate_js_client(
     let mut model_list: Vec<ModelCtx> = models
         .values()
         .map(|m| ModelCtx {
-            camel_name: m.logical_name.to_lower_camel_case(),
+            camel_name: crate::names::delegate_property(
+                m.logical_name.to_lower_camel_case(),
+                &[
+                    "autoRestart",
+                    "connected",
+                    "connectTimeoutMs",
+                    "connect",
+                    "constructor",
+                    "disconnect",
+                    "engine",
+                    "exitHandler",
+                    "handshakeDone",
+                    "hasOwnProperty",
+                    "isPrototypeOf",
+                    "nextId",
+                    "parent",
+                    "partialData",
+                    "pending",
+                    "propertyIsEnumerable",
+                    "queryListeners",
+                    "rl",
+                    "rpcTimeoutMs",
+                    "schemaPath",
+                    "starting",
+                    "stopping",
+                    "streams",
+                    "toLocaleString",
+                    "toString",
+                    "transactionId",
+                    "valueOf",
+                ],
+                "Model",
+                models
+                    .values()
+                    .map(|model| model.logical_name.to_lower_camel_case()),
+            ),
             snake_name: m.logical_name.to_snake_case(),
             delegate_name: format!("{}Delegate", m.logical_name),
         })

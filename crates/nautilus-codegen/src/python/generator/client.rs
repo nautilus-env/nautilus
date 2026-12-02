@@ -10,6 +10,35 @@ use tera::Context;
 
 use super::templates::render;
 
+pub(super) fn python_delegate_property(name: &str, models: &HashMap<String, ModelIr>) -> String {
+    crate::names::delegate_property(
+        name.to_snake_case(),
+        &[
+            "connect",
+            "disconnect",
+            "engine",
+            "execute_raw",
+            "get_delegate",
+            "get_global_instance",
+            "metrics",
+            "off_query",
+            "on_query",
+            "query_raw",
+            "register_delegate",
+            "schema_path",
+            "sync_metrics",
+            "sync_transaction",
+            "sync_transaction_batch",
+            "transaction",
+            "transaction_batch",
+        ],
+        "_model",
+        models
+            .values()
+            .map(|model| model.logical_name.to_snake_case()),
+    )
+}
+
 /// Generate Python client file with model delegates.
 ///
 /// `is_async` determines whether the generated `Nautilus` class exposes an async
@@ -24,6 +53,7 @@ pub fn generate_python_client(
     #[derive(Serialize)]
     struct ModelContext {
         snake_name: String,
+        property: String,
         delegate_name: String,
     }
 
@@ -31,6 +61,7 @@ pub fn generate_python_client(
         .values()
         .map(|m| ModelContext {
             snake_name: m.logical_name.to_snake_case(),
+            property: python_delegate_property(&m.logical_name, models),
             delegate_name: format!("{}Delegate", m.logical_name),
         })
         .collect();

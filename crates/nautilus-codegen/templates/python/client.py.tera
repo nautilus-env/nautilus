@@ -60,8 +60,8 @@ class Nautilus(BaseClient):
         )
 
 {%- for model in models %}
-        self.{{ model.snake_name }} = {{ model.delegate_name }}(self)
-        self.register_delegate("{{ model.snake_name }}", self.{{ model.snake_name }})
+        self.{{ model.property }} = {{ model.delegate_name }}(self)
+        self.register_delegate("{{ model.property }}", self.{{ model.property }})
 {%- endfor %}
 
     {% if is_async %}async {% endif %}def query_raw(self, query: RawQuery, *params: Any) -> List[Dict[str, Any]]:

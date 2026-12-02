@@ -76,6 +76,10 @@ fn model_context(
     let mut context = Context::new();
     crate::template::insert_protocol_version(&mut context);
     insert_derived_names(&mut context, &view);
+    context.insert(
+        "delegate_property",
+        &client::python_delegate_property(view.logical_name(), &ir.models),
+    );
 
     context.insert("primary_key_fields", &view.primary_key_fields);
     context.insert(
