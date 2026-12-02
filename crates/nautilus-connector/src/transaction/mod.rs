@@ -46,6 +46,17 @@ pub struct TransactionOptions {
     pub isolation_level: Option<IsolationLevel>,
 }
 
+/// A command addressing a savepoint in an open transaction.
+#[derive(Debug, Clone, Copy)]
+pub enum SavepointCommand {
+    /// Begin a savepoint.
+    Create,
+    /// Undo changes made after a savepoint.
+    Rollback,
+    /// Remove a savepoint.
+    Release,
+}
+
 impl Default for TransactionOptions {
     fn default() -> Self {
         Self {
@@ -229,6 +240,21 @@ impl TransactionExecutor {
     /// needs for the ones it cannot prepare: `SAVEPOINT`, `ROLLBACK TO
     /// SAVEPOINT`, `RELEASE SAVEPOINT`.
     pub async fn execute_text(&self, sql: &'static str) -> Result<()> {
+        self.execute_safe_text(sql).await
+    }
+
+    /// Execute a savepoint command using a name derived from a UUID.
+    pub async fn execute_savepoint(&self, command: SavepointCommand, id: uuid::Uuid) -> Result<()> {
+        let statement = match command {
+            SavepointCommand::Create => "SAVEPOINT",
+            SavepointCommand::Rollback => "ROLLBACK TO SAVEPOINT",
+            SavepointCommand::Release => "RELEASE SAVEPOINT",
+        };
+        let sql = format!("{statement} nautilus_write_{}", id.simple());
+        self.execute_safe_text(sqlx::AssertSqlSafe(sql)).await
+    }
+
+    async fn execute_safe_text(&self, sql: impl sqlx::SqlSafeStr + Send) -> Result<()> {
         match &self.inner {
             TransactionInner::Postgres(handle) => {
                 execute::text_on::<sqlx::Postgres, _>(std::sync::Arc::clone(handle), sql).await

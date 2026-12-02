@@ -113,7 +113,7 @@ pub(in crate::handlers::crud) async fn execute_create(
     let needs_row = return_data || plan.writes_children();
 
     state
-        .in_transaction(params.transaction_id.as_deref(), |tx| async move {
+        .atomically(params.transaction_id.as_deref(), |tx| async move {
             let (data, deferred) =
                 nested::prepare_parent_data(state, model, &plan, None, &tx).await?;
             let result = insert_row(state, model, &data, needs_row, Some(&tx)).await?;

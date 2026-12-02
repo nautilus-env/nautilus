@@ -65,26 +65,24 @@ where
     })
 }
 
-pub(super) fn text_on<DB, Tx>(
+pub(super) async fn text_on<DB, Tx>(
     tx_arc: TxHandle<Tx>,
-    sql: &'static str,
-) -> BoxFuture<'static, Result<()>>
+    sql: impl sqlx::SqlSafeStr + Send,
+) -> Result<()>
 where
     Tx: DerefMut<Target = DB::Connection> + Send + 'static,
     DB: sqlx::Database,
     for<'c> &'c mut <DB as sqlx::Database>::Connection: sqlx::Executor<'c, Database = DB>,
 {
-    Box::pin(async move {
-        let mut guard = tx_arc.lock().await;
-        let tx = guard
-            .as_mut()
-            .ok_or_else(|| Error::database_msg("Transaction already closed"))?;
-        sqlx::raw_sql(sql)
-            .execute(&mut **tx)
-            .await
-            .map_err(|e| Error::database(e, "Statement failed"))?;
-        Ok(())
-    })
+    let mut guard = tx_arc.lock().await;
+    let tx = guard
+        .as_mut()
+        .ok_or_else(|| Error::database_msg("Transaction already closed"))?;
+    sqlx::raw_sql(sql)
+        .execute(&mut **tx)
+        .await
+        .map_err(|e| Error::database(e, "Statement failed"))?;
+    Ok(())
 }
 
 pub(super) fn collect_on<DB, Tx, Bind, Decode>(

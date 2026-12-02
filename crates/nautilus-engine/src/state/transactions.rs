@@ -3,6 +3,7 @@
 
 use std::time::{Duration, Instant};
 
+use nautilus_connector::transaction::SavepointCommand;
 use nautilus_connector::{Client, TransactionExecutor};
 use nautilus_dialect::{MysqlDialect, PostgresDialect, SqliteDialect};
 use nautilus_protocol::ProtocolError;
@@ -116,29 +117,23 @@ impl EngineState {
             return self.in_transaction(None, operation).await;
         };
 
-        self.execute_text_on(id, "SAVEPOINT nautilus_write").await?;
-        match operation(id.to_string()).await {
-            Ok(value) => {
-                self.execute_text_on(id, "RELEASE SAVEPOINT nautilus_write")
-                    .await?;
-                Ok(value)
-            }
-            Err(error) => {
-                let _ = self
-                    .execute_text_on(id, "ROLLBACK TO SAVEPOINT nautilus_write")
-                    .await;
-                Err(error)
-            }
-        }
-    }
-
-    async fn execute_text_on(&self, id: &str, sql: &'static str) -> Result<(), ProtocolError> {
+        // A nested write may open a savepoint of its own on the same connection.
+        let savepoint = uuid::Uuid::new_v4();
         let tx_client = self.transaction_client_for_request(id).await?;
-        tx_client
-            .executor()
-            .execute_text(sql)
-            .await
-            .map_err(|e| crate::state::database::connector_to_protocol(e, "Savepoint"))
+        let executor = tx_client.executor();
+        let execute = |command| async move {
+            executor
+                .execute_savepoint(command, savepoint)
+                .await
+                .map_err(|e| crate::state::database::connector_to_protocol(e, "Savepoint"))
+        };
+        execute(SavepointCommand::Create).await?;
+        let outcome = operation(id.to_string()).await;
+        if outcome.is_err() && execute(SavepointCommand::Rollback).await.is_err() {
+            return outcome;
+        }
+        let released = execute(SavepointCommand::Release).await;
+        outcome.and_then(|value| released.map(|()| value))
     }
 
     /// Begin a new interactive transaction.

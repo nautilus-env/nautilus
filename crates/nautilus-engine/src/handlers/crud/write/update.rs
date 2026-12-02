@@ -225,7 +225,7 @@ pub(in crate::handlers::crud) async fn execute_update(
         filter.ok_or_else(|| ProtocolError::InvalidFilter("where cannot be empty".to_string()))?;
 
     state
-        .in_transaction(params.transaction_id.as_deref(), |tx| async move {
+        .atomically(params.transaction_id.as_deref(), |tx| async move {
             let current = single_nested_target(state, model, filter, &tx).await?;
             let (data, deferred) =
                 nested::prepare_parent_data(state, model, &plan, Some(&current), &tx).await?;

@@ -2,8 +2,8 @@ mod common;
 
 use common::{call_rpc_json, call_rpc_response, sqlite_state};
 use nautilus_protocol::{
-    PROTOCOL_VERSION, QUERY_CREATE, QUERY_FIND_MANY, QUERY_UPDATE, TRANSACTION_ROLLBACK,
-    TRANSACTION_START,
+    PROTOCOL_VERSION, QUERY_CREATE, QUERY_FIND_MANY, QUERY_UPDATE, TRANSACTION_COMMIT,
+    TRANSACTION_ROLLBACK, TRANSACTION_START,
 };
 use serde_json::{Value, json};
 
@@ -431,6 +431,58 @@ async fn a_callers_transaction_still_owns_the_commit() {
             .await
             .is_empty()
     );
+}
+
+#[tokio::test]
+async fn failed_nested_writes_undo_their_changes_inside_a_callers_transaction() {
+    let (state, _dir) = sqlite_state("nested-savepoints", schema_source()).await;
+    let started = call_rpc_json(
+        &state,
+        TRANSACTION_START,
+        json!({"protocolVersion": PROTOCOL_VERSION}),
+    )
+    .await;
+    let tx = &started["id"];
+    call_rpc_json(
+        &state,
+        QUERY_CREATE,
+        json!({
+            "protocolVersion": PROTOCOL_VERSION, "model": "User", "transactionId": tx,
+            "data": {"email": "kept@example.com", "name": "Kept"},
+        }),
+    )
+    .await;
+
+    let posts = json!({"create": [
+        {"title": "temporary", "category": {"create": {"name": "temporary"}}},
+        {"title": "invalid", "unknown": true},
+    ]});
+    for (method, mut params) in [
+        (
+            QUERY_CREATE,
+            json!({"data": {"email": "discarded@example.com", "name": "Discarded", "posts": posts}}),
+        ),
+        (
+            QUERY_UPDATE,
+            json!({"filter": {"email": "kept@example.com"}, "data": {"name": "Discarded", "posts": posts}}),
+        ),
+    ] {
+        params["protocolVersion"] = json!(PROTOCOL_VERSION);
+        params["model"] = json!("User");
+        params["transactionId"] = tx.clone();
+        let response = call_rpc_response(&state, method, params).await;
+        assert!(response.error.unwrap().message.contains("unknown"));
+    }
+
+    call_rpc_json(
+        &state,
+        TRANSACTION_COMMIT,
+        json!({"protocolVersion": PROTOCOL_VERSION, "id": tx}),
+    )
+    .await;
+    assert_eq!(column(&state, "User", json!({}), "name").await, "Kept");
+    assert!(rows(&state, "Post", json!({})).await.is_empty());
+    assert!(rows(&state, "Category", json!({})).await.is_empty());
 }
 
 #[tokio::test]
