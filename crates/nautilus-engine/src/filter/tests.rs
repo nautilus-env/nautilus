@@ -127,6 +127,39 @@ fn parse_ir(source: &str) -> nautilus_schema::ir::SchemaIr {
 }
 
 #[test]
+fn relation_filters_reject_unknown_operators_alongside_valid_ones() {
+    let ir = parse_ir(
+        r#"
+model Parent {
+  id Int @id
+  children Child[]
+}
+model Child {
+  id Int @id
+  parentId Int
+  parent Parent @relation(fields: [parentId], references: [id])
+}
+"#,
+    );
+    let parent = &ir.models["Parent"];
+    let relations = crate::metadata::build_relation_map(parent, &ir.models).unwrap();
+    let fields = crate::metadata::build_field_type_map(parent);
+    let parse = |operators| {
+        QueryArgs::parse_with_context(
+            Some(json!({"where": {"children": operators}})),
+            &relations,
+            &fields,
+            SchemaContext::with_models(&ir.models),
+        )
+    };
+
+    assert!(parse(json!({"some": {"id": 1}, "every": {"id": 1}})).is_ok());
+    let error = parse(json!({"some": {"id": 1}, "evrey": {"id": 1}})).unwrap_err();
+    assert!(matches!(error, ProtocolError::InvalidFilter(_)));
+    assert!(error.to_string().contains("evrey"), "{error}");
+}
+
+#[test]
 fn scalar_predicates_on_lists_are_rejected_inside_boolean_and_relation_filters() {
     let ir = parse_ir(
         r#"

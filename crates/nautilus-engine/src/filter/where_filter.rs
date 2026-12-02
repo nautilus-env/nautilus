@@ -106,6 +106,14 @@ pub(super) fn parse_relation_filter(
             "Relation filter must be an object with some/none/every".to_string(),
         )
     })?;
+    if let Some(operator) = spec
+        .keys()
+        .find(|key| !matches!(key.as_str(), "some" | "none" | "every"))
+    {
+        return Err(ProtocolError::InvalidFilter(format!(
+            "Unknown relation filter operator '{operator}'; expected some, none or every"
+        )));
+    }
 
     let mut conditions = Vec::new();
     let empty_map = RelationMap::new();
