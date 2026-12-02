@@ -15,6 +15,7 @@ use crate::ast::{
     ComputedKind, Declaration, Expr, FieldAttribute, FieldModifier, FieldType, Literal,
     ModelAttribute, ReferentialAction, Schema, StorageStrategy, TypeDecl,
 };
+use crate::lexer::quote_schema_string;
 
 /// Format a [`Schema`] AST back to canonical `.nautilus` source text.
 ///
@@ -29,7 +30,9 @@ pub fn format_schema(schema: &Schema, source: &str) -> String {
 
     for decl in &schema.declarations {
         let block = match decl {
-            Declaration::Import(import) => format!("import \"{}\"", import.path),
+            Declaration::Import(import) => {
+                format!("import {}", quote_schema_string(&import.path, '"'))
+            }
 
             Declaration::Datasource(ds) => {
                 let max_key = ds
@@ -107,15 +110,7 @@ pub fn format_schema(schema: &Schema, source: &str) -> String {
                     }
                     let mut line = format!("  {}", variant.name.value);
                     if let Some(label) = &variant.mapped_name {
-                        line.push_str(&format!(
-                            " @map(\"{}\")",
-                            label
-                                .replace('\\', "\\\\")
-                                .replace('"', "\\\"")
-                                .replace('\n', "\\n")
-                                .replace('\r', "\\r")
-                                .replace('\t', "\\t")
-                        ));
+                        line.push_str(&format!(" @map({})", quote_schema_string(label, '"')));
                     }
                     if let Some(c) = trailing_inline_comment(source, variant.span.end) {
                         line.push_str("  ");
@@ -556,7 +551,7 @@ fn format_field_attr(attr: &FieldAttribute) -> String {
 
         FieldAttribute::Default(expr, _) => format!("@default({})", format_expr(expr)),
 
-        FieldAttribute::Map(name) => format!("@map(\"{}\")", name),
+        FieldAttribute::Map(name) => format!("@map({})", quote_schema_string(name, '"')),
 
         FieldAttribute::Store { strategy, .. } => match strategy {
             StorageStrategy::Json => "@store(json)".to_string(),
@@ -574,7 +569,7 @@ fn format_field_attr(attr: &FieldAttribute) -> String {
             let mut args: Vec<String> = Vec::new();
 
             if let Some(n) = name {
-                args.push(format!("name: \"{}\"", n));
+                args.push(format!("name: {}", quote_schema_string(n, '"')));
             }
             if let Some(flds) = fields {
                 let names: Vec<_> = flds.iter().map(|i| i.value.clone()).collect();
@@ -611,7 +606,7 @@ fn format_field_attr(attr: &FieldAttribute) -> String {
 /// Format a model-level attribute (`@@map`, `@@id`, `@@unique`, `@@index`).
 fn format_model_attr(attr: &ModelAttribute) -> String {
     match attr {
-        ModelAttribute::Map(name) => format!("@@map(\"{}\")", name),
+        ModelAttribute::Map(name) => format!("@@map({})", quote_schema_string(name, '"')),
         ModelAttribute::Id(fields) => {
             let names: Vec<_> = fields.iter().map(|i| i.value.clone()).collect();
             format!("@@id([{}])", names.join(", "))
@@ -660,10 +655,10 @@ fn format_model_attr(attr: &ModelAttribute) -> String {
                     s.push_str(&format!(", lists: {}", lists));
                 }
                 if let Some(n) = name {
-                    s.push_str(&format!(", name: \"{}\"", n));
+                    s.push_str(&format!(", name: {}", quote_schema_string(n, '"')));
                 }
                 if let Some(m) = map {
-                    s.push_str(&format!(", map: \"{}\"", m));
+                    s.push_str(&format!(", map: {}", quote_schema_string(m, '"')));
                 }
                 if let Some(predicate) = predicate {
                     s.push_str(&format!(", where: {}", predicate));
@@ -675,7 +670,9 @@ fn format_model_attr(attr: &ModelAttribute) -> String {
 
         ModelAttribute::Check { expr, .. } => format!("@@check({})", expr),
         ModelAttribute::Ignore { .. } => "@@ignore".to_string(),
-        ModelAttribute::Schema { name, .. } => format!("@@schema(\"{}\")", name),
+        ModelAttribute::Schema { name, .. } => {
+            format!("@@schema({})", quote_schema_string(name, '"'))
+        }
     }
 }
 
@@ -720,7 +717,7 @@ pub(crate) fn format_expr(expr: &Expr) -> String {
 /// Format a [`Literal`] to its source representation.
 fn format_literal(lit: &Literal) -> String {
     match lit {
-        Literal::String(s, _) => format!("\"{}\"", s),
+        Literal::String(s, _) => quote_schema_string(s, '"'),
         Literal::Number(n, _) => n.clone(),
         Literal::Boolean(b, _) => b.to_string(),
     }

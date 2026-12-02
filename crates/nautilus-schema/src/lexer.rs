@@ -4,6 +4,25 @@ use crate::error::{Result, SchemaError};
 use crate::span::Span;
 use crate::token::{Token, TokenKind};
 
+/// Quote a decoded string so the lexer reads it back verbatim.
+pub(crate) fn quote_schema_string(value: &str, quote: char) -> String {
+    let mut result = String::with_capacity(value.len() + 2);
+    result.push(quote);
+    for ch in value.chars() {
+        match ch {
+            '\\' => result.push_str("\\\\"),
+            '\n' => result.push_str("\\n"),
+            '\r' => result.push_str("\\r"),
+            '\t' => result.push_str("\\t"),
+            '\'' if quote == '\'' => result.push_str("''"),
+            '"' if quote == '"' => result.push_str("\\\""),
+            other => result.push(other),
+        }
+    }
+    result.push(quote);
+    result
+}
+
 /// Lexer for tokenizing schema source code.
 pub struct Lexer<'a> {
     /// Source text being lexed.

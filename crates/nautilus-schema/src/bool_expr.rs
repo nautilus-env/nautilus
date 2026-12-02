@@ -8,6 +8,7 @@
 use std::fmt;
 
 use crate::error::{Result, SchemaError};
+use crate::lexer::quote_schema_string;
 use crate::span::Span;
 use crate::token::{Token, TokenKind};
 
@@ -61,17 +62,11 @@ impl fmt::Display for Operand {
         match self {
             Operand::Field(name) => write!(f, "{}", name),
             Operand::Number(n) => write!(f, "{}", n),
-            Operand::StringLit(s) => write!(f, "'{}'", escape_schema_literal(s)),
+            Operand::StringLit(s) => f.write_str(&quote_schema_string(s, '\'')),
             Operand::Bool(b) => write!(f, "{}", if *b { "TRUE" } else { "FALSE" }),
-            Operand::EnumVariant(v) => write!(f, "'{}'", escape_schema_literal(v)),
+            Operand::EnumVariant(v) => f.write_str(&quote_schema_string(v, '\'')),
         }
     }
-}
-
-/// Escape a string literal for schema text, where a backslash starts an escape
-/// sequence and a quote has to be doubled to survive.
-fn escape_schema_literal(value: &str) -> String {
-    value.replace('\\', "\\\\").replace('\'', "''")
 }
 
 /// Escape a string literal for SQL, where doubling the quote is the portable
@@ -151,26 +146,9 @@ impl fmt::Display for BoolExpr {
                 write!(f, "]")
             }
             BoolExpr::Paren(inner) => write!(f, "({})", inner),
-            BoolExpr::Raw(sql) => write!(f, "\"{}\"", escape_raw_predicate(sql)),
+            BoolExpr::Raw(sql) => f.write_str(&quote_schema_string(sql, '"')),
         }
     }
-}
-
-/// Escape a raw predicate so it survives a round-trip through the schema lexer,
-/// which rejects a literal newline inside a string.
-fn escape_raw_predicate(sql: &str) -> String {
-    let mut out = String::with_capacity(sql.len());
-    for ch in sql.chars() {
-        match ch {
-            '\\' => out.push_str("\\\\"),
-            '"' => out.push_str("\\\""),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            other => out.push(other),
-        }
-    }
-    out
 }
 
 impl BoolExpr {

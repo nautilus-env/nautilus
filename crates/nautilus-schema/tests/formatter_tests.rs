@@ -77,6 +77,47 @@ fn test_format_array_default_literal() {
 }
 
 #[test]
+fn formatting_preserves_escaped_string_values() {
+    let source = r#"import "dir\\other.nautilus"
+datasource db {
+  provider = "sqlite"
+  url = "sqlite:C:\\temp\\data.db"
+}
+enum Choice {
+  VALUE @map("a\n\"b\"")
+}
+model Item {
+  id Int @id
+  path String @map("label\\x") @default("C:\\temp\t\"inside\"\r\n")
+  peerId Int?
+  peer Item? @relation(name: "a\\b", fields: [peerId], references: [id])
+
+  @@map("item\\name")
+  @@schema("some\"schema")
+  @@index([path], name: "logical\\index", map: "physical\"index")
+  @@check(path <> 'a\n''b')
+}
+"#;
+    let output = round_trip(source);
+    for spelling in [
+        r#"import "dir\\other.nautilus""#,
+        r#""sqlite:C:\\temp\\data.db""#,
+        r#"VALUE @map("a\n\"b\"")"#,
+        r#"@map("label\\x") @default("C:\\temp\t\"inside\"\r\n")"#,
+        r#"@relation(name: "a\\b","#,
+        r#"@@map("item\\name")"#,
+        r#"@@schema("some\"schema")"#,
+        r#"@@index([path], name: "logical\\index", map: "physical\"index")"#,
+        r#"@@check(path <> 'a\n''b')"#,
+    ] {
+        assert!(
+            output.contains(spelling),
+            "missing {spelling} in:\n{output}"
+        );
+    }
+}
+
+#[test]
 fn test_format_relation() {
     let source = r#"model Post {
   id       Int  @id
