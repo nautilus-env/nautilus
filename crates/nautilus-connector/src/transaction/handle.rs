@@ -35,11 +35,18 @@ impl TransactionInner {
     /// Take the transaction out of its handle and commit it.
     pub(super) async fn commit(&self) -> Result<()> {
         match self {
-            Self::Postgres(handle) => take(handle)
-                .await?
-                .commit()
-                .await
-                .map_err(|e| Error::database(e, "Commit failed")),
+            Self::Postgres(handle) => {
+                let mut tx = take(handle).await?;
+                // PostgreSQL answers COMMIT on an aborted transaction with a
+                // successful ROLLBACK command tag, which SQLx does not expose.
+                if let Err(error) = sqlx::raw_sql("SELECT 1").execute(&mut *tx).await {
+                    let _ = tx.rollback().await;
+                    return Err(Error::database(error, "Commit failed"));
+                }
+                tx.commit()
+                    .await
+                    .map_err(|e| Error::database(e, "Commit failed"))
+            }
             Self::Mysql(handle) => take(handle)
                 .await?
                 .commit()

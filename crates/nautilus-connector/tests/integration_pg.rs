@@ -15,7 +15,9 @@ use assertions::{
     assert_positional_projection, assert_sequential_user_rows, assert_standard_user_row,
 };
 use futures::stream::StreamExt;
-use nautilus_connector::{ConnectorPoolOptions, Executor, PgExecutor, execute_all};
+use nautilus_connector::{
+    ConnectorPoolOptions, Executor, PgExecutor, TransactionExecutor, execute_all,
+};
 use nautilus_core::Value;
 use nautilus_dialect::Sql;
 
@@ -28,6 +30,46 @@ async fn test_pg_executor_connection() {
         "Failed to connect to database: {:?}",
         executor.err()
     );
+}
+
+#[tokio::test]
+#[ignore = "requires a running PostgreSQL instance (run `docker-compose up -d` first)"]
+async fn committing_an_aborted_transaction_reports_failure() {
+    let executor = PgExecutor::new_with_options(
+        &pg_common::database_url(),
+        ConnectorPoolOptions::new().max_connections(1),
+    )
+    .await
+    .unwrap();
+    let tx = TransactionExecutor::begin_postgres(executor.pool(), None)
+        .await
+        .unwrap();
+    tx.execute_text("CREATE TEMP TABLE commit_probe (id INTEGER PRIMARY KEY)")
+        .await
+        .unwrap();
+    tx.execute_text("INSERT INTO commit_probe VALUES (1)")
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    let tx = TransactionExecutor::begin_postgres(executor.pool(), None)
+        .await
+        .unwrap();
+    tx.execute_text("INSERT INTO commit_probe VALUES (2)")
+        .await
+        .unwrap();
+    assert!(
+        tx.execute_text("INSERT INTO commit_probe VALUES (1)")
+            .await
+            .is_err()
+    );
+    assert!(tx.commit().await.is_err());
+
+    let ids = sqlx::query_scalar::<_, i32>("SELECT id FROM commit_probe ORDER BY id")
+        .fetch_all(executor.pool())
+        .await
+        .unwrap();
+    assert_eq!(ids, [1]);
 }
 
 #[tokio::test]

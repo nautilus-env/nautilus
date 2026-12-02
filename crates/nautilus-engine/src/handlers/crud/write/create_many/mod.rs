@@ -61,7 +61,8 @@ async fn execute_create_many(
     let skip_duplicates = params.skip_duplicates;
     let mut batches = plan_batches(state, model, rows, usize::MAX);
 
-    if batches.len() == 1 {
+    let needs_savepoint = tx_id.is_some() && state.provider() == DatabaseProvider::Postgres;
+    if batches.len() == 1 && !needs_savepoint {
         let batch = batches.pop().expect("one batch");
         return execute_batch(state, model, batch, return_data, skip_duplicates, tx_id).await;
     }
