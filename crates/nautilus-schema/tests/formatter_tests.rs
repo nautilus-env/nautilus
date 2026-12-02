@@ -77,6 +77,22 @@ fn test_format_array_default_literal() {
 }
 
 #[test]
+fn formatter_only_keeps_actual_comments_after_quoted_predicates() {
+    let source = r#"model Link {
+  id Int @id
+  url String
+
+  @@check(url <> 'http://example.com/it''s-here') // retained
+  @@index([url], where: url <> 'http://example.com/"double"')
+}"#;
+    let out = round_trip(source);
+
+    assert_eq!(out.matches("// retained").count(), 1, "{out}");
+    assert_eq!(out.matches("http://").count(), 2, "{out}");
+    assert_eq!(out.matches("//example.com").count(), 2, "{out}");
+}
+
+#[test]
 fn formatting_preserves_signed_numeric_defaults() {
     let source = r#"model Meter {
   id Int @id

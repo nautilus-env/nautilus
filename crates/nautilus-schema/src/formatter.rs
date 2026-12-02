@@ -380,13 +380,14 @@ fn push_block_attributes(
 /// string literal (`@@check("url ~ 'https://'")`).
 fn line_comment(line: &str) -> Option<&str> {
     let bytes = line.as_bytes();
-    let mut in_string = false;
+    let mut quote = None;
     let mut i = 0;
     while i < bytes.len() {
         match bytes[i] {
-            b'\\' if in_string => i += 1,
-            b'"' => in_string = !in_string,
-            b'/' if !in_string && bytes.get(i + 1) == Some(&b'/') => {
+            b'\\' if quote.is_some() => i += 1,
+            delimiter if quote == Some(delimiter) => quote = None,
+            delimiter @ (b'\'' | b'"') if quote.is_none() => quote = Some(delimiter),
+            b'/' if quote.is_none() && bytes.get(i + 1) == Some(&b'/') => {
                 return Some(line[i..].trim_end());
             }
             _ => {}
