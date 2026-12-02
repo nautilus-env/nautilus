@@ -17,6 +17,8 @@ use super::escape_schema_string;
 use super::types::{
     can_infer_autoincrement, enum_variant_names, matching_named_type, parse_inline_enum_variants,
 };
+use crate::normalize::predicates::{decode_escaped_literal, unescape_mysql_expression};
+use crate::normalize::sql_text::quoted_sql_prefix_len;
 use crate::provider::DatabaseProvider;
 use crate::utils::{is_one_string_literal, quote_enum_label};
 
@@ -157,8 +159,9 @@ fn unescape_sql_string_literal(body: &str) -> String {
 pub(super) fn remap_sql_expr_identifiers(
     expr: &str,
     field_map: &HashMap<String, String>,
+    provider: DatabaseProvider,
 ) -> String {
-    parse_schema_sql_expr(expr)
+    parse_catalog_sql_expr(expr, provider)
         .map(|parsed| render_sql_expr_with_field_map(&parsed, field_map))
         .unwrap_or_else(|| expr.to_string())
 }
@@ -228,9 +231,63 @@ fn restore_sql_in_lists(expr: &str) -> String {
     result
 }
 
-fn parse_schema_sql_expr(expr: &str) -> Option<SqlExpr> {
-    let tokens = lex_expression_tokens(expr).ok()?;
+fn parse_catalog_sql_expr(expr: &str, provider: DatabaseProvider) -> Option<SqlExpr> {
+    let mysql = provider == DatabaseProvider::Mysql;
+    let sql = if mysql {
+        std::borrow::Cow::Owned(unescape_mysql_expression(expr))
+    } else {
+        std::borrow::Cow::Borrowed(expr)
+    };
+    let mut tokens = Vec::new();
+    let mut rest = sql.as_ref();
+    while let Some(index) = rest.find(['\'', '"', '`']) {
+        let mut prefix = &rest[..index];
+        rest = &rest[index..];
+        let quote = char::from(rest.as_bytes()[0]);
+        let pg_escape =
+            provider == DatabaseProvider::Postgres && quote == '\'' && prefix.ends_with(['E', 'e']);
+        if pg_escape {
+            prefix = &prefix[..prefix.len() - 1];
+        }
+        let escape = quote == '\'' && (pg_escape || mysql);
+        let len = quoted_sql_prefix_len(rest, escape);
+        let body = rest[..len].strip_prefix(quote)?.strip_suffix(quote)?;
+        rest = &rest[len..];
+        let kind = if mysql
+            && quote == '\''
+            && let Some(before) = prefix.strip_suffix("convert(unhex(")
+            && let Some(after) = rest.strip_prefix(") using utf8mb4)")
+        {
+            prefix = before;
+            rest = after;
+            TokenKind::String(decode_utf8_hex(body)?)
+        } else if quote == '\'' {
+            TokenKind::String(if escape {
+                decode_escaped_literal(body)
+            } else {
+                body.replace("''", "'")
+            })
+        } else {
+            let doubled = format!("{quote}{quote}");
+            TokenKind::Ident(body.replace(&doubled, &quote.to_string()))
+        };
+        tokens.extend(lex_expression_tokens(prefix).ok()?);
+        tokens.push(Token::new(kind, Span::new(0, len)));
+    }
+    tokens.extend(lex_expression_tokens(rest).ok()?);
     parse_sql_expr(&tokens, Span::new(0, expr.len())).ok()
+}
+
+fn decode_utf8_hex(hex: &str) -> Option<String> {
+    if !hex.is_ascii() || !hex.len().is_multiple_of(2) {
+        return None;
+    }
+    let bytes = (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16))
+        .collect::<Result<Vec<_>, _>>()
+        .ok()?;
+    String::from_utf8(bytes).ok()
 }
 
 fn parse_schema_bool_expr(expr: &str) -> Option<BoolExpr> {
@@ -344,6 +401,31 @@ fn render_bool_operand_with_field_map(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn computed_expressions_map_catalog_identifiers_and_keep_literal_values() {
+        let fields = HashMap::from([("net amount".into(), "amount".into())]);
+        assert_eq!(
+            remap_sql_expr_identifiers("(`net amount` * 2)", &fields, DatabaseProvider::Mysql),
+            "(amount * 2)"
+        );
+        assert_eq!(
+            remap_sql_expr_identifiers(
+                r"concat(`net amount`,convert(unhex(_utf8mb4\'433a5c646972\') using utf8mb4))",
+                &fields,
+                DatabaseProvider::Mysql
+            ),
+            r#"concat(amount, "C:\\dir")"#
+        );
+        assert_eq!(
+            remap_sql_expr_identifiers(
+                r#""net amount" || 'C:\dir'"#,
+                &fields,
+                DatabaseProvider::Postgres
+            ),
+            r#"amount || "C:\\dir""#
+        );
+    }
 
     #[test]
     fn default_string_unescapes_the_sql_quote() {

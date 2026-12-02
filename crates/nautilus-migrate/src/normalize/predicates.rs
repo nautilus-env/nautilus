@@ -343,7 +343,7 @@ fn push_generated_sql(sql: &mut String, text: &str) {
     );
 }
 
-fn decode_escaped_literal(body: &str) -> String {
+pub(crate) fn decode_escaped_literal(body: &str) -> String {
     let mut value = String::with_capacity(body.len());
     let mut chars = body.chars().peekable();
     while let Some(ch) = chars.next() {

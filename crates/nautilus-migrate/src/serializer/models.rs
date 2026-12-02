@@ -225,7 +225,7 @@ fn render_column_lines(
             };
             attrs.push(format!(
                 "@computed({}, {})",
-                remap_sql_expr_identifiers(&expr, &naming.db_to_logical_field),
+                remap_sql_expr_identifiers(&expr, &naming.db_to_logical_field, provider),
                 kind_str
             ));
         } else if col.auto_increment && can_infer_autoincrement(&col.col_type) {
