@@ -75,7 +75,7 @@ impl DiffApplier<'_> {
 
         let cols_sql = common_cols.join(", ");
 
-        Ok(vec![
+        let mut statements = vec![
             format!("{SQLITE_REBUILD_MARKER}\n{create_tmp}"),
             format!(
                 "INSERT INTO {} ({}) SELECT {} FROM {}",
@@ -90,6 +90,8 @@ impl DiffApplier<'_> {
                 self.q(&tmp_name),
                 self.q_table(table),
             ),
-        ])
+        ];
+        statements.extend(self.ddl.generate_create_indexes_for_model(model));
+        Ok(statements)
     }
 }

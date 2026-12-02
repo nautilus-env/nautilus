@@ -147,7 +147,14 @@ impl ApplyPlan {
         live: &crate::LiveSchema,
         changes: &[Change],
     ) -> crate::error::Result<Self> {
-        let ordered = crate::order_changes_for_apply(changes, live);
+        let mut ordered = crate::order_changes_for_apply(changes, live);
+        if provider == DatabaseProvider::Sqlite {
+            // Explicit indexes share a database-wide namespace. Drop the
+            // old definitions before any rebuilt table recreates them.
+            ordered.sort_by_key(|change| {
+                !matches!(change, Change::IndexDropped { index_name, .. } if !index_name.starts_with("sqlite_autoindex_"))
+            });
+        }
         let plans = ordered
             .iter()
             .map(|change| applier.plan_for(change))

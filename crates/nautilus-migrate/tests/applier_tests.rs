@@ -201,7 +201,7 @@ fn drop_column_postgres() {
 fn drop_column_sqlite_triggers_rebuild() {
     let ir = common::parse(
         r#"
-model User { id Int @id }
+model User { id Int @id @@index([id]) }
 model Archive { id Int @id @@map("__TMP_USER") }
 "#,
     )
@@ -250,19 +250,22 @@ model Archive { id Int @id @@map("__TMP_USER") }
     let plan = ApplyPlan::from_changes(DatabaseProvider::Sqlite, vec![change]);
     let stmts = plan.statements();
     assert_eq!(plan.phases().len(), 1);
-    assert_eq!(plan.phases()[0].statement_range(), 0..4);
+    assert_eq!(plan.phases()[0].statement_range(), 0..5);
     assert_eq!(
         plan.phases()[0].transaction(),
         TransactionRequirement::Shared
     );
     assert_eq!(plan.phases()[0].rollback(), RollbackBehavior::Transactional);
     assert!(!plan.changes()[0].reversal().is_automatic());
-    assert_eq!(stmts.len(), 4);
+    assert_eq!(stmts.len(), 5);
     assert!(stmts[0].contains("CREATE TABLE \"__tmp_User_1\""));
     assert!(stmts[1].starts_with("INSERT INTO \"__tmp_User_1\""));
     assert_eq!(stmts[2], "DROP TABLE \"User\"");
     assert_eq!(stmts[3], "ALTER TABLE \"__tmp_User_1\" RENAME TO \"User\"");
-
+    assert_eq!(
+        stmts[4],
+        "CREATE INDEX IF NOT EXISTS \"idx_User_id\" ON \"User\" (\"id\")"
+    );
 }
 
 #[test]
