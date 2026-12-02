@@ -10,9 +10,9 @@ use nautilus_engine::transport::Outgoing;
 use nautilus_engine::{EngineState, handlers};
 use nautilus_migrate::{DatabaseProvider, DdlGenerator};
 use nautilus_protocol::{
-    PROTOCOL_VERSION, QUERY_CREATE, QUERY_CREATE_MANY, QUERY_DELETE, QUERY_FIND_FIRST,
-    QUERY_FIND_MANY, QUERY_FIND_UNIQUE, QUERY_UPDATE, QUERY_UPSERT, RpcId, RpcRequest,
-    TRANSACTION_BATCH,
+    PROTOCOL_VERSION, ProtocolError, QUERY_CREATE, QUERY_CREATE_MANY, QUERY_DELETE,
+    QUERY_FIND_FIRST, QUERY_FIND_MANY, QUERY_FIND_UNIQUE, QUERY_UPDATE, QUERY_UPSERT, RpcId,
+    RpcRequest, TRANSACTION_BATCH,
 };
 use serde_json::{Value as JsonValue, json};
 use tokio::sync::mpsc;
@@ -384,6 +384,27 @@ async fn distinct_with_zero_take_returns_no_rows(state: &EngineState) {
     assert!(rows.is_empty());
 }
 
+async fn distinct_validates_fields_before_running_sql(state: &EngineState) {
+    let rows = find_many(state, "Post", json!({"distinct": ["author_id"]})).await;
+    assert_eq!(rows.len(), 2);
+
+    for field in ["missing", "author"] {
+        let response = call_rpc_response(
+            state,
+            QUERY_FIND_MANY,
+            json!({"protocolVersion": PROTOCOL_VERSION, "model": "Post",
+                   "args": {"distinct": [field]}}),
+        )
+        .await;
+        let error = response.error.unwrap();
+        assert_eq!(
+            error.code,
+            ProtocolError::InvalidParams(String::new()).code()
+        );
+        assert!(error.message.contains(field), "{}", error.message);
+    }
+}
+
 async fn streamed_chunks_leave_out_omit_fields(state: &EngineState) {
     for args in [
         json!({ "orderBy": BY_ID() }),
@@ -715,6 +736,7 @@ async fn run(state: &EngineState) {
     distinct_on_an_omit_field(state).await;
     distinct_on_an_unselected_field(state).await;
     distinct_with_zero_take_returns_no_rows(state).await;
+    distinct_validates_fields_before_running_sql(state).await;
     streamed_chunks_leave_out_omit_fields(state).await;
     both_row_formats_leave_out_the_same_columns(state).await;
     the_plan_cache_keeps_projections_apart(state).await;
