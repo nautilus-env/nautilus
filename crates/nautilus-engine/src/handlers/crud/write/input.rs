@@ -10,6 +10,7 @@
 use std::borrow::Cow;
 
 use nautilus_core::{Assignment, BinaryOp, ColumnMarker, Expr, Value};
+use nautilus_migrate::DatabaseProvider;
 use nautilus_protocol::ProtocolError;
 use nautilus_schema::ast::StorageStrategy;
 use nautilus_schema::ir::{
@@ -266,11 +267,41 @@ fn field_assignment(
     } else {
         op
     };
-    Ok(Some(Assignment::Expr(Expr::Binary {
+    let result = Expr::Binary {
         left: Box::new(Expr::column(&field.db_name)),
         op,
         right: Box::new(Expr::param(operand)),
-    })))
+    };
+    let result = if state.provider() == DatabaseProvider::Sqlite
+        && let ResolvedFieldType::Scalar(scalar) = field.field_type
+    {
+        checked_sqlite_integer_result(result, scalar)
+    } else {
+        result
+    };
+    Ok(Some(Assignment::Expr(result)))
+}
+
+fn checked_sqlite_integer_result(result: Expr, scalar: ScalarType) -> Expr {
+    let bounds = match scalar {
+        ScalarType::SmallInt => Some((i32::from(i16::MIN), i32::from(i16::MAX))),
+        ScalarType::Int => Some((i32::MIN, i32::MAX)),
+        ScalarType::BigInt => None,
+        _ => return result,
+    };
+    let non_integer = Expr::function_call("TYPEOF", vec![result.clone()])
+        .ne(Expr::param("integer"))
+        .and(result.clone().is_not_null());
+    let invalid = match bounds {
+        Some((minimum, maximum)) => non_integer
+            .or(result.clone().lt(Expr::param(minimum)))
+            .or(result.clone().gt(Expr::param(maximum))),
+        None => non_integer,
+    };
+    // SQLite promotes integer overflow to REAL. ABS of its least signed
+    // integer aborts the whole statement even when the target accepts NULL.
+    let overflow = Expr::function_call("ABS", vec![Expr::param(i64::MIN)]);
+    Expr::function_call("COALESCE", vec![Expr::case_when(invalid, overflow), result])
 }
 
 /// The current time to the microsecond, the precision PostgreSQL and MySQL

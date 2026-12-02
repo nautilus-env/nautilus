@@ -21,6 +21,8 @@ model Post {
   ratio   Float          @default(1.0)
   balance Decimal(12, 2) @default(0)
   rating  Int?
+  big     BigInt?
+  small   SmallInt?
   tags    Json?
 }
 "#
@@ -125,6 +127,56 @@ async fn zero_divisors_leave_the_row_unchanged() {
             .unwrap(),
         10.0
     );
+}
+
+#[tokio::test]
+async fn integer_arithmetic_overflow_leaves_every_matching_row_unchanged() {
+    let (state, _temp_dir) = sqlite_state("atomic-integer-overflow", schema_source()).await;
+    seed(&state).await;
+    call_rpc_json(
+        &state,
+        QUERY_CREATE,
+        json!({"protocolVersion": PROTOCOL_VERSION, "model": "Post",
+               "data": {"title": "limits", "views": i32::MAX, "rating": i32::MIN,
+                        "big": i64::MAX, "small": i16::MAX}}),
+    )
+    .await;
+
+    let params = |field: &str, operator: &str, operand: i32| {
+        json!({"protocolVersion": PROTOCOL_VERSION, "model": "Post",
+               "filter": {}, "data": {field: {operator: operand}}})
+    };
+    for (field, operator, operand) in [
+        ("views", "increment", 1),
+        ("rating", "divide", -1),
+        ("big", "increment", 1),
+        ("small", "multiply", 2),
+    ] {
+        let response =
+            call_rpc_response(&state, QUERY_UPDATE_MANY, params(field, operator, operand)).await;
+        assert!(
+            response.error.unwrap().message.contains("integer overflow"),
+            "{field}"
+        );
+    }
+
+    let rows = call_rpc_json(
+        &state,
+        QUERY_FIND_MANY,
+        json!({"protocolVersion": PROTOCOL_VERSION, "model": "Post",
+               "args": {"orderBy": [{"id": "asc"}]}}),
+    )
+    .await;
+    assert_eq!(rows["data"][0]["Post__views"], 10);
+    assert!(rows["data"][0]["Post__rating"].is_null());
+    let limits = &rows["data"][1];
+    assert_eq!(limits["Post__views"], i32::MAX);
+    assert_eq!(limits["Post__rating"], i32::MIN);
+    assert_eq!(limits["Post__big"], i64::MAX);
+    assert_eq!(limits["Post__small"], i16::MAX);
+
+    let updated = call_rpc_json(&state, QUERY_UPDATE_MANY, params("rating", "increment", 1)).await;
+    assert_eq!(updated["count"], 2);
 }
 
 #[tokio::test]
