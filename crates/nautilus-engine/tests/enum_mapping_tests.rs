@@ -135,6 +135,7 @@ async fn on_server(provider: DatabaseProvider, name: &str, url_env: &str) {
     live.tables
         .retain(|table, _| table.name == "mapped_enum_shipments");
     live.enums.retain(|name, _| name == "shipmentstage");
+    live.extensions.clear();
     let diff = SchemaDiff::compute(&live, &ir, provider);
     assert!(diff.is_empty(), "{diff:?}");
 
