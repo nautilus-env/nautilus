@@ -6,6 +6,7 @@
 //! rows reached through the relation, never widen them to rows belonging to
 //! another parent.
 use nautilus_connector::Row;
+use nautilus_core::Value;
 use nautilus_protocol::ProtocolError;
 use nautilus_schema::ir::ModelIr;
 use serde_json::Value as JsonValue;
@@ -48,6 +49,7 @@ async fn apply_write(
 ) -> Result<(), ProtocolError> {
     let binding = &write.binding;
     let parent_key = row_key_values(state, model, parent, &binding.referenced)?;
+    let parent_has_key = !parent_key.contains(&Value::Null);
     let link = key_filter(&binding.foreign_keys, &parent_key);
 
     for (operation, payload) in &write.operations {
@@ -86,14 +88,19 @@ async fn apply_write(
                 }
             }
             "disconnect" => {
+                if !parent_has_key {
+                    continue;
+                }
                 let nulls = null_key_data(&binding.foreign_keys);
                 for filter in child_filters(payload, &link) {
                     update_related(state, &binding.target_model, filter, nulls.clone(), tx).await?;
                 }
             }
             "set" => {
-                let nulls = null_key_data(&binding.foreign_keys);
-                update_related(state, &binding.target_model, link.clone(), nulls, tx).await?;
+                if parent_has_key {
+                    let nulls = null_key_data(&binding.foreign_keys);
+                    update_related(state, &binding.target_model, link.clone(), nulls, tx).await?;
+                }
                 for item in payload_items(payload) {
                     connect_child(state, binding, write.field_name, item, &link, tx).await?;
                 }
@@ -102,6 +109,12 @@ async fn apply_write(
                 for item in payload_items(payload) {
                     let object = require_object(item, operation)?;
                     let data = require_member(object, "data", operation)?;
+                    if !parent_has_key {
+                        if *operation == "update" {
+                            return Err(not_found(operation, write.field_name, binding));
+                        }
+                        continue;
+                    }
                     let filter = scoped_filter(link.clone(), object.get("where"));
                     let affected =
                         update_related(state, &binding.target_model, filter, data.clone(), tx)
@@ -113,6 +126,12 @@ async fn apply_write(
             }
             "delete" | "deleteMany" => {
                 for filter in child_filters(payload, &link) {
+                    if !parent_has_key {
+                        if *operation == "delete" {
+                            return Err(not_found(operation, write.field_name, binding));
+                        }
+                        continue;
+                    }
                     let affected = delete_related(state, &binding.target_model, filter, tx).await?;
                     if *operation == "delete" && affected == 0 {
                         return Err(not_found("delete", write.field_name, binding));

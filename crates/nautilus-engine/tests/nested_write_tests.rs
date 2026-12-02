@@ -89,6 +89,97 @@ async fn titles(state: &nautilus_engine::EngineState, filter: Value) -> Vec<Stri
     found
 }
 
+async fn nullable_link_state() -> (nautilus_engine::EngineState, tempfile::TempDir) {
+    let (state, dir) = sqlite_state(
+        "nested-null-keys",
+        r#"
+datasource db {
+  provider = "sqlite"
+  url = "sqlite::memory:"
+}
+model Parent {
+  id Int @id
+  code Int? @unique
+  note String @default("before")
+  children Child[]
+}
+model Child {
+  id Int @id
+  code Int?
+  label String @default("before")
+  parent Parent? @relation(fields: [code], references: [code])
+}
+"#,
+    )
+    .await;
+    for (model, data) in [
+        (
+            "Parent",
+            json!([{"id": 1}, {"id": 2}, {"id": 3, "code": 10}]),
+        ),
+        (
+            "Child",
+            json!([{"id": 1}, {"id": 2}, {"id": 3, "code": 10}]),
+        ),
+    ] {
+        call_rpc_json(
+            &state,
+            "query.createMany",
+            json!({
+                "protocolVersion": PROTOCOL_VERSION, "model": model, "data": data,
+            }),
+        )
+        .await;
+    }
+    (state, dir)
+}
+
+#[tokio::test]
+async fn writes_to_existing_relations_do_not_match_null_keys() {
+    let (state, _dir) = nullable_link_state().await;
+    for operation in [
+        json!({"update": {"note": "wrong"}}),
+        json!({"delete": true}),
+    ] {
+        let response = call_rpc_response(
+            &state,
+            QUERY_UPDATE,
+            json!({
+                "protocolVersion": PROTOCOL_VERSION, "model": "Child", "filter": {"id": 1},
+                "data": {"parent": operation},
+            }),
+        )
+        .await;
+        assert_eq!(
+            response.error.unwrap().code,
+            nautilus_protocol::error::ERR_RECORD_NOT_FOUND
+        );
+    }
+
+    call_rpc_json(
+        &state,
+        QUERY_UPDATE,
+        json!({
+            "protocolVersion": PROTOCOL_VERSION, "model": "Parent", "filter": {"id": 1},
+            "data": {"children": {"updateMany": {"data": {"label": "wrong"}}, "deleteMany": true}},
+        }),
+    )
+    .await;
+    assert_eq!(
+        rows(&state, "Parent", json!({"note": "before"}))
+            .await
+            .len(),
+        3
+    );
+    assert_eq!(
+        rows(&state, "Child", json!({"label": "before"}))
+            .await
+            .len(),
+        3
+    );
+    assert_eq!(column(&state, "Child", json!({"id": 3}), "code").await, 10);
+}
+
 async fn create_ada(state: &nautilus_engine::EngineState) -> i64 {
     let result = call_rpc_json(
         state,

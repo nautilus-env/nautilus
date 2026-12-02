@@ -6,6 +6,7 @@
 //! parent still points at the row while its statement runs, so the delete waits
 //! until it no longer does.
 use nautilus_connector::Row;
+use nautilus_core::Value;
 use nautilus_protocol::ProtocolError;
 use nautilus_schema::ir::ModelIr;
 use serde_json::{Map as JsonMap, Value as JsonValue};
@@ -113,13 +114,15 @@ async fn resolve_write(
             "disconnect" => patch.clear(binding),
             "update" => {
                 let row = require_current(current, write.field_name, operation)?;
-                let filter = connected_filter(state, model, binding, row)?;
+                let filter = connected_filter(state, model, binding, row)?
+                    .ok_or_else(|| not_found(operation, write.field_name, binding))?;
                 update_related(state, &binding.target_model, filter, (*payload).clone(), tx)
                     .await?;
             }
             "delete" => {
                 let row = require_current(current, write.field_name, operation)?;
-                let filter = connected_filter(state, model, binding, row)?;
+                let filter = connected_filter(state, model, binding, row)?
+                    .ok_or_else(|| not_found(operation, write.field_name, binding))?;
                 patch.clear(binding);
                 patch.deferred.push(DeferredDelete {
                     model: binding.target_model.clone(),
@@ -181,7 +184,7 @@ fn connected_filter(
     model: &ModelIr,
     binding: &RelationBinding,
     current: &Row,
-) -> Result<JsonValue, ProtocolError> {
+) -> Result<Option<JsonValue>, ProtocolError> {
     let values = row_key_values(state, model, current, &binding.foreign_keys)?;
-    Ok(key_filter(&binding.referenced, &values))
+    Ok((!values.contains(&Value::Null)).then(|| key_filter(&binding.referenced, &values)))
 }
