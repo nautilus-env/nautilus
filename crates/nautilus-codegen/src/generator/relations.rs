@@ -39,9 +39,16 @@ pub(super) struct RelationContext {
     references: Vec<String>,
     fields_db: Vec<String>,
     references_db: Vec<String>,
+    additional_key_columns: Vec<RelationKeyColumns>,
     /// The join table, when the relation is an implicit many-to-many.
     join: Option<JoinTableContext>,
     target_scalar_fields: Vec<FieldContext>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct RelationKeyColumns {
+    child: String,
+    parent: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -157,6 +164,16 @@ pub(super) fn build_relations(
                 is_array: relation.is_array(),
                 fields_db: relation.fields_db.clone(),
                 references_db: relation.references_db.clone(),
+                additional_key_columns: relation
+                    .references_db
+                    .iter()
+                    .zip(&relation.fields_db)
+                    .skip(1)
+                    .map(|(child, parent)| RelationKeyColumns {
+                        child: child.clone(),
+                        parent: parent.clone(),
+                    })
+                    .collect(),
                 join: relation.join().map(|join| JoinTableContext {
                     table: join.table.clone(),
                     parent_column: join.self_column.clone(),

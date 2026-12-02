@@ -10,9 +10,8 @@
 //!   pattern on includes; keys bound one parameter each are split into
 //!   chunks that fit the backend's bind limit. Per-parent `take`/`skip` stays
 //!   on this path by way of a `ROW_NUMBER() OVER (PARTITION BY child_fk)` window.
-//! - **Per-parent fallback**: used for the cases the window cannot express —
-//!   to-one relations and negative `take` — where each parent triggers its own
-//!   child query.
+//! - **Per-parent fallback**: a child query per parent for compound joins
+//!   and for the pagination the batched path cannot express.
 //!
 //! Nested includes recurse through `execute_find_many_rows`, so each nesting
 //! level is itself batched whenever it qualifies.
@@ -43,8 +42,8 @@ fn include_alias(field_name: &str) -> String {
     format!("{}_json", field_name)
 }
 
-fn parent_join_column(rel_info: &RelationInfo) -> String {
-    format!("{}__{}", rel_info.parent_table, rel_info.pk_db)
+fn parent_join_column(rel_info: &RelationInfo, parent_column: &str) -> String {
+    format!("{}__{parent_column}", rel_info.parent_table)
 }
 
 /// The column of a loaded child row that carries the key of the parent it
@@ -69,10 +68,10 @@ fn child_join_column(rel_info: &RelationInfo) -> ColumnMarker {
 /// with the same text must bind the same type, or the later one is refused.
 /// Keys matched through a join table stay as decoded, since only include
 /// queries filter on its columns.
-fn binds_keys_as_i32(target_model: &ModelIr, rel_info: &RelationInfo) -> bool {
+fn binds_keys_as_i32(target_model: &ModelIr, rel_info: &RelationInfo, child_column: &str) -> bool {
     rel_info.via.is_none()
         && target_model.fields.iter().any(|field| {
-            field.db_name == rel_info.fk_db
+            field.db_name == child_column
                 && matches!(
                     field.field_type,
                     ResolvedFieldType::Scalar(ScalarType::Int | ScalarType::SmallInt)
@@ -290,14 +289,27 @@ async fn load_relation_include_value(
     tx_id: Option<&str>,
 ) -> Result<Option<HydratedRows>, ProtocolError> {
     let target_model = relation_target(state, rel_info)?;
-    let parent_join = parent_join_column(rel_info);
-    let parent_value = match parent_row.get(&parent_join) {
-        Some(Value::Null) | None => return Ok(None),
-        Some(value) => bound_key(value, binds_keys_as_i32(target_model, rel_info)),
-    };
-
-    let join_filter =
-        Expr::Column(child_join_column(rel_info).into()).eq(Expr::param(parent_value));
+    let mut keys = Vec::new();
+    for (parent_column, child_column) in rel_info.key_columns() {
+        let parent_join = parent_join_column(rel_info, parent_column);
+        let parent_value = match parent_row.get(&parent_join) {
+            Some(Value::Null) | None => return Ok(None),
+            Some(value) => bound_key(
+                value,
+                binds_keys_as_i32(target_model, rel_info, child_column),
+            ),
+        };
+        let child_key = if rel_info.via.is_some() {
+            Expr::Column(child_join_column(rel_info).into())
+        } else {
+            Expr::qualified_column(&rel_info.target_table.name, child_column)
+        };
+        keys.push(child_key.eq(Expr::param(parent_value)));
+    }
+    let join_filter = keys
+        .into_iter()
+        .reduce(Expr::and)
+        .expect("a relation has at least one key column");
     let filter = Some(if let Some(child_filter) = include_node.filter.clone() {
         join_filter.and(child_filter)
     } else {
@@ -346,14 +358,17 @@ async fn batch_load_relation_include(
     include_node: &IncludeNode,
     tx_id: Option<&str>,
 ) -> Result<Option<IncludeChildren>, ProtocolError> {
+    if !rel_info.additional_key_columns.is_empty() {
+        return Ok(None);
+    }
     let window = match partition_window_for(rel_info, include_node) {
         Ok(window) => window,
         Err(Unwindowable) => return Ok(None),
     };
 
     let target_model = relation_target(state, rel_info)?;
-    let keys_as_i32 = binds_keys_as_i32(target_model, rel_info);
-    let parent_join = parent_join_column(rel_info);
+    let keys_as_i32 = binds_keys_as_i32(target_model, rel_info, &rel_info.fk_db);
+    let parent_join = parent_join_column(rel_info, &rel_info.pk_db);
     let parent_position = column_position(parent_rows.first(), &parent_join);
 
     let mut row_keys: Vec<Option<GroupKey>> = Vec::with_capacity(parent_rows.len());

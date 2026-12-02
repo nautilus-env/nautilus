@@ -40,6 +40,8 @@ pub struct RelationInfo {
     pub fk_db: String,
     /// DB-level column name of the PK in the **parent** table (e.g. `"id"`).
     pub pk_db: String,
+    /// Remaining (parent column, child column) pairs for a compound key.
+    pub additional_key_columns: Vec<(String, String)>,
     /// Whether this relation is one-to-many (`true`) or one-to-one / FK-side (`false`).
     pub is_array: bool,
     /// The join table, when the relation is an implicit many-to-many.
@@ -48,6 +50,30 @@ pub struct RelationInfo {
     /// key column and every query reaches the children through the table
     /// described here instead of a column on one of the two models.
     pub via: Option<JoinTableInfo>,
+}
+
+impl RelationInfo {
+    pub(crate) fn key_columns(&self) -> impl Iterator<Item = (&str, &str)> {
+        std::iter::once((self.pk_db.as_str(), self.fk_db.as_str())).chain(
+            self.additional_key_columns
+                .iter()
+                .map(|(parent, child)| (parent.as_str(), child.as_str())),
+        )
+    }
+
+    pub(crate) fn correlate_child(&self, child_table: &str) -> Expr {
+        if let Some(via) = &self.via {
+            return Expr::qualified_column(&via.table.name, &via.parent_column)
+                .eq(Expr::qualified_column(&self.parent_table, &self.pk_db));
+        }
+        self.key_columns()
+            .map(|(parent, child)| {
+                Expr::qualified_column(child_table, child)
+                    .eq(Expr::qualified_column(&self.parent_table, parent))
+            })
+            .reduce(Expr::and)
+            .expect("a relation has at least one key column")
+    }
 }
 
 /// The join table of an implicit many-to-many, as the query planner needs it.

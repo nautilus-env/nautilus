@@ -352,6 +352,12 @@ fn estimate_expr_render(expr: &nautilus_core::Expr) -> RenderEstimate {
                 &relation.parent_table,
                 &relation.pk_db,
             ));
+            for (parent, child) in &relation.additional_key_columns {
+                estimate.add_sql(
+                    8 + estimate_qualified_identifier_len(relation.target_table.as_str(), child)
+                        + estimate_qualified_identifier_len(&relation.parent_table, parent),
+                );
+            }
             estimate.merge(estimate_expr_render(&relation.filter));
             estimate
         }

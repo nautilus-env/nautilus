@@ -9,6 +9,8 @@ mod common;
 
 use common::{call_rpc_json, call_rpc_response, parse_ir, sqlite_state};
 
+use nautilus_core::{Expr, RelationFilterOp, Select};
+use nautilus_dialect::{Dialect, SqliteDialect};
 use nautilus_engine::EngineState;
 use nautilus_migrate::{DatabaseProvider, DdlGenerator};
 use nautilus_protocol::{
@@ -105,6 +107,126 @@ async fn find_many(state: &EngineState, model: &str, args: JsonValue) -> Vec<Jso
         .as_array()
         .expect("data should be an array")
         .clone()
+}
+
+#[tokio::test]
+async fn compound_relations_use_all_columns_for_reads_and_writes() {
+    let (state, _dir) = sqlite_state(
+        "compound-relation",
+        r#"
+datasource db {
+  provider = "sqlite"
+  url = "sqlite::memory:"
+}
+model Folder {
+  id Int @id
+  space Int
+  code Int
+  title String
+  files File[]
+  @@unique([space, code])
+}
+model File {
+  id Int @id
+  space Int @map("folder_space")
+  code Int @map("folder_code")
+  folder Folder @relation(fields: [space, code], references: [space, code])
+}
+"#,
+    )
+    .await;
+    for (model, data) in [
+        (
+            "Folder",
+            json!([
+                {"id": 1, "space": 1, "code": 10, "title": "personal"},
+                {"id": 2, "space": 1, "code": 20, "title": "work"},
+                {"id": 3, "space": 2, "code": 10, "title": "other"},
+            ]),
+        ),
+        (
+            "File",
+            json!([
+                {"id": 4, "space": 1, "code": 10},
+                {"id": 5, "space": 1, "code": 20},
+                {"id": 6, "space": 1, "code": 20},
+            ]),
+        ),
+    ] {
+        call(&state, QUERY_CREATE_MANY, model, json!({"data": data})).await;
+    }
+
+    let folders = find_many(
+        &state,
+        "Folder",
+        json!({
+            "include": {
+                "files": {"take": 1, "orderBy": [{"id": "desc"}]},
+                "_count": {"select": {"files": true}},
+        }, "omit": {"space": true, "code": true}, "orderBy": [{"id": "asc"}],
+        }),
+    )
+    .await;
+    assert_eq!(folders[0]["files_json"][0]["id"], 4);
+    assert_eq!(folders[1]["files_json"][0]["id"], 6);
+    assert_eq!(folders[2]["files_json"], json!([]));
+    assert!(!folders[0].as_object().unwrap().contains_key("Folder__code"));
+    assert_eq!(
+        folders
+            .iter()
+            .map(|row| row["_count"]["files"].as_u64().unwrap())
+            .collect::<Vec<_>>(),
+        [1, 2, 0]
+    );
+
+    let filter = json!({"files": {"some": {"id": 5}}});
+    let changed = call(
+        &state,
+        QUERY_UPDATE_MANY,
+        "Folder",
+        json!({"filter": filter, "data": {"title": "changed"}}),
+    )
+    .await;
+    assert_eq!(changed["count"], 1);
+    let files = find_many(
+        &state,
+        "File",
+        json!({"include": {"folder": true}, "orderBy": [{"id": "asc"}]}),
+    )
+    .await;
+    assert_eq!(
+        files
+            .iter()
+            .map(|row| row["folder_json"]["title"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["personal", "changed", "changed"]
+    );
+
+    let native_filter = Expr::relation_on(
+        RelationFilterOp::Some,
+        "files",
+        "Folder",
+        "File",
+        ("space", "folder_space"),
+        &[("code", "folder_code")],
+        Expr::qualified_column("File", "id").eq(Expr::param(5)),
+    );
+    let select = Select::from_table("Folder")
+        .filter(native_filter)
+        .build()
+        .unwrap();
+    let sql = SqliteDialect.render_select_output_owned(select).unwrap();
+    let rows = state
+        .execute_query_on(&sql.sql, "native compound relation", None)
+        .await
+        .unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(
+        rows[0]
+            .get("title")
+            .map(nautilus_core::Value::to_json_plain),
+        Some(json!("changed"))
+    );
 }
 
 /// Users 2 and 3 were invited by 1, user 4 by 2. Posts 10–12 are user 1's,

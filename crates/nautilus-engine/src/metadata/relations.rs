@@ -66,6 +66,7 @@ pub(crate) fn build_relation_map(
                             target_table: model_table(target_model),
                             fk_db,
                             pk_db,
+                            additional_key_columns: Vec::new(),
                             is_array: true,
                             via: Some(JoinTableInfo {
                                 table: join_table_name(&join.table, models),
@@ -77,8 +78,7 @@ pub(crate) fn build_relation_map(
                     continue;
                 }
 
-                // Resolve (fk_db, pk_db) based on which side carries the FK.
-                let (fk_db, pk_db) = if rel.fields.is_empty() {
+                let (parent_fields, child_fields) = if rel.fields.is_empty() {
                     // Array / many-side: FK is in the target model.
                     // Find the inverse relation (the FK side) in the target model.
                     let matching_name = rel.name.as_deref();
@@ -129,78 +129,49 @@ pub(crate) fn build_relation_map(
                         }
                     };
 
-                    if let Some((_, inv_rel)) = inverse {
-                        let fk = inv_rel
-                            .fields
-                            .first()
-                            .and_then(|name| {
-                                target_model
-                                    .fields
-                                    .iter()
-                                    .find(|f| &f.logical_name == name)
-                                    .map(|f| f.db_name.clone())
-                            })
-                            .unwrap_or_default();
-                        let pk = inv_rel
-                            .references
-                            .first()
-                            .and_then(|name| {
-                                model
-                                    .fields
-                                    .iter()
-                                    .find(|f| &f.logical_name == name)
-                                    .map(|f| f.db_name.clone())
-                            })
-                            .unwrap_or_default();
-                        (fk, pk)
-                    } else {
-                        (String::new(), String::new())
-                    }
+                    let Some((_, inv_rel)) = inverse else {
+                        continue;
+                    };
+                    (&inv_rel.references, &inv_rel.fields)
                 } else {
-                    // FK-side: rel.fields = FK logical names in this model,
-                    // rel.references = referenced (PK) logical names in target model.
-                    // For EXISTS from this model into target:
-                    //   EXISTS (SELECT * FROM target WHERE target.ref_col = this.fk_col)
-                    let fk = rel
-                        .references
-                        .first()
-                        .and_then(|name| {
-                            target_model
-                                .fields
-                                .iter()
-                                .find(|f| &f.logical_name == name)
-                                .map(|f| f.db_name.clone())
-                        })
-                        .unwrap_or_default();
-                    let pk = rel
-                        .fields
-                        .first()
-                        .and_then(|name| {
-                            model
-                                .fields
-                                .iter()
-                                .find(|f| &f.logical_name == name)
-                                .map(|f| f.db_name.clone())
-                        })
-                        .unwrap_or_default();
-                    (fk, pk)
+                    (&rel.fields, &rel.references)
                 };
 
-                if !fk_db.is_empty() && !pk_db.is_empty() {
-                    insert_relation(
-                        &mut map,
-                        &field.logical_name,
-                        RelationInfo {
-                            parent_table: model.db_name.clone(),
-                            target_logical_name,
-                            target_table: model_table(target_model),
-                            fk_db,
-                            pk_db,
-                            is_array: field.is_array,
-                            via: None,
-                        },
-                    );
+                if parent_fields.len() != child_fields.len() {
+                    return Err(ProtocolError::QueryPlanning(format!(
+                        "Relation '{}.{}' has different numbers of parent and child key columns",
+                        model.logical_name, field.logical_name,
+                    )));
                 }
+
+                let Some(columns) = parent_fields
+                    .iter()
+                    .zip(child_fields)
+                    .map(|(parent, child)| {
+                        Some((column_of(model, parent)?, column_of(target_model, child)?))
+                    })
+                    .collect::<Option<Vec<_>>>()
+                else {
+                    continue;
+                };
+                let mut columns = columns.into_iter();
+                let Some((pk_db, fk_db)) = columns.next() else {
+                    continue;
+                };
+                insert_relation(
+                    &mut map,
+                    &field.logical_name,
+                    RelationInfo {
+                        parent_table: model.db_name.clone(),
+                        target_logical_name,
+                        target_table: model_table(target_model),
+                        fk_db,
+                        pk_db,
+                        additional_key_columns: columns.collect(),
+                        is_array: field.is_array,
+                        via: None,
+                    },
+                );
             }
         }
     }

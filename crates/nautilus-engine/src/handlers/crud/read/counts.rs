@@ -124,19 +124,15 @@ fn count_subquery(rel: &RelationInfo, filter: Option<Expr>) -> Result<Expr, Prot
     if self_relation {
         builder = builder.table_alias(COUNTED_TABLE_ALIAS);
     }
-    let parent_key = Expr::qualified_column(&rel.parent_table, &rel.pk_db);
-    let correlation = match &rel.via {
-        Some(via) => {
-            builder = builder.inner_join(
-                via.table.clone(),
-                Expr::qualified_column(&via.table.name, &via.child_column)
-                    .eq(Expr::qualified_column(counted, &rel.fk_db)),
-                Vec::new(),
-            );
-            Expr::qualified_column(&via.table.name, &via.parent_column).eq(parent_key)
-        }
-        None => Expr::qualified_column(counted, &rel.fk_db).eq(parent_key),
-    };
+    if let Some(via) = &rel.via {
+        builder = builder.inner_join(
+            via.table.clone(),
+            Expr::qualified_column(&via.table.name, &via.child_column)
+                .eq(Expr::qualified_column(counted, &rel.fk_db)),
+            Vec::new(),
+        );
+    }
+    let correlation = rel.correlate_child(counted);
     let predicate = match filter {
         Some(mut filter) => {
             if self_relation {

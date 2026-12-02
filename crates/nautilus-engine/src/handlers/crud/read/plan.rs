@@ -335,7 +335,7 @@ fn required_columns<'m>(
             include
                 .keys()
                 .filter_map(|field| relations.get(field))
-                .map(|relation| relation.pk_db.as_str()),
+                .flat_map(|relation| relation.key_columns().map(|(parent, _)| parent)),
         );
     }
     if !state.dialect().supports_distinct_on() {

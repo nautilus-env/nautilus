@@ -110,6 +110,12 @@ macro_rules! render_expr_common_mut {
                     &relation.pk_db,
                     $quote,
                 );
+                for (parent_column, child_column) in &relation.additional_key_columns {
+                    $ctx.sql.push_str(" AND ");
+                    crate::ident::push_qualified_identifier(&mut $ctx.sql, child_table, child_column, $quote);
+                    $ctx.sql.push_str(" = ");
+                    crate::ident::push_qualified_identifier(&mut $ctx.sql, &relation.parent_table, parent_column, $quote);
+                }
                 $ctx.sql.push_str(" AND ");
                 if matches!(*op, nautilus_core::expr::RelationFilterOp::Every) {
                     $ctx.sql.push_str("NOT COALESCE(");

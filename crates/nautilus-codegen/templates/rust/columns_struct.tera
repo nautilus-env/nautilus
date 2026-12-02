@@ -45,6 +45,20 @@ impl {{ columns_name }} {
             },
             child_filter,
         )
+{%- elif relation.additional_key_columns | length > 0 %}
+        nautilus_core::Expr::relation_on(
+            nautilus_core::RelationFilterOp::{{ op | capitalize }},
+            "{{ relation.field_name }}",
+            "{{ table_name }}",
+            "{{ relation.target_table }}",
+            ("{{ relation.fields_db | first }}", "{{ relation.references_db | first }}"),
+            &[
+{%- for key in relation.additional_key_columns %}
+                ("{{ key.parent }}", "{{ key.child }}"),
+{%- endfor %}
+            ],
+            child_filter,
+        )
 {%- else %}
         nautilus_core::Expr::relation_{{ op }}(
             "{{ relation.field_name }}",

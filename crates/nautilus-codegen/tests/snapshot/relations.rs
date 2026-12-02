@@ -97,6 +97,33 @@ model Post {
 }
 
 #[test]
+fn test_rust_compound_relation_uses_all_mapped_keys() {
+    let ir = validate(
+        r#"
+model Folder {
+  space Int
+  code Int
+  files File[]
+  @@id([space, code])
+}
+
+model File {
+  id Int @id
+  space Int @map("folder_space")
+  code Int @map("folder_code")
+  folder Folder @relation(fields: [space, code], references: [space, code])
+}
+"#,
+    );
+    let models = generate_all_models(&ir, false).expect("generate_all_models should succeed");
+    let folder_code = models.get("Folder").expect("Folder missing");
+
+    assert!(folder_code.contains("nautilus_core::Expr::relation_on("));
+    assert!(folder_code.contains(r#"("space", "folder_space")"#));
+    assert!(folder_code.contains(r#"("code", "folder_code")"#));
+}
+
+#[test]
 fn test_python_hydrates_relation_json_payloads_recursively() {
     let ir = validate(BLOG_RELATIONS_SCHEMA);
     let models = generate_all_python_models(&ir, false, 0)

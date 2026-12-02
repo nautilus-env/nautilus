@@ -91,6 +91,8 @@ pub struct RelationFilter {
     pub fk_db: String,
     /// Parent-side referenced key column name.
     pub pk_db: String,
+    /// Remaining (parent column, child column) pairs for a compound key.
+    pub additional_key_columns: Vec<(String, String)>,
     /// Child filter to apply inside the relation predicate.
     pub filter: Box<Expr>,
     /// The join table, when the relation is an implicit many-to-many.
@@ -662,8 +664,37 @@ impl Expr {
                 target_table: target_table.into(),
                 fk_db: fk_db.into(),
                 pk_db: pk_db.into(),
+                additional_key_columns: Vec::new(),
                 filter: Box::new(filter),
                 via: Some(via),
+            }),
+        }
+    }
+
+    /// Creates a relation predicate using the given (parent, child) key pairs.
+    pub fn relation_on(
+        op: RelationFilterOp,
+        field: impl Into<String>,
+        parent_table: impl Into<String>,
+        target_table: impl Into<TableName>,
+        first_key: (impl Into<String>, impl Into<String>),
+        additional_keys: &[(&str, &str)],
+        filter: Expr,
+    ) -> Self {
+        Self::Relation {
+            op,
+            relation: Box::new(RelationFilter {
+                field: field.into(),
+                parent_table: parent_table.into(),
+                target_table: target_table.into(),
+                fk_db: first_key.1.into(),
+                pk_db: first_key.0.into(),
+                additional_key_columns: additional_keys
+                    .iter()
+                    .map(|&(parent, child)| (parent.to_owned(), child.to_owned()))
+                    .collect(),
+                filter: Box::new(filter),
+                via: None,
             }),
         }
     }
@@ -677,18 +708,15 @@ impl Expr {
         pk_db: impl Into<String>,
         filter: Expr,
     ) -> Self {
-        Expr::Relation {
-            op: RelationFilterOp::Some,
-            relation: Box::new(RelationFilter {
-                field: field.into(),
-                parent_table: parent_table.into(),
-                target_table: target_table.into(),
-                fk_db: fk_db.into(),
-                pk_db: pk_db.into(),
-                filter: Box::new(filter),
-                via: None,
-            }),
-        }
+        Self::relation_on(
+            RelationFilterOp::Some,
+            field,
+            parent_table,
+            target_table,
+            (pk_db, fk_db),
+            &[],
+            filter,
+        )
     }
 
     /// Creates a relation `none` predicate.
@@ -700,18 +728,15 @@ impl Expr {
         pk_db: impl Into<String>,
         filter: Expr,
     ) -> Self {
-        Expr::Relation {
-            op: RelationFilterOp::None,
-            relation: Box::new(RelationFilter {
-                field: field.into(),
-                parent_table: parent_table.into(),
-                target_table: target_table.into(),
-                fk_db: fk_db.into(),
-                pk_db: pk_db.into(),
-                filter: Box::new(filter),
-                via: None,
-            }),
-        }
+        Self::relation_on(
+            RelationFilterOp::None,
+            field,
+            parent_table,
+            target_table,
+            (pk_db, fk_db),
+            &[],
+            filter,
+        )
     }
 
     /// Creates a relation `every` predicate.
@@ -723,18 +748,15 @@ impl Expr {
         pk_db: impl Into<String>,
         filter: Expr,
     ) -> Self {
-        Expr::Relation {
-            op: RelationFilterOp::Every,
-            relation: Box::new(RelationFilter {
-                field: field.into(),
-                parent_table: parent_table.into(),
-                target_table: target_table.into(),
-                fk_db: fk_db.into(),
-                pk_db: pk_db.into(),
-                filter: Box::new(filter),
-                via: None,
-            }),
-        }
+        Self::relation_on(
+            RelationFilterOp::Every,
+            field,
+            parent_table,
+            target_table,
+            (pk_db, fk_db),
+            &[],
+            filter,
+        )
     }
 
     /// Creates a scalar subquery expression `(SELECT ...)`.

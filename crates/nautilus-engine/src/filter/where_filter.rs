@@ -124,13 +124,7 @@ pub(super) fn parse_relation_filter(
     // An implicit many-to-many keeps its links in a table of its own, joined
     // in to reach the parent key; every other relation reads the parent key
     // straight off the child row.
-    let join_cond = || {
-        let parent_key = Expr::qualified_column(&rel.parent_table, &rel.pk_db);
-        match &rel.via {
-            Some(via) => Expr::qualified_column(&via.table.name, &via.parent_column).eq(parent_key),
-            None => Expr::qualified_column(child_table, &rel.fk_db).eq(parent_key),
-        }
-    };
+    let join_cond = || rel.correlate_child(child_table);
 
     let subquery_over = |predicate: Expr| -> Result<Select, ProtocolError> {
         let mut builder = Select::from_table(&rel.target_table);
