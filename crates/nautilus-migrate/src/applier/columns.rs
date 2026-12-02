@@ -3,10 +3,16 @@ use crate::ddl::DatabaseProvider;
 use crate::error::{MigrationError, Result};
 use crate::provider::{AlterColumnDefault, AlterColumnNullability, AlterColumnType};
 use nautilus_core::TableName;
-use nautilus_schema::ir::{DefaultValue, FieldIr};
+use nautilus_schema::ir::{ComputedKind, DefaultValue, FieldIr};
 
 impl DiffApplier<'_> {
     pub(super) fn sql_add_column(&self, table: &TableName, field: &FieldIr) -> Result<Vec<String>> {
+        if self.provider == DatabaseProvider::Sqlite
+            && matches!(field.computed, Some((_, ComputedKind::Stored)))
+        {
+            return self.sqlite_rebuild(table);
+        }
+
         let col_def = self.column_definition(table, field)?;
         let mut statements = vec![format!(
             "ALTER TABLE {} ADD COLUMN {}",

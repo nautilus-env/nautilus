@@ -151,8 +151,23 @@ impl ApplyPlan {
         if provider == DatabaseProvider::Sqlite {
             // Explicit indexes share a database-wide namespace. Drop the
             // old definitions before any rebuilt table recreates them.
-            ordered.sort_by_key(|change| {
-                !matches!(change, Change::IndexDropped { index_name, .. } if !index_name.starts_with("sqlite_autoindex_"))
+            // A STORED addition rebuilds the table, so plain ADD COLUMNs
+            // must run before it installs the complete target definition.
+            ordered.sort_by_key(|change| match change {
+                Change::IndexDropped { index_name, .. }
+                    if !index_name.starts_with("sqlite_autoindex_") =>
+                {
+                    0
+                }
+                Change::NewTable(_) => 1,
+                Change::AddedColumn { field, .. } => {
+                    if matches!(field.computed, Some((_, crate::live::ComputedKind::Stored))) {
+                        3
+                    } else {
+                        2
+                    }
+                }
+                _ => 4,
             });
         }
         let plans = ordered

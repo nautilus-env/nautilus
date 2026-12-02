@@ -828,4 +828,15 @@ fn sqlite_rebuild_does_not_insert_into_a_generated_column() {
         );
     }
 
+    let table = TableName::new("Item");
+    let mut before_add = live.clone();
+    before_add.tables.get_mut(&table).unwrap().columns.pop();
+    let adding = DiffApplier::new(DatabaseProvider::Sqlite, &ddl, &ir, &before_add);
+    let field = ir.models["Item"].find_field("total").unwrap().clone();
+    let stmts = adding
+        .sql_for(&Change::AddedColumn { table, field })
+        .unwrap();
+    assert!(stmts[0].contains("AS (price * quantity) STORED"));
+    assert!(stmts[1].starts_with("INSERT INTO"));
+    assert!(!stmts[1].contains("\"total\""));
 }
