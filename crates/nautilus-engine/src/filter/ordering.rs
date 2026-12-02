@@ -172,6 +172,7 @@ pub(crate) fn parse_group_by_order_by(
     order_value: &JsonValue,
     model: &ModelIr,
     logical_to_db: &HashMap<String, String>,
+    by_fields: &[String],
 ) -> Result<Vec<GroupByOrderItem>, ProtocolError> {
     let table = model.db_name.as_str();
     let field_types = crate::metadata::build_field_type_map(model);
@@ -226,6 +227,15 @@ pub(crate) fn parse_group_by_order_by(
                     }
                 }
                 _ => {
+                    let db_col = logical_to_db.get(key).unwrap_or(key);
+                    if !by_fields
+                        .iter()
+                        .any(|field| logical_to_db.get(field).unwrap_or(field) == db_col)
+                    {
+                        return Err(ProtocolError::InvalidParams(format!(
+                            "groupBy orderBy field '{key}' must appear in by"
+                        )));
+                    }
                     super::validate::ensure_xml_comparable(key, &field_types, "groupBy orderBy")?;
                     let dir_str = value.as_str().ok_or_else(|| {
                         ProtocolError::InvalidFilter(
@@ -233,10 +243,6 @@ pub(crate) fn parse_group_by_order_by(
                         )
                     })?;
                     let dir = parse_order_dir(dir_str)?;
-                    let db_col = logical_to_db
-                        .get(key.as_str())
-                        .cloned()
-                        .unwrap_or_else(|| key.clone());
                     orders.push(GroupByOrderItem::Column(OrderBy::new(
                         ColumnRef::qualified(table, db_col),
                         dir,

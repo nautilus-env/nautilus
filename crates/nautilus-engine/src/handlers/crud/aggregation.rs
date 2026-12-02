@@ -196,7 +196,7 @@ pub(super) async fn execute_group_by_rows(
 
     let group_orders = args
         .and_then(|value| value.get("orderBy"))
-        .map(|value| parse_group_by_order_by(value, model, logical_to_db))
+        .map(|value| parse_group_by_order_by(value, model, logical_to_db, &by_fields))
         .transpose()?
         .unwrap_or_default();
 

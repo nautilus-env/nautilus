@@ -233,6 +233,41 @@ async fn aggregate_and_group_by_validate_each_projection() {
 }
 
 #[tokio::test]
+async fn group_by_orders_by_grouped_fields_or_aggregates() {
+    let (state, _temp_dir) = sqlite_state("group-by-ordering", schema_source()).await;
+    seed_metrics(&state).await;
+    let params = |order| {
+        json!({"protocolVersion": PROTOCOL_VERSION, "model": "Metric", "args": {
+            "by": ["bucket"], "orderBy": [order], "take": 1
+        }})
+    };
+
+    let result = call_rpc_json(
+        &state,
+        QUERY_GROUP_BY,
+        params(json!({"bucket_name": "asc"})),
+    )
+    .await;
+    assert_eq!(result["data"], json!([{"bucket": "bronze"}]));
+    let result = call_rpc_json(
+        &state,
+        QUERY_GROUP_BY,
+        params(json!({"_sum": {"points": "desc"}})),
+    )
+    .await;
+    assert_eq!(result["data"], json!([{"bucket": "gold"}]));
+
+    let response =
+        call_rpc_response(&state, QUERY_GROUP_BY, params(json!({"points": "asc"}))).await;
+    let error = response.error.unwrap();
+    assert_eq!(
+        error.code,
+        ProtocolError::InvalidParams(String::new()).code()
+    );
+    assert!(error.message.contains("points"), "{}", error.message);
+}
+
+#[tokio::test]
 async fn group_by_validates_pagination_types_and_ranges() {
     let (state, _temp_dir) = sqlite_state("group-by-pagination", schema_source()).await;
     seed_metrics(&state).await;
