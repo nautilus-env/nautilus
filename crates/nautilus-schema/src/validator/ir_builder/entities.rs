@@ -44,22 +44,7 @@ impl SchemaValidator<'_> {
                     .find(|item| item.name.value == variant)?
                     .mapped_name
                     .as_deref()?;
-                let quoted = label.replace('\'', "''");
-                Some(match provider {
-                    Some("postgresql" | "postgres") if quoted.contains('\\') => {
-                        format!("E'{}'", quoted.replace('\\', "\\\\"))
-                    }
-                    Some("mysql") if label.contains('\\') => {
-                        use std::fmt::Write;
-                        let mut literal = "_utf8mb4 X'".to_owned();
-                        for byte in label.bytes() {
-                            write!(literal, "{byte:02x}").expect("writing to a string cannot fail");
-                        }
-                        literal.push('\'');
-                        literal
-                    }
-                    _ => format!("'{quoted}'"),
-                })
+                Some(crate::sql_expr::quote_sql_string(label, provider))
             },
         )
     }

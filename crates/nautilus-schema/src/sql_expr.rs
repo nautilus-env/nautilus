@@ -3,12 +3,13 @@
 //!
 //! The parser operates on tokens already produced by the schema [`Lexer`](crate::Lexer) and
 //! builds a small AST ([`SqlExpr`]) via recursive descent with operator
-//! precedence climbing.  The AST implements [`Display`](std::fmt::Display) so it can be
-//! round-tripped back to SQL text.
+//! precedence climbing. [`Display`](std::fmt::Display) renders schema text, and
+//! [`SqlExpr::to_sql_mapped`] renders SQL.
 
-use std::fmt;
+use std::fmt::{self, Write};
 
 use crate::error::{Result, SchemaError};
+use crate::lexer::quote_schema_string;
 use crate::span::Span;
 use crate::token::{Token, TokenKind};
 /// A binary operator in a SQL expression.
@@ -107,12 +108,14 @@ impl fmt::Display for SqlExpr {
         match self {
             SqlExpr::Ident(name) => write!(f, "{}", name),
             SqlExpr::Number(n) => write!(f, "{}", n),
-            SqlExpr::StringLit(s) => write!(f, "\"{}\"", s),
+            SqlExpr::StringLit(s) => f.write_str(&quote_schema_string(s, '"')),
             SqlExpr::Bool(b) => write!(f, "{}", b),
             SqlExpr::BinaryOp { left, op, right } => {
                 write!(f, "{} {} {}", left, op, right)
             }
-            SqlExpr::UnaryOp { op, operand } => write!(f, "{}{}", op, operand),
+            SqlExpr::UnaryOp { op, operand } => {
+                write!(f, "{op}{}{operand}", unary_spacing(operand))
+            }
             SqlExpr::FnCall { name, args } => {
                 write!(f, "{}(", name)?;
                 for (i, arg) in args.iter().enumerate() {
@@ -135,27 +138,83 @@ impl SqlExpr {
     where
         F: Fn(&str) -> String,
     {
+        self.to_provider_sql_mapped(None, map_field)
+    }
+
+    pub(crate) fn to_provider_sql_mapped<F>(&self, provider: Option<&str>, map_field: &F) -> String
+    where
+        F: Fn(&str) -> String,
+    {
+        let render = |expr: &Self| expr.to_provider_sql_mapped(provider, map_field);
         match self {
             SqlExpr::Ident(name) => map_field(name),
             SqlExpr::Number(n) => n.clone(),
-            SqlExpr::StringLit(s) => format!("\"{}\"", s),
+            SqlExpr::StringLit(s) => {
+                if provider == Some("mysql")
+                    && s.chars()
+                        .any(|ch| matches!(ch, '\\' | '\'') || ch.is_control())
+                {
+                    // MySQL serializes literal strings in generated expressions and reparses
+                    // them under the session SQL mode. Decode special bytes at evaluation.
+                    format!("CONVERT(UNHEX('{}') USING utf8mb4)", hex_bytes(s))
+                } else {
+                    quote_sql_string(s, provider)
+                }
+            }
             SqlExpr::Bool(b) => b.to_string(),
-            SqlExpr::BinaryOp { left, op, right } => format!(
-                "{} {} {}",
-                left.to_sql_mapped(map_field),
-                op,
-                right.to_sql_mapped(map_field)
-            ),
+            SqlExpr::BinaryOp {
+                left,
+                op: BinOp::Concat,
+                right,
+            } if provider == Some("mysql") => {
+                format!("CONCAT({}, {})", render(left), render(right))
+            }
+            SqlExpr::BinaryOp { left, op, right } => {
+                format!("{} {} {}", render(left), op, render(right))
+            }
             SqlExpr::UnaryOp { op, operand } => {
-                format!("{}{}", op, operand.to_sql_mapped(map_field))
+                format!("{op}{}{}", unary_spacing(operand), render(operand))
             }
             SqlExpr::FnCall { name, args } => {
-                let args_s: Vec<String> = args.iter().map(|a| a.to_sql_mapped(map_field)).collect();
+                let args_s: Vec<String> = args.iter().map(render).collect();
                 format!("{}({})", name, args_s.join(", "))
             }
-            SqlExpr::Paren(inner) => format!("({})", inner.to_sql_mapped(map_field)),
+            SqlExpr::Paren(inner) => format!("({})", render(inner)),
         }
     }
+}
+
+fn unary_spacing(operand: &SqlExpr) -> &str {
+    // Two adjacent minus signs would start a SQL comment.
+    if matches!(operand, SqlExpr::UnaryOp { .. }) {
+        " "
+    } else {
+        ""
+    }
+}
+
+pub(crate) fn quote_sql_string(value: &str, provider: Option<&str>) -> String {
+    if value.contains('\\') {
+        match provider {
+            Some("postgresql" | "postgres") => {
+                return format!("E'{}'", value.replace('\\', "\\\\").replace('\'', "''"));
+            }
+            Some("mysql") => {
+                // Hex literals have the same meaning with either MySQL backslash mode.
+                return format!("_utf8mb4 X'{}'", hex_bytes(value));
+            }
+            _ => {}
+        }
+    }
+    format!("'{}'", value.replace('\'', "''"))
+}
+
+fn hex_bytes(value: &str) -> String {
+    let mut hex = String::with_capacity(value.len() * 2);
+    for byte in value.bytes() {
+        write!(hex, "{byte:02x}").expect("writing to a string cannot fail");
+    }
+    hex
 }
 /// Recursive-descent parser that converts a slice of schema tokens into a
 /// [`SqlExpr`] tree.

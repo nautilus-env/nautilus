@@ -4,9 +4,11 @@
 use nautilus_schema::bool_expr::BoolExpr;
 use nautilus_schema::{Lexer, Span, TokenKind};
 
+use crate::provider::DatabaseProvider;
+
 use super::sql_text::{
     collapse_whitespace, convert_any_array_to_in, convert_in_parens_to_brackets,
-    strip_all_outer_parens, strip_casts, strip_numeric_paren_literals,
+    quoted_sql_prefix_len, strip_all_outer_parens, strip_casts, strip_numeric_paren_literals,
     unquote_numeric_cast_literals,
 };
 
@@ -288,12 +290,89 @@ fn unparenthesized(expr: &BoolExpr) -> &BoolExpr {
 ///   - MySQL lower-cases and may rewrite operator spacing
 ///   - SQLite preserves the original expression mostly as-is
 ///
-/// We canonicalise by: lower-casing, stripping all `::type` casts (PG),
-/// collapsing whitespace, and stripping balanced outer parentheses.
-pub(crate) fn normalize_generated_expr(s: &str) -> String {
-    let s = strip_casts(&s.to_lowercase());
-    let s = collapse_whitespace(&s);
-    strip_all_outer_parens(s.trim())
+pub(crate) fn normalize_generated_expr(s: &str, provider: DatabaseProvider) -> String {
+    let sql = match provider {
+        DatabaseProvider::Postgres => strip_casts(s),
+        DatabaseProvider::Mysql => unescape_mysql_expression(s),
+        DatabaseProvider::Sqlite => s.to_owned(),
+    };
+    let sql = strip_all_outer_parens(sql.trim());
+    let mut rest = sql.as_str();
+    let mut canonical = String::with_capacity(sql.len());
+    while let Some(index) = rest.find(['\'', '"', '`']) {
+        let prefix = &rest[..index];
+        rest = &rest[index..];
+        let quote = rest.as_bytes()[0];
+        let pg_escape = provider == DatabaseProvider::Postgres
+            && quote == b'\''
+            && prefix.ends_with(['E', 'e']);
+        let mysql_escape = provider == DatabaseProvider::Mysql && quote == b'\'';
+        let len = quoted_sql_prefix_len(rest, pg_escape || mysql_escape);
+        let token = &rest[..len];
+        rest = &rest[len..];
+        if (pg_escape || mysql_escape) && token.len() >= 2 && token.ends_with('\'') {
+            let prefix = if pg_escape {
+                &prefix[..prefix.len() - 1]
+            } else {
+                prefix
+            };
+            push_generated_sql(&mut canonical, prefix);
+            let value = decode_escaped_literal(&token[1..token.len() - 1]);
+            push_canonical_literal(&mut canonical, &value);
+        } else {
+            push_generated_sql(&mut canonical, prefix);
+            if provider == DatabaseProvider::Mysql
+                && let Some(name) = token.strip_prefix('`').and_then(|s| s.strip_suffix('`'))
+                && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+            {
+                canonical.push_str(&name.to_lowercase());
+            } else {
+                canonical.push_str(token);
+            }
+        }
+    }
+    push_generated_sql(&mut canonical, rest);
+    canonical
+}
+
+fn push_generated_sql(sql: &mut String, text: &str) {
+    sql.extend(
+        text.chars()
+            .filter(|c| !c.is_whitespace())
+            .flat_map(char::to_lowercase),
+    );
+}
+
+fn decode_escaped_literal(body: &str) -> String {
+    let mut value = String::with_capacity(body.len());
+    let mut chars = body.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '\'' && chars.next_if_eq(&'\'').is_some() {
+            value.push('\'');
+        } else if ch == '\\'
+            && let Some(escaped) = chars.next()
+        {
+            match escaped {
+                '\\' | '\'' | '"' => value.push(escaped),
+                'n' => value.push('\n'),
+                'r' => value.push('\r'),
+                't' => value.push('\t'),
+                other => {
+                    value.push('\\');
+                    value.push(other);
+                }
+            }
+        } else {
+            value.push(ch);
+        }
+    }
+    value
+}
+
+fn push_canonical_literal(sql: &mut String, value: &str) {
+    sql.push('\'');
+    sql.push_str(&value.replace('\'', "''"));
+    sql.push('\'');
 }
 
 #[cfg(test)]
@@ -425,17 +504,45 @@ mod tests {
     #[test]
     fn normalize_generated_expr_strips_pg_casts() {
         assert_eq!(
-            normalize_generated_expr("(first_name || (' '::text) || last_name)"),
-            "first_name || (' ') || last_name"
+            normalize_generated_expr(
+                "(first_name || (' '::text) || last_name)",
+                DatabaseProvider::Postgres
+            ),
+            "first_name||(' ')||last_name"
         );
     }
 
     #[test]
     fn normalize_generated_expr_strips_outer_parens() {
         assert_eq!(
-            normalize_generated_expr("((price * quantity))"),
-            "price * quantity"
+            normalize_generated_expr("((price * quantity))", DatabaseProvider::Postgres),
+            "price*quantity"
         );
+    }
+
+    #[test]
+    fn computed_literal_spellings_compare_by_value() {
+        for (provider, catalog, declared) in [
+            (
+                DatabaseProvider::Postgres,
+                r"('C:\dir'::text || 'Suffix'::text)",
+                r"E'C:\\dir' || 'Suffix'",
+            ),
+            (
+                DatabaseProvider::Mysql,
+                r"concat(convert(unhex(_utf8mb4\'433a5c646972\') using utf8mb4),_utf8mb4\'Suffix\')",
+                "CONCAT(CONVERT(UNHEX('433a5c646972') USING utf8mb4), 'Suffix')",
+            ),
+        ] {
+            assert_eq!(
+                normalize_generated_expr(catalog, provider),
+                normalize_generated_expr(declared, provider)
+            );
+            assert_ne!(
+                normalize_generated_expr(catalog, provider),
+                normalize_generated_expr(&declared.replace("Suffix", "suffix"), provider)
+            );
+        }
     }
 
     #[test]

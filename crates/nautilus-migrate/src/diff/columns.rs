@@ -147,11 +147,11 @@ impl DiffAccumulator {
             let target_expr = field
                 .computed
                 .as_ref()
-                .map(|(expr, _)| normalize_generated_expr(expr));
+                .map(|(expr, _)| normalize_generated_expr(expr, self.provider));
             let live_expr = live_col
                 .generated_expr
                 .as_deref()
-                .map(normalize_generated_expr);
+                .map(|expr| normalize_generated_expr(expr, self.provider));
             if target_expr != live_expr {
                 self.changes.push(Change::ComputedExprChanged {
                     table: table_name.clone(),

@@ -118,6 +118,20 @@ model Item {
 }
 
 #[test]
+fn formatting_preserves_computed_string_literals() {
+    let output = round_trip(
+        r#"model Item {
+  id Int @id
+  label String @computed('C:\\dir' || ' "q" ', Stored)
+}"#,
+    );
+    assert!(
+        output.contains(r#"@computed("C:\\dir" || " \"q\" ", Stored)"#),
+        "{output}"
+    );
+}
+
+#[test]
 fn test_format_relation() {
     let source = r#"model Post {
   id       Int  @id

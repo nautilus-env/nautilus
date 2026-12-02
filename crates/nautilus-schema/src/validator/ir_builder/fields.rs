@@ -25,20 +25,13 @@ impl SchemaValidator<'_> {
             .iter()
             .any(|a| matches!(a, FieldAttribute::UpdatedAt { .. }));
 
-        let field_name_map: std::collections::HashMap<String, String> = model
-            .fields
-            .iter()
-            .map(|f| (f.name.value.clone(), f.column_name().to_string()))
-            .collect();
+        let datasource_provider = self.schema.datasource().and_then(|ds| ds.provider());
 
         let computed = field.attributes.iter().find_map(|a| {
             if let FieldAttribute::Computed { expr, kind, .. } = a {
                 Some((
-                    expr.to_sql_mapped(&|name: &str| {
-                        field_name_map
-                            .get(name)
-                            .cloned()
-                            .unwrap_or_else(|| name.to_string())
+                    expr.to_provider_sql_mapped(datasource_provider, &|name| {
+                        self.sql_column_reference(model, name)
                     }),
                     *kind,
                 ))
@@ -70,10 +63,6 @@ impl SchemaValidator<'_> {
             ));
         }
 
-        let datasource_provider = self
-            .schema
-            .datasource()
-            .and_then(|datasource| datasource.provider());
         self.validate_composite_storage_strategy(
             field,
             &field_type,

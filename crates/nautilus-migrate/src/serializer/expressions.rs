@@ -262,7 +262,7 @@ fn render_sql_expr_with_field_map(expr: &SqlExpr, field_map: &HashMap<String, St
     match expr {
         SqlExpr::Ident(name) => field_map.get(name).cloned().unwrap_or_else(|| name.clone()),
         SqlExpr::Number(n) => n.clone(),
-        SqlExpr::StringLit(s) => format!("\"{}\"", s),
+        SqlExpr::StringLit(s) => format!("\"{}\"", escape_schema_string(s)),
         SqlExpr::Bool(b) => b.to_string(),
         SqlExpr::BinaryOp { left, op, right } => format!(
             "{} {} {}",

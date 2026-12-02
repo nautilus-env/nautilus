@@ -1164,6 +1164,47 @@ fn required_computed_column_is_not_null_on_every_provider() {
 }
 
 #[test]
+fn computed_columns_render_identifiers_and_string_literals_for_the_provider() {
+    for (provider, source_name, expression, escaped) in [
+        (
+            DatabaseProvider::Sqlite,
+            "sqlite",
+            r#""first name" || 'O''Reilly'"#,
+            r#"'C:\dir'"#,
+        ),
+        (
+            DatabaseProvider::Postgres,
+            "postgresql",
+            r#""first name" || 'O''Reilly'"#,
+            r#"E'C:\\dir'"#,
+        ),
+        (
+            DatabaseProvider::Mysql,
+            "mysql",
+            "CONCAT(`first name`, CONVERT(UNHEX('4f275265696c6c79') USING utf8mb4))",
+            "CONVERT(UNHEX('433a5c646972') USING utf8mb4)",
+        ),
+    ] {
+        let source = format!(
+            r#"
+datasource db {{
+  provider = "{source_name}"
+  url = env("DATABASE_URL")
+}}
+model Person {{
+  id Int @id
+  first String @map("first name")
+  tagged String @computed(first || 'O''Reilly', Stored)
+  path String @computed('C:\\dir', Stored)
+}}"#
+        );
+        let sql = create_table_sql(provider, &source);
+        assert!(sql.contains(&format!("AS ({expression})")), "{sql}");
+        assert!(sql.contains(&format!("AS ({escaped})")), "{sql}");
+    }
+}
+
+#[test]
 fn the_new_scalars_get_a_column_type_per_provider() {
     let portable = r#"
 model Shift {

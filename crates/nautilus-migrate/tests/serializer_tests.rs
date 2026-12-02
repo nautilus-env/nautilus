@@ -838,7 +838,7 @@ fn serialises_and_reparses_computed_column_with_sql_string_literal() {
 
     assert!(matches!(
         &display_name.computed,
-        Some((expr, ComputedKind::Stored)) if expr == "first_name || \" \" || last_name"
+        Some((expr, ComputedKind::Stored)) if expr == "first_name || ' ' || last_name"
     ));
 }
 
