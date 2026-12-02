@@ -64,7 +64,9 @@ impl<'a> DiffApplier<'a> {
         let statements = self.sql_for(change)?;
         let transaction = match change {
             Change::AlterEnum {
-                removed_variants, ..
+                removed_variants,
+                reordered: false,
+                ..
             } if self.provider == DatabaseProvider::Postgres && removed_variants.is_empty() => {
                 TransactionRequirement::Standalone
             }
@@ -186,8 +188,9 @@ impl<'a> DiffApplier<'a> {
                 name,
                 added_variants,
                 removed_variants,
+                reordered,
             } => self.sql_for_user_type(|this| {
-                this.sql_alter_enum(name, added_variants, removed_variants)
+                this.sql_alter_enum(name, added_variants, removed_variants, *reordered)
             }),
 
             Change::CreateExtension { name, schema } => self.sql_for_user_type(|this| {

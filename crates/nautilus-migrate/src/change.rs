@@ -224,6 +224,8 @@ pub enum Change {
         added_variants: Vec<String>,
         /// Variants present in live but not in target (to be removed).
         removed_variants: Vec<String>,
+        /// Retained variants changed their relative order.
+        reordered: bool,
     },
 
     /// A foreign-key constraint is present in the target schema but absent from
@@ -529,8 +531,14 @@ impl Change {
                 name,
                 added_variants,
                 removed_variants,
+                reordered,
             } => {
-                let annotation = if removed_variants.is_empty() {
+                let annotation = if *reordered && removed_variants.is_empty() {
+                    format!(
+                        "REORDER ENUM: +{} variant(s) (recreate type)",
+                        added_variants.len()
+                    )
+                } else if removed_variants.is_empty() {
                     format!("ADD VALUE {} variant(s) (safe)", added_variants.len())
                 } else {
                     format!(

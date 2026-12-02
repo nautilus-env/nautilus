@@ -152,7 +152,17 @@ impl DiffAccumulator {
                 .cloned()
                 .collect();
 
-            if added.is_empty() && removed.is_empty() {
+            let retained_in_live_order = live_variants
+                .iter()
+                .map(String::as_str)
+                .filter(|label| target_variants.contains(label));
+            let retained_in_target_order = target_variants
+                .iter()
+                .copied()
+                .filter(|label| live_variants.iter().any(|live| live == label));
+            let reordered = !retained_in_live_order.eq(retained_in_target_order);
+
+            if added.is_empty() && removed.is_empty() && !reordered {
                 continue;
             }
 
@@ -161,6 +171,7 @@ impl DiffAccumulator {
                 name: db_name,
                 added_variants: added,
                 removed_variants: removed,
+                reordered,
             };
             if destructive {
                 self.post_type.push(change);

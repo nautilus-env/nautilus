@@ -72,36 +72,51 @@ impl DiffApplier<'_> {
 
     /// Alter an enum type.
     ///
-    /// Adding variants is a cheap `ADD VALUE`.  Removing them is not supported
-    /// by PostgreSQL, so the type is renamed, recreated, every dependent column
-    /// is cast across via `text`, and the old type is dropped.
+    /// Adding variants preserves the existing type. Removing or reordering
+    /// variants recreates it and casts dependent columns across via text.
     pub(super) fn sql_alter_enum(
         &self,
         name: &str,
         added_variants: &[String],
         removed_variants: &[String],
+        reordered: bool,
     ) -> Result<Vec<String>> {
-        if removed_variants.is_empty() {
-            return Ok(added_variants
-                .iter()
-                .map(|v| {
-                    format!(
-                        "ALTER TYPE {} ADD VALUE IF NOT EXISTS {}",
-                        self.type_q(name),
-                        crate::utils::quote_enum_label(self.ddl.provider(), v)
-                    )
-                })
-                .collect());
-        }
-
         let enum_def = self
             .schema
             .enums
             .values()
-            .find(|e| e.logical_name.eq_ignore_ascii_case(name))
-            .ok_or_else(|| {
-                MigrationError::Other(format!("Enum definition not found for '{}'", name))
-            })?;
+            .find(|e| e.logical_name.eq_ignore_ascii_case(name));
+        if removed_variants.is_empty() && !reordered {
+            let target_order: Vec<_> = enum_def
+                .into_iter()
+                .flat_map(|def| def.db_variants())
+                .collect();
+            let live_order = self.live.enums.get(name).map_or(&[][..], Vec::as_slice);
+            let quote = |label: &str| crate::utils::quote_enum_label(self.ddl.provider(), label);
+            return Ok(added_variants
+                .iter()
+                .map(|v| {
+                    let mut statement = format!(
+                        "ALTER TYPE {} ADD VALUE IF NOT EXISTS {}",
+                        self.type_q(name),
+                        quote(v)
+                    );
+                    if let Some(position) = target_order.iter().position(|label| label == v)
+                        && let Some(next) = target_order[position + 1..]
+                            .iter()
+                            .find(|label| live_order.iter().any(|live| live == **label))
+                    {
+                        statement.push_str(" BEFORE ");
+                        statement.push_str(&quote(next));
+                    }
+                    statement
+                })
+                .collect());
+        }
+
+        let enum_def = enum_def.ok_or_else(|| {
+            MigrationError::Other(format!("Enum definition not found for '{}'", name))
+        })?;
 
         let old_name = format!("{}_old", name);
         let variants_sql = enum_def

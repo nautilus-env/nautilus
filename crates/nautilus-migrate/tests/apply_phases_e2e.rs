@@ -93,6 +93,7 @@ fn generated_failure_plan(
             name: name.into(),
             added_variants: vec!["blue".into()],
             removed_variants: vec![],
+            reordered: false,
         });
     }
     changes.push(Change::NewTable(schema.models["Kept"].clone()));

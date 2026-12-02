@@ -4,7 +4,7 @@ use nautilus_core::TableName;
 use nautilus_migrate::live::{ComputedKind, LiveColumn, LiveTable};
 use nautilus_migrate::{
     ApplyFailure, ApplyPlan, Change, DatabaseProvider, DdlGenerator, DiffApplier, GroupStatus,
-    LiveSchema, MigrationFileStore, RollbackBehavior, TransactionRequirement,
+    LiveSchema, MigrationFileStore, RollbackBehavior, SchemaDiff, TransactionRequirement,
 };
 
 fn plan(provider: DatabaseProvider, changes: &[Change]) -> ApplyPlan {
@@ -71,6 +71,78 @@ fn dropping_a_computed_column_preserves_its_expression_and_storage_in_down_sql()
 }
 
 #[test]
+fn postgres_enum_plans_follow_the_order_of_mapped_labels() {
+    let target = common::parse(
+        r#"
+enum Stage {
+  FIRST @map("first")
+  LOW @map("low")
+  MEDIUM @map("medium")
+  MID_HIGH @map("mid high")
+  HIGH @map("high")
+  LAST @map("last")
+}
+model Job { id Int @id stage Stage }
+"#,
+    )
+    .unwrap();
+    let provider = DatabaseProvider::Postgres;
+    let ddl = DdlGenerator::new(provider);
+    let mut live = LiveSchema::default();
+    live.enums
+        .insert("stage".into(), vec!["low".into(), "high".into()]);
+    let changes = SchemaDiff::compute(&live, &target, provider);
+    let added = changes
+        .iter()
+        .find(|change| matches!(change, Change::AlterEnum { .. }))
+        .unwrap();
+    let change = DiffApplier::new(provider, &ddl, &target, &live)
+        .plan_for(added)
+        .unwrap();
+    let plan = ApplyPlan::from_changes(provider, vec![change]);
+    assert_eq!(
+        plan.phases()[0].transaction(),
+        TransactionRequirement::Standalone
+    );
+    assert_eq!(
+        plan.statements(),
+        [
+            "ALTER TYPE \"stage\" ADD VALUE IF NOT EXISTS 'first' BEFORE 'low'",
+            "ALTER TYPE \"stage\" ADD VALUE IF NOT EXISTS 'medium' BEFORE 'high'",
+            "ALTER TYPE \"stage\" ADD VALUE IF NOT EXISTS 'mid high' BEFORE 'high'",
+            "ALTER TYPE \"stage\" ADD VALUE IF NOT EXISTS 'last'",
+        ]
+    );
+
+    live.enums.get_mut("stage").unwrap().reverse();
+    let changes = SchemaDiff::compute(&live, &target, provider);
+    let reordered = changes
+        .iter()
+        .find(|change| {
+            matches!(
+                change,
+                Change::AlterEnum {
+                    reordered: true,
+                    ..
+                }
+            )
+        })
+        .unwrap();
+    let change = DiffApplier::new(provider, &ddl, &target, &live)
+        .plan_for(reordered)
+        .unwrap();
+    let plan = ApplyPlan::from_changes(provider, vec![change]);
+    assert_eq!(
+        plan.phases()[0].transaction(),
+        TransactionRequirement::Shared
+    );
+    assert_eq!(
+        plan.statements()[1],
+        "CREATE TYPE \"stage\" AS ENUM ('first', 'low', 'medium', 'mid high', 'high', 'last')"
+    );
+}
+
+#[test]
 fn enum_phases_keep_change_origin_and_partial_outcomes_across_file_export() {
     let plan = plan(
         DatabaseProvider::Postgres,
@@ -80,6 +152,7 @@ fn enum_phases_keep_change_origin_and_partial_outcomes_across_file_export() {
                 name: "shade".into(),
                 added_variants: vec!["blue".into(), "green".into()],
                 removed_variants: vec![],
+                reordered: false,
             },
             Change::DefaultChanged {
                 table: TableName::new("Box"),
@@ -224,6 +297,7 @@ fn unsupported_user_types_remain_no_op_changes() {
             name: "shade".into(),
             added_variants: vec!["blue".into()],
             removed_variants: vec![],
+            reordered: false,
         }],
     );
     assert!(plan.statements().is_empty());
