@@ -13,13 +13,13 @@ use nautilus_protocol::{
 };
 use nautilus_schema::ir::ModelIr;
 
-use super::read_back::{current_rows_filter, mutation_key_batch_size, mysql_relation_filter};
+use super::read_back::{current_rows_filter, mutation_key_batch_size, mysql_needs_locked_targets};
 use crate::conversion::{count_result, mutation_result};
 use crate::handlers::crud::common::{
     MutationResultData, ensure_single_record_filter, execute_mutation_result, left_out_columns,
     parse_optional_model_filter,
 };
-use crate::handlers::crud::read::{find_rows_by_expr, find_rows_for_update};
+use crate::handlers::crud::read::find_rows_for_update;
 use crate::handlers::{get_writable_model_or_error, parse_params};
 use crate::state::EngineState;
 
@@ -34,10 +34,10 @@ pub(in crate::handlers::crud) async fn execute_delete(
 
     let qualified_filter = parse_optional_model_filter(state, model, &params.filter)?;
 
-    if let Some(filter) = mysql_relation_filter(state, qualified_filter.as_ref()) {
+    if mysql_needs_locked_targets(state, qualified_filter.as_ref(), params.return_data) {
         return state
             .atomically(tx_id.as_deref(), |tx| async move {
-                let rows = find_rows_for_update(state, model, filter.clone(), None, &tx).await?;
+                let rows = find_rows_for_update(state, model, qualified_filter, None, &tx).await?;
                 let mut affected = 0;
                 for batch in rows.chunks(mutation_key_batch_size(state, model)) {
                     let Some(keys) = current_rows_filter(state, model, batch)? else {
@@ -56,27 +56,16 @@ pub(in crate::handlers::crud) async fn execute_delete(
     }
 
     let returns_inline = params.return_data && state.dialect().supports_returning();
-    let sql = render_delete(state, model, qualified_filter.clone(), returns_inline)?;
-
-    if returns_inline || !params.return_data {
-        return execute_mutation_result(
-            state,
-            &sql,
-            "Delete",
-            tx_id.as_deref(),
-            metadata.scalar_hints(),
-            returns_inline,
-        )
-        .await;
-    }
-
-    state
-        .in_transaction(tx_id.as_deref(), |tx| async move {
-            let rows = find_rows_by_expr(state, model, qualified_filter, None, Some(&tx)).await?;
-            state.execute_affected_on(&sql, "Delete", Some(&tx)).await?;
-            Ok(MutationResultData::Rows(rows))
-        })
-        .await
+    let sql = render_delete(state, model, qualified_filter, returns_inline)?;
+    execute_mutation_result(
+        state,
+        &sql,
+        "Delete",
+        tx_id.as_deref(),
+        metadata.scalar_hints(),
+        returns_inline,
+    )
+    .await
 }
 
 fn render_delete(

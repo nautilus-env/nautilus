@@ -4,6 +4,8 @@
 //! rollback. Reusing one pooled connection verifies that subsequent transactions
 //! return to default isolation while preserving only committed writes.
 
+#[allow(dead_code)]
+mod common;
 #[path = "../../nautilus-connector/tests/common/mysql_isolation.rs"]
 mod mysql_isolation;
 
@@ -12,7 +14,9 @@ use std::time::Duration;
 use nautilus_connector::ConnectorPoolOptions;
 use nautilus_dialect::Sql;
 use nautilus_engine::{EngineState, state::DatabaseClient};
-use nautilus_protocol::IsolationLevel;
+use nautilus_migrate::{DatabaseProvider, DdlGenerator};
+use nautilus_protocol::{IsolationLevel, PROTOCOL_VERSION};
+use serde_json::json;
 
 #[tokio::test]
 #[ignore = "requires dedicated MySQL with performance_schema access via MYSQL_URL"]
@@ -24,6 +28,7 @@ datasource db {
   provider = "mysql"
   url = env("DATABASE_URL")
 }
+
 model Probe {
   id Int @id
 }
@@ -92,4 +97,84 @@ model Probe {
             assert_eq!(mysql_isolation::connection_id(pool).await, id);
         }
     }
+}
+
+#[tokio::test]
+#[ignore = "requires MySQL; set NAUTILUS_TEST_MYSQL_URL"]
+async fn mysql_returning_uses_current_rows_that_match_the_write() {
+    let url = std::env::var("NAUTILUS_TEST_MYSQL_URL").expect("set NAUTILUS_TEST_MYSQL_URL");
+    let table = format!("mutation_targets_{}", uuid::Uuid::new_v4().simple());
+    let ir = common::parse_ir(&format!(
+        r#"datasource db {{
+  provider = "mysql"
+  url = env("DATABASE_URL")
+}}
+model Item {{
+  id Int @id
+  label String
+  @@map("{table}")
+}}"#
+    ));
+    let ddl = DdlGenerator::new(DatabaseProvider::Mysql)
+        .generate_create_tables(&ir)
+        .unwrap();
+    let state = EngineState::new(ir, url, None).await.unwrap();
+    state.execute_ddl_sql(ddl).await.unwrap();
+    state
+        .execute_affected_on(
+            &Sql::new(
+                format!("INSERT INTO `{table}` VALUES (1, 'before')"),
+                vec![],
+            ),
+            "seed row",
+            None,
+        )
+        .await
+        .unwrap();
+
+    let tx = "repeatable-read";
+    state
+        .begin_transaction(
+            tx.into(),
+            Duration::from_secs(10),
+            Some(IsolationLevel::RepeatableRead),
+        )
+        .await
+        .unwrap();
+    let read = common::call_rpc_json(&state, "query.findUnique", json!({
+        "protocolVersion": PROTOCOL_VERSION, "model": "Item", "transactionId": tx, "filter": {"id": 1},
+    })).await;
+    assert_eq!(read["data"][0][format!("{table}__label")], "before");
+    state
+        .execute_affected_on(
+            &Sql::new(format!("UPDATE `{table}` SET label = 'after'"), vec![]),
+            "commit competing update",
+            None,
+        )
+        .await
+        .unwrap();
+
+    for method in ["query.update", "query.delete"] {
+        let mut params = json!({
+            "protocolVersion": PROTOCOL_VERSION, "model": "Item", "transactionId": tx,
+            "filter": {"label": "before"}, "returnData": true,
+        });
+        if method == "query.update" {
+            params["data"] = json!({"label": "wrong"});
+        }
+        let result = common::call_rpc_json(&state, method, params).await;
+        assert_eq!(result["count"], 0, "{method}");
+        assert_eq!(result["data"], json!([]), "{method}");
+    }
+    state.commit_transaction(tx).await.unwrap();
+
+    let deleted = common::call_rpc_json(&state, "query.delete", json!({
+        "protocolVersion": PROTOCOL_VERSION, "model": "Item", "filter": {"id": 1}, "returnData": true,
+    })).await;
+    assert_eq!(deleted["count"], 1);
+    assert_eq!(deleted["data"][0][format!("{table}__label")], "after");
+    state
+        .execute_ddl_sql(vec![format!("DROP TABLE `{table}`")])
+        .await
+        .unwrap();
 }

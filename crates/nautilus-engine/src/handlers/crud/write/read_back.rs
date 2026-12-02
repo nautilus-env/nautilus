@@ -169,7 +169,7 @@ pub(super) fn current_rows_filter(
     updated_rows_filter(state, model, rows, &JsonMap::new())
 }
 
-pub(super) fn has_relation_filter(expr: &Expr) -> bool {
+fn has_relation_filter(expr: &Expr) -> bool {
     match expr {
         Expr::Exists(_) | Expr::NotExists(_) => true,
         Expr::Binary { left, right, .. } => has_relation_filter(left) || has_relation_filter(right),
@@ -178,11 +178,13 @@ pub(super) fn has_relation_filter(expr: &Expr) -> bool {
     }
 }
 
-pub(super) fn mysql_relation_filter<'a>(
+pub(super) fn mysql_needs_locked_targets(
     state: &EngineState,
-    filter: Option<&'a Expr>,
-) -> Option<&'a Expr> {
-    filter.filter(|expr| state.provider() == DatabaseProvider::Mysql && has_relation_filter(expr))
+    filter: Option<&Expr>,
+    return_data: bool,
+) -> bool {
+    state.provider() == DatabaseProvider::Mysql
+        && (return_data || filter.is_some_and(has_relation_filter))
 }
 
 pub(super) fn mutation_key_batch_size(state: &EngineState, model: &ModelIr) -> usize {

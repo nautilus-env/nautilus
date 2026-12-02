@@ -247,7 +247,7 @@ async fn mysql_upsert(
     } else {
         update_assignments(state, model, update)?
     };
-    let selected = find_rows_for_update(state, model, filter.clone(), Some(1), tx).await?;
+    let selected = find_rows_for_update(state, model, Some(filter.clone()), Some(1), tx).await?;
     if !selected.is_empty() {
         if assignments.is_empty() {
             return Ok(if return_data {
@@ -272,7 +272,9 @@ async fn mysql_upsert(
         .execute_affected_on(&insert, "Insert", Some(tx))
         .await?;
     Ok(if return_data {
-        MutationResultData::Rows(find_rows_for_update(state, model, filter, Some(1), tx).await?)
+        MutationResultData::Rows(
+            find_rows_for_update(state, model, Some(filter), Some(1), tx).await?,
+        )
     } else {
         MutationResultData::Count(count as usize)
     })

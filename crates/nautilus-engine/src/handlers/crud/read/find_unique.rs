@@ -369,12 +369,11 @@ pub(in crate::handlers::crud) async fn find_all_rows_by_filter(
 pub(in crate::handlers::crud) async fn find_rows_for_update(
     state: &EngineState,
     model: &ModelIr,
-    filter: Expr,
+    filter: Option<Expr>,
     limit: Option<i32>,
     tx_id: &str,
 ) -> Result<Vec<Row>, ProtocolError> {
-    let (mut sql, hints) =
-        build_scalar_select(state, model, Some(filter), Projection::Every, limit)?;
+    let (mut sql, hints) = build_scalar_select(state, model, filter, Projection::Every, limit)?;
     sql.sql.text.push_str(" FOR UPDATE");
     normalize_rows_with_hints(
         state.execute_output_on(&sql, "Query", Some(tx_id)).await?,

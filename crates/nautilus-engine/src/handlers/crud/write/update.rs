@@ -10,6 +10,7 @@
 use nautilus_connector::Row;
 use nautilus_core::{Assignment, ColumnMarker, Expr, Update, UpdateCapacity};
 use nautilus_dialect::SqlOutput;
+use nautilus_migrate::DatabaseProvider;
 use nautilus_protocol::{
     ProtocolError, ResultJson, RowFormat, RpcRequest, UpdateManyParams, UpdateParams,
     check_protocol_version,
@@ -19,7 +20,7 @@ use serde_json::{Map as JsonMap, Value as JsonValue};
 
 use super::input::{ensure_known_data_keys, update_assignments};
 use super::read_back::{
-    current_rows_filter, mutation_key_batch_size, mysql_relation_filter, updated_rows_filter,
+    current_rows_filter, mutation_key_batch_size, mysql_needs_locked_targets, updated_rows_filter,
 };
 use crate::conversion::{count_result, mutation_result};
 use crate::handlers::crud::common::{
@@ -48,11 +49,12 @@ async fn update_rows(
 
     let assignments = update_assignments(state, model, data_obj)?;
     if !assignments.is_empty()
-        && let Some(filter) = mysql_relation_filter(state, qualified_filter.as_ref())
+        && mysql_needs_locked_targets(state, qualified_filter.as_ref(), return_data)
     {
         return state
             .atomically(tx_id, |tx| async move {
-                let before = find_rows_for_update(state, model, filter.clone(), None, &tx).await?;
+                let before =
+                    find_rows_for_update(state, model, qualified_filter, None, &tx).await?;
                 update_selected_rows(
                     state,
                     model,
@@ -69,38 +71,17 @@ async fn update_rows(
 
     let metadata = state.model_metadata(model);
     let returns_inline = return_data && state.dialect().supports_returning();
-    let sql = render_update(
+    let sql = render_update(state, model, qualified_filter, assignments, returns_inline)?;
+
+    execute_mutation_result(
         state,
-        model,
-        qualified_filter.clone(),
-        assignments,
+        &sql,
+        "Update",
+        tx_id,
+        metadata.scalar_hints(),
         returns_inline,
-    )?;
-
-    if returns_inline || !return_data {
-        return execute_mutation_result(
-            state,
-            &sql,
-            "Update",
-            tx_id,
-            metadata.scalar_hints(),
-            returns_inline,
-        )
-        .await;
-    }
-
-    state
-        .in_transaction(tx_id, |tx| async move {
-            let before = find_rows_by_expr(state, model, qualified_filter, None, Some(&tx)).await?;
-            state.execute_affected_on(&sql, "Update", Some(&tx)).await?;
-
-            let Some(key_filter) = updated_rows_filter(state, model, &before, data_obj)? else {
-                return Ok(MutationResultData::Rows(Vec::new()));
-            };
-            let rows = find_rows_by_expr(state, model, Some(key_filter), None, Some(&tx)).await?;
-            Ok(MutationResultData::Rows(rows))
-        })
-        .await
+    )
+    .await
 }
 
 fn render_update(
@@ -157,7 +138,7 @@ pub(super) async fn update_selected_rows(
         affected += state.execute_affected_on(&sql, "Update", Some(tx)).await?;
 
         if return_data && let Some(keys) = updated_rows_filter(state, model, batch, data)? {
-            rows.extend(find_rows_for_update(state, model, keys, None, tx).await?);
+            rows.extend(find_rows_for_update(state, model, Some(keys), None, tx).await?);
         }
     }
     Ok(if return_data {
@@ -178,8 +159,8 @@ async fn single_nested_target(
     filter: Expr,
     tx: &str,
 ) -> Result<Row, ProtocolError> {
-    let mut rows = if mysql_relation_filter(state, Some(&filter)).is_some() {
-        find_rows_for_update(state, model, filter, Some(2), tx).await?
+    let mut rows = if state.provider() == DatabaseProvider::Mysql {
+        find_rows_for_update(state, model, Some(filter), Some(2), tx).await?
     } else {
         find_rows_by_expr(state, model, Some(filter), Some(2), Some(tx)).await?
     };
