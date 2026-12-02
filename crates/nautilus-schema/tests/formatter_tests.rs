@@ -77,6 +77,42 @@ fn test_format_array_default_literal() {
 }
 
 #[test]
+fn formatter_preserves_block_comments_and_ignores_markers_inside_strings() {
+    let source = r#"/* file header */
+model Link { /* model header */
+  /* key documentation */
+  id Int @id /* key */ /* second */
+  url String @default("/* inside the value */")
+
+  @@check(
+    /* predicate */
+    url <> 'http://example.test'
+  ) /* trailing check */
+  /* first line
+   * // and @@map here are part of the block text
+   */
+}
+/* file trailer */
+"#;
+    let out = round_trip(source);
+    for comment in [
+        "/* file header */",
+        "/* model header */",
+        "/* key documentation */",
+        "/* key */",
+        "/* second */",
+        "/* inside the value */",
+        "/* predicate */",
+        "/* trailing check */",
+        "/* first line\n   * // and @@map here are part of the block text\n   */",
+        "/* file trailer */",
+    ] {
+        assert_eq!(out.matches(comment).count(), 1, "{comment}\n{out}");
+    }
+    assert!(out.contains("@id  /* key */  /* second */"), "{out}");
+}
+
+#[test]
 fn formatter_only_keeps_actual_comments_after_quoted_predicates() {
     let source = r#"model Link {
   id Int @id

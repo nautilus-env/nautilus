@@ -96,10 +96,13 @@ impl<'a> Parser<'a> {
 
         let mut fields = Vec::new();
         let mut attributes = Vec::new();
+        let mut attribute_spans = Vec::new();
 
         while !self.check(TokenKind::RBrace) && !self.is_at_end() {
             if self.check(TokenKind::AtAt) {
+                let start = self.current_span();
                 attributes.push(self.parse_model_attribute()?);
+                attribute_spans.push(start.merge(self.previous_span()));
             } else {
                 fields.push(self.parse_field_decl()?);
             }
@@ -111,6 +114,7 @@ impl<'a> Parser<'a> {
             name,
             fields,
             attributes,
+            attribute_spans,
             is_view,
             span: start.merge(end),
         })
@@ -125,12 +129,15 @@ impl<'a> Parser<'a> {
 
         let mut fields = Vec::new();
         let mut attributes = Vec::new();
+        let mut attribute_spans = Vec::new();
 
         while !self.check(TokenKind::RBrace) && !self.is_at_end() {
             // Composite types only allow `@@map`; the validator rejects any
             // other type-level attribute parsed here.
             if self.check(TokenKind::AtAt) {
+                let start = self.current_span();
                 attributes.push(self.parse_model_attribute()?);
+                attribute_spans.push(start.merge(self.previous_span()));
             } else {
                 fields.push(self.parse_field_decl()?);
             }
@@ -142,6 +149,7 @@ impl<'a> Parser<'a> {
             name,
             fields,
             attributes,
+            attribute_spans,
             span: start.merge(end),
         })
     }

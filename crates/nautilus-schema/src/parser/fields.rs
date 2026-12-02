@@ -14,30 +14,13 @@ impl<'a> Parser<'a> {
         let name = self.parse_ident()?;
         let field_type = self.parse_field_type()?;
         let modifier = self.parse_field_modifier()?;
-        let base_span = name.span.merge(self.previous_span());
 
         let mut attributes = Vec::new();
         while self.check(TokenKind::At) && !self.check(TokenKind::AtAt) {
             attributes.push(self.parse_field_attribute()?);
         }
 
-        let span = if let Some(last_attr) = attributes.last() {
-            match last_attr {
-                FieldAttribute::Id => base_span,
-                FieldAttribute::Unique => base_span,
-                FieldAttribute::UpdatedAt { span } => base_span.merge(*span),
-                FieldAttribute::Default(_, span) => base_span.merge(*span),
-                FieldAttribute::Map(_) => base_span,
-                FieldAttribute::Store { .. } => base_span,
-                FieldAttribute::Relation { span, .. } => base_span.merge(*span),
-                FieldAttribute::Computed { span, .. } => base_span.merge(*span),
-                FieldAttribute::Check { span, .. } => base_span.merge(*span),
-                FieldAttribute::Ignore { span } => base_span.merge(*span),
-                FieldAttribute::Omit { span } => base_span.merge(*span),
-            }
-        } else {
-            base_span
-        };
+        let span = name.span.merge(self.previous_span());
 
         Ok(FieldDecl {
             name,

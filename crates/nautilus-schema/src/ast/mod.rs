@@ -187,6 +187,7 @@ mod tests {
             name: Ident::new("User".to_string(), Span::new(0, 4)),
             fields: vec![],
             attributes: vec![ModelAttribute::Map("users".to_string())],
+            attribute_spans: vec![Span::new(0, 10)],
             is_view: false,
             span: Span::new(0, 10),
         };
@@ -199,6 +200,7 @@ mod tests {
             name: Ident::new("User".to_string(), Span::new(0, 4)),
             fields: vec![],
             attributes: vec![],
+            attribute_spans: vec![],
             is_view: false,
             span: Span::new(0, 10),
         };
@@ -225,6 +227,7 @@ mod tests {
                     name: Ident::new("User".to_string(), Span::new(0, 4)),
                     fields: vec![],
                     attributes: vec![],
+                    attribute_spans: vec![],
                     is_view: false,
                     span: Span::new(0, 10),
                 }),

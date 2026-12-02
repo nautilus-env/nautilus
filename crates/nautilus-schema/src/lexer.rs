@@ -33,6 +33,7 @@ pub struct Lexer<'a> {
     chars: std::str::Chars<'a>,
     /// Peeked character cache.
     peeked: Option<char>,
+    comments: Option<Vec<Span>>,
 }
 
 impl<'a> Lexer<'a> {
@@ -43,7 +44,19 @@ impl<'a> Lexer<'a> {
             pos: 0,
             chars: source.chars(),
             peeked: None,
+            comments: None,
         }
+    }
+
+    pub(crate) fn comment_spans(source: &'a str) -> Vec<Span> {
+        let mut lexer = Self::new(source);
+        lexer.comments = Some(Vec::new());
+        while let Ok(token) = lexer.next_token() {
+            if matches!(token.kind, TokenKind::Eof) {
+                break;
+            }
+        }
+        lexer.comments.unwrap_or_default()
     }
 
     /// Get the next token.
@@ -381,6 +394,9 @@ impl<'a> Lexer<'a> {
             _ => {}
         }
 
+        if let Some(comments) = &mut self.comments {
+            comments.push(Span::new(start, self.pos));
+        }
         Ok(())
     }
 

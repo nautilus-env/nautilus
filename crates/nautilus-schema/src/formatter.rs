@@ -12,524 +12,286 @@
 //! - Comments are preserved (both inline trailing comments and standalone comment lines)
 
 use crate::ast::{
-    ComputedKind, Declaration, Expr, FieldAttribute, FieldModifier, FieldType, Literal,
-    ModelAttribute, ReferentialAction, Schema, StorageStrategy, TypeDecl,
+    ComputedKind, ConfigField, Declaration, Expr, FieldAttribute, FieldDecl, FieldModifier,
+    FieldType, Ident, Literal, ModelAttribute, ReferentialAction, Schema, StorageStrategy,
 };
-use crate::lexer::quote_schema_string;
+use crate::lexer::{Lexer, quote_schema_string};
+use crate::span::Span;
 
 /// Format a [`Schema`] AST back to canonical `.nautilus` source text.
 ///
-/// `source` is the original schema text that was parsed into `schema`; it is
-/// used to detect blank lines between consecutive fields, to preserve inline
-/// trailing comments (`// …`) and standalone comment lines between items.
-///
-/// Running `format_schema` twice on the same input produces identical output
-/// (the operation is idempotent).
+/// The original source provides comment positions and the blank lines between
+/// items. Formatting the result again produces the same text.
 pub fn format_schema(schema: &Schema, source: &str) -> String {
-    let mut parts: Vec<(String, usize)> = Vec::new();
-
-    for decl in &schema.declarations {
-        let block = match decl {
-            Declaration::Import(import) => {
-                format!("import {}", quote_schema_string(&import.path, '"'))
-            }
-
-            Declaration::Datasource(ds) => {
-                let max_key = ds
-                    .fields
-                    .iter()
-                    .map(|f| f.name.value.len())
-                    .max()
-                    .unwrap_or(0);
-                let mut lines = vec![format!("datasource {} {{", ds.name.value)];
-                for (idx, field) in ds.fields.iter().enumerate() {
-                    // Preserve inter-field comments/blank-lines inside datasource blocks.
-                    if idx > 0 {
-                        let prev = &ds.fields[idx - 1];
-                        push_gap_content(source, prev.span.end, field.span.start, &mut lines, "  ");
-                    }
-                    let padding = max_key - field.name.value.len() + 1;
-                    let mut line = format!(
-                        "  {}{}= {}",
-                        field.name.value,
-                        " ".repeat(padding),
-                        format_expr(&field.value)
-                    );
-                    if let Some(c) = trailing_inline_comment(source, field.span.end) {
-                        line.push_str("  ");
-                        line.push_str(&c);
-                    }
-                    lines.push(line);
-                }
-                lines.push("}".to_string());
-                lines.join("\n")
-            }
-
-            Declaration::Generator(generator) => {
-                let max_key = generator
-                    .fields
-                    .iter()
-                    .map(|f| f.name.value.len())
-                    .max()
-                    .unwrap_or(0);
-                let mut lines = vec![format!("generator {} {{", generator.name.value)];
-                for (idx, field) in generator.fields.iter().enumerate() {
-                    if idx > 0 {
-                        let prev = &generator.fields[idx - 1];
-                        push_gap_content(source, prev.span.end, field.span.start, &mut lines, "  ");
-                    }
-                    let padding = max_key - field.name.value.len() + 1;
-                    let mut line = format!(
-                        "  {}{}= {}",
-                        field.name.value,
-                        " ".repeat(padding),
-                        format_expr(&field.value)
-                    );
-                    if let Some(c) = trailing_inline_comment(source, field.span.end) {
-                        line.push_str("  ");
-                        line.push_str(&c);
-                    }
-                    lines.push(line);
-                }
-                lines.push("}".to_string());
-                lines.join("\n")
-            }
-
-            Declaration::Enum(e) => {
-                let mut lines = vec![format!("enum {} {{", e.name.value)];
-                for (idx, variant) in e.variants.iter().enumerate() {
-                    if idx > 0 {
-                        let prev = &e.variants[idx - 1];
-                        push_gap_content(
-                            source,
-                            prev.span.end,
-                            variant.span.start,
-                            &mut lines,
-                            "  ",
-                        );
-                    }
-                    let mut line = format!("  {}", variant.name.value);
-                    if let Some(label) = &variant.mapped_name {
-                        line.push_str(&format!(" @map({})", quote_schema_string(label, '"')));
-                    }
-                    if let Some(c) = trailing_inline_comment(source, variant.span.end) {
-                        line.push_str("  ");
-                        line.push_str(&c);
-                    }
-                    lines.push(line);
-                }
-                lines.push("}".to_string());
-                lines.join("\n")
-            }
-
-            Declaration::Model(model) => {
-                let max_name = model
-                    .fields
-                    .iter()
-                    .map(|f| f.name.value.len())
-                    .max()
-                    .unwrap_or(0);
-                let max_type = model
-                    .fields
-                    .iter()
-                    .map(|f| format_field_type_with_modifier(&f.field_type, f.modifier).len())
-                    .max()
-                    .unwrap_or(0);
-
-                let mut lines = vec![format!("{} {} {{", model.keyword(), model.name.value)];
-
-                for (idx, field) in model.fields.iter().enumerate() {
-                    // Preserve blank lines and comment lines between consecutive fields.
-                    if idx > 0 {
-                        let prev = &model.fields[idx - 1];
-                        push_gap_content(source, prev.span.end, field.span.start, &mut lines, "  ");
-                    }
-
-                    let type_str =
-                        format_field_type_with_modifier(&field.field_type, field.modifier);
-                    let attrs: Vec<String> =
-                        field.attributes.iter().map(format_field_attr).collect();
-
-                    let name_padding = max_name - field.name.value.len() + 1;
-
-                    let mut line = if attrs.is_empty() {
-                        format!(
-                            "  {}{}{}",
-                            field.name.value,
-                            " ".repeat(name_padding),
-                            type_str,
-                        )
-                    } else {
-                        let type_padding = max_type - type_str.len() + 1;
-                        format!(
-                            "  {}{}{}{}{}",
-                            field.name.value,
-                            " ".repeat(name_padding),
-                            type_str,
-                            " ".repeat(type_padding),
-                            attrs.join(" "),
-                        )
-                    };
-
-                    line = line.trim_end().to_string();
-
-                    if let Some(c) = trailing_inline_comment(source, field.span.end) {
-                        line.push_str("  ");
-                        line.push_str(&c);
-                    }
-
-                    lines.push(line);
-                }
-
-                if !model.attributes.is_empty() && !model.fields.is_empty() {
-                    lines.push(String::new());
-                }
-                let section_start = model
-                    .fields
-                    .last()
-                    .map_or(model.name.span.end, |field| field.span.end);
-                push_block_attributes(
-                    source,
-                    section_start,
-                    model.span.end,
-                    &model.attributes,
-                    &mut lines,
-                );
-
-                lines.push("}".to_string());
-                lines.join("\n")
-            }
-
-            Declaration::Type(type_decl) => format_type_decl(type_decl, source),
-        };
-
-        parts.push((block, decl.span().end));
-    }
-
+    let comments = Comments {
+        source,
+        spans: Lexer::comment_spans(source),
+    };
     let mut out = String::new();
-
-    if let Some((_, _)) = parts.first()
-        && let Some(first_decl) = schema.declarations.first()
-    {
-        let leading = top_level_comments(source, 0, first_decl.span().start);
-        for line in &leading {
-            out.push_str(line);
-            out.push('\n');
+    let mut previous_end = 0;
+    for (index, declaration) in schema.declarations.iter().enumerate() {
+        let span = declaration.span();
+        let gap = comments.comment_lines(previous_end, span.start);
+        if index > 0 {
+            let adjacent_imports = gap.is_empty()
+                && matches!(
+                    (&schema.declarations[index - 1], declaration),
+                    (Declaration::Import(_), Declaration::Import(_))
+                );
+            out.push_str(if adjacent_imports { "\n" } else { "\n\n" });
         }
-        if !leading.is_empty() && !comments_attached(source, 0, first_decl.span().start) {
+        if !gap.is_empty() {
+            out.push_str(&gap.join("\n"));
             out.push('\n');
-        }
-    }
-
-    for (i, (block, span_end)) in parts.iter().enumerate() {
-        if i > 0 {
-            let prev_end = parts[i - 1].1;
-            let curr_start = schema.declarations[i].span().start;
-            let gap_comments = top_level_comments(source, prev_end, curr_start);
-            if gap_comments.is_empty() {
-                out.push_str(if consecutive_imports(schema, i) {
-                    "\n"
-                } else {
-                    "\n\n"
-                });
-            } else {
-                out.push_str("\n\n");
-                for comment in &gap_comments {
-                    out.push_str(comment);
-                    out.push('\n');
-                }
-                if !comments_attached(source, prev_end, curr_start) {
-                    out.push('\n');
-                }
+            if comments
+                .within(previous_end, span.start)
+                .last()
+                .is_some_and(|last| comments.has_blank_line(last.end, span.start))
+            {
+                out.push('\n');
             }
         }
-        out.push_str(block);
-        let _ = span_end;
-    }
-
-    if let Some(last_decl) = schema.declarations.last() {
-        let trailing = top_level_comments(source, last_decl.span().end, source.len());
-        for comment in &trailing {
-            out.push('\n');
-            out.push_str(comment);
+        match declaration {
+            Declaration::Import(import) => {
+                out.push_str(&format!(
+                    "import {}",
+                    quote_schema_string(&import.path, '"')
+                ));
+            }
+            Declaration::Datasource(ds) => {
+                let items = config_items(&ds.fields);
+                out.push_str(&comments.format_block("datasource", &ds.name, span, &items));
+            }
+            Declaration::Generator(generator) => {
+                let items = config_items(&generator.fields);
+                out.push_str(&comments.format_block("generator", &generator.name, span, &items));
+            }
+            Declaration::Enum(en) => {
+                let items = en
+                    .variants
+                    .iter()
+                    .map(|variant| {
+                        let mut text = variant.name.value.clone();
+                        if let Some(label) = &variant.mapped_name {
+                            text.push_str(&format!(" @map({})", quote_schema_string(label, '"')));
+                        }
+                        BlockItem::new(text, variant.span)
+                    })
+                    .collect::<Vec<_>>();
+                out.push_str(&comments.format_block("enum", &en.name, span, &items));
+            }
+            Declaration::Model(model) => {
+                let items = field_items(
+                    &model.fields,
+                    &model.attributes,
+                    &model.attribute_spans,
+                    span.end.saturating_sub(1),
+                );
+                out.push_str(&comments.format_block(model.keyword(), &model.name, span, &items));
+            }
+            Declaration::Type(composite) => {
+                let items = field_items(
+                    &composite.fields,
+                    &composite.attributes,
+                    &composite.attribute_spans,
+                    span.end.saturating_sub(1),
+                );
+                out.push_str(&comments.format_block("type", &composite.name, span, &items));
+            }
         }
+        previous_end = span.end;
     }
-
-    if !out.ends_with('\n') {
-        out.push('\n');
+    let trailing = comments.comment_lines(previous_end, source.len());
+    if !trailing.is_empty() {
+        if !out.is_empty() {
+            out.push('\n');
+        }
+        out.push_str(&trailing.join("\n"));
     }
+    out.push('\n');
     out
 }
 
-/// Extract the trailing inline `//` comment from `source` starting at byte `pos`,
-/// looking only at the rest of the current line.  Returns `None` if no comment
-/// is present on that line.
-fn trailing_inline_comment(source: &str, pos: usize) -> Option<String> {
-    let rest = source.get(pos..)?;
-    let line_end = rest.find('\n').unwrap_or(rest.len());
-    let rest_of_line = rest[..line_end].trim();
-    if rest_of_line.starts_with("//") {
-        Some(rest_of_line.to_string())
-    } else {
-        None
-    }
+struct BlockItem {
+    text: String,
+    span: Span,
+    is_attribute: bool,
 }
 
-/// Push gap content (blank lines and indented comment lines) that appears
-/// between two adjacent items in a block.  `indent` is prepended to each
-/// comment line (e.g. `"  "` for 2-space indent).
-///
-/// The function looks at `source[prev_end..curr_start]`, skips the first
-/// partial line (which may already be covered by a trailing inline comment),
-/// then emits blank lines and `//` comment lines as needed.
-fn push_gap_content(
-    source: &str,
-    prev_end: usize,
-    curr_start: usize,
-    lines: &mut Vec<String>,
-    indent: &str,
-) {
-    if prev_end >= curr_start {
-        return;
-    }
-    let gap = match source.get(prev_end..curr_start) {
-        Some(s) => s,
-        None => return,
-    };
-
-    let after_first_nl = match gap.find('\n') {
-        Some(pos) => &gap[pos + 1..],
-        None => return,
-    };
-
-    let mut comment_lines: Vec<String> = Vec::new();
-    let mut blank_before_first = false;
-
-    for raw_line in after_first_nl.lines() {
-        let trimmed = raw_line.trim();
-        if trimmed.starts_with("//") {
-            comment_lines.push(trimmed.to_string());
-        } else if trimmed.is_empty() && comment_lines.is_empty() {
-            blank_before_first = true;
-        }
-    }
-
-    if !comment_lines.is_empty() {
-        if blank_before_first {
-            lines.push(String::new());
-        }
-        for c in &comment_lines {
-            lines.push(format!("{}{}", indent, c));
-        }
-    } else {
-        let nl_count = after_first_nl.chars().filter(|&c| c == '\n').count();
-        if nl_count >= 1 {
-            lines.push(String::new());
+impl BlockItem {
+    fn new(text: String, span: Span) -> Self {
+        Self {
+            text,
+            span,
+            is_attribute: false,
         }
     }
 }
 
-/// Push a block's `@@` attributes together with the comments around them.
-///
-/// Most attributes carry no span, so the section is read back from the source
-/// between the end of the last field (or of the block name) and the end of the
-/// block: each line starting with `@@` belongs to the next attribute in order,
-/// with any comment that trails it on the same line, and each standalone `//`
-/// line is kept in front of the attribute that follows it, or at the end.
-fn push_block_attributes(
-    source: &str,
-    section_start: usize,
-    block_end: usize,
+fn config_items(fields: &[ConfigField]) -> Vec<BlockItem> {
+    let max_key = fields
+        .iter()
+        .map(|field| field.name.value.len())
+        .max()
+        .unwrap_or(0);
+    fields
+        .iter()
+        .map(|field| {
+            let padding = " ".repeat(max_key - field.name.value.len() + 1);
+            let text = format!(
+                "{}{padding}= {}",
+                field.name.value,
+                format_expr(&field.value)
+            );
+            BlockItem::new(text, field.span)
+        })
+        .collect()
+}
+
+fn field_items(
+    fields: &[FieldDecl],
     attributes: &[ModelAttribute],
-    lines: &mut Vec<String>,
-) {
-    let section = source.get(section_start..block_end).unwrap_or("");
-    // The first line is the end of the last field (whose trailing comment is
-    // already written) or the block header.
-    let body = section.find('\n').map_or("", |pos| &section[pos + 1..]);
-
-    let mut remaining = attributes.iter();
-    let mut pending: Vec<String> = Vec::new();
-    for raw_line in body.lines() {
-        let trimmed = raw_line.trim();
-        if trimmed.starts_with('}') {
-            break;
+    attribute_spans: &[Span],
+    end: usize,
+) -> Vec<BlockItem> {
+    let max_name = fields
+        .iter()
+        .map(|field| field.name.value.len())
+        .max()
+        .unwrap_or(0);
+    let types = fields
+        .iter()
+        .map(|field| format_field_type_with_modifier(&field.field_type, field.modifier))
+        .collect::<Vec<_>>();
+    let max_type = types.iter().map(String::len).max().unwrap_or(0);
+    let mut items = Vec::with_capacity(fields.len() + attributes.len());
+    for (field, field_type) in fields.iter().zip(types) {
+        let name_padding = " ".repeat(max_name - field.name.value.len() + 1);
+        let mut text = format!("{}{name_padding}{field_type}", field.name.value);
+        if !field.attributes.is_empty() {
+            text.push_str(&" ".repeat(max_type - field_type.len() + 1));
+            let attributes = field
+                .attributes
+                .iter()
+                .map(format_field_attr)
+                .collect::<Vec<_>>();
+            text.push_str(&attributes.join(" "));
         }
-        if trimmed.starts_with("//") {
-            pending.push(format!("  {}", trimmed));
-        } else if trimmed.starts_with("@@") {
-            let Some(attr) = remaining.next() else {
-                break;
-            };
-            lines.append(&mut pending);
-            let mut line = format!("  {}", format_model_attr(attr));
-            if let Some(comment) = line_comment(trimmed) {
+        items.push(BlockItem::new(text, field.span));
+    }
+    for (index, attr) in attributes.iter().enumerate() {
+        items.push(BlockItem {
+            text: format_model_attr(attr),
+            span: attribute_spans
+                .get(index)
+                .copied()
+                .unwrap_or_else(|| Span::new(end, end)),
+            is_attribute: true,
+        });
+    }
+    items.sort_by_key(|item| item.span.start);
+    items
+}
+
+struct Comments<'a> {
+    source: &'a str,
+    spans: Vec<Span>,
+}
+
+impl<'a> Comments<'a> {
+    fn within(&self, from: usize, to: usize) -> impl Iterator<Item = Span> + '_ {
+        let first = self.spans.partition_point(|span| span.start < from);
+        self.spans[first..]
+            .iter()
+            .copied()
+            .take_while(move |span| span.end <= to)
+    }
+
+    fn text(&self, span: Span) -> &'a str {
+        self.source[span.start..span.end].trim_end()
+    }
+
+    fn has_blank_line(&self, from: usize, to: usize) -> bool {
+        self.source
+            .get(from..to)
+            .is_some_and(|gap| gap.bytes().filter(|byte| *byte == b'\n').nth(1).is_some())
+    }
+
+    fn comment_lines(&self, from: usize, to: usize) -> Vec<&'a str> {
+        let mut lines = Vec::new();
+        let mut previous = from;
+        for span in self.within(from, to) {
+            if !lines.is_empty() && self.has_blank_line(previous, span.start) {
+                lines.push("");
+            }
+            lines.push(self.text(span));
+            previous = span.end;
+        }
+        lines
+    }
+
+    fn format_block(
+        &self,
+        keyword: &str,
+        name: &Ident,
+        block: Span,
+        items: &[BlockItem],
+    ) -> String {
+        let mut lines = vec![format!("{keyword} {} {{", name.value)];
+        let end = block.end.saturating_sub(1);
+        let mut previous_end = name.span.end;
+        for (index, item) in items.iter().enumerate() {
+            let gap = self.comment_lines(previous_end, item.span.start);
+            let gap_end = self
+                .within(previous_end, item.span.start)
+                .next()
+                .map_or(item.span.start, |span| span.start);
+            if index > 0
+                && (self.has_blank_line(previous_end, gap_end)
+                    || item.is_attribute && !items[index - 1].is_attribute)
+            {
+                lines.push(String::new());
+            }
+            lines.extend(gap.into_iter().map(indent_comment));
+            for span in self.within(item.span.start, item.span.end) {
+                let comment = self.text(span);
+                if comment.starts_with("/*") {
+                    lines.push(indent_comment(comment));
+                }
+            }
+
+            let next = items.get(index + 1).map_or(end, |item| item.span.start);
+            let mut line = format!("  {}", item.text);
+            previous_end = item.span.end;
+            for span in self.within(item.span.end, next) {
+                let Some(gap) = self.source.get(previous_end..span.start) else {
+                    break;
+                };
+                if gap.contains('\n') || !gap.trim().is_empty() {
+                    break;
+                }
                 line.push_str("  ");
-                line.push_str(comment);
+                line.push_str(self.text(span));
+                previous_end = span.end;
             }
             lines.push(line);
         }
-    }
-    for attr in remaining {
-        lines.push(format!("  {}", format_model_attr(attr)));
-    }
-    lines.append(&mut pending);
-}
-
-/// The `//` comment at the end of a source line, ignoring `//` inside a
-/// string literal (`@@check("url ~ 'https://'")`).
-fn line_comment(line: &str) -> Option<&str> {
-    let bytes = line.as_bytes();
-    let mut quote = None;
-    let mut i = 0;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'\\' if quote.is_some() => i += 1,
-            delimiter if quote == Some(delimiter) => quote = None,
-            delimiter @ (b'\'' | b'"') if quote.is_none() => quote = Some(delimiter),
-            b'/' if quote.is_none() && bytes.get(i + 1) == Some(&b'/') => {
-                return Some(line[i..].trim_end());
-            }
-            _ => {}
-        }
-        i += 1;
-    }
-    None
-}
-
-/// Whether the declaration at `index` and the one before it are both imports,
-/// which are written as a block of adjacent lines rather than separated by a
-/// blank line like the other declarations.
-fn consecutive_imports(schema: &Schema, index: usize) -> bool {
-    matches!(
-        (&schema.declarations[index - 1], &schema.declarations[index]),
-        (Declaration::Import(_), Declaration::Import(_))
-    )
-}
-
-/// Whether the last comment in `source[from..to]` sits on the line right
-/// before `to`, documenting the declaration that starts there; formatting
-/// must not separate the two with a blank line.
-fn comments_attached(source: &str, from: usize, to: usize) -> bool {
-    let Some(gap) = source.get(from..to) else {
-        return false;
-    };
-    let Some(comment_start) = gap.rfind("//") else {
-        return false;
-    };
-    match gap[comment_start..].find('\n') {
-        Some(line_end) => !gap[comment_start + line_end + 1..].contains('\n'),
-        None => false,
+        lines.extend(
+            self.comment_lines(previous_end, end)
+                .into_iter()
+                .map(indent_comment),
+        );
+        lines.push("}".to_string());
+        lines.join("\n")
     }
 }
 
-/// Extract top-level comment lines (and blank-line structure around them) from
-/// a source range, for use between top-level declarations.
-///
-/// Returns a `Vec` of strings where each entry is either a `//` comment line
-/// (without leading indentation) or an empty string representing a blank line.
-/// Leading and trailing blank-only entries are stripped.
-fn top_level_comments(source: &str, from: usize, to: usize) -> Vec<String> {
-    let slice = match source.get(from..to) {
-        Some(s) => s,
-        None => return Vec::new(),
-    };
-
-    let mut result: Vec<String> = Vec::new();
-    for raw_line in slice.lines() {
-        let trimmed = raw_line.trim();
-        if trimmed.starts_with("//") {
-            result.push(trimmed.to_string());
-        } else if trimmed.is_empty() && !result.is_empty() {
-            result.push(String::new());
-        }
+fn indent_comment(comment: &str) -> String {
+    if comment.is_empty() {
+        String::new()
+    } else {
+        format!("  {comment}")
     }
-
-    while result
-        .last()
-        .map(|s: &String| s.is_empty())
-        .unwrap_or(false)
-    {
-        result.pop();
-    }
-
-    result
-}
-
-/// Format a composite type declaration block.
-fn format_type_decl(type_decl: &TypeDecl, source: &str) -> String {
-    let max_name = type_decl
-        .fields
-        .iter()
-        .map(|f| f.name.value.len())
-        .max()
-        .unwrap_or(0);
-    let max_type = type_decl
-        .fields
-        .iter()
-        .map(|f| format_field_type_with_modifier(&f.field_type, f.modifier).len())
-        .max()
-        .unwrap_or(0);
-
-    let mut lines = vec![format!("type {} {{", type_decl.name.value)];
-
-    for (idx, field) in type_decl.fields.iter().enumerate() {
-        if idx > 0 {
-            let prev = &type_decl.fields[idx - 1];
-            push_gap_content(source, prev.span.end, field.span.start, &mut lines, "  ");
-        }
-
-        let type_str = format_field_type_with_modifier(&field.field_type, field.modifier);
-        let attrs: Vec<String> = field.attributes.iter().map(format_field_attr).collect();
-
-        let name_padding = max_name - field.name.value.len() + 1;
-
-        let mut line = if attrs.is_empty() {
-            format!(
-                "  {}{}{}",
-                field.name.value,
-                " ".repeat(name_padding),
-                type_str,
-            )
-        } else {
-            let type_padding = max_type - type_str.len() + 1;
-            format!(
-                "  {}{}{}{}{}",
-                field.name.value,
-                " ".repeat(name_padding),
-                type_str,
-                " ".repeat(type_padding),
-                attrs.join(" "),
-            )
-        };
-
-        line = line.trim_end().to_string();
-
-        if let Some(c) = trailing_inline_comment(source, field.span.end) {
-            line.push_str("  ");
-            line.push_str(&c);
-        }
-
-        lines.push(line);
-    }
-
-    if !type_decl.attributes.is_empty() && !type_decl.fields.is_empty() {
-        lines.push(String::new());
-    }
-    let section_start = type_decl
-        .fields
-        .last()
-        .map_or(type_decl.name.span.end, |field| field.span.end);
-    push_block_attributes(
-        source,
-        section_start,
-        type_decl.span.end,
-        &type_decl.attributes,
-        &mut lines,
-    );
-
-    lines.push("}".to_string());
-    lines.join("\n")
 }
 
 fn format_field_type_with_modifier(ft: &FieldType, modifier: FieldModifier) -> String {

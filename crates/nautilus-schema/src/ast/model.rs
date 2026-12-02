@@ -33,6 +33,8 @@ pub struct ModelDecl {
     pub fields: Vec<FieldDecl>,
     /// Model-level attributes (@@map, @@id, etc.).
     pub attributes: Vec<ModelAttribute>,
+    /// Source spans in the same order as the model-level attributes.
+    pub attribute_spans: Vec<Span>,
     /// `true` when the block was declared with the `view` keyword.
     pub is_view: bool,
     /// Span covering the entire model block.
@@ -230,6 +232,8 @@ pub struct TypeDecl {
     pub fields: Vec<FieldDecl>,
     /// Type-level attributes. Only `@@map` is supported on composite types.
     pub attributes: Vec<ModelAttribute>,
+    /// Source spans in the same order as the type-level attributes.
+    pub attribute_spans: Vec<Span>,
     /// Span covering the entire type block.
     pub span: Span,
 }
