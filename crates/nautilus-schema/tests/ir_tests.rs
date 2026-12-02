@@ -682,7 +682,7 @@ datasource db {
 
 model Task {
   id      Int     @id
-  done    Boolean @map("is_done")
+  done    Boolean @map("is done")
   ownerId Int     @map("owner_id")
 
   @@index([ownerId], where: done = false)
@@ -695,7 +695,7 @@ model Task {
     assert_eq!(model.indexes.len(), 1);
     assert_eq!(
         model.indexes[0].predicate.as_deref(),
-        Some("is_done = FALSE")
+        Some("\"is done\" = FALSE")
     );
 }
 
@@ -779,10 +779,10 @@ model Job {
     );
     assert_eq!(
         model.check_constraints,
-        ["state IN ('in progress', 'DONE')"]
+        ["\"state\" IN ('in progress', 'DONE')"]
     );
     assert_eq!(
         model.indexes[0].predicate.as_deref(),
-        Some("state IN ('in progress')")
+        Some("\"state\" IN ('in progress')")
     );
 }

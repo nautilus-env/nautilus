@@ -1916,7 +1916,7 @@ fn serialises_partial_index_predicate_with_logical_field_names() {
         .unwrap();
     assert_eq!(
         model.indexes[0].predicate.as_deref(),
-        Some("is_done = FALSE")
+        Some("\"is_done\" = FALSE")
     );
 }
 

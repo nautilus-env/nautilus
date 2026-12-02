@@ -29,12 +29,7 @@ impl SchemaValidator<'_> {
     ) -> String {
         let provider = self.schema.datasource().and_then(|ds| ds.provider());
         expr.to_sql_with_enum_labels(
-            &|name| {
-                model
-                    .find_field(name)
-                    .map_or(name, FieldDecl::column_name)
-                    .to_owned()
-            },
+            &|name| self.sql_column_reference(model, name),
             &|name, variant| {
                 let FieldType::UserType(enum_name) = &model.find_field(name)?.field_type else {
                     return None;
@@ -67,6 +62,25 @@ impl SchemaValidator<'_> {
                 })
             },
         )
+    }
+
+    pub(super) fn sql_column_reference(&self, model: &ModelDecl, name: &str) -> String {
+        let Some(field) = model.find_field(name) else {
+            return name.to_owned();
+        };
+        let column = field.column_name();
+        if !field
+            .attributes
+            .iter()
+            .any(|attr| matches!(attr, FieldAttribute::Map(_)))
+        {
+            return column.to_owned();
+        }
+        if self.schema.datasource().and_then(|ds| ds.provider()) == Some("mysql") {
+            format!("`{}`", column.replace('`', "``"))
+        } else {
+            format!("\"{}\"", column.replace('"', "\"\""))
+        }
     }
 
     pub(in crate::validator) fn build_composite_type_ir(
