@@ -360,6 +360,24 @@ async fn distinct_on_an_omit_field(state: &EngineState) {
     assert_eq!(keys(&posts[0]), ["om_posts__id", "om_posts__title"]);
 }
 
+async fn distinct_on_an_unselected_field(state: &EngineState) {
+    let posts = find_many(
+        state,
+        "Post",
+        json!({
+            "distinct": ["authorId"],
+            "select": {"id": true},
+            "orderBy": [{"authorId": "asc"}, {"id": "asc"}]
+        }),
+    )
+    .await;
+
+    assert_eq!(
+        posts,
+        [json!({"om_posts__id": 10}), json!({"om_posts__id": 20})]
+    );
+}
+
 async fn streamed_chunks_leave_out_omit_fields(state: &EngineState) {
     for args in [
         json!({ "orderBy": BY_ID() }),
@@ -689,6 +707,7 @@ async fn run(state: &EngineState) {
     a_query_brings_omit_fields_back_or_leaves_others_out(state).await;
     includes_leave_out_omit_fields_at_every_depth(state).await;
     distinct_on_an_omit_field(state).await;
+    distinct_on_an_unselected_field(state).await;
     streamed_chunks_leave_out_omit_fields(state).await;
     both_row_formats_leave_out_the_same_columns(state).await;
     the_plan_cache_keeps_projections_apart(state).await;

@@ -121,8 +121,10 @@ pub(super) fn build_find_many_plan(
         filter.map(|expr| qualify_filter_columns(expr, &model.db_name, logical_to_db));
     let pk_fields = metadata.primary_key_fields();
     let omits = select.is_empty() && metadata.omits_any(&omit);
-    let required = if omits {
+    if omits {
         metadata.ensure_omittable(&omit, "omit")?;
+    }
+    let required = if omits || !select.is_empty() {
         required_columns(state, model, &include, &distinct)?
     } else {
         Vec::new()
@@ -141,15 +143,12 @@ pub(super) fn build_find_many_plan(
     let mut row_hints = Vec::new();
 
     for field in metadata.scalar_fields() {
-        if !select.is_empty()
+        let excluded_by_select = !select.is_empty()
             && !select.contains(field.logical_name())
             && !pk_fields
                 .iter()
-                .any(|pk_field| pk_field.logical_name() == field.logical_name())
-        {
-            continue;
-        }
-        if omits && field.is_left_out(&omit) {
+                .any(|pk_field| pk_field.logical_name() == field.logical_name());
+        if excluded_by_select || omits && field.is_left_out(&omit) {
             if !required.contains(&field.db_name()) {
                 continue;
             }
@@ -319,7 +318,7 @@ pub(super) fn build_find_many_plan(
     })
 }
 
-/// The columns of `model` a read has to fetch whatever its `omit` says: the
+/// The columns of `model` a read has to fetch regardless of its projection: the
 /// parent-side key of every relation it includes, and the columns it
 /// deduplicates on when the dialect cannot do it in SQL.
 fn required_columns<'m>(
