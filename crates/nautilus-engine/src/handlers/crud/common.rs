@@ -162,7 +162,7 @@ pub(super) fn ensure_unique_filter(
     ensure_unique_fields(model, keys)?;
     match filter_obj
         .iter()
-        .find(|(_, value)| !is_unique_equality(value))
+        .find(|(_, value)| unique_equality_operand(value).is_none())
     {
         Some((field, _)) => Err(not_an_equality(field)),
         None => Ok(()),
@@ -227,16 +227,15 @@ fn ensure_unique_fields(model: &ModelIr, mut keys: Vec<&str>) -> Result<(), Prot
     )))
 }
 
-/// Whether `value` is a condition only one row can meet on a unique field: a
-/// value to equal, given bare or as `{ "eq": value }`. NULL, operators and a
-/// `mode` can each match several rows.
-fn is_unique_equality(value: &JsonValue) -> bool {
+/// Extract a non-null equality operand from a unique selector.
+pub(super) fn unique_equality_operand(value: &JsonValue) -> Option<&JsonValue> {
     match value {
-        JsonValue::Null => false,
-        JsonValue::Object(operators) => {
-            operators.len() == 1 && operators.get("eq").is_some_and(|value| !value.is_null())
+        JsonValue::Null => None,
+        JsonValue::Object(operators) if operators.len() == 1 => {
+            operators.get("eq").filter(|value| !value.is_null())
         }
-        _ => true,
+        JsonValue::Object(_) => None,
+        _ => Some(value),
     }
 }
 

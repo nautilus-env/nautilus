@@ -13,14 +13,14 @@ use nautilus_protocol::{
 use nautilus_schema::ir::{FieldIr, ModelIr};
 use serde_json::{Map as JsonMap, Value as JsonValue};
 
-use super::input::{insert_columns, update_assignments, with_generated_ids};
+use super::input::{convert_field_input, insert_columns, update_assignments, with_generated_ids};
 use super::read_back::{current_rows_filter, read_back_upserted_row};
 use crate::conversion::hydrated::HydratedRows;
 use crate::conversion::{count_result, mutation_result};
 use crate::filter::{QueryArgs, SchemaContext, qualify_filter_columns};
 use crate::handlers::crud::common::{
     MutationResultData, execute_mutation_result, left_out_columns, matching_unique_constraint,
-    protocol_filter_body,
+    protocol_filter_body, unique_equality_operand,
 };
 use crate::handlers::crud::read::execute_find_many_rows;
 use crate::handlers::{field_marker, get_writable_model_or_error, parse_params};
@@ -34,8 +34,8 @@ use crate::state::EngineState;
 /// index than the caller meant.
 fn unique_conflict_target<'a>(
     model: &'a ModelIr,
-    filter: &JsonValue,
-) -> Result<Vec<&'a FieldIr>, ProtocolError> {
+    filter: &'a JsonValue,
+) -> Result<Vec<(&'a FieldIr, &'a JsonValue)>, ProtocolError> {
     let JsonValue::Object(filter_obj) = protocol_filter_body(filter) else {
         return Err(ProtocolError::InvalidFilter(
             "upsert where must be an object".to_string(),
@@ -49,7 +49,7 @@ fn unique_conflict_target<'a>(
     }
 
     let mut filter_fields = Vec::with_capacity(filter_obj.len());
-    for key in filter_obj.keys() {
+    for (key, value) in filter_obj {
         let field = model
             .scalar_fields()
             .find(|field| field.logical_name == *key || field.db_name == *key)
@@ -59,7 +59,13 @@ fn unique_conflict_target<'a>(
                     key, model.logical_name
                 ))
             })?;
-        filter_fields.push(field);
+        let operand = unique_equality_operand(value).ok_or_else(|| {
+            ProtocolError::InvalidFilter(format!(
+                "upsert where '{}' must be a non-null equality",
+                key
+            ))
+        })?;
+        filter_fields.push((field, operand));
     }
 
     let keys: Vec<&str> = filter_obj.keys().map(String::as_str).collect();
@@ -80,7 +86,7 @@ fn unique_conflict_target<'a>(
             filter_fields
                 .iter()
                 .copied()
-                .find(|field| field.logical_name == *name || field.db_name == *name)
+                .find(|(field, _)| field.logical_name == *name || field.db_name == *name)
         })
         .collect())
 }
@@ -108,10 +114,21 @@ async fn execute_upsert(
     let create_obj = with_generated_ids(model, create_obj);
     let (columns, values) = insert_columns(state, model, &create_obj)?;
 
-    for target in &target_fields {
-        if !columns.iter().any(|column| column.name == target.db_name) {
+    for (target, operand) in &target_fields {
+        let Some((_, create_value)) = columns
+            .iter()
+            .zip(&values)
+            .find(|(column, _)| column.name == target.db_name)
+        else {
             return Err(ProtocolError::InvalidParams(format!(
                 "upsert create data must set '{}' because it is part of the conflict target",
+                target.logical_name
+            )));
+        };
+        let where_value = convert_field_input(state, operand, target)?;
+        if *create_value != where_value {
+            return Err(ProtocolError::InvalidParams(format!(
+                "upsert create data for '{}' must match its where value",
                 target.logical_name
             )));
         }
@@ -121,7 +138,7 @@ async fn execute_upsert(
 
     let assignments = if update_obj.is_empty() {
         if returns_inline {
-            let target = target_fields[0];
+            let (target, _) = target_fields[0];
             vec![(
                 field_marker(model, target),
                 Assignment::Expr(Expr::qualified_column(&model.db_name, &target.db_name)),
@@ -161,7 +178,7 @@ async fn execute_upsert(
         .on_conflict(OnConflict::do_update(
             target_fields
                 .iter()
-                .map(|field| field_marker(model, field))
+                .map(|(field, _)| field_marker(model, field))
                 .collect(),
             assignments,
         ));
@@ -326,7 +343,7 @@ model User {
         assert_eq!(
             target
                 .iter()
-                .map(|field| field.logical_name.as_str())
+                .map(|(field, _)| field.logical_name.as_str())
                 .collect::<Vec<_>>(),
             vec!["email"]
         );
@@ -340,7 +357,7 @@ model User {
         let target = unique_conflict_target(&model, &filter).expect("id is the primary key");
 
         assert_eq!(target.len(), 1);
-        assert_eq!(target[0].logical_name, "id");
+        assert_eq!(target[0].0.logical_name, "id");
     }
 
     #[test]
@@ -353,7 +370,7 @@ model User {
         assert_eq!(
             target
                 .iter()
-                .map(|field| field.logical_name.as_str())
+                .map(|(field, _)| field.logical_name.as_str())
                 .collect::<Vec<_>>(),
             vec!["team", "slot"]
         );

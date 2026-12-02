@@ -1,6 +1,6 @@
 mod common;
 
-use common::{call_rpc_json, parse_ir, sqlite_state};
+use common::{call_rpc_json, call_rpc_response, parse_ir, sqlite_state};
 use nautilus_engine::EngineState;
 use nautilus_migrate::{DatabaseProvider, DdlGenerator};
 use nautilus_protocol::{PROTOCOL_VERSION, QUERY_FIND_MANY, QUERY_UPSERT};
@@ -191,6 +191,58 @@ async fn an_operator_in_the_update_reads_the_stored_row(state: &EngineState, tab
     assert_eq!(second["data"][0][format!("{table}__visits")], json!(3));
 }
 
+async fn upsert_requires_the_same_unique_key_in_where_and_create(state: &EngineState, table: &str) {
+    let booked = upsert(
+        state,
+        "Booking",
+        json!({"room": {"eq": "B"}, "night": 2}),
+        json!({"room": "B", "night": 2, "note": "original"}),
+        json!({"note": "updated"}),
+        true,
+    )
+    .await;
+    assert_eq!(
+        booked["data"][0][format!("{table}_bookings__note")],
+        "original"
+    );
+
+    for filter in [
+        json!({"room": "B", "night": 1}),
+        json!({"room": "B", "night": {"gt": 1}}),
+        json!({"room": "B", "night": null}),
+    ] {
+        let response = call_rpc_response(
+            state,
+            QUERY_UPSERT,
+            json!({
+                "protocolVersion": PROTOCOL_VERSION,
+                "model": "Booking", "filter": filter,
+                "create": {"room": "B", "night": 2, "note": "unused"},
+                "update": {"note": "wrong row"},
+            }),
+        )
+        .await;
+        assert!(response.error.is_some(), "accepted selector {filter}");
+    }
+
+    let rows = call_rpc_json(
+        state,
+        QUERY_FIND_MANY,
+        json!({
+            "protocolVersion": PROTOCOL_VERSION,
+            "model": "Booking", "args": {"where": {"room": "B"}},
+        }),
+    )
+    .await;
+    assert_eq!(rows["data"], booked["data"]);
+}
+
+#[tokio::test]
+async fn sqlite_upsert_requires_the_same_unique_key_in_where_and_create() {
+    let (state, _dir) = sqlite_state("target-upsert", &schema_source("sqlite", "customers")).await;
+    upsert_requires_the_same_unique_key_in_where_and_create(&state, "customers").await;
+}
+
 #[tokio::test]
 async fn sqlite_an_operator_in_the_update_reads_the_stored_row() {
     let (state, _dir) =
@@ -219,6 +271,7 @@ async fn postgres_empty_update_returns_the_existing_row() {
     state.execute_ddl_sql(ddl).await.unwrap();
     empty_update_returns_the_existing_row(&state, &table).await;
     an_operator_in_the_update_reads_the_stored_row(&state, &table).await;
+    upsert_requires_the_same_unique_key_in_where_and_create(&state, &table).await;
     state
         .execute_ddl_sql(vec![
             format!("DROP TABLE \"{table}_bookings\""),
