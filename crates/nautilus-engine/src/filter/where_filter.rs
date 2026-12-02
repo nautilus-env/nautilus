@@ -192,9 +192,8 @@ pub(super) fn parse_relation_filter(
 
     if let Some(every_val) = spec.get("every") {
         let child_filter = parse_child_filter(every_val)?;
-        conditions.push(Expr::not_exists(subquery_over(
-            join_cond().and(!child_filter),
-        )?));
+        let matches = Expr::coalesce(vec![child_filter, Expr::param(false)]);
+        conditions.push(Expr::not_exists(subquery_over(join_cond().and(!matches))?));
     }
 
     if conditions.is_empty() {

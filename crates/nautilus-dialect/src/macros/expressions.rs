@@ -112,9 +112,9 @@ macro_rules! render_expr_common_mut {
                 );
                 $ctx.sql.push_str(" AND ");
                 if matches!(*op, nautilus_core::expr::RelationFilterOp::Every) {
-                    $ctx.sql.push_str("NOT (");
+                    $ctx.sql.push_str("NOT COALESCE(");
                     $render_expr($ctx, relation.filter.as_mut());
-                    $ctx.sql.push(')');
+                    $ctx.sql.push_str(", FALSE)");
                 } else {
                     $render_expr($ctx, relation.filter.as_mut());
                 }

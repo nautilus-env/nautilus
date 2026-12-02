@@ -2,6 +2,55 @@ use nautilus_core::{BinaryOp, OrderDir, Value};
 use nautilus_engine::filter::QueryArgs;
 use serde_json::json;
 
+mod common;
+
+#[tokio::test]
+async fn every_requires_the_predicate_to_be_true_for_each_child() {
+    let (state, _dir) = common::sqlite_state(
+        "every-null",
+        r#"
+datasource db {
+  provider = "sqlite"
+  url = "sqlite::memory:"
+}
+model Parent {
+  id Int @id
+  children Child[]
+}
+model Child {
+  id Int @id
+  parentId Int
+  parent Parent @relation(fields: [parentId], references: [id])
+  label String?
+}
+"#,
+    )
+    .await;
+    for (model, data) in [
+        ("Parent", json!([{"id": 1}, {"id": 2}, {"id": 3}])),
+        (
+            "Child",
+            json!([
+                {"id": 1, "parentId": 1, "label": "hit"},
+                {"id": 2, "parentId": 2, "label": "hit"},
+                {"id": 3, "parentId": 2, "label": null},
+            ]),
+        ),
+    ] {
+        common::call_rpc_json(&state, "query.createMany", json!({
+            "protocolVersion": nautilus_protocol::PROTOCOL_VERSION, "model": model, "data": data,
+        })).await;
+    }
+    let result = common::call_rpc_json(&state, "query.findMany", json!({
+        "protocolVersion": nautilus_protocol::PROTOCOL_VERSION, "model": "Parent",
+        "args": {"where": {"children": {"every": {"label": "hit"}}}, "orderBy": [{"id": "asc"}]},
+    })).await;
+    assert_eq!(
+        result["data"],
+        json!([{"Parent__id": 1}, {"Parent__id": 3}])
+    );
+}
+
 fn expr_contains_binary_op(expr: &nautilus_core::Expr, target: BinaryOp) -> bool {
     match expr {
         nautilus_core::Expr::Binary { left, op, right } => {
