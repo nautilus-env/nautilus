@@ -23,6 +23,7 @@ mod tables;
 mod user_types;
 
 use constraints::AddForeignKey;
+pub(crate) use sqlite::SQLITE_REBUILD_MARKER;
 
 /// Translates schema [`Change`]s into executable SQL statements.
 ///
