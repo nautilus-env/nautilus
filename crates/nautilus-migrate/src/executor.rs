@@ -814,7 +814,6 @@ model Post {
     }
 
     #[tokio::test]
-    #[ignore = "Requires database connection"]
     async fn test_migration_lifecycle() {
         let source = r#"
 model User {
@@ -824,7 +823,7 @@ model User {
 "#;
         let schema = parse(source).unwrap();
 
-        let pool = AnyPool::connect("sqlite::memory:").await.unwrap();
+        let pool = sqlite_test_pool().await.unwrap();
         let executor = MigrationExecutor::new(pool, DatabaseProvider::Sqlite);
 
         executor.init().await.unwrap();

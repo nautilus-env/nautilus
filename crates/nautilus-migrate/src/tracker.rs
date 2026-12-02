@@ -318,9 +318,13 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    #[ignore = "AnyPool::connect requires runtime configuration"]
     async fn test_migrations_table_sql() {
-        let pool = AnyPool::connect("sqlite::memory:").await.unwrap();
+        sqlx::any::install_default_drivers();
+        let pool = sqlx::any::AnyPoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
 
         let tracker = MigrationTracker::new(Arc::new(pool), DatabaseProvider::Sqlite);
         tracker.init().await.unwrap();
