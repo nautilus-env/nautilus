@@ -237,9 +237,17 @@ impl<'a> Comments<'a> {
         block: Span,
         items: &[BlockItem],
     ) -> String {
-        let mut lines = vec![format!("{keyword} {} {{", name.value)];
         let end = block.end.saturating_sub(1);
+        let mut header = format!("{keyword} {} {{", name.value);
         let mut previous_end = name.span.end;
+        if let Some(after_name) = self.source.get(previous_end..end)
+            && after_name.trim_start().starts_with('{')
+            && let Some(brace) = after_name.find('{')
+        {
+            let first = items.first().map_or(end, |item| item.span.start);
+            previous_end = self.push_inline(&mut header, previous_end + brace + 1, first);
+        }
+        let mut lines = vec![header];
         for (index, item) in items.iter().enumerate() {
             let gap = self.comment_lines(previous_end, item.span.start);
             let gap_end = self
@@ -254,26 +262,12 @@ impl<'a> Comments<'a> {
             }
             lines.extend(gap.into_iter().map(indent_comment));
             for span in self.within(item.span.start, item.span.end) {
-                let comment = self.text(span);
-                if comment.starts_with("/*") {
-                    lines.push(indent_comment(comment));
-                }
+                lines.push(indent_comment(self.text(span)));
             }
 
             let next = items.get(index + 1).map_or(end, |item| item.span.start);
             let mut line = format!("  {}", item.text);
-            previous_end = item.span.end;
-            for span in self.within(item.span.end, next) {
-                let Some(gap) = self.source.get(previous_end..span.start) else {
-                    break;
-                };
-                if gap.contains('\n') || !gap.trim().is_empty() {
-                    break;
-                }
-                line.push_str("  ");
-                line.push_str(self.text(span));
-                previous_end = span.end;
-            }
+            previous_end = self.push_inline(&mut line, item.span.end, next);
             lines.push(line);
         }
         lines.extend(
@@ -283,6 +277,22 @@ impl<'a> Comments<'a> {
         );
         lines.push("}".to_string());
         lines.join("\n")
+    }
+
+    fn push_inline(&self, line: &mut String, from: usize, to: usize) -> usize {
+        let mut end = from;
+        for span in self.within(from, to) {
+            let Some(gap) = self.source.get(end..span.start) else {
+                break;
+            };
+            if gap.contains('\n') || !gap.trim().is_empty() {
+                break;
+            }
+            line.push_str("  ");
+            line.push_str(self.text(span));
+            end = span.end;
+        }
+        end
     }
 }
 

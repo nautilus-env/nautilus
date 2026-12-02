@@ -77,6 +77,75 @@ fn test_format_array_default_literal() {
 }
 
 #[test]
+fn formatter_preserves_line_comments_at_block_boundaries_and_in_attributes() {
+    let source = r#"datasource db { // datasource heading
+  // first setting
+  provider = "postgresql"
+  url = env("DATABASE_URL")
+}
+generator client {
+  // first generator setting
+  provider = "nautilus"
+}
+enum State {
+  // first variant
+  OPEN
+  // last enum note
+}
+type Address {
+  // first composite field
+  street String @map("street_name") // mapped street
+}
+model Item { // model heading
+  // first model field
+  id Int @id // key
+  code String @unique // unique code
+
+  @@check(
+    // placed inside a predicate
+    code <> ''
+  ) // after the check
+  // after a block attribute
+  labels String[] @store(json) // storage
+  address Address
+}
+"#;
+    let formatted = round_trip(source);
+    for comment in source
+        .lines()
+        .filter_map(|line| line.split_once("//").map(|(_, text)| text))
+    {
+        assert_eq!(
+            formatted.matches(&format!("//{comment}")).count(),
+            1,
+            "{formatted}"
+        );
+    }
+    assert!(
+        formatted.contains("model Item {  // model heading"),
+        "{formatted}"
+    );
+    assert!(formatted.contains("@id  // key"), "{formatted}");
+    assert!(formatted.contains("@unique  // unique code"), "{formatted}");
+    assert!(
+        formatted.contains("@map(\"street_name\")  // mapped street"),
+        "{formatted}"
+    );
+    assert!(
+        formatted.contains("@store(json)  // storage"),
+        "{formatted}"
+    );
+    assert!(
+        formatted.contains("// placed inside a predicate\n  @@check"),
+        "{formatted}"
+    );
+    assert!(
+        formatted.contains("// after the check\n  // after a block attribute"),
+        "{formatted}"
+    );
+}
+
+#[test]
 fn formatter_preserves_block_comments_and_ignores_markers_inside_strings() {
     let source = r#"/* file header */
 model Link { /* model header */
