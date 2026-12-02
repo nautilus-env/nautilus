@@ -202,6 +202,67 @@ async fn create_ada(state: &nautilus_engine::EngineState) -> i64 {
 }
 
 #[tokio::test]
+async fn nested_linking_requires_a_non_null_referenced_key() {
+    let (state, _dir) = nullable_link_state().await;
+    for children in [
+        json!({"create": {"id": 4}}),
+        json!({"createMany": {"data": [{"id": 4}]}}),
+        json!({"connect": {"id": 3}}),
+        json!({"connectOrCreate": {"where": {"id": 3}, "create": {"id": 4}}}),
+        json!({"set": [{"id": 3}]}),
+    ] {
+        let response = call_rpc_response(
+            &state,
+            QUERY_UPDATE,
+            json!({
+                "protocolVersion": PROTOCOL_VERSION, "model": "Parent", "filter": {"id": 1},
+                "data": {"children": children},
+            }),
+        )
+        .await;
+        assert!(
+            response
+                .error
+                .unwrap()
+                .message
+                .contains("NULL relation key")
+        );
+    }
+    for parent in [json!({"connect": {"id": 2}}), json!({"create": {"id": 4}})] {
+        let response = call_rpc_response(
+            &state,
+            QUERY_UPDATE,
+            json!({
+                "protocolVersion": PROTOCOL_VERSION, "model": "Child", "filter": {"id": 3},
+                "data": {"parent": parent},
+            }),
+        )
+        .await;
+        assert!(
+            response
+                .error
+                .unwrap()
+                .message
+                .contains("NULL relation key")
+        );
+    }
+    assert_eq!(rows(&state, "Parent", json!({})).await.len(), 3);
+    assert_eq!(rows(&state, "Child", json!({})).await.len(), 3);
+    assert_eq!(column(&state, "Child", json!({"id": 3}), "code").await, 10);
+
+    call_rpc_json(
+        &state,
+        QUERY_UPDATE,
+        json!({
+            "protocolVersion": PROTOCOL_VERSION, "model": "Child", "filter": {"id": 1},
+            "data": {"parent": {"connect": {"id": 3}}},
+        }),
+    )
+    .await;
+    assert_eq!(column(&state, "Child", json!({"id": 1}), "code").await, 10);
+}
+
+#[tokio::test]
 async fn create_writes_children_and_links_them_to_the_new_row() {
     let (state, _dir) = sqlite_state("nested-create", schema_source()).await;
 

@@ -6,12 +6,11 @@
 //! parent still points at the row while its statement runs, so the delete waits
 //! until it no longer does.
 use nautilus_connector::Row;
-use nautilus_core::Value;
 use nautilus_protocol::ProtocolError;
 use nautilus_schema::ir::ModelIr;
 use serde_json::{Map as JsonMap, Value as JsonValue};
 
-use super::binding::{RelationBinding, key_filter, row_key_values};
+use super::binding::{RelationBinding, linked_key, null_link_error, row_key_values};
 use super::execute::{
     create_related, delete_related, find_related, first_row, not_found, update_related,
 };
@@ -55,6 +54,7 @@ impl ParentPatch {
         &mut self,
         state: &EngineState,
         binding: &RelationBinding,
+        field_name: &str,
         row: &Row,
     ) -> Result<(), ProtocolError> {
         let target = state
@@ -62,9 +62,9 @@ impl ParentPatch {
             .get(&binding.target_model)
             .ok_or_else(|| ProtocolError::InvalidModel(binding.target_model.clone()))?;
         let values = row_key_values(state, target, row, &binding.referenced)?;
-        for (name, value) in binding.foreign_keys.iter().zip(values) {
-            self.assignments.insert(name.clone(), value.to_json_plain());
-        }
+        let link = linked_key(&binding.foreign_keys, &values)
+            .ok_or_else(|| null_link_error(field_name))?;
+        self.assignments.extend(link);
         Ok(())
     }
 
@@ -90,24 +90,34 @@ async fn resolve_write(
             "create" => {
                 let rows =
                     create_related(state, &binding.target_model, (*payload).clone(), tx).await?;
-                patch.point_at(state, binding, first_row(&rows, write.field_name)?)?;
+                patch.point_at(
+                    state,
+                    binding,
+                    write.field_name,
+                    first_row(&rows, write.field_name)?,
+                )?;
             }
             "connect" => {
                 let row = find_related(state, &binding.target_model, payload, tx)
                     .await?
                     .ok_or_else(|| not_found("connect", write.field_name, binding))?;
-                patch.point_at(state, binding, &row)?;
+                patch.point_at(state, binding, write.field_name, &row)?;
             }
             "connectOrCreate" => {
                 let object = require_object(payload, "connectOrCreate")?;
                 let filter = require_member(object, "where", "connectOrCreate")?;
                 match find_related(state, &binding.target_model, filter, tx).await? {
-                    Some(row) => patch.point_at(state, binding, &row)?,
+                    Some(row) => patch.point_at(state, binding, write.field_name, &row)?,
                     None => {
                         let data = require_member(object, "create", "connectOrCreate")?;
                         let rows =
                             create_related(state, &binding.target_model, data.clone(), tx).await?;
-                        patch.point_at(state, binding, first_row(&rows, write.field_name)?)?;
+                        patch.point_at(
+                            state,
+                            binding,
+                            write.field_name,
+                            first_row(&rows, write.field_name)?,
+                        )?;
                     }
                 }
             }
@@ -186,5 +196,5 @@ fn connected_filter(
     current: &Row,
 ) -> Result<Option<JsonValue>, ProtocolError> {
     let values = row_key_values(state, model, current, &binding.foreign_keys)?;
-    Ok((!values.contains(&Value::Null)).then(|| key_filter(&binding.referenced, &values)))
+    Ok(linked_key(&binding.referenced, &values).map(JsonValue::Object))
 }

@@ -6,12 +6,13 @@
 //! rows reached through the relation, never widen them to rows belonging to
 //! another parent.
 use nautilus_connector::Row;
-use nautilus_core::Value;
 use nautilus_protocol::ProtocolError;
 use nautilus_schema::ir::ModelIr;
 use serde_json::Value as JsonValue;
 
-use super::binding::{RelationBinding, RelationSide, key_filter, null_key_data, row_key_values};
+use super::binding::{
+    RelationBinding, RelationSide, linked_key, null_key_data, null_link_error, row_key_values,
+};
 use super::execute::{create_related, delete_related, find_related, not_found, update_related};
 use super::many_to_many;
 use super::payload::{
@@ -49,72 +50,78 @@ async fn apply_write(
 ) -> Result<(), ProtocolError> {
     let binding = &write.binding;
     let parent_key = row_key_values(state, model, parent, &binding.referenced)?;
-    let parent_has_key = !parent_key.contains(&Value::Null);
-    let link = key_filter(&binding.foreign_keys, &parent_key);
+    let link = linked_key(&binding.foreign_keys, &parent_key).map(JsonValue::Object);
+    let required_link = || {
+        link.as_ref()
+            .ok_or_else(|| null_link_error(write.field_name))
+    };
 
     for (operation, payload) in &write.operations {
         match *operation {
             "create" => {
                 for item in payload_items(payload) {
-                    let data = merge_link(item, &link, write.field_name)?;
+                    let data = merge_link(item, required_link()?, write.field_name)?;
                     create_related(state, &binding.target_model, data, tx).await?;
                 }
             }
             "createMany" => {
                 for item in create_many_rows(payload)? {
-                    let data = merge_link(item, &link, write.field_name)?;
+                    let data = merge_link(item, required_link()?, write.field_name)?;
                     create_related(state, &binding.target_model, data, tx).await?;
                 }
             }
             "connect" => {
                 for item in payload_items(payload) {
-                    connect_child(state, binding, write.field_name, item, &link, tx).await?;
+                    connect_child(state, binding, write.field_name, item, required_link()?, tx)
+                        .await?;
                 }
             }
             "connectOrCreate" => {
                 for item in payload_items(payload) {
                     let object = require_object(item, "connectOrCreate")?;
                     let filter = require_member(object, "where", "connectOrCreate")?;
+                    let link = required_link()?;
                     if find_related(state, &binding.target_model, filter, tx)
                         .await?
                         .is_some()
                     {
-                        connect_child(state, binding, write.field_name, filter, &link, tx).await?;
+                        connect_child(state, binding, write.field_name, filter, link, tx).await?;
                     } else {
                         let create = require_member(object, "create", "connectOrCreate")?;
-                        let data = merge_link(create, &link, write.field_name)?;
+                        let data = merge_link(create, link, write.field_name)?;
                         create_related(state, &binding.target_model, data, tx).await?;
                     }
                 }
             }
             "disconnect" => {
-                if !parent_has_key {
+                let Some(link) = link.as_ref() else {
                     continue;
-                }
+                };
                 let nulls = null_key_data(&binding.foreign_keys);
-                for filter in child_filters(payload, &link) {
+                for filter in child_filters(payload, link) {
                     update_related(state, &binding.target_model, filter, nulls.clone(), tx).await?;
                 }
             }
             "set" => {
-                if parent_has_key {
+                if let Some(link) = &link {
                     let nulls = null_key_data(&binding.foreign_keys);
                     update_related(state, &binding.target_model, link.clone(), nulls, tx).await?;
                 }
                 for item in payload_items(payload) {
-                    connect_child(state, binding, write.field_name, item, &link, tx).await?;
+                    connect_child(state, binding, write.field_name, item, required_link()?, tx)
+                        .await?;
                 }
             }
             "update" | "updateMany" => {
                 for item in payload_items(payload) {
                     let object = require_object(item, operation)?;
                     let data = require_member(object, "data", operation)?;
-                    if !parent_has_key {
+                    let Some(link) = &link else {
                         if *operation == "update" {
                             return Err(not_found(operation, write.field_name, binding));
                         }
                         continue;
-                    }
+                    };
                     let filter = scoped_filter(link.clone(), object.get("where"));
                     let affected =
                         update_related(state, &binding.target_model, filter, data.clone(), tx)
@@ -125,13 +132,13 @@ async fn apply_write(
                 }
             }
             "delete" | "deleteMany" => {
-                for filter in child_filters(payload, &link) {
-                    if !parent_has_key {
-                        if *operation == "delete" {
-                            return Err(not_found(operation, write.field_name, binding));
-                        }
-                        continue;
+                let Some(link) = link.as_ref() else {
+                    if *operation == "delete" && !payload_items(payload).is_empty() {
+                        return Err(not_found(operation, write.field_name, binding));
                     }
+                    continue;
+                };
+                for filter in child_filters(payload, link) {
                     let affected = delete_related(state, &binding.target_model, filter, tx).await?;
                     if *operation == "delete" && affected == 0 {
                         return Err(not_found("delete", write.field_name, binding));

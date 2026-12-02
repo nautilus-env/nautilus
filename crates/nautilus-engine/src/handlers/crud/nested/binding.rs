@@ -173,13 +173,24 @@ pub(super) fn row_key_values(
         .collect()
 }
 
-/// A filter matching the rows whose `fields` hold `values`.
-pub(super) fn key_filter(fields: &[String], values: &[Value]) -> JsonValue {
-    let mut filter = JsonMap::with_capacity(fields.len());
-    for (name, value) in fields.iter().zip(values) {
-        filter.insert(name.clone(), value.to_json_plain());
-    }
-    JsonValue::Object(filter)
+/// A relation key, usable as data or a filter only when all its values exist.
+pub(super) fn linked_key(
+    fields: &[String],
+    values: &[Value],
+) -> Option<JsonMap<String, JsonValue>> {
+    (!values.contains(&Value::Null)).then(|| {
+        fields
+            .iter()
+            .zip(values)
+            .map(|(name, value)| (name.clone(), value.to_json_plain()))
+            .collect()
+    })
+}
+
+pub(super) fn null_link_error(field_name: &str) -> ProtocolError {
+    ProtocolError::InvalidParams(format!(
+        "Nested write on '{field_name}' cannot link a row through a NULL relation key"
+    ))
 }
 
 /// A `data` payload clearing every one of `fields`.
