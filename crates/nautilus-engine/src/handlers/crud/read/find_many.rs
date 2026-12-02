@@ -96,6 +96,7 @@ pub(super) struct FoundRows {
 pub(super) async fn execute_find_many_params(
     state: &EngineState,
     params: FindManyParams,
+    first_only: bool,
 ) -> Result<FoundRows, ProtocolError> {
     check_protocol_version(params.protocol_version)?;
     let tx_id = params.transaction_id;
@@ -103,12 +104,15 @@ pub(super) async fn execute_find_many_params(
     let model = get_model_or_error(state, &params.model)?;
     let metadata = state.model_metadata(model);
     let relation_map = state.relation_map_for_model(model)?;
-    let query_args = QueryArgs::parse_with_context(
+    let mut query_args = QueryArgs::parse_with_context(
         params.args,
         relation_map,
         metadata.field_types(),
         SchemaContext::with_state(state),
     )?;
+    if first_only {
+        query_args.take = Some(query_args.take.unwrap_or(1).min(1));
+    }
 
     let rows = execute_find_many_rows(state, model, query_args, tx_id.as_deref()).await?;
     Ok(FoundRows {
@@ -206,13 +210,13 @@ pub(in crate::handlers) async fn handle_find_many_embedded(
     request: RpcRequest,
 ) -> Result<Vec<Row>, ProtocolError> {
     let params: FindManyParams = parse_params(&request, "findMany")?;
-    Ok(execute_find_many_params(state, params)
+    Ok(execute_find_many_params(state, params, false)
         .await?
         .rows
         .into_rows())
 }
 
-/// The rows of a `findFirst`: a `findMany` with `take` set to 1.
+/// The rows of a `findFirst`: a `findMany` capped at one row.
 async fn find_first_rows(
     state: &EngineState,
     request: RpcRequest,
@@ -226,7 +230,7 @@ async fn find_first_rows(
             .args
             .map(|mut value| {
                 if let serde_json::Value::Object(ref mut map) = value {
-                    map.insert("take".into(), serde_json::json!(1));
+                    map.entry("take").or_insert(serde_json::json!(1));
                 }
                 value
             })
@@ -235,7 +239,7 @@ async fn find_first_rows(
         chunk_size: None,
     };
 
-    execute_find_many_params(state, find_many_params).await
+    execute_find_many_params(state, find_many_params, true).await
 }
 
 /// Handle `query.findFirst`.

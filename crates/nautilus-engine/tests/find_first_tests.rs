@@ -1,14 +1,13 @@
 //! Integration tests for `query.findFirst` / `query.findFirstOrThrow`.
 //!
-//! These cover the typed delegation into the shared `findMany` path: `take = 1`
-//! must be injected both when `args` is present (merged into the existing
-//! object) and when it is omitted entirely.
+//! These cover delegation into the shared `findMany` path, including the
+//! default limit and validation of an explicit limit.
 
 mod common;
 
 use common::{call_rpc_json, call_rpc_response, sqlite_state};
 use nautilus_protocol::{
-    PROTOCOL_VERSION, QUERY_CREATE, QUERY_FIND_FIRST, QUERY_FIND_FIRST_OR_THROW,
+    PROTOCOL_VERSION, ProtocolError, QUERY_CREATE, QUERY_FIND_FIRST, QUERY_FIND_FIRST_OR_THROW,
 };
 use serde_json::json;
 
@@ -85,6 +84,34 @@ async fn find_first_injects_take_into_existing_args() {
     let data = result["data"].as_array().expect("data should be an array");
     assert_eq!(data.len(), 1, "findFirst must return at most one row");
     assert_eq!(data[0]["User__name"], json!("Bob"));
+}
+
+#[tokio::test]
+async fn find_first_honors_zero_and_validates_an_explicit_take() {
+    let (state, _temp_dir) = sqlite_state("find-first-limits", schema_source()).await;
+    seed_users(&state).await;
+    let params = |take| {
+        json!({"protocolVersion": PROTOCOL_VERSION, "model": "User", "args": {
+            "take": take, "orderBy": [{"score": "asc"}]
+        }})
+    };
+
+    let rows = call_rpc_json(&state, QUERY_FIND_FIRST, params(json!(0))).await;
+    assert_eq!(rows["data"], json!([]));
+
+    let rows = call_rpc_json(&state, QUERY_FIND_FIRST, params(json!(2))).await;
+    assert_eq!(rows["data"].as_array().unwrap().len(), 1);
+    assert_eq!(rows["data"][0]["User__name"], "Alice");
+
+    let rows = call_rpc_json(&state, QUERY_FIND_FIRST, params(json!(-2))).await;
+    assert_eq!(rows["data"].as_array().unwrap().len(), 1);
+    assert_eq!(rows["data"][0]["User__name"], "Bob");
+
+    let response = call_rpc_response(&state, QUERY_FIND_FIRST, params(json!("2"))).await;
+    assert_eq!(
+        response.error.unwrap().code,
+        ProtocolError::InvalidParams(String::new()).code()
+    );
 }
 
 #[tokio::test]

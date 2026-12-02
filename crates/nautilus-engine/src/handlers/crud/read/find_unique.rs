@@ -270,6 +270,7 @@ async fn find_unique_result(
                 transaction_id: tx_id,
                 chunk_size: None,
             },
+            false,
         )
         .await?;
         let matched = !found.rows.is_empty();
