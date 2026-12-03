@@ -275,28 +275,35 @@ fn field_assignment(
     let result = if state.provider() == DatabaseProvider::Sqlite
         && let ResolvedFieldType::Scalar(scalar) = field.field_type
     {
-        checked_sqlite_integer_result(result, scalar)
+        checked_sqlite_result(result, scalar)
     } else {
         result
     };
     Ok(Some(Assignment::Expr(result)))
 }
 
-fn checked_sqlite_integer_result(result: Expr, scalar: ScalarType) -> Expr {
-    let bounds = match scalar {
-        ScalarType::SmallInt => Some((i32::from(i16::MIN), i32::from(i16::MAX))),
-        ScalarType::Int => Some((i32::MIN, i32::MAX)),
-        ScalarType::BigInt => None,
-        _ => return result,
+/// Abort the statement when an arithmetic result is one the column cannot
+/// hold: an integer past its declared width or promoted to a float, or a
+/// decimal at [`SQLITE_DECIMAL_LIMIT`] or past it.
+fn checked_sqlite_result(result: Expr, scalar: ScalarType) -> Expr {
+    let non_integer = || {
+        Expr::function_call("TYPEOF", vec![result.clone()])
+            .ne(Expr::param("integer"))
+            .and(result.clone().is_not_null())
     };
-    let non_integer = Expr::function_call("TYPEOF", vec![result.clone()])
-        .ne(Expr::param("integer"))
-        .and(result.clone().is_not_null());
-    let invalid = match bounds {
-        Some((minimum, maximum)) => non_integer
+    let outside = |minimum: i32, maximum: i32| {
+        non_integer()
             .or(result.clone().lt(Expr::param(minimum)))
-            .or(result.clone().gt(Expr::param(maximum))),
-        None => non_integer,
+            .or(result.clone().gt(Expr::param(maximum)))
+    };
+    let invalid = match scalar {
+        ScalarType::SmallInt => outside(i16::MIN.into(), i16::MAX.into()),
+        ScalarType::Int => outside(i32::MIN, i32::MAX),
+        ScalarType::BigInt => non_integer(),
+        ScalarType::Decimal { .. } => {
+            Expr::function_call("ABS", vec![result.clone()]).ge(Expr::param(SQLITE_DECIMAL_LIMIT))
+        }
+        _ => return result,
     };
     // SQLite promotes integer overflow to REAL. ABS of its least signed
     // integer aborts the whole statement even when the target accepts NULL.
@@ -425,18 +432,21 @@ pub(super) fn convert_field_input(
         }
         return crate::conversion::json_to_value_composite(json_val, composite);
     }
-    // A JSON document may itself be an array. Converted on its own it would
-    // become a native array (`integer[]` on PostgreSQL), which a `json` or
-    // `jsonb` column rejects; a list field (`Json[]`) keeps the element-wise
-    // conversion.
+    // Any JSON value is a document, a string or a number included. Converted on
+    // its own, an array became a native array, which a `json` column rejects,
+    // and a string raw text, which SQLite stored unquoted and could not read
+    // back. A list field (`Json[]`) keeps the element-wise conversion.
     if !field.is_array
-        && json_val.is_array()
+        && !json_val.is_null()
         && matches!(
             field.field_type,
             ResolvedFieldType::Scalar(ScalarType::Json | ScalarType::Jsonb)
         )
     {
         return Ok(Value::Json(json_val.clone()));
+    }
+    if let ResolvedFieldType::CompositeType { type_name, .. } = &field.field_type {
+        ensure_composite_documents(json_val, field, type_name)?;
     }
     // A native array binds as an array of its element type, so each element is
     // converted as a value of the field. Converted as a whole, the list kept
@@ -456,7 +466,64 @@ pub(super) fn convert_field_input(
             .collect::<Result<_, _>>()
             .map(Value::Array);
     }
-    json_to_value_field(json_val, &field.field_type)
+    let value = json_to_value_field(json_val, &field.field_type)?;
+    if state.provider() == DatabaseProvider::Sqlite
+        && let Value::Decimal(decimal) = &value
+    {
+        ensure_sqlite_decimal_range(decimal, field)?;
+    }
+    Ok(value)
+}
+
+/// The magnitude from which a SQLite `Decimal` column may hold a value the
+/// engine cannot read back. The column stores a 64-bit float, which reads
+/// back as a decimal, a 96-bit integer with a scale, only below 2^96. SQLite
+/// does not always round text to the nearest float, so the limit is the float
+/// just below 2^96 rather than 2^96 itself.
+const SQLITE_DECIMAL_LIMIT: f64 = 79_228_162_514_264_328_797_450_928_128.0;
+
+/// Refuse a decimal that SQLite would store as a float of
+/// [`SQLITE_DECIMAL_LIMIT`] or past it, as the largest decimals are: the row
+/// would be written, and every later read of the table would fail to decode it.
+fn ensure_sqlite_decimal_range(
+    decimal: &rust_decimal::Decimal,
+    field: &FieldIr,
+) -> Result<(), ProtocolError> {
+    let stored = decimal.to_string().parse::<f64>().unwrap_or(f64::INFINITY);
+    if stored.abs() < SQLITE_DECIMAL_LIMIT {
+        return Ok(());
+    }
+    Err(ProtocolError::InvalidParams(format!(
+        "{decimal} is out of range for Decimal field '{}': SQLite stores decimals as 64-bit floats, and one this large no longer reads back as a decimal",
+        field.logical_name
+    )))
+}
+
+/// Refuse a value of a composite field stored as JSON that is not an object of
+/// the type, or a list of them.
+///
+/// Converted untyped, a string was bound as raw text, which SQLite stored
+/// unquoted and then failed to read back on every query of the table.
+fn ensure_composite_documents(
+    json_val: &JsonValue,
+    field: &FieldIr,
+    type_name: &str,
+) -> Result<(), ProtocolError> {
+    let documents = match json_val {
+        JsonValue::Null => return Ok(()),
+        JsonValue::Array(items) if field.is_array => items.as_slice(),
+        single => std::slice::from_ref(single),
+    };
+    match documents
+        .iter()
+        .find(|document| !document.is_object() && !document.is_null())
+    {
+        None => Ok(()),
+        Some(document) => Err(ProtocolError::InvalidParams(format!(
+            "Composite type '{type_name}' of field '{}' expects a JSON object, got {document}",
+            field.logical_name
+        ))),
+    }
 }
 
 /// The generator of a field whose `@default` is one the engine fills in.

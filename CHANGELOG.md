@@ -1050,6 +1050,22 @@ standard library's `typing` module.
   `3.0`, only up to 2^53: past it the number arrives already rounded, and
   `-9223372036854775809` was stored as the smallest `BigInt`. This was already
   the case in 1.4.2.
+- **JSON documents that are not objects or arrays.** A string, number or
+  boolean written to a `Json` field was bound as a plain value. PostgreSQL
+  refused it. MySQL refused a number, then failed valid documents on alternate
+  writes until the engine restarted. SQLite stored `true` as `1` and a string
+  as raw text, after which every read of the table failed. Any JSON value is
+  now stored as the document it is, so a string that spells JSON, such as
+  `"{\"a\":1}"`, stays a string: MySQL and SQLite used to store the document
+  it spells.
+- **Values SQLite could not read back.** A composite field stored as JSON took
+  a string or a number, which SQLite stored as raw text, and every later read
+  of the table failed; it now takes an object, or a list of objects, as on
+  PostgreSQL. SQLite holds a `Decimal` as a 64-bit float, which rounded the
+  largest decimals, around 7.9 × 10^28, past the largest one: the write
+  reported an error, yet the row stayed and the table no longer read. Such a
+  value is now refused before any SQL runs, and an arithmetic update that
+  reaches it aborts the statement, as one past an integer's width does.
 
 - **A child field stored in a column whose name ends in `_json`.** Each child
   object of an include in a version 1 result held such a field twice, the second

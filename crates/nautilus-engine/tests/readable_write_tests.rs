@@ -1,0 +1,262 @@
+//! Values a write accepts are stored as something the table reads back: a
+//! JSON document of any shape, a composite stored as JSON, and on SQLite a
+//! decimal, which the column holds as a 64-bit float.
+
+mod common;
+
+use common::{call_rpc_json, call_rpc_response, parse_ir, sqlite_state};
+
+use nautilus_engine::{EnginePoolOptions, EngineState};
+use nautilus_migrate::{DatabaseProvider, DdlGenerator};
+use nautilus_protocol::{
+    PROTOCOL_VERSION, QUERY_CREATE, QUERY_CREATE_MANY, QUERY_FIND_MANY, QUERY_UPDATE,
+    QUERY_UPDATE_MANY, error::ERR_INVALID_REQUEST_PARAMS,
+};
+use serde_json::{Value as JsonValue, json};
+
+fn document_schema(provider: &str) -> String {
+    format!(
+        r#"
+datasource db {{
+  provider = "{provider}"
+  url      = env("DATABASE_URL")
+}}
+
+model Doc {{
+  id   Int   @id
+  body Json?
+}}
+"#
+    )
+}
+
+const LEDGER_SCHEMA: &str = r#"
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+type Address {
+  city String
+}
+
+model Ledger {
+  id     Int             @id
+  amount Decimal(38, 0)?
+  home   Address?        @store(json)
+  past   Address[]       @store(json)
+}
+"#;
+
+async fn call(state: &EngineState, model: &str, method: &str, params: JsonValue) -> JsonValue {
+    call_rpc_json(state, method, with_model(model, params)).await
+}
+
+async fn refusal(state: &EngineState, model: &str, method: &str, params: JsonValue) -> String {
+    let response = call_rpc_response(state, method, with_model(model, params.clone())).await;
+    let error = response
+        .error
+        .unwrap_or_else(|| panic!("{method} with {params} should be refused"));
+    error.message
+}
+
+fn with_model(model: &str, params: JsonValue) -> JsonValue {
+    let mut body = json!({ "protocolVersion": PROTOCOL_VERSION, "model": model });
+    for (key, value) in params.as_object().unwrap() {
+        body[key] = value.clone();
+    }
+    body
+}
+
+async fn column(state: &EngineState, model: &str, field: &str) -> Vec<JsonValue> {
+    let found = call(
+        state,
+        model,
+        QUERY_FIND_MANY,
+        json!({ "args": { "orderBy": [{ "id": "asc" }] } }),
+    )
+    .await;
+    found["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row[format!("{model}__{field}")].clone())
+        .collect()
+}
+
+/// A string, a number or a boolean is a document of its own, and a string
+/// that spells JSON stays a string.
+async fn json_documents(state: &EngineState) {
+    let documents = [
+        json!("text"),
+        json!("{\"a\":1}"),
+        json!("42"),
+        json!(true),
+        json!(7),
+        json!(1.5),
+        json!([1, "a"]),
+        json!({ "a": 1 }),
+        json!(null),
+    ];
+    for (index, document) in documents.iter().enumerate() {
+        let created = call(
+            state,
+            "Doc",
+            QUERY_CREATE,
+            json!({ "data": { "id": index + 1, "body": document } }),
+        )
+        .await;
+        assert_eq!(&created["data"][0]["Doc__body"], document);
+    }
+    call(
+        state,
+        "Doc",
+        QUERY_CREATE_MANY,
+        json!({ "data": [{ "id": 100, "body": "unread" }], "returnData": false }),
+    )
+    .await;
+    call(
+        state,
+        "Doc",
+        QUERY_UPDATE,
+        json!({ "filter": { "id": 1 }, "data": { "body": "changed" } }),
+    )
+    .await;
+
+    let mut expected = documents.to_vec();
+    expected[0] = json!("changed");
+    expected.push(json!("unread"));
+    assert_eq!(column(state, "Doc", "body").await, expected);
+}
+
+#[tokio::test]
+async fn sqlite_stores_json_documents_of_every_shape() {
+    let (state, _dir) = sqlite_state("json-documents", &document_schema("sqlite")).await;
+    json_documents(&state).await;
+}
+
+async fn on_server(provider: DatabaseProvider, schema_provider: &str, url: String) {
+    let drop_table = if schema_provider == "mysql" {
+        "DROP TABLE IF EXISTS `Doc`"
+    } else {
+        "DROP TABLE IF EXISTS \"Doc\""
+    };
+    let ir = parse_ir(&document_schema(schema_provider));
+    let one_connection = EnginePoolOptions::new().max_connections(1);
+    let state = EngineState::new_with_engine_pool_options(ir.clone(), url, None, one_connection)
+        .await
+        .unwrap();
+    state
+        .execute_ddl_sql(vec![drop_table.to_string()])
+        .await
+        .unwrap();
+    let ddl = DdlGenerator::new(provider)
+        .generate_create_tables(&ir)
+        .unwrap();
+    state.execute_ddl_sql(ddl).await.unwrap();
+    json_documents(&state).await;
+    state
+        .execute_ddl_sql(vec![drop_table.to_string()])
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL; set NAUTILUS_TEST_POSTGRES_URL"]
+async fn postgres_stores_json_documents_of_every_shape() {
+    let url = std::env::var("NAUTILUS_TEST_POSTGRES_URL")
+        .expect("set NAUTILUS_TEST_POSTGRES_URL for the PostgreSQL tests");
+    on_server(DatabaseProvider::Postgres, "postgresql", url).await;
+}
+
+#[tokio::test]
+#[ignore = "requires MySQL; set NAUTILUS_TEST_MYSQL_URL"]
+async fn mysql_stores_json_documents_of_every_shape() {
+    let url = std::env::var("NAUTILUS_TEST_MYSQL_URL")
+        .expect("set NAUTILUS_TEST_MYSQL_URL for the MySQL tests");
+    on_server(DatabaseProvider::Mysql, "mysql", url).await;
+}
+
+#[tokio::test]
+async fn sqlite_composite_stored_as_json_takes_only_objects() {
+    let (state, _dir) = sqlite_state("composite-documents", LEDGER_SCHEMA).await;
+
+    for (id, data) in [
+        (1, json!({ "home": "Rome" })),
+        (2, json!({ "home": 5 })),
+        (3, json!({ "past": [{ "city": "Turin" }, "Rome"] })),
+    ] {
+        let mut data = data;
+        data["id"] = json!(id);
+        let message = refusal(&state, "Ledger", QUERY_CREATE, json!({ "data": data })).await;
+        assert!(
+            message.contains("Composite type 'Address' of field")
+                && message.contains("expects a JSON object"),
+            "{message}"
+        );
+    }
+
+    call(
+        &state,
+        "Ledger",
+        QUERY_CREATE,
+        json!({ "data": { "id": 4, "home": { "city": "Rome" }, "past": [{ "city": "Turin" }] } }),
+    )
+    .await;
+    assert_eq!(
+        column(&state, "Ledger", "home").await,
+        [json!({ "city": "Rome" })]
+    );
+    assert_eq!(
+        column(&state, "Ledger", "past").await,
+        [json!([{ "city": "Turin" }])]
+    );
+}
+
+#[tokio::test]
+async fn sqlite_refuses_decimals_it_would_store_past_what_it_reads_back() {
+    let (state, _dir) = sqlite_state("decimal-range", LEDGER_SCHEMA).await;
+
+    for amount in [
+        "79228162514264337593543950335",
+        "-79228162514264337593543950335",
+        "79228162514264333195497439232",
+    ] {
+        let response = call_rpc_response(
+            &state,
+            QUERY_CREATE,
+            with_model("Ledger", json!({ "data": { "id": 1, "amount": amount } })),
+        )
+        .await;
+        let error = response.error.expect("an out-of-range decimal is refused");
+        assert_eq!(error.code, ERR_INVALID_REQUEST_PARAMS, "{}", error.message);
+        assert!(
+            error.message.contains("is out of range"),
+            "{}",
+            error.message
+        );
+    }
+
+    let largest = "79228162514264320000000000000";
+    call(
+        &state,
+        "Ledger",
+        QUERY_CREATE,
+        json!({ "data": { "id": 2, "amount": largest } }),
+    )
+    .await;
+    for (method, filter) in [
+        (QUERY_UPDATE, json!({ "id": 2 })),
+        (QUERY_UPDATE_MANY, json!({})),
+    ] {
+        let message = refusal(
+            &state,
+            "Ledger",
+            method,
+            json!({ "filter": filter, "data": { "amount": { "multiply": 2 } } }),
+        )
+        .await;
+        assert!(message.contains("integer overflow"), "{method}: {message}");
+    }
+    assert_eq!(column(&state, "Ledger", "amount").await, [json!(largest)]);
+}
