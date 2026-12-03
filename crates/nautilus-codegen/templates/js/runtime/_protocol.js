@@ -30,6 +30,9 @@ export function encodeEngineRequest(request) {
     const integers = [];
     let hasEscapedStrings = false;
     const json = JSON.stringify(request, function (key, value) {
+        if (typeof value === 'number' && !Number.isFinite(value)) {
+            throw new TypeError('JSON-RPC numbers must be finite');
+        }
         const original = this[key];
         // Buffer.toJSON runs before the replacer, so inspect the original value.
         if (original instanceof Uint8Array) {

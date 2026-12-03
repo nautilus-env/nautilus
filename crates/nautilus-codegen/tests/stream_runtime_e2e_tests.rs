@@ -2982,6 +2982,128 @@ const BIGINT_MODEL: &str = r#"model Ledger {
   payload Json?
 }"#;
 
+const NON_FINITE_MODEL: &str = "model Sample { id Int @id value Float? payload Json? }";
+
+#[test]
+fn generated_python_rejects_non_finite_request_numbers() {
+    let schema = format!(
+        r#"
+datasource db {{ provider = "sqlite" url = env("DATABASE_URL") }}
+generator client {{ provider = "nautilus-client-py" interface = "async" output = "./pyclient" }}
+{NON_FINITE_MODEL}"#
+    );
+    let Some(values) = run_generated_python(
+        &schema,
+        "non_finite.sqlite",
+        (
+            "non_finite.py",
+            r#"
+import asyncio
+import sqlite3
+from pathlib import Path
+from pyclient import Nautilus
+
+async def main():
+    sqlite3.connect(Path(__file__).parent / "non_finite.sqlite").close()
+    async with Nautilus(rpc_timeout=2) as db:
+        await db.execute_raw('CREATE TABLE "Sample" (id INTEGER PRIMARY KEY, value REAL, payload TEXT)')
+        for data in ({"value": float("nan")}, {"payload": {"x": float("inf")}}):
+            try:
+                await db.sample.create({"id": 1, **data})
+            except ValueError:
+                pass
+            else:
+                raise AssertionError("non-finite number sent to the engine")
+        assert await db.sample.count() == 0
+        await db.sample.create({"id": 1, "value": 0.5})
+        assert await db.sample.count() == 1
+    print("non_finite=ok")
+
+asyncio.run(main())
+"#,
+        ),
+        "Python non-finite numbers",
+    ) else {
+        return;
+    };
+    assert_eq!(values.get("non_finite").map(String::as_str), Some("ok"));
+}
+
+#[test]
+fn generated_js_rejects_non_finite_request_numbers() {
+    let Some(values) = run_generated_js(
+        NON_FINITE_MODEL,
+        (
+            "non_finite.mjs",
+            r#"
+import assert from 'node:assert/strict';
+import { Nautilus } from './jsclient/index.js';
+const db = new Nautilus();
+await db.connect();
+try {
+  await db.$executeRawUnsafe('CREATE TABLE "Sample" (id INTEGER PRIMARY KEY, value REAL, payload TEXT)');
+  for (const data of [{value: NaN}, {value: Infinity}, {payload: {x: [-Infinity]}}]) {
+    await assert.rejects(db.sample.create({data: {id: 1, ...data}}), /numbers must be finite/);
+  }
+  assert.equal(await db.sample.count(), 0);
+  await db.sample.create({data: {id: 1, value: 0.5}});
+  assert.equal(await db.sample.count(), 1);
+} finally {
+  await db.disconnect();
+}
+console.log('non_finite=ok');
+"#,
+        ),
+        "JavaScript non-finite numbers",
+    ) else {
+        return;
+    };
+    assert_eq!(values.get("non_finite").map(String::as_str), Some("ok"));
+}
+
+#[test]
+fn generated_java_rejects_non_finite_request_numbers() {
+    let Some(values) = run_generated_java(
+        NON_FINITE_MODEL,
+        (
+            "NonFinite",
+            r#"
+package com.acme.db.e2e;
+import com.acme.db.client.Nautilus;
+import com.acme.db.internal.JsonSupport;
+
+public class NonFinite {
+    public static void main(String[] args) throws Exception {
+        try (Nautilus db = new Nautilus()) {
+            db.executeRaw("CREATE TABLE \"Sample\" (id INTEGER PRIMARY KEY, value REAL, payload TEXT)");
+            for (double n : new double[] {Double.NaN, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY}) {
+                var params = JsonSupport.object();
+                params.put("protocolVersion", JsonSupport.PROTOCOL_VERSION);
+                params.put("model", "Sample");
+                params.putObject("data").put("id", 1).putObject("payload").put("x", n);
+                try {
+                    db.rpc("query.create", params);
+                    throw new AssertionError("non-finite number sent to the engine");
+                } catch (RuntimeException error) {
+                    if (!error.getMessage().contains("numbers must be finite")) throw error;
+                }
+            }
+            if (db.sample().count() != 0) throw new AssertionError("unexpected row");
+            db.sample().create(data -> data.id(1).value(0.5));
+            if (db.sample().count() != 1) throw new AssertionError("valid row missing");
+        }
+        System.out.println("non_finite=ok");
+    }
+}
+"#,
+        ),
+        "Java non-finite numbers",
+    ) else {
+        return;
+    };
+    assert_eq!(values.get("non_finite").map(String::as_str), Some("ok"));
+}
+
 #[test]
 fn generated_js_preserves_exact_bigint_keys() {
     let Some(values) = run_generated_js(

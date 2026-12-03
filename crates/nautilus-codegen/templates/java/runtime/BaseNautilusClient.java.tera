@@ -538,12 +538,22 @@ public abstract class BaseNautilusClient implements RpcCaller, AutoCloseable {
     }
 
     private void writeRequest(Connection target, ObjectNode request) throws IOException {
+        ensureFiniteNumbers(request);
         String payload = JsonSupport.mapper().writeValueAsString(request);
         synchronized (target.writer) {
             if (target.failure != null) throw target.failure;
             target.writer.write(payload);
             target.writer.newLine();
             target.writer.flush();
+        }
+    }
+
+    private static void ensureFiniteNumbers(JsonNode value) {
+        if ((value.isDouble() || value.isFloat()) && !Double.isFinite(value.doubleValue())) {
+            throw new ProtocolException("JSON-RPC numbers must be finite");
+        }
+        for (JsonNode child : value) {
+            ensureFiniteNumbers(child);
         }
     }
 

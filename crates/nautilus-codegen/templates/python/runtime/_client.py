@@ -475,7 +475,7 @@ class NautilusClient:
         if stdin is None or stdin.is_closing():
             raise ProtocolError("Engine process not running")
 
-        request_json = json.dumps(request.to_dict(), default=_json_default)
+        request_json = json.dumps(request.to_dict(), default=_json_default, allow_nan=False)
         line = (request_json + "\n").encode("utf-8")
 
         try:
