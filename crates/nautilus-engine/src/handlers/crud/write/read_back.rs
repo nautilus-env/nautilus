@@ -15,6 +15,7 @@ use nautilus_schema::ir::{DefaultValue, FieldIr, ModelIr};
 use serde_json::{Map as JsonMap, Value as JsonValue};
 
 use super::input::{FieldInputMode, field_input_value};
+use crate::filter::balanced_conditions;
 use crate::state::EngineState;
 
 /// Whether the database supplies this field's value on insert without being
@@ -159,7 +160,7 @@ pub(super) fn updated_rows_filter(
         }
     }
 
-    Ok(per_row.into_iter().reduce(Expr::or))
+    Ok(balanced_conditions(per_row.into_iter(), Expr::or))
 }
 
 pub(super) fn current_rows_filter(

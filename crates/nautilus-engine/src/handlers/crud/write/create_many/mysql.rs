@@ -25,6 +25,7 @@ use serde_json::Value as JsonValue;
 use super::super::read_back::{InsertedKey, inserted_row_key};
 use super::batches::{CreateManyRows, plan_batches};
 use super::render_insert;
+use crate::filter::balanced_conditions;
 use crate::handlers::crud::common::MutationResultData;
 use crate::handlers::crud::read::find_rows_by_expr;
 use crate::state::EngineState;
@@ -155,10 +156,7 @@ async fn read_by_keys(
                 .map(|key| Expr::param(key.known[0].1.clone()))
                 .collect(),
         ),
-        _ => keys
-            .iter()
-            .map(|key| key.filter(model))
-            .reduce(Expr::or)
+        _ => balanced_conditions(keys.iter().map(|key| key.filter(model)), Expr::or)
             .expect("a batch has rows"),
     };
     let rows = find_rows_by_expr(state, model, Some(filter), None, Some(tx)).await?;

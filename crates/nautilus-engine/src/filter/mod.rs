@@ -30,4 +30,4 @@ pub(crate) use ordering::{
 };
 pub(crate) use types::{FieldTypeMap, FilterFieldType};
 pub(crate) use validate::ensure_xml_comparable;
-pub(crate) use where_filter::{parse_where_filter, qualify_filter_columns};
+pub(crate) use where_filter::{balanced_conditions, parse_where_filter, qualify_filter_columns};

@@ -666,25 +666,36 @@ pub(super) fn combine_conditions(
     conditions: Vec<Expr>,
     op: BinaryOp,
 ) -> Result<Expr, ProtocolError> {
-    if conditions.is_empty() {
-        return Err(ProtocolError::InvalidFilter(
-            "Cannot combine empty conditions".to_string(),
-        ));
+    let combine = match op {
+        BinaryOp::And => Expr::and,
+        BinaryOp::Or => Expr::or,
+        _ => unreachable!("combine_conditions only supports And/Or"),
+    };
+    balanced_conditions(conditions.into_iter(), combine)
+        .ok_or_else(|| ProtocolError::InvalidFilter("Cannot combine empty conditions".to_string()))
+}
+
+/// Combine an ordered list of AND or OR terms with logarithmic expression depth.
+pub(crate) fn balanced_conditions(
+    mut terms: impl ExactSizeIterator<Item = Expr>,
+    combine: fn(Expr, Expr) -> Expr,
+) -> Option<Expr> {
+    fn join(
+        terms: &mut impl Iterator<Item = Expr>,
+        count: usize,
+        combine: fn(Expr, Expr) -> Expr,
+    ) -> Expr {
+        if count == 1 {
+            return terms.next().expect("exact-size iterator has another term");
+        }
+        let midpoint = count.div_ceil(2);
+        let left = join(terms, midpoint, combine);
+        let right = join(terms, count - midpoint, combine);
+        combine(left, right)
     }
 
-    if conditions.len() == 1 {
-        Ok(conditions.into_iter().next().unwrap())
-    } else {
-        let mut result = conditions[0].clone();
-        for cond in &conditions[1..] {
-            result = match op {
-                BinaryOp::And => result.and(cond.clone()),
-                BinaryOp::Or => result.or(cond.clone()),
-                _ => unreachable!("combine_conditions only supports And/Or"),
-            };
-        }
-        Ok(result)
-    }
+    let count = terms.len();
+    (count != 0).then(|| join(&mut terms, count, combine))
 }
 
 pub(crate) fn qualify_filter_columns(

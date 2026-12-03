@@ -317,6 +317,9 @@ async fn run(state: &EngineState) {
     seed(state).await;
     lists_on_every_scalar(state).await;
     includes_beside_filters_on_the_same_column(state).await;
+
+    let conditions: Vec<_> = (ROWS..ROWS + 1_000).map(|id| json!({"id": id})).collect();
+    assert_eq!(sample_ids(state, json!({"OR": conditions})).await, [ROWS]);
 }
 
 #[tokio::test]

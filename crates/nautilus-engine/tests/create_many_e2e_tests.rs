@@ -302,6 +302,16 @@ async fn caller_keys_come_back_in_the_order_written(state: &EngineState) {
     assert_eq!(pick(&result, &pair), [[json!(3), json!(3), json!(null)]]);
 }
 
+async fn many_compound_keys_come_back_in_the_order_written(state: &EngineState) {
+    let keys: Vec<_> = (0..1_000).rev().map(|b| json!({"a": 9, "b": b})).collect();
+    let returned = create_many(state, "Pair", json!({"data": keys})).await;
+    assert_eq!(returned["count"], 1_000);
+    assert_eq!(
+        pick(&returned, &["cm_pairs__b"]),
+        (0..1_000).rev().map(|b| vec![json!(b)]).collect::<Vec<_>>()
+    );
+}
+
 async fn rows_of_defaults_only(state: &EngineState) {
     let result = create_many(state, "Tick", json!({ "data": [{}, {}, {}] })).await;
     assert_eq!(
@@ -478,6 +488,9 @@ async fn run(state: &EngineState, provider: Provider) {
     skip_duplicates_leaves_out_stored_and_repeated_keys(state).await;
     rows_with_mixed_keys_come_back_in_order(state).await;
     caller_keys_come_back_in_the_order_written(state).await;
+    if provider == Provider::Mysql {
+        many_compound_keys_come_back_in_the_order_written(state).await;
+    }
     rows_of_defaults_only(state).await;
     skipping_duplicates_hides_no_other_failure(state, provider).await;
     a_failure_inside_a_callers_transaction_leaves_nothing(state, provider).await;
