@@ -8,11 +8,13 @@ use nautilus_connector::Row;
 use nautilus_protocol::{
     CreateParams, DeleteParams, PROTOCOL_VERSION, ProtocolError, UpdateParams,
 };
-use serde_json::Value as JsonValue;
+use nautilus_schema::ir::ModelIr;
+use serde_json::{Value as JsonValue, json};
 
-use super::binding::RelationBinding;
+use super::binding::{RelationBinding, linked_key, row_key_values};
 use super::payload::unwrap_where;
-use crate::handlers::crud::read::{find_all_rows_by_filter, find_one_row};
+use super::plan::NestedWrite;
+use crate::handlers::crud::read::{find_all_rows_by_filter, find_rows_by_filter};
 use crate::handlers::crud::write::{execute_create, execute_delete, execute_update};
 use crate::state::EngineState;
 
@@ -71,7 +73,7 @@ pub(super) async fn delete_related(
     Ok(Box::pin(execute_delete(state, params)).await?.into_count())
 }
 
-/// The first row `filter` selects, which is how `connect` finds its target.
+/// Resolve one target for `connect`, `connectOrCreate` or an entry in `set`.
 pub(super) async fn find_related(
     state: &EngineState,
     target_model: &str,
@@ -79,7 +81,63 @@ pub(super) async fn find_related(
     tx: &str,
 ) -> Result<Option<Row>, ProtocolError> {
     let target = model_or_error(state, target_model)?;
-    find_one_row(state, target, &unwrap_where(filter), Some(tx)).await
+    let filter = unwrap_where(filter);
+    if !filter.as_object().is_some_and(|object| !object.is_empty()) {
+        return Err(ProtocolError::InvalidFilter(format!(
+            "Nested selector for '{target_model}' needs a non-empty where filter"
+        )));
+    }
+    select_one_related(state, target, &filter, tx).await
+}
+
+async fn select_one_related(
+    state: &EngineState,
+    target: &ModelIr,
+    filter: &JsonValue,
+    tx: &str,
+) -> Result<Option<Row>, ProtocolError> {
+    let mut rows = find_rows_by_filter(state, target, filter, 2, Some(tx)).await?;
+    if rows.len() > 1 {
+        return Err(ProtocolError::InvalidFilter(format!(
+            "Nested selector for '{}' matched more than one record",
+            target.logical_name
+        )));
+    }
+    Ok(rows.pop())
+}
+
+pub(super) fn related_primary_key(
+    state: &EngineState,
+    target_model: &str,
+    row: &Row,
+) -> Result<JsonValue, ProtocolError> {
+    let target = model_or_error(state, target_model)?;
+    let key_fields = target.primary_key.fields();
+    let values = row_key_values(state, target, row, &key_fields)?;
+    linked_key(&key_fields, &values)
+        .map(JsonValue::Object)
+        .ok_or_else(|| {
+            ProtocolError::Internal(format!(
+                "Nested write could not read the primary key of '{target_model}'"
+            ))
+        })
+}
+
+/// Pin a single-record mutation to the selected primary key even if other rows
+/// start matching the original relation filter before the write runs.
+pub(super) async fn pin_related_filter(
+    state: &EngineState,
+    write: &NestedWrite<'_>,
+    operation: &str,
+    filter: JsonValue,
+    tx: &str,
+) -> Result<JsonValue, ProtocolError> {
+    let model = model_or_error(state, &write.binding.target_model)?;
+    let row = select_one_related(state, model, &filter, tx)
+        .await?
+        .ok_or_else(|| not_found(operation, write.field_name, &write.binding))?;
+    let key = related_primary_key(state, &model.logical_name, &row)?;
+    Ok(json!({"AND": [filter, key]}))
 }
 
 /// Every row `filter` selects, already narrowed to the parent's children.
@@ -96,7 +154,7 @@ pub(super) async fn find_all_related(
 fn model_or_error<'a>(
     state: &'a EngineState,
     target_model: &str,
-) -> Result<&'a nautilus_schema::ir::ModelIr, ProtocolError> {
+) -> Result<&'a ModelIr, ProtocolError> {
     state
         .models()
         .get(target_model)

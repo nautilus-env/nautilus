@@ -14,12 +14,13 @@ use super::binding::{
     RelationBinding, RelationSide, linked_key, null_key_data, null_link_error, row_key_values,
 };
 use super::execute::{
-    create_related, delete_related, find_all_related, find_related, not_found, update_related,
+    create_related, delete_related, find_related, not_found, pin_related_filter,
+    related_primary_key, update_related,
 };
 use super::many_to_many;
 use super::payload::{
     child_filters, create_many_rows, merge_link, payload_items, require_member, require_object,
-    scoped_filter, unwrap_where,
+    scoped_filter,
 };
 use super::plan::{NestedPlan, NestedWrite};
 use crate::state::EngineState;
@@ -74,8 +75,12 @@ async fn apply_write(
             }
             "connect" => {
                 for item in payload_items(payload) {
-                    connect_child(state, binding, write.field_name, item, required_link()?, tx)
-                        .await?;
+                    let link = required_link()?;
+                    let child = find_related(state, &binding.target_model, item, tx)
+                        .await?
+                        .ok_or_else(|| not_found(operation, write.field_name, binding))?;
+                    let key = related_primary_key(state, &binding.target_model, &child)?;
+                    connect_child(state, binding, write.field_name, key, link, tx).await?;
                 }
             }
             "connectOrCreate" => {
@@ -83,11 +88,11 @@ async fn apply_write(
                     let object = require_object(item, "connectOrCreate")?;
                     let filter = require_member(object, "where", "connectOrCreate")?;
                     let link = required_link()?;
-                    if find_related(state, &binding.target_model, filter, tx)
-                        .await?
-                        .is_some()
+                    if let Some(child) =
+                        find_related(state, &binding.target_model, filter, tx).await?
                     {
-                        connect_child(state, binding, write.field_name, filter, link, tx).await?;
+                        let key = related_primary_key(state, &binding.target_model, &child)?;
+                        connect_child(state, binding, write.field_name, key, link, tx).await?;
                     } else {
                         let create = require_member(object, "create", "connectOrCreate")?;
                         let data = merge_link(create, link, write.field_name)?;
@@ -117,7 +122,10 @@ async fn apply_write(
                         }
                         continue;
                     };
-                    let filter = scoped_filter(link.clone(), object.get("where"))?;
+                    let mut filter = scoped_filter(link.clone(), object.get("where"))?;
+                    if operation == "update" {
+                        filter = pin_related_filter(state, write, operation, filter, tx).await?;
+                    }
                     let affected =
                         update_related(state, &binding.target_model, filter, data.clone(), tx)
                             .await?;
@@ -133,7 +141,10 @@ async fn apply_write(
                     }
                     continue;
                 };
-                for filter in child_filters(payload, link)? {
+                for mut filter in child_filters(payload, link)? {
+                    if operation == "delete" {
+                        filter = pin_related_filter(state, write, operation, filter, tx).await?;
+                    }
                     let affected = delete_related(state, &binding.target_model, filter, tx).await?;
                     if operation == "delete" && affected == 0 {
                         return Err(not_found("delete", write.field_name, binding));
@@ -168,24 +179,12 @@ async fn set_children(
         };
     };
     let binding = &write.binding;
-    let target = &state.models()[&binding.target_model];
-    let key_fields = target.primary_key.fields();
     let mut keys = Vec::new();
     for item in items {
-        let rows = find_all_related(state, &binding.target_model, &unwrap_where(item), tx).await?;
-        if rows.is_empty() {
-            return Err(not_found("set", write.field_name, binding));
-        }
-        for row in rows {
-            let values = row_key_values(state, target, &row, &key_fields)?;
-            let key = linked_key(&key_fields, &values).ok_or_else(|| {
-                ProtocolError::Internal(format!(
-                    "Nested set could not read the primary key of '{}'",
-                    target.logical_name
-                ))
-            })?;
-            keys.push(JsonValue::Object(key));
-        }
+        let row = find_related(state, &binding.target_model, item, tx)
+            .await?
+            .ok_or_else(|| not_found("set", write.field_name, binding))?;
+        keys.push(related_primary_key(state, &binding.target_model, &row)?);
     }
 
     let removed = if keys.is_empty() {
@@ -195,7 +194,7 @@ async fn set_children(
     };
     let nulls = null_key_data(&binding.foreign_keys);
     update_related(state, &binding.target_model, removed, nulls, tx).await?;
-    for key in &keys {
+    for key in keys {
         connect_child(state, binding, write.field_name, key, link, tx).await?;
     }
     Ok(())
@@ -206,18 +205,11 @@ async fn connect_child(
     state: &EngineState,
     binding: &RelationBinding,
     field_name: &str,
-    filter: &JsonValue,
+    key: JsonValue,
     link: &JsonValue,
     tx: &str,
 ) -> Result<(), ProtocolError> {
-    let affected = update_related(
-        state,
-        &binding.target_model,
-        unwrap_where(filter),
-        link.clone(),
-        tx,
-    )
-    .await?;
+    let affected = update_related(state, &binding.target_model, key, link.clone(), tx).await?;
 
     if affected == 0 {
         return Err(not_found("connect", field_name, binding));

@@ -427,6 +427,89 @@ async fn nested_relation_actions_respect_false_and_reject_malformed_filters() {
 }
 
 #[tokio::test]
+async fn singular_nested_writes_never_choose_between_multiple_rows() {
+    let (state, _dir) = sqlite_state("nested-cardinality", schema_source()).await;
+    let ada = create_ada(&state).await;
+    call_rpc_json(
+        &state,
+        QUERY_CREATE,
+        json!({
+            "protocolVersion": PROTOCOL_VERSION, "model": "User",
+            "data": {"name": "Ada", "email": "another@example.com"},
+        }),
+    )
+    .await;
+
+    for (model, filter, data) in [
+        (
+            "User",
+            json!({"id": ada}),
+            json!({"posts": {"connect": {}}}),
+        ),
+        (
+            "User",
+            json!({"id": ada}),
+            json!({"posts": {"connect": {"published": false}}}),
+        ),
+        (
+            "User",
+            json!({"id": ada}),
+            json!({"posts": {"connectOrCreate": {"where": {"published": false}, "create": {"title": "dummy"}}}}),
+        ),
+        (
+            "User",
+            json!({"id": ada}),
+            json!({"posts": {"set": {"published": false}}}),
+        ),
+        (
+            "User",
+            json!({"id": ada}),
+            json!({"posts": {"update": {"data": {"published": true}}}}),
+        ),
+        (
+            "User",
+            json!({"id": ada}),
+            json!({"posts": {"delete": {"published": false}}}),
+        ),
+        (
+            "Post",
+            json!({"title": "on engines"}),
+            json!({"author": {"connect": {"name": "Ada"}}}),
+        ),
+    ] {
+        let response = call_rpc_response(
+            &state,
+            QUERY_UPDATE,
+            json!({
+                "protocolVersion": PROTOCOL_VERSION, "model": model, "filter": filter, "data": data,
+            }),
+        )
+        .await;
+        let message = response
+            .error
+            .expect("ambiguous nested write must fail")
+            .message;
+        assert!(
+            message.contains("more than one record") || message.contains("non-empty where filter"),
+            "{message}"
+        );
+    }
+    assert_eq!(
+        titles(&state, json!({"author_id": ada, "published": false})).await,
+        ["on engines", "on looms"]
+    );
+
+    call_rpc_json(&state, QUERY_UPDATE, json!({
+        "protocolVersion": PROTOCOL_VERSION, "model": "User", "filter": {"id": ada},
+        "data": {"posts": {"update": {"where": {"title": "on looms"}, "data": {"published": true}}}},
+    })).await;
+    assert_eq!(
+        titles(&state, json!({"author_id": ada, "published": true})).await,
+        ["on looms"]
+    );
+}
+
+#[tokio::test]
 async fn update_writes_columns_and_relations_in_one_call() {
     let (state, _dir) = sqlite_state("nested-update", schema_source()).await;
 

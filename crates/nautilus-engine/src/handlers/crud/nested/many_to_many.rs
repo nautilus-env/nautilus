@@ -16,7 +16,7 @@ use serde_json::Value as JsonValue;
 use super::binding::{RelationBinding, row_key_values};
 use super::execute::{
     create_related, delete_related, find_all_related, find_related, first_row, not_found,
-    update_related,
+    pin_related_filter, update_related,
 };
 use super::payload::{
     child_filters, create_many_rows, payload_items, require_member, require_object, scoped_filter,
@@ -102,7 +102,10 @@ pub(super) async fn apply(
                 for item in payload_items(payload) {
                     let object = require_object(item, operation)?;
                     let data = require_member(object, "data", operation)?;
-                    let filter = scoped_filter(scope.clone(), object.get("where"))?;
+                    let mut filter = scoped_filter(scope.clone(), object.get("where"))?;
+                    if operation == "update" {
+                        filter = pin_related_filter(state, write, operation, filter, tx).await?;
+                    }
                     let affected =
                         update_related(state, &binding.target_model, filter, data.clone(), tx)
                             .await?;
@@ -113,7 +116,10 @@ pub(super) async fn apply(
             }
             "delete" | "deleteMany" => {
                 let scope = member_filter(join, &linked_keys(state, join, &parent_key, tx).await?);
-                for filter in child_filters(payload, &scope)? {
+                for mut filter in child_filters(payload, &scope)? {
+                    if operation == "delete" {
+                        filter = pin_related_filter(state, write, operation, filter, tx).await?;
+                    }
                     let affected = delete_related(state, &binding.target_model, filter, tx).await?;
                     if operation == "delete" && affected == 0 {
                         return Err(not_found("delete", write.field_name, binding));

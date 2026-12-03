@@ -33,5 +33,6 @@ pub(in crate::handlers) use find_unique::{
 
 pub(in crate::handlers::crud) use find_many::execute_find_many_rows;
 pub(in crate::handlers::crud) use find_unique::{
-    find_all_rows_by_filter, find_one_row, find_rows_by_expr, find_rows_for_update,
+    find_all_rows_by_filter, find_one_row, find_rows_by_expr, find_rows_by_filter,
+    find_rows_for_update,
 };
