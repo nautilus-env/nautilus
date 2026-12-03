@@ -1,6 +1,47 @@
 use super::*;
 
 impl SchemaValidator<'_> {
+    pub(super) fn check_postgres_identifier_lengths(&mut self) {
+        if self.schema.datasource().and_then(|ds| ds.provider()) != Some("postgresql") {
+            return;
+        }
+
+        let mut check = |kind: &str, name: &str, span: Span| {
+            if name.len() > 63 {
+                self.errors.push_back(SchemaError::Validation(
+                    format!("PostgreSQL {kind} name {name:?} exceeds the 63-byte identifier limit"),
+                    span,
+                ));
+            }
+        };
+
+        for declaration in &self.schema.declarations {
+            match declaration {
+                Declaration::Model(model) if !model.is_ignored() => {
+                    let kind = if model.is_view { "view" } else { "table" };
+                    check(kind, model.table_name(), model.span);
+                    for field in &model.fields {
+                        if !field.is_ignored()
+                            && !matches!(&field.field_type, FieldType::UserType(name) if self.models.contains_key(name))
+                        {
+                            check("column", field.column_name(), field.span);
+                        }
+                    }
+                }
+                Declaration::Enum(decl) => {
+                    check("enum", &decl.name.value.to_lowercase(), decl.name.span);
+                }
+                Declaration::Type(decl) => {
+                    check("composite type", &decl.db_type_name(), decl.span);
+                    for field in &decl.fields {
+                        check("composite field", field.column_name(), field.span);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
     pub(super) fn validate_enum_variants(&mut self) {
         for decl in self.schema.enums() {
             let mut logical_names = HashSet::new();

@@ -1028,6 +1028,53 @@ model Archived { id Int @id @@map("inventory") }
 }
 
 #[test]
+fn postgres_rejects_physical_names_that_would_be_truncated() {
+    let datasource =
+        "datasource db { provider = \"postgresql\" url = \"postgres://localhost/test\" }";
+    let long = "a".repeat(64);
+    let multibyte = "é".repeat(32);
+    for (kind, schema) in [
+        (
+            "table",
+            format!("model Item {{ id Int @id @@map(\"{long}\") }}"),
+        ),
+        (
+            "column",
+            format!("model Item {{ id Int @id @map(\"{multibyte}\") }}"),
+        ),
+        ("enum", format!("enum {long} {{ One Two }}")),
+        (
+            "composite type",
+            format!("type Item {{ id Int @@map(\"{long}\") }}"),
+        ),
+        (
+            "composite field",
+            format!("type Item {{ id Int @map(\"{multibyte}\") }}"),
+        ),
+    ] {
+        let source = format!("{datasource}\n{schema}");
+        let error = nautilus_schema::validate_schema_source(&source).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains(&format!("PostgreSQL {kind} name")),
+            "{error}"
+        );
+        assert!(error.to_string().contains("63-byte"), "{error}");
+
+        let boundary = source
+            .replace(&long, &"a".repeat(63))
+            .replace(&multibyte, &format!("{}a", "é".repeat(31)));
+        nautilus_schema::validate_schema_source(&boundary).unwrap();
+    }
+
+    let sqlite = format!(
+        "datasource db {{ provider = \"sqlite\" url = \"sqlite:example.db\" }}\nmodel Item {{ id Int @id @@map(\"{long}\") }}"
+    );
+    nautilus_schema::validate_schema_source(&sqlite).unwrap();
+}
+
+#[test]
 fn test_physical_column_name_collision() {
     let source = r#"
 model User {
