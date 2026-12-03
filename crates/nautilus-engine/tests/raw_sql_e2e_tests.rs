@@ -275,6 +275,31 @@ async fn typed_writes_read_back_through_the_orm(state: &EngineState) {
     assert_eq!(row["raw_events__big"], json!(-42));
 }
 
+async fn untyped_uuid_shaped_strings_stay_text(state: &EngineState) {
+    let hash = "D41D8CD98F00B204E9800998ECF8427E";
+    let result = raw(
+        state,
+        EXECUTE_RAW,
+        json!({
+            "sql": ["UPDATE raw_events SET name = ", " WHERE id = 1"],
+            "params": [hash],
+        }),
+    )
+    .await;
+    assert_eq!(count_of(&result), 1);
+
+    let result = raw(
+        state,
+        QUERY_RAW,
+        json!({
+            "sql": ["SELECT name FROM raw_events WHERE name = ", ""],
+            "params": [hash],
+        }),
+    )
+    .await;
+    assert_eq!(result["data"], json!([{ "name": hash }]));
+}
+
 /// The count is the rows the statement affected: matched rows for an
 /// `UPDATE` on every provider, none for DDL on PostgreSQL and MySQL. SQLite
 /// reports for DDL the count of the connection's last write.
@@ -493,6 +518,7 @@ async fn run(state: &EngineState, provider: Provider) {
     raw_statements_join_transactions(state).await;
     requests_that_cannot_run_are_refused(state).await;
     typed_writes_read_back_through_the_orm(state).await;
+    untyped_uuid_shaped_strings_stay_text(state).await;
 }
 
 #[tokio::test]

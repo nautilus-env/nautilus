@@ -189,33 +189,31 @@ fn json_to_value_string() {
 }
 
 #[test]
-fn json_to_value_uuid_string() {
-    let uuid_str = "550e8400-e29b-41d4-a716-446655440000";
-    let val = json_to_value(&json!(uuid_str)).unwrap();
-    let expected = uuid::Uuid::parse_str(uuid_str).unwrap();
-    assert_eq!(val, Value::Uuid(expected));
-}
-
-#[test]
-fn json_to_value_uuid_detection_matches_uuid_parse_str_on_all_formats() {
+fn uuid_spellings_bind_as_text_without_a_uuid_field() {
     let inputs = [
-        "550e8400e29b41d4a716446655440000",
-        "550e8400-e29b-41d4-a716-446655440000",
+        "d41d8cd98f00b204e9800998ecf8427e",
+        "550E8400-E29B-41D4-A716-446655440000",
         "{550e8400-e29b-41d4-a716-446655440000}",
         "urn:uuid:550e8400-e29b-41d4-a716-446655440000",
-        "550e8400+e29b+41d4+a716+446655440000",
-        "this string is exactly 36 chars long",
-        "abcdefghijklmnopqrstuvwxyz012345",
-        "{550e8400-e29b-41d4-a716-44665544000}",
-        "hello",
-        "",
     ];
     for input in inputs {
-        let val = json_to_value(&json!(input)).unwrap();
-        match uuid::Uuid::parse_str(input) {
-            Ok(expected) => assert_eq!(val, Value::Uuid(expected), "input: {input:?}"),
-            Err(_) => assert_eq!(val, Value::String(input.to_string()), "input: {input:?}"),
+        let value = json!(input);
+        let text = Value::String(input.to_string());
+        assert_eq!(json_to_value(&value).unwrap(), text);
+        for scalar in [
+            ScalarType::String,
+            ScalarType::Char { length: 64 },
+            ScalarType::VarChar { length: 64 },
+        ] {
+            assert_eq!(
+                json_to_value_field(&value, &ResolvedFieldType::Scalar(scalar)).unwrap(),
+                text
+            );
         }
+        assert_eq!(
+            json_to_value_field(&value, &ResolvedFieldType::Scalar(ScalarType::Uuid)).unwrap(),
+            Value::Uuid(uuid::Uuid::parse_str(input).unwrap())
+        );
     }
 }
 
