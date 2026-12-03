@@ -1246,8 +1246,8 @@ model Shift {
             [
                 "\"seats\" SMALLINT NOT NULL DEFAULT 2",
                 "\"ratio\" FLOAT4 NOT NULL",
-                "\"startsAt\" TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP",
-                "\"touchedAt\" TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP",
+                "\"startsAt\" TIMESTAMPTZ NOT NULL DEFAULT (replace(strftime('%Y-%m-%dT%H:%M:%f', 'now'), '.000', ''))",
+                "\"touchedAt\" TIMESTAMPTZ NOT NULL DEFAULT (replace(strftime('%Y-%m-%dT%H:%M:%f', 'now'), '.000', ''))",
                 "\"day\" DATE NOT NULL",
                 "\"clock\" TIME NOT NULL",
             ],

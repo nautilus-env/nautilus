@@ -14,6 +14,7 @@ mod user_types;
 
 pub use crate::provider::DatabaseProvider;
 pub(crate) use columns::generated_column_clause;
+pub(crate) use defaults::is_sqlite_now;
 
 /// Every model Nautilus manages, i.e. everything except `@@ignore`d models and
 /// `view` blocks.

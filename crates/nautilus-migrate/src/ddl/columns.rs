@@ -113,7 +113,7 @@ impl DdlGenerator {
             parts.push(format!("DEFAULT {default_sql}"));
         }
         if field.is_updated_at {
-            let now = self.updated_at_default_sql(&field.field_type);
+            let now = self.now_default_sql(&field.field_type);
             parts.push(format!("DEFAULT {}", now));
             if self.provider == DatabaseProvider::Mysql {
                 parts.push(format!("ON UPDATE {}", now));

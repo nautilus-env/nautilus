@@ -1066,6 +1066,18 @@ standard library's `typing` module.
   reported an error, yet the row stayed and the table no longer read. Such a
   value is now refused before any SQL runs, and an arithmetic update that
   reaches it aborts the statement, as one past an integer's width does.
+- **SQLite timestamps from `now()` and `@updatedAt`.** SQLite compares
+  datetimes as text, and the column default `CURRENT_TIMESTAMP` wrote
+  `2026-12-02 08:01:19`, with a space where the engine writes a `T`. A row
+  timestamped by the default did not equal the value read back from it, a
+  filter or sort against a time the engine wrote on the same day put it on the
+  wrong side, `min` and `max` picked the wrong row, and an update rewrote
+  `@updatedAt` in the other spelling. The default now writes the engine's
+  spelling, `2026-12-02T08:01:19.120`. On an existing database `db status`
+  shows the new default for each such column, and `db push` or a migration
+  rebuilds the table. Rows written before keep the space; an
+  `UPDATE "Stamp" SET "createdAt" = replace("createdAt", ' ', 'T') WHERE "createdAt" LIKE '____-__-__ __:__:__'`
+  per column gives them the new spelling.
 
 - **A child field stored in a column whose name ends in `_json`.** Each child
   object of an include in a version 1 result held such a field twice, the second

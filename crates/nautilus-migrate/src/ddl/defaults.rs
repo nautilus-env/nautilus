@@ -3,6 +3,19 @@ use crate::error::{MigrationError, Result};
 use crate::utils::{quote_enum_label, strip_outer_parens};
 use nautilus_schema::ir::{DefaultValue, FieldIr, FunctionCall, ResolvedFieldType, ScalarType};
 
+/// SQLite's current time spelled as the connector binds a `DateTime`: `T`
+/// between date and time, and milliseconds only when there are some. SQLite
+/// compares datetimes as text, and `CURRENT_TIMESTAMP` puts a space there, so
+/// its values never equalled those the engine writes, and sorted before them
+/// on the same day.
+const SQLITE_NOW: &str = "replace(strftime('%Y-%m-%dT%H:%M:%f', 'now'), '.000', '')";
+
+/// Whether `sql` is the `DEFAULT` SQLite gives `now()` and `@updatedAt`,
+/// with or without the parentheses introspection drops.
+pub(crate) fn is_sqlite_now(sql: &str) -> bool {
+    strip_outer_parens(sql.trim()) == SQLITE_NOW
+}
+
 /// Whether a default function is written as a `DEFAULT` clause. Not
 /// `autoincrement()`, which belongs to the column definition; not the
 /// identifiers the engine generates, which have no SQL form; and not a bare
@@ -121,12 +134,7 @@ impl DdlGenerator {
                 "uuid" => Err(MigrationError::ValidationError(
                     "uuid() takes no arguments or one integer version, 4 or 7".to_string(),
                 )),
-                "now" => match self.provider {
-                    DatabaseProvider::Postgres | DatabaseProvider::Sqlite => {
-                        Ok("CURRENT_TIMESTAMP".to_string())
-                    }
-                    DatabaseProvider::Mysql => Ok(self.mysql_current_timestamp(field_type)),
-                },
+                "now" => Ok(self.now_default_sql(field_type)),
                 _ if !writes_sql_default(func) => Err(MigrationError::ValidationError(format!(
                     "{}() has no SQL DEFAULT to write",
                     func.name
@@ -241,16 +249,18 @@ impl DdlGenerator {
     /// `@updatedAt` so a later push does not propose dropping it.
     pub fn column_default_sql(&self, field: &FieldIr) -> Result<Option<String>> {
         if field.default_value.is_none() && field.is_updated_at {
-            return Ok(Some(self.updated_at_default_sql(&field.field_type)));
+            return Ok(Some(self.now_default_sql(&field.field_type)));
         }
         self.declared_default_sql(field)
     }
 
-    /// The `DEFAULT` expression an `@updatedAt` column is created with.
-    pub(super) fn updated_at_default_sql(&self, field_type: &ResolvedFieldType) -> String {
+    /// The `DEFAULT` expression of `now()`, which an `@updatedAt` column is
+    /// also created with.
+    pub(super) fn now_default_sql(&self, field_type: &ResolvedFieldType) -> String {
         match self.provider {
+            DatabaseProvider::Postgres => "CURRENT_TIMESTAMP".to_string(),
             DatabaseProvider::Mysql => self.mysql_current_timestamp(field_type),
-            _ => "CURRENT_TIMESTAMP".to_string(),
+            DatabaseProvider::Sqlite => format!("({SQLITE_NOW})"),
         }
     }
 

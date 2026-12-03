@@ -66,8 +66,8 @@ client-side concept the database cannot represent does not survive the round
 trip. `@updatedAt` is the one to know about, and it depends on the provider.
 MySQL gives the column an `ON UPDATE CURRENT_TIMESTAMP` attribute and reports it
 in `information_schema`, so a pulled MySQL schema keeps `@updatedAt`. On
-PostgreSQL and SQLite the column is an ordinary `DateTime DEFAULT
-CURRENT_TIMESTAMP`, indistinguishable from `@default(now())`: a pulled schema
+PostgreSQL and SQLite the column is an ordinary `DateTime` whose default is the
+one `now()` writes, indistinguishable from `@default(now())`: a pulled schema
 spells it that way and the column stops refreshing itself on write, so re-add
 `@updatedAt` by hand after pulling a schema that had it.
 

@@ -399,6 +399,113 @@ async fn sqlite_rejects_malformed_values_of_the_new_scalars_by_name() {
     rejected_inputs(&state).await;
 }
 
+/// SQLite compares datetimes as text, so the time a column default writes has
+/// to be spelled as the engine binds one.
+#[tokio::test]
+async fn sqlite_default_timestamps_compare_with_the_values_the_engine_binds() {
+    let (state, _dir) = sqlite_state(
+        "default-now",
+        r#"
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model Stamp {
+  id        Int        @id
+  createdAt DateTime   @default(now())
+  seenAt    DateTimeTz @default(now())
+  touchedAt DateTime   @updatedAt
+  label     String
+}
+"#,
+    )
+    .await;
+    let ids = |args: JsonValue| {
+        let state = &state;
+        async move {
+            column(
+                &call(state, QUERY_FIND_MANY, "Stamp", json!({ "args": args })).await,
+                "Stamp__id",
+            )
+        }
+    };
+
+    let created = call(
+        &state,
+        QUERY_CREATE,
+        "Stamp",
+        json!({ "data": { "id": 1, "label": "defaulted" } }),
+    )
+    .await;
+    let row = rows(&created)[0].clone();
+    for field in ["createdAt", "seenAt", "touchedAt"] {
+        assert_eq!(
+            ids(json!({ "where": { field: row[format!("Stamp__{field}")].clone() } })).await,
+            [json!(1)],
+            "{field} equals the value read back from it"
+        );
+    }
+
+    let created_at = row["Stamp__createdAt"].as_str().unwrap().to_string();
+    let midnight = format!("{}T00:00:00Z", &created_at[..10]);
+    for field in ["createdAt", "seenAt", "touchedAt"] {
+        assert_eq!(
+            ids(json!({ "where": { field: { "gte": midnight } } })).await,
+            [json!(1)],
+            "{field} is later than the start of its own day"
+        );
+        assert_eq!(
+            ids(json!({ "where": { field: { "lt": midnight } } })).await,
+            Vec::<JsonValue>::new(),
+            "{field} is not earlier than the start of its own day"
+        );
+    }
+
+    call(
+        &state,
+        QUERY_CREATE,
+        "Stamp",
+        json!({ "data": {
+            "id": 2, "label": "explicit", "createdAt": midnight, "seenAt": midnight
+        } }),
+    )
+    .await;
+    for field in ["createdAt", "seenAt"] {
+        assert_eq!(
+            ids(json!({ "orderBy": [{ field: "asc" }, { "id": "desc" }] })).await,
+            [json!(2), json!(1)],
+            "{field} sorts the defaulted row after the explicit one"
+        );
+    }
+    let latest = call(
+        &state,
+        QUERY_AGGREGATE,
+        "Stamp",
+        json!({ "args": { "max": { "createdAt": true } } }),
+    )
+    .await;
+    assert_eq!(rows(&latest)[0]["_max"]["createdAt"], json!(created_at));
+
+    let updated = call(
+        &state,
+        QUERY_UPDATE,
+        "Stamp",
+        json!({ "filter": { "id": 1 }, "data": { "label": "touched" } }),
+    )
+    .await;
+    let touched_at = rows(&updated)[0]["Stamp__touchedAt"].clone();
+    assert_eq!(
+        ids(json!({ "where": { "touchedAt": { "gte": row["Stamp__touchedAt"].clone() } } })).await,
+        [json!(1), json!(2)],
+        "the inserted and the updated value of @updatedAt compare as times"
+    );
+    assert_eq!(
+        ids(json!({ "where": { "touchedAt": touched_at } })).await,
+        [json!(1)]
+    );
+}
+
 /// Run on fresh tables of a server database, dropped again afterwards.
 async fn on_server(provider: DatabaseProvider, schema_provider: &str, url: String) {
     let quote = if schema_provider == "mysql" { '`' } else { '"' };

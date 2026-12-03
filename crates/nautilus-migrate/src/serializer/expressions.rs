@@ -17,6 +17,7 @@ use super::escape_schema_string;
 use super::types::{
     can_infer_autoincrement, enum_variant_names, matching_named_type, parse_inline_enum_variants,
 };
+use crate::ddl::is_sqlite_now;
 use crate::normalize::predicates::{decode_escaped_literal, unescape_mysql_expression};
 use crate::normalize::sql_text::quoted_sql_prefix_len;
 use crate::provider::DatabaseProvider;
@@ -102,7 +103,7 @@ pub(super) fn infer_default_attr(
         ));
     }
 
-    if t == "now()" || t == "current_timestamp" || t.starts_with("current_timestamp") {
+    if t == "now()" || t.starts_with("current_timestamp") || is_sqlite_now(raw) {
         return Some("@default(now())".to_string());
     }
 
@@ -503,9 +504,28 @@ mod tests {
     #[test]
     fn default_now() {
         let no_enums: HashMap<String, Vec<String>> = HashMap::new();
+        for raw in [
+            "current_timestamp",
+            "CURRENT_TIMESTAMP",
+            "replace(strftime('%Y-%m-%dT%H:%M:%f', 'now'), '.000', '')",
+        ] {
+            assert_eq!(
+                infer_default_attr(raw, "timestamp", &no_enums),
+                Some("@default(now())".into()),
+                "{raw}"
+            );
+        }
         assert_eq!(
-            infer_default_attr("current_timestamp", "timestamp", &no_enums),
-            Some("@default(now())".into())
+            infer_default_attr(
+                "replace(strftime('%Y-%m-%d %H:%M:%f', 'now'), '.000', '')",
+                "datetime",
+                &no_enums
+            ),
+            Some(
+                "@default(dbgenerated(\"replace(strftime('%Y-%m-%d %H:%M:%f', 'now'), '.000', '')\"))"
+                    .into()
+            ),
+            "another spelling of the time is the user's own expression"
         );
     }
 

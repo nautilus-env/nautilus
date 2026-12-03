@@ -137,9 +137,9 @@ async fn round_trip(
         // MySQL has no zoned timestamp: a `DateTimeTz` is a `DATETIME(6)`
         // holding UTC, which reads back as the `DateTime` it cannot be told from.
         expected.push(if provider == DatabaseProvider::Mysql {
-            "startsAt  DateTime"
+            "startsAt  DateTime   @default(now())"
         } else {
-            "startsAt  DateTimeTz"
+            "startsAt  DateTimeTz @default(now())"
         });
         if provider == DatabaseProvider::Postgres {
             expected.extend([

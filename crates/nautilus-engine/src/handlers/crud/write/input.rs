@@ -344,7 +344,7 @@ pub(super) fn field_input_value(
             Some(json_val) if !json_val.is_null() => {
                 Ok(Some(convert_field_input(state, json_val, field)?))
             }
-            // On insert the column's CURRENT_TIMESTAMP default supplies the
+            // On insert the column's `now()` default supplies the
             // value, so it comes from the same clock and the same statement as
             // a `@default(now())` sibling. Computing it here instead made
             // `updatedAt` older than `createdAt` on every row.

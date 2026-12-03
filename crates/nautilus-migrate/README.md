@@ -118,11 +118,12 @@ CREATE TABLE IF NOT EXISTS "posts" (
 
 ```sql
 -- No native enums — Role becomes TEXT
+-- now() writes the time as the engine binds a DateTime: 2026-01-02T03:04:05.120
 CREATE TABLE IF NOT EXISTS "users" (
   "id"         CHAR(36)  NOT NULL,
   "email"      TEXT      NOT NULL,
   "role"       TEXT      NOT NULL DEFAULT 'USER',
-  "created_at" DATETIME  NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  "created_at" DATETIME  NOT NULL DEFAULT (replace(strftime('%Y-%m-%dT%H:%M:%f', 'now'), '.000', '')),
   PRIMARY KEY ("id"),
   UNIQUE ("email")
 );
@@ -132,7 +133,7 @@ CREATE TABLE IF NOT EXISTS "posts" (
   "user_id"    CHAR(36)      NOT NULL,
   "title"      TEXT          NOT NULL,
   "rating"     DECIMAL(10,2) NOT NULL,
-  "created_at" DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  "created_at" DATETIME      NOT NULL DEFAULT (replace(strftime('%Y-%m-%dT%H:%M:%f', 'now'), '.000', '')),
   FOREIGN KEY ("user_id") REFERENCES "users" ("id") ON DELETE CASCADE
 );
 ```
