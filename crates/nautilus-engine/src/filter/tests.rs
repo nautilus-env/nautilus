@@ -495,7 +495,7 @@ model Post {
     assert_eq!(posts.order_by.len(), 1);
     assert_eq!(
         posts.order_by[0].column,
-        nautilus_core::ColumnRef::new("created_at")
+        nautilus_core::ColumnRef::new("createdAt")
     );
     assert_eq!(posts.order_by[0].direction, OrderDir::Desc);
 
@@ -574,7 +574,7 @@ model Comment {
     assert_eq!(comments.order_by.len(), 1);
     assert_eq!(
         comments.order_by[0].column,
-        nautilus_core::ColumnRef::new("created_at")
+        nautilus_core::ColumnRef::new("createdAt")
     );
     assert_eq!(comments.order_by[0].direction, OrderDir::Asc);
 
