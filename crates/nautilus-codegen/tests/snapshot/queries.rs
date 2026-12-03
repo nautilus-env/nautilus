@@ -12,6 +12,28 @@ const USER_MAPPED_SCHEMA: &str = include_str!("../fixtures/schemas/user_mapped.n
 const USER_SCHEMA: &str = include_str!("../fixtures/schemas/user.nautilus");
 
 #[test]
+fn generated_upsert_sends_includes_with_the_write() {
+    let ir = validate(include_str!("../fixtures/schemas/user_post.nautilus"));
+    let (js, _) = generate_all_js_models(&ir).unwrap();
+    let upsert = section_until(
+        generated_named_file(&js, "user.js"),
+        "async upsert(",
+        "async groupBy(",
+    );
+    assert!(upsert.contains("include: _serializeUserInclude(args.include)"));
+    assert!(!upsert.contains("this.findMany("));
+
+    let py = generate_all_python_models(&ir, false, 0).unwrap();
+    let upsert = section_until(
+        generated_python_file(&py, "user.py"),
+        "def upsert(",
+        "def group_by(",
+    );
+    assert!(upsert.contains(r#"_payload["include"] = _serialize_user_include(include)"#));
+    assert!(!upsert.contains("self.find_many("));
+}
+
+#[test]
 fn test_rust_generates_find_many_builder() {
     let ir = validate(USER_SCHEMA);
     let models = generate_all_models(&ir, false).expect("generate_all_models should succeed");

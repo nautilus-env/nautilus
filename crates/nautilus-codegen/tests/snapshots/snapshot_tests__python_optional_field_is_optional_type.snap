@@ -1550,6 +1550,7 @@ class PostDelegate:
             run_crud_event_sync(_error_ctx, handle_stop_propagation=False)
             raise
 
+
     def delete_many(
         self,
         *,
@@ -1937,12 +1938,11 @@ class PostDelegate:
         return_data: bool = True,
         omit: Optional[PostOmitInput] = None,
     ) -> Optional[Post]:
-        """Create or update a Post record in one atomic statement.
+        """Create or update a Post record atomically.
 
-        Runs as a single ``INSERT ... ON CONFLICT`` (``ON DUPLICATE KEY UPDATE``
-        on MySQL), so no other writer can slip between the lookup and the write:
-        ``data["create"]`` is inserted, and ``data["update"]`` is applied instead
-        when the row already exists.
+        The engine inserts ``data["create"]`` or applies ``data["update"]``
+        when a row matches the unique selector. Requested relations are read
+        from the resulting row in the same transaction.
 
         Args:
             where: Filter naming exactly one unique constraint (or the primary
@@ -1971,6 +1971,8 @@ class PostDelegate:
             "update": _process_create_data(update_data, _Post_py_to_db),
             "returnData": return_data,
         }
+        if return_data and include:
+            _payload["include"] = _serialize_post_include(include)
         if omit is not None:
             _payload["omit"] = _serialize_post_omit(omit)
         result = self._client._sync_rpc("query.upsert", _payload)
@@ -1979,9 +1981,6 @@ class PostDelegate:
         record = _post_first(result)
         if record is None:
             raise RuntimeError("upsert: engine returned no data")
-        if include:
-            rows = self.find_many(where=where, take=1, include=include, omit=omit)
-            return rows[0] if rows else record
         return record
 
 

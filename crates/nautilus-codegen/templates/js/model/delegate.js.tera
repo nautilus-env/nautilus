@@ -425,15 +425,12 @@ export class {{ delegate_name }} {
       create:     _processCreateData(args.data.create, _{{ table_name }}FieldToDb),
       update:     _processCreateData(args.data.update ?? {}, _{{ table_name }}FieldToDb),
       returnData,
+      ...(returnData && args.include ? { include: _serialize{{ model_name }}Include(args.include) } : {}),
       ...(args.omit != null ? { omit: args.omit } : {}),
     });
     if (!returnData) return null;
     const rows = result['data'];
     if (!rows?.length) throw new Error('upsert: engine returned no data');
-    if (args.include) {
-      const included = await this.findMany({ where: args.where, take: 1, include: args.include, omit: args.omit });
-      return included[0] ?? _coerce{{ model_name }}(rows[0]);
-    }
     return _coerce{{ model_name }}(rows[0]);
   }
 {% endif %}
