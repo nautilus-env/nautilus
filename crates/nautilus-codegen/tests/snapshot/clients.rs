@@ -14,6 +14,17 @@ const USER_POST_SCHEMA: &str = include_str!("../fixtures/schemas/user_post.nauti
 const USER_SCHEMA: &str = include_str!("../fixtures/schemas/user.nautilus");
 
 #[test]
+fn generated_clients_escape_schema_path_literals() {
+    let ir = validate(USER_SCHEMA);
+    let path = r#"o'neil "quoted"/windows\dir/schema.nautilus"#;
+    let literal = r#""o'neil \"quoted\"/windows\\dir/schema.nautilus""#;
+    let (js, _) = generate_js_client(&ir.models, path).unwrap();
+    let py = generate_python_client(&ir.models, path, false).unwrap();
+    assert!(js.contains(&format!("const _SCHEMA_PATH = {literal};")));
+    assert!(py.contains(&format!("_SCHEMA_PATH = {literal}\n")));
+}
+
+#[test]
 fn test_rust_async_generates_async_fns() {
     let ir = validate(USER_SCHEMA);
     let sync_models = generate_all_models(&ir, false).expect("generate_all_models should succeed");

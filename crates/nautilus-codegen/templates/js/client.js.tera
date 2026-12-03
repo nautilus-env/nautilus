@@ -10,7 +10,7 @@ import { {{ model.delegate_name }} } from './models/{{ model.snake_name }}.js';
 {%- endfor %}
 export * from './models/index.js';
 
-const _SCHEMA_PATH = '{{ schema_path }}';
+const _SCHEMA_PATH = {{ schema_path | json_encode }};
 
 export class Nautilus extends NautilusClient {
   constructor(options) {

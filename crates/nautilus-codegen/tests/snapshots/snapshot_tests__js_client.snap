@@ -12,7 +12,7 @@ import { IsolationLevel, TransactionClient } from './_internal/_transaction.js';
 import { UserDelegate } from './models/user.js';
 export * from './models/index.js';
 
-const _SCHEMA_PATH = 'schema.nautilus';
+const _SCHEMA_PATH = "schema.nautilus";
 
 export class Nautilus extends NautilusClient {
   constructor(options) {

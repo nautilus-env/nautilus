@@ -19,7 +19,7 @@ T = TypeVar("T")
 {% for model in models -%}
 from .models.{{ model.snake_name }} import {{ model.delegate_name }}
 {% endfor %}
-_SCHEMA_PATH = "{{ schema_path }}"
+_SCHEMA_PATH = {{ schema_path | json_encode }}
 
 
 class Nautilus(BaseClient):
