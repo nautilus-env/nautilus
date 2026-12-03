@@ -58,6 +58,70 @@ async fn upsert(
     .await
 }
 
+#[tokio::test]
+async fn upsert_rejects_unhandled_keys_before_writing_either_branch() {
+    let (state, _dir) = sqlite_state("upsert-branch-input", r#"
+datasource db { provider = "sqlite" url = "sqlite::memory:" }
+model Parent { id Int @id name String children Child[] }
+model Child { id Int @id parentId Int parent Parent @relation(fields: [parentId], references: [id]) }
+"#).await;
+
+    let valid_create = json!({"id": 1, "name": "kept"});
+    for (create, update, message) in [
+        (
+            json!({"id": 1, "name": "dropped?", "nmae": "typo"}),
+            json!({}),
+            "no field 'nmae'",
+        ),
+        (
+            valid_create.clone(),
+            json!({"nmae": "typo"}),
+            "no field 'nmae'",
+        ),
+        (
+            json!({"id": 1, "name": "dropped?", "children": {"create": {"id": 1}}}),
+            json!({}),
+            "create does not support nested writes",
+        ),
+        (
+            valid_create.clone(),
+            json!({"children": {"deleteMany": true}}),
+            "update does not support nested writes",
+        ),
+    ] {
+        let response = call_rpc_response(
+            &state,
+            QUERY_UPSERT,
+            json!({
+                "protocolVersion": PROTOCOL_VERSION, "model": "Parent", "filter": {"id": 1},
+                "create": create, "update": update,
+            }),
+        )
+        .await;
+        let error = response.error.expect("unhandled upsert input must fail");
+        assert!(error.message.contains(message), "{}", error.message);
+    }
+    let rows = call_rpc_json(
+        &state,
+        QUERY_FIND_MANY,
+        json!({
+            "protocolVersion": PROTOCOL_VERSION, "model": "Parent",
+        }),
+    )
+    .await;
+    assert_eq!(rows["data"], json!([]));
+    let created = upsert(
+        &state,
+        "Parent",
+        json!({"id": 1}),
+        valid_create,
+        json!({}),
+        true,
+    )
+    .await;
+    assert_eq!(created["data"][0]["Parent__name"], "kept");
+}
+
 async fn empty_update_returns_the_existing_row(state: &EngineState, table: &str) {
     let created = upsert(
         state,

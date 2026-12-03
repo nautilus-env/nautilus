@@ -15,7 +15,10 @@ use nautilus_protocol::{
 use nautilus_schema::ir::{FieldIr, ModelIr};
 use serde_json::{Map as JsonMap, Value as JsonValue};
 
-use super::input::{convert_field_input, insert_columns, update_assignments, with_generated_ids};
+use super::input::{
+    convert_field_input, ensure_known_data_keys, insert_columns, update_assignments,
+    with_generated_ids,
+};
 use super::read_back::current_rows_filter;
 use super::update::update_selected_rows;
 use crate::conversion::hydrated::HydratedRows;
@@ -111,6 +114,18 @@ async fn execute_upsert(
         .update
         .as_object()
         .ok_or_else(|| ProtocolError::InvalidParams("update must be an object".to_string()))?;
+
+    for (branch, data) in [("create", create_obj), ("update", update_obj)] {
+        ensure_known_data_keys(model, data)?;
+        if let Some(field) = model.relation_fields().find(|field| {
+            data.contains_key(&field.logical_name) || data.contains_key(&field.db_name)
+        }) {
+            return Err(ProtocolError::UnsupportedOperation(format!(
+                "upsert {branch} does not support nested writes on '{}.{}'",
+                model.logical_name, field.logical_name
+            )));
+        }
+    }
 
     let target_fields = unique_conflict_target(model, &params.filter)?;
 
