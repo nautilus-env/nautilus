@@ -217,7 +217,7 @@ impl EngineState {
             None => Ok(self.client().execute_query_stream(sql)),
             Some(id) => {
                 let tx_client = self.transaction_client_for_request(id).await?;
-                Ok(tx_client.executor().execute_owned(sql))
+                Ok(tx_client.stream(sql))
             }
         }
     }

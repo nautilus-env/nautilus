@@ -3,7 +3,10 @@ mod common;
 use common::{call_rpc_json, call_rpc_response, parse_ir, sqlite_state};
 use nautilus_engine::EngineState;
 use nautilus_migrate::{DatabaseProvider, DdlGenerator};
-use nautilus_protocol::{PROTOCOL_VERSION, ProtocolError, QUERY_FIND_MANY, QUERY_UPSERT};
+use nautilus_protocol::{
+    PROTOCOL_VERSION, ProtocolError, QUERY_FIND_MANY, QUERY_UPSERT, TRANSACTION_COMMIT,
+    TRANSACTION_START,
+};
 use serde_json::{Value, json};
 
 fn schema_source(provider: &str, table: &str) -> String {
@@ -307,6 +310,52 @@ async fn sqlite_upsert_requires_the_same_unique_key_in_where_and_create() {
     upsert_requires_the_same_unique_key_in_where_and_create(&state, "customers").await;
 }
 
+async fn concurrent_upserts_can_commit_after_a_conflict(state: &EngineState, table: &str) {
+    upsert(
+        state,
+        "Customer",
+        json!({"id": 80}),
+        json!({
+            "id": 80, "email": "taken@example.com", "note": "existing",
+        }),
+        json!({}),
+        true,
+    )
+    .await;
+    let tx = call_rpc_json(
+        state,
+        TRANSACTION_START,
+        json!({"protocolVersion": PROTOCOL_VERSION}),
+    )
+    .await;
+    let payload = |id, email| {
+        json!({
+            "protocolVersion": PROTOCOL_VERSION, "model": "Customer", "transactionId": tx["id"],
+            "filter": {"id": id}, "create": {"id": id, "email": email, "note": "new"}, "update": {},
+        })
+    };
+    let (conflict, saved) = tokio::join!(
+        call_rpc_response(state, QUERY_UPSERT, payload(81, "taken@example.com")),
+        call_rpc_json(state, QUERY_UPSERT, payload(82, "fresh@example.com")),
+    );
+    assert_eq!(
+        conflict.error.unwrap().code,
+        nautilus_protocol::error::ERR_UNIQUE_CONSTRAINT
+    );
+    assert_eq!(saved["count"], 1);
+    call_rpc_json(
+        state,
+        TRANSACTION_COMMIT,
+        json!({"protocolVersion": PROTOCOL_VERSION, "id": tx["id"]}),
+    )
+    .await;
+    let rows = call_rpc_json(state, QUERY_FIND_MANY, json!({
+        "protocolVersion": PROTOCOL_VERSION, "model": "Customer", "args": {"where": {"id": {"in": [81, 82]}}},
+    })).await;
+    assert_eq!(rows["data"].as_array().unwrap().len(), 1);
+    assert_eq!(rows["data"][0][format!("{table}__id")], 82);
+}
+
 #[tokio::test]
 async fn sqlite_an_operator_in_the_update_reads_the_stored_row() {
     let (state, _dir) =
@@ -336,6 +385,7 @@ async fn postgres_empty_update_returns_the_existing_row() {
     empty_update_returns_the_existing_row(&state, &table).await;
     an_operator_in_the_update_reads_the_stored_row(&state, &table).await;
     upsert_requires_the_same_unique_key_in_where_and_create(&state, &table).await;
+    concurrent_upserts_can_commit_after_a_conflict(&state, &table).await;
     state
         .execute_ddl_sql(vec![
             format!("DROP TABLE \"{table}_bookings\""),
@@ -406,6 +456,7 @@ async fn mysql_upsert_updates_only_the_selected_unique_key() {
     .await;
     assert_eq!(changed["data"][0][format!("{table}__id")], 3);
     assert_eq!(changed["data"][0][format!("{table}__note")], "updated");
+    concurrent_upserts_can_commit_after_a_conflict(&state, &table).await;
 
     state
         .execute_ddl_sql(vec![

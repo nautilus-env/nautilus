@@ -300,17 +300,18 @@ async fn upsert_result(
 ) -> Result<MutationResultData<HydratedRows>, ProtocolError> {
     let Some(include) = params.include.take() else {
         let hidden = left_out_columns(state, &params.model, params.omit.as_ref())?;
-        let result = if state.provider() == DatabaseProvider::Mysql {
-            let tx_id = params.transaction_id.take();
-            state
-                .atomically(tx_id.as_deref(), |tx| async move {
-                    params.transaction_id = Some(tx);
-                    execute_upsert(state, params).await
-                })
-                .await?
-        } else {
-            execute_upsert(state, params).await?
-        };
+        let result =
+            if state.provider() == DatabaseProvider::Mysql || params.transaction_id.is_some() {
+                let tx_id = params.transaction_id.take();
+                state
+                    .atomically(tx_id.as_deref(), |tx| async move {
+                        params.transaction_id = Some(tx);
+                        execute_upsert(state, params).await
+                    })
+                    .await?
+            } else {
+                execute_upsert(state, params).await?
+            };
         return Ok(match result.without_columns(&hidden) {
             MutationResultData::Rows(rows) => MutationResultData::Rows(HydratedRows::flat(rows)),
             MutationResultData::Count(count) => MutationResultData::Count(count),

@@ -92,6 +92,85 @@ async fn count_users(state: &EngineState) -> usize {
 }
 
 #[tokio::test]
+async fn concurrent_atomic_operations_use_non_overlapping_savepoints() {
+    let (state, _dir) = sqlite_state(schema_source()).await;
+    let state = &state;
+    let id = "parallel-savepoints";
+    state
+        .begin_transaction(id.into(), Duration::from_secs(5), None)
+        .await
+        .unwrap();
+    let first_entered = &tokio::sync::Notify::new();
+    let second_entered = &tokio::sync::Notify::new();
+    let (first, second) = tokio::join!(
+        state.atomically(Some(id), |tx| async move {
+            state
+                .execute_affected_on(&insert_user_sql("Alice"), "insert user", Some(&tx))
+                .await?;
+            first_entered.notify_one();
+            assert!(
+                tokio::time::timeout(Duration::from_millis(100), second_entered.notified())
+                    .await
+                    .is_err()
+            );
+            Ok(())
+        }),
+        async {
+            first_entered.notified().await;
+            state
+                .atomically(Some(id), |tx| async move {
+                    second_entered.notify_one();
+                    state
+                        .execute_affected_on(&insert_user_sql("Bob"), "insert user", Some(&tx))
+                        .await?;
+                    state
+                        .execute_affected_on(&insert_user_sql("Alice"), "insert user", Some(&tx))
+                        .await?;
+                    Ok(())
+                })
+                .await
+        },
+    );
+    first.unwrap();
+    assert!(matches!(
+        second,
+        Err(ProtocolError::UniqueConstraintViolation(_))
+    ));
+    state.commit_transaction(id).await.unwrap();
+    assert_eq!(count_users(state).await, 1);
+}
+
+#[tokio::test]
+async fn cancelled_atomic_operation_is_rolled_back_before_the_next_statement() {
+    let (state, _dir) = sqlite_state(schema_source()).await;
+    let state = &state;
+    let id = "cancelled-savepoint";
+    state
+        .begin_transaction(id.into(), Duration::from_secs(5), None)
+        .await
+        .unwrap();
+    let inserted = &tokio::sync::Notify::new();
+    let mut operation = Box::pin(state.atomically(Some(id), |tx| async move {
+        state
+            .execute_affected_on(&insert_user_sql("Alice"), "insert user", Some(&tx))
+            .await?;
+        inserted.notify_one();
+        std::future::pending::<Result<(), ProtocolError>>().await
+    }));
+    tokio::select! {
+        _ = inserted.notified() => {}
+        result = &mut operation => panic!("expected a pending operation, got {result:?}"),
+    }
+    drop(operation);
+    state
+        .execute_affected_on(&insert_user_sql("Alice"), "insert user again", Some(id))
+        .await
+        .unwrap();
+    state.commit_transaction(id).await.unwrap();
+    assert_eq!(count_users(state).await, 1);
+}
+
+#[tokio::test]
 async fn cancelled_implicit_transaction_leaves_the_registry_and_rolls_back() {
     let (state, temp_dir) = sqlite_state(schema_source()).await;
     let state = Arc::new(state);

@@ -14,7 +14,7 @@ use nautilus_protocol::error::{
 };
 use nautilus_protocol::{
     PROTOCOL_VERSION, QUERY_COUNT, QUERY_CREATE, QUERY_CREATE_MANY, QUERY_FIND_MANY,
-    TRANSACTION_COMMIT, TRANSACTION_ROLLBACK, TRANSACTION_START,
+    TRANSACTION_COMMIT, TRANSACTION_START,
 };
 use serde_json::{Value as JsonValue, json};
 
@@ -370,9 +370,8 @@ async fn skipping_duplicates_hides_no_other_failure(state: &EngineState, provide
     assert_eq!(count(state, "Note").await, 0);
 }
 
-/// A `createMany` that fails inside a transaction of the caller's leaves none
-/// of its rows there, and the transaction open, as a failing statement does on
-/// SQLite and MySQL. PostgreSQL ends a transaction at its first error.
+/// A failed createMany rolls back its own rows while a concurrent write in
+/// the same transaction still commits.
 async fn a_failure_inside_a_callers_transaction_leaves_nothing(
     state: &EngineState,
     provider: Provider,
@@ -404,23 +403,11 @@ async fn a_failure_inside_a_callers_transaction_leaves_nothing(
             false,
         )
     };
-    create_many_error(state, "Tag", failing).await;
-
-    if provider == Provider::Postgres {
-        call_rpc_json(
-            state,
-            TRANSACTION_ROLLBACK,
-            json!({ "protocolVersion": PROTOCOL_VERSION, "id": tx }),
-        )
-        .await;
-        return;
-    }
-    create_many(
-        state,
-        "Tag",
-        in_tx(json!([{ "code": "t4", "label": "kept" }]), false),
-    )
-    .await;
+    let succeeds = in_tx(json!([{ "code": "t4", "label": "kept" }]), false);
+    tokio::join!(
+        create_many_error(state, "Tag", failing),
+        create_many(state, "Tag", succeeds),
+    );
     call_rpc_json(
         state,
         TRANSACTION_COMMIT,

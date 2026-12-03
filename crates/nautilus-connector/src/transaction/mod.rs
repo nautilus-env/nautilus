@@ -23,9 +23,11 @@ mod warnings;
 
 pub use warnings::{MysqlWarning, MysqlWarnings};
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use futures::future::BoxFuture;
+use tokio::sync::{Mutex, OwnedMutexGuard};
 
 use nautilus_dialect::Sql;
 
@@ -128,6 +130,7 @@ impl IsolationLevel {
 /// ```
 pub struct TransactionExecutor {
     inner: TransactionInner,
+    operation_lock: Arc<Mutex<()>>,
 }
 
 impl TransactionExecutor {
@@ -135,6 +138,7 @@ impl TransactionExecutor {
     pub fn postgres(tx: sqlx::Transaction<'static, sqlx::Postgres>) -> Self {
         Self {
             inner: TransactionInner::Postgres(handle(tx)),
+            operation_lock: Arc::default(),
         }
     }
 
@@ -164,6 +168,7 @@ impl TransactionExecutor {
     pub fn mysql(tx: sqlx::Transaction<'static, sqlx::MySql>) -> Self {
         Self {
             inner: TransactionInner::Mysql(handle(MysqlTransaction::Sqlx(tx))),
+            operation_lock: Arc::default(),
         }
     }
 
@@ -184,6 +189,7 @@ impl TransactionExecutor {
         let tx = MysqlTransaction::begin(pool, isolation_level).await?;
         Ok(Self {
             inner: TransactionInner::Mysql(handle(tx)),
+            operation_lock: Arc::default(),
         })
     }
 
@@ -191,6 +197,34 @@ impl TransactionExecutor {
     pub fn sqlite(tx: sqlx::Transaction<'static, sqlx::Sqlite>) -> Self {
         Self {
             inner: TransactionInner::Sqlite(handle(tx)),
+            operation_lock: Arc::default(),
+        }
+    }
+
+    /// The lock engine callers use to serialize multi-statement operations on this transaction.
+    pub fn operation_lock(&self) -> &Arc<Mutex<()>> {
+        &self.operation_lock
+    }
+
+    /// Collect a transaction stream before releasing its caller's operation lock.
+    pub fn execute_owned_locked(
+        &self,
+        sql: Sql,
+        permit: Option<OwnedMutexGuard<()>>,
+    ) -> RowStream<'static> {
+        let rows = tx_collect!(
+            &self.inner,
+            sql.text,
+            sql.params,
+            sql.persistent,
+            "Query failed"
+        );
+        match permit {
+            Some(permit) => RowStream::from_rows_future(Box::pin(async move {
+                let _permit = permit;
+                rows.await
+            })),
+            None => RowStream::from_rows_future(rows),
         }
     }
 
@@ -338,13 +372,7 @@ impl Executor for TransactionExecutor {
     /// shared `RowStream<'static>` shape so codegen `stream_many` paths work
     /// uniformly across pooled and transactional clients.
     fn execute_owned(&self, sql: Sql) -> RowStream<'static> {
-        RowStream::from_rows_future(tx_collect!(
-            &self.inner,
-            sql.text,
-            sql.params,
-            sql.persistent,
-            "Query failed"
-        ))
+        self.execute_owned_locked(sql, None)
     }
 
     fn execute_and_fetch<'conn>(

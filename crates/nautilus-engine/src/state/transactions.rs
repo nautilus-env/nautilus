@@ -5,9 +5,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use nautilus_connector::transaction::SavepointCommand;
-use nautilus_connector::{Client, TransactionExecutor};
-use nautilus_dialect::{MysqlDialect, PostgresDialect, SqliteDialect};
+use nautilus_connector::{Client, RowStream, TransactionExecutor};
+use nautilus_dialect::{MysqlDialect, PostgresDialect, Sql, SqliteDialect};
 use nautilus_protocol::ProtocolError;
+use tokio::sync::{Mutex, OwnedMutexGuard};
 
 use crate::state::{DatabaseClient, EngineState};
 
@@ -33,6 +34,74 @@ pub struct ActiveTransaction {
 
 /// A transaction-scoped database client shared across all backends.
 pub type TransactionClient = Client<TransactionExecutor>;
+
+tokio::task_local! {
+    static ATOMIC_TRANSACTION: Arc<Mutex<()>>;
+}
+
+pub(super) struct TransactionAccess {
+    client: TransactionClient,
+    permit: Option<OwnedMutexGuard<()>>,
+}
+
+impl TransactionAccess {
+    pub(super) fn executor(&self) -> &TransactionExecutor {
+        self.client.executor()
+    }
+
+    pub(super) fn stream(self, sql: Sql) -> RowStream<'static> {
+        self.client
+            .executor()
+            .execute_owned_locked(sql, self.permit)
+    }
+}
+
+/// Keep exclusive access until the savepoint has been cleaned up, including
+/// when cancellation drops the future while SQL is still in flight.
+struct SavepointRecovery {
+    access: TransactionAccess,
+    savepoint: uuid::Uuid,
+    finished: bool,
+}
+
+impl SavepointRecovery {
+    async fn execute(&self, command: SavepointCommand) -> Result<(), ProtocolError> {
+        self.access
+            .executor()
+            .execute_savepoint(command, self.savepoint)
+            .await
+            .map_err(|error| crate::state::database::connector_to_protocol(error, "Savepoint"))
+    }
+}
+
+impl Drop for SavepointRecovery {
+    fn drop(&mut self) {
+        if self.finished {
+            return;
+        }
+        // A reentrant savepoint is covered by the enclosing operation's recovery.
+        let Some(permit) = self.access.permit.take() else {
+            return;
+        };
+        let client = self.access.client.clone();
+        let savepoint = self.savepoint;
+        tokio::spawn(async move {
+            let _permit = permit;
+            let executor = client.executor();
+            if executor
+                .execute_savepoint(SavepointCommand::Rollback, savepoint)
+                .await
+                .is_err()
+                || executor
+                    .execute_savepoint(SavepointCommand::Release, savepoint)
+                    .await
+                    .is_err()
+            {
+                let _ = executor.rollback().await;
+            }
+        });
+    }
+}
 
 /// Deregisters an engine-owned transaction if its future is cancelled.
 struct ImplicitTransactionGuard<'a> {
@@ -131,23 +200,25 @@ impl EngineState {
             return self.in_transaction(None, operation).await;
         };
 
-        // A nested write may open a savepoint of its own on the same connection.
-        let savepoint = uuid::Uuid::new_v4();
-        let tx_client = self.transaction_client_for_request(id).await?;
-        let executor = tx_client.executor();
-        let execute = |command| async move {
-            executor
-                .execute_savepoint(command, savepoint)
-                .await
-                .map_err(|e| crate::state::database::connector_to_protocol(e, "Savepoint"))
-        };
-        execute(SavepointCommand::Create).await?;
-        let outcome = operation(id.to_string()).await;
-        if outcome.is_err() && execute(SavepointCommand::Rollback).await.is_err() {
-            return outcome;
-        }
-        let released = execute(SavepointCommand::Release).await;
-        outcome.and_then(|value| released.map(|()| value))
+        let access = self.transaction_client_for_request(id).await?;
+        let operation_lock = Arc::clone(access.executor().operation_lock());
+        ATOMIC_TRANSACTION
+            .scope(operation_lock, async move {
+                let mut recovery = SavepointRecovery {
+                    access,
+                    savepoint: uuid::Uuid::new_v4(),
+                    finished: false,
+                };
+                recovery.execute(SavepointCommand::Create).await?;
+                let outcome = operation(id.to_string()).await;
+                if outcome.is_err() && recovery.execute(SavepointCommand::Rollback).await.is_err() {
+                    return outcome;
+                }
+                let released = recovery.execute(SavepointCommand::Release).await;
+                recovery.finished = released.is_ok();
+                outcome.and_then(|value| released.map(|()| value))
+            })
+            .await
     }
 
     /// Begin a new interactive transaction.
@@ -223,6 +294,7 @@ impl EngineState {
 
     /// Commit a transaction by ID and remove it from the map.
     pub async fn commit_transaction(&self, id: &str) -> Result<(), ProtocolError> {
+        let _access = self.transaction_client_for_request(id).await?;
         let active = self.take_transaction(id).await?;
         if active.created_at.elapsed() > active.timeout {
             self.expire_active_transaction(id, active).await;
@@ -238,6 +310,7 @@ impl EngineState {
 
     /// Rollback a transaction by ID and remove it from the map.
     pub async fn rollback_transaction(&self, id: &str) -> Result<(), ProtocolError> {
+        let _access = self.transaction_client_for_request(id).await?;
         let active = self.take_transaction(id).await?;
         if active.created_at.elapsed() > active.timeout {
             self.expire_active_transaction(id, active).await;
@@ -299,6 +372,32 @@ impl EngineState {
     }
 
     pub(super) async fn transaction_client_for_request(
+        &self,
+        id: &str,
+    ) -> Result<TransactionAccess, ProtocolError> {
+        let client = self.lookup_transaction_client(id).await?;
+        let lock = client.executor().operation_lock();
+        if ATOMIC_TRANSACTION
+            .try_with(|current| Arc::ptr_eq(current, lock))
+            .unwrap_or(false)
+        {
+            return Ok(TransactionAccess {
+                client,
+                permit: None,
+            });
+        }
+        let permit = Arc::clone(lock).lock_owned().await;
+        let current = self.lookup_transaction_client(id).await?;
+        if !Arc::ptr_eq(current.executor().operation_lock(), lock) {
+            return Err(Self::transaction_not_found_error(id));
+        }
+        Ok(TransactionAccess {
+            client,
+            permit: Some(permit),
+        })
+    }
+
+    async fn lookup_transaction_client(
         &self,
         id: &str,
     ) -> Result<TransactionClient, ProtocolError> {
