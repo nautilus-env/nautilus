@@ -1036,6 +1036,20 @@ standard library's `typing` module.
   `include`, `omit`, `orderBy` or `distinct` were accepted and silently
   ignored; a `distinct` count counted every row. It now takes `where`, `take`,
   `skip` and `cursor`, the arguments every client sends, and refuses the rest.
+- **A value spelled as another type.** A string written to an `Int`,
+  `BigInt`, `SmallInt`, `Float` or `Boolean` field, a number written to a
+  `Boolean`, or a string that is not a UUID written to a `Uuid` field was bound
+  as text. On PostgreSQL a statement already prepared for the field's type
+  read the bytes of that text as a number: `"12345678"` was stored in a
+  `BigInt` as `3544952156018063160`, and a filter could match an unrelated
+  row. SQLite stored the text and every later read of the table failed. MySQL
+  converted it, rounding `"3.5"` to `4`. Such a value is now refused before
+  any SQL runs, in writes, filters and cursors, naming the expected type. A
+  `Decimal` string may use an exponent, as Python writes `Decimal("1E-7")`. An
+  integer field takes a number written with a fraction or an exponent, such as
+  `3.0`, only up to 2^53: past it the number arrives already rounded, and
+  `-9223372036854775809` was stored as the smallest `BigInt`. This was already
+  the case in 1.4.2.
 
 - **A child field stored in a column whose name ends in `_json`.** Each child
   object of an include in a version 1 result held such a field twice, the second

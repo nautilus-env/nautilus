@@ -319,6 +319,96 @@ fn json_to_value_field_reads_a_decimal_number_from_its_json_text() {
 }
 
 #[test]
+fn json_to_value_field_reads_a_decimal_string_in_scientific_notation() {
+    let decimal = ResolvedFieldType::Scalar(ScalarType::Decimal {
+        precision: 10,
+        scale: 2,
+    });
+    for (input, expected) in [("12.50", "12.50"), ("1E+3", "1000"), ("1E-7", "0.0000001")] {
+        assert_eq!(
+            json_to_value_field(&json!(input), &decimal).unwrap(),
+            Value::Decimal(expected.parse().unwrap()),
+            "input: {input}"
+        );
+    }
+}
+
+#[test]
+fn json_to_value_field_refuses_an_integer_spelled_as_a_float_past_2_pow_53() {
+    let bigint = ResolvedFieldType::Scalar(ScalarType::BigInt);
+    assert_eq!(
+        json_to_value_field(&json!(9_007_199_254_740_992.0), &bigint).unwrap(),
+        Value::I64(1 << 53)
+    );
+    let below_i64: serde_json::Value = serde_json::from_str("-9223372036854775809").unwrap();
+    for input in [below_i64, json!(9.2e18), json!(-1e19)] {
+        let err = json_to_value_field(&input, &bigint).unwrap_err();
+        assert!(err.to_string().contains("is not a valid BigInt"), "{err}");
+    }
+}
+
+#[test]
+fn numbers_booleans_and_uuids_refuse_a_value_spelled_as_another_type() {
+    let decimal = ScalarType::Decimal {
+        precision: 10,
+        scale: 2,
+    };
+    for (scalar, input, name) in [
+        (ScalarType::Int, json!("1234"), "Int"),
+        (ScalarType::Int, json!(true), "Int"),
+        (ScalarType::Int, json!({ "in": [1, 2] }), "Int"),
+        (ScalarType::BigInt, json!("12345678"), "BigInt"),
+        (ScalarType::SmallInt, json!("7"), "SmallInt"),
+        (ScalarType::Float, json!("12345678"), "Float"),
+        (ScalarType::Float, json!("NaN"), "Float"),
+        (ScalarType::Boolean, json!("f"), "Boolean"),
+        (ScalarType::Boolean, json!(2), "Boolean"),
+        (decimal, json!(true), "Decimal"),
+        (decimal, json!("12.5.0"), "Decimal"),
+        (ScalarType::Uuid, json!("0123456789abcdef"), "Uuid"),
+        (ScalarType::Uuid, json!(7), "Uuid"),
+    ] {
+        let error = json_to_value_field(&input, &ResolvedFieldType::Scalar(scalar)).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains(&format!("is not a valid {name} value; expected")),
+            "{input}: {error}"
+        );
+    }
+    for scalar in [
+        ScalarType::Int,
+        ScalarType::BigInt,
+        ScalarType::SmallInt,
+        ScalarType::Float,
+        decimal,
+        ScalarType::Boolean,
+        ScalarType::Uuid,
+    ] {
+        assert_eq!(
+            json_to_value_field(&json!(null), &ResolvedFieldType::Scalar(scalar)).unwrap(),
+            Value::Null
+        );
+    }
+    assert_eq!(
+        json_to_value_field(
+            &json!(false),
+            &ResolvedFieldType::Scalar(ScalarType::Boolean)
+        )
+        .unwrap(),
+        Value::Bool(false)
+    );
+    assert_eq!(
+        json_to_value_field(
+            &json!("123e4567e89b12d3a456426614174000"),
+            &ResolvedFieldType::Scalar(ScalarType::Uuid)
+        )
+        .unwrap(),
+        Value::Uuid("123e4567-e89b-12d3-a456-426614174000".parse().unwrap())
+    );
+}
+
+#[test]
 fn json_and_jsonb_fields_accept_objects_and_arrays() {
     for scalar in [ScalarType::Json, ScalarType::Jsonb] {
         let field_type = ResolvedFieldType::Scalar(scalar);

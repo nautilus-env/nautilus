@@ -208,24 +208,10 @@ pub fn json_to_value_field(
         return Ok(Value::String(s.clone()));
     }
 
-    if let ResolvedFieldType::Scalar(ScalarType::Decimal { .. }) = field_type {
-        match json {
-            serde_json::Value::String(s) => {
-                return rust_decimal::Decimal::from_str(s)
-                    .map(Value::Decimal)
-                    .map_err(|_| {
-                        ProtocolError::InvalidParams(format!("'{}' is not a valid Decimal", s))
-                    });
-            }
-            serde_json::Value::Number(number) => return decimal_field_value(number),
-            _ => {}
-        }
-    }
-
-    if let ResolvedFieldType::Scalar(ScalarType::Float) = field_type
-        && let serde_json::Value::Number(number) = json
+    if let ResolvedFieldType::Scalar(scalar) = field_type
+        && let Some(value) = number_boolean_or_uuid_value(json, scalar)
     {
-        return float_field_value(number);
+        return value;
     }
 
     // A DateTime the parser cannot read is refused rather than bound as text:
@@ -253,13 +239,6 @@ pub fn json_to_value_field(
         }
     }
 
-    if let ResolvedFieldType::Scalar(
-        scalar @ (ScalarType::Int | ScalarType::BigInt | ScalarType::SmallInt),
-    ) = field_type
-        && let serde_json::Value::Number(number) = json
-    {
-        return integer_field_value(number, scalar);
-    }
     if let ResolvedFieldType::Scalar(scalar) = field_type
         && let Some(value) = temporal_or_network_value(json, *scalar)
     {
@@ -390,20 +369,69 @@ fn scalar_name(scalar: &ScalarType) -> &'static str {
     }
 }
 
+/// Convert a value written to an integer, `Float`, `Decimal`, `Boolean` or
+/// `Uuid` field, or `None` for any other field type.
+///
+/// A value spelled as another JSON type is refused rather than bound as text:
+/// a PostgreSQL statement prepared for a number reads the bytes of a text
+/// parameter as that number, and SQLite stores the text and fails on every
+/// later read of the row. A list stored as JSON never reaches this point.
+fn number_boolean_or_uuid_value(
+    json: &serde_json::Value,
+    scalar: &ScalarType,
+) -> Option<Result<Value, ProtocolError>> {
+    use serde_json::Value as Json;
+
+    let expected = match scalar {
+        ScalarType::Int | ScalarType::BigInt | ScalarType::SmallInt => "an integer",
+        ScalarType::Float => "a number",
+        ScalarType::Decimal { .. } => "a number or a decimal string such as \"12.50\"",
+        ScalarType::Boolean => "true or false",
+        ScalarType::Uuid => "a UUID string such as \"123e4567-e89b-12d3-a456-426614174000\"",
+        _ => return None,
+    };
+    let refused = |shown: String| {
+        ProtocolError::InvalidParams(format!(
+            "{shown} is not a valid {} value; expected {expected}",
+            scalar_name(scalar)
+        ))
+    };
+    Some(match (scalar, json) {
+        (_, Json::Null) => Ok(Value::Null),
+        (ScalarType::Int | ScalarType::BigInt | ScalarType::SmallInt, Json::Number(number)) => {
+            integer_field_value(number, scalar)
+        }
+        (ScalarType::Float, Json::Number(number)) => float_field_value(number),
+        (ScalarType::Decimal { .. }, Json::Number(number)) => decimal_field_value(number),
+        (ScalarType::Decimal { .. }, Json::String(text)) => rust_decimal::Decimal::from_str(text)
+            .or_else(|_| rust_decimal::Decimal::from_scientific(text))
+            .map(Value::Decimal)
+            .map_err(|_| refused(format!("'{text}'"))),
+        (ScalarType::Boolean, Json::Bool(flag)) => Ok(Value::Bool(*flag)),
+        (ScalarType::Uuid, Json::String(text)) => Uuid::parse_str(text)
+            .map(Value::Uuid)
+            .map_err(|_| refused(format!("'{text}'"))),
+        (_, other) => Err(refused(other.to_string())),
+    })
+}
+
 /// Convert a JSON number written to an `Int` or `BigInt` field into a value of
 /// the column's width, rejecting what the column cannot hold instead of
 /// leaving the database to fail on the parameter.
 ///
 /// A float with no fractional part is accepted as the integer it denotes, as
-/// a JavaScript or Java caller may send `3.0`.
+/// a JavaScript or Java caller may send `3.0`, up to 2^53. Past it a float no
+/// longer holds every integer, and an integer outside the 64-bit range arrives
+/// already rounded to one: `-9223372036854775809` reads as `i64::MIN`.
 fn integer_field_value(
     number: &serde_json::Number,
     scalar: &ScalarType,
 ) -> Result<Value, ProtocolError> {
+    const LARGEST_EXACT_FLOAT_INTEGER: f64 = 9_007_199_254_740_992.0;
     let integer = number.as_i64().or_else(|| {
         number
             .as_f64()
-            .filter(|f| f.fract() == 0.0 && *f >= i64::MIN as f64 && *f < i64::MAX as f64)
+            .filter(|f| f.fract() == 0.0 && f.abs() <= LARGEST_EXACT_FLOAT_INTEGER)
             .map(|f| f as i64)
     });
     let converted = match scalar {
