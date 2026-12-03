@@ -58,8 +58,8 @@ async fn apply_write(
             .ok_or_else(|| null_link_error(write.field_name))
     };
 
-    for (operation, payload) in &write.operations {
-        match *operation {
+    for (operation, payload) in write.operations() {
+        match operation {
             "create" => {
                 for item in payload_items(payload) {
                     let data = merge_link(item, required_link()?, write.field_name)?;
@@ -100,7 +100,7 @@ async fn apply_write(
                     continue;
                 };
                 let nulls = null_key_data(&binding.foreign_keys);
-                for filter in child_filters(payload, link) {
+                for filter in child_filters(payload, link)? {
                     update_related(state, &binding.target_model, filter, nulls.clone(), tx).await?;
                 }
             }
@@ -112,30 +112,30 @@ async fn apply_write(
                     let object = require_object(item, operation)?;
                     let data = require_member(object, "data", operation)?;
                     let Some(link) = &link else {
-                        if *operation == "update" {
+                        if operation == "update" {
                             return Err(not_found(operation, write.field_name, binding));
                         }
                         continue;
                     };
-                    let filter = scoped_filter(link.clone(), object.get("where"));
+                    let filter = scoped_filter(link.clone(), object.get("where"))?;
                     let affected =
                         update_related(state, &binding.target_model, filter, data.clone(), tx)
                             .await?;
-                    if *operation == "update" && affected == 0 {
+                    if operation == "update" && affected == 0 {
                         return Err(not_found("update", write.field_name, binding));
                     }
                 }
             }
             "delete" | "deleteMany" => {
                 let Some(link) = link.as_ref() else {
-                    if *operation == "delete" && !payload_items(payload).is_empty() {
+                    if operation == "delete" && !payload_items(payload).is_empty() {
                         return Err(not_found(operation, write.field_name, binding));
                     }
                     continue;
                 };
-                for filter in child_filters(payload, link) {
+                for filter in child_filters(payload, link)? {
                     let affected = delete_related(state, &binding.target_model, filter, tx).await?;
-                    if *operation == "delete" && affected == 0 {
+                    if operation == "delete" && affected == 0 {
                         return Err(not_found("delete", write.field_name, binding));
                     }
                 }
@@ -191,7 +191,7 @@ async fn set_children(
     let removed = if keys.is_empty() {
         link.clone()
     } else {
-        scoped_filter(link.clone(), Some(&json!({"NOT": {"OR": keys}})))
+        scoped_filter(link.clone(), Some(&json!({"NOT": {"OR": keys}})))?
     };
     let nulls = null_key_data(&binding.foreign_keys);
     update_related(state, &binding.target_model, removed, nulls, tx).await?;

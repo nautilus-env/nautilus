@@ -61,25 +61,31 @@ pub(super) fn unwrap_where(value: &JsonValue) -> JsonValue {
 
 /// Narrow `scope` with a filter the caller supplied, which can only ever
 /// restrict it further.
-pub(super) fn scoped_filter(scope: JsonValue, extra: Option<&JsonValue>) -> JsonValue {
-    match extra {
-        Some(extra) if extra.as_object().is_some_and(|obj| !obj.is_empty()) => {
-            serde_json::json!({ "AND": [scope, unwrap_where(extra)] })
-        }
-        _ => scope,
+pub(super) fn scoped_filter(
+    scope: JsonValue,
+    extra: Option<&JsonValue>,
+) -> Result<JsonValue, ProtocolError> {
+    let Some(extra) = extra else { return Ok(scope) };
+    let extra = unwrap_where(extra);
+    if require_object(&extra, "Nested where filter")?.is_empty() {
+        return Ok(scope);
     }
+    Ok(serde_json::json!({ "AND": [scope, extra] }))
 }
 
 /// Filters for the operations that address children by an optional `where`:
-/// `true` (or no payload at all) means every child of this parent.
-pub(super) fn child_filters(payload: &JsonValue, link: &JsonValue) -> Vec<JsonValue> {
+/// `true` means every child of this parent.
+pub(super) fn child_filters(
+    payload: &JsonValue,
+    link: &JsonValue,
+) -> Result<Vec<JsonValue>, ProtocolError> {
     match payload {
-        JsonValue::Bool(true) | JsonValue::Null => vec![link.clone()],
+        JsonValue::Bool(true) => Ok(vec![link.clone()]),
         JsonValue::Array(items) => items
             .iter()
             .map(|item| scoped_filter(link.clone(), Some(item)))
             .collect(),
-        other => vec![scoped_filter(link.clone(), Some(other))],
+        other => Ok(vec![scoped_filter(link.clone(), Some(other))?]),
     }
 }
 
@@ -123,12 +129,14 @@ mod tests {
     fn a_child_filter_narrows_to_the_parent_link() {
         let link = serde_json::json!({ "authorId": 7 });
         assert_eq!(
-            child_filters(&JsonValue::Bool(true), &link),
+            child_filters(&JsonValue::Bool(true), &link).unwrap(),
             vec![link.clone()]
         );
         assert_eq!(
-            child_filters(&serde_json::json!({ "id": 3 }), &link),
+            child_filters(&serde_json::json!({ "id": 3 }), &link).unwrap(),
             vec![serde_json::json!({ "AND": [{ "authorId": 7 }, { "id": 3 }] })]
         );
+        assert!(child_filters(&serde_json::json!([{"id": 3}, false]), &link).is_err());
+        assert!(child_filters(&serde_json::json!({"where": null}), &link).is_err());
     }
 }

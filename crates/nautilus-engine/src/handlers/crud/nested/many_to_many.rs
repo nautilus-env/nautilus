@@ -43,8 +43,8 @@ pub(super) async fn apply(
         .next()
         .expect("a many-to-many binding references exactly one key field");
 
-    for (operation, payload) in &write.operations {
-        match *operation {
+    for (operation, payload) in write.operations() {
+        match operation {
             "create" => {
                 for item in payload_items(payload) {
                     let child =
@@ -83,7 +83,7 @@ pub(super) async fn apply(
             }
             "disconnect" => {
                 let scope = member_filter(join, &linked_keys(state, join, &parent_key, tx).await?);
-                for filter in child_filters(payload, &scope) {
+                for filter in child_filters(payload, &scope)? {
                     let matched =
                         find_all_related(state, &binding.target_model, &filter, tx).await?;
                     unlink_children(state, binding, join, &parent_key, &matched, tx).await?;
@@ -102,20 +102,20 @@ pub(super) async fn apply(
                 for item in payload_items(payload) {
                     let object = require_object(item, operation)?;
                     let data = require_member(object, "data", operation)?;
-                    let filter = scoped_filter(scope.clone(), object.get("where"));
+                    let filter = scoped_filter(scope.clone(), object.get("where"))?;
                     let affected =
                         update_related(state, &binding.target_model, filter, data.clone(), tx)
                             .await?;
-                    if *operation == "update" && affected == 0 {
+                    if operation == "update" && affected == 0 {
                         return Err(not_found("update", write.field_name, binding));
                     }
                 }
             }
             "delete" | "deleteMany" => {
                 let scope = member_filter(join, &linked_keys(state, join, &parent_key, tx).await?);
-                for filter in child_filters(payload, &scope) {
+                for filter in child_filters(payload, &scope)? {
                     let affected = delete_related(state, &binding.target_model, filter, tx).await?;
-                    if *operation == "delete" && affected == 0 {
+                    if operation == "delete" && affected == 0 {
                         return Err(not_found("delete", write.field_name, binding));
                     }
                 }

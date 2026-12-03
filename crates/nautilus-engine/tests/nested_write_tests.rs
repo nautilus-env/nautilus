@@ -364,6 +364,69 @@ async fn connect_or_create_creates_only_when_nothing_matches() {
 }
 
 #[tokio::test]
+async fn nested_relation_actions_respect_false_and_reject_malformed_filters() {
+    let (state, _dir) = sqlite_state("nested-removal-payload", schema_source()).await;
+    let ada = create_ada(&state).await;
+    call_rpc_json(&state, QUERY_UPDATE, json!({
+        "protocolVersion": PROTOCOL_VERSION, "model": "User", "filter": {"id": ada},
+        "data": {"profile": {"delete": false}, "posts": {"disconnect": false, "deleteMany": false}},
+    })).await;
+    call_rpc_json(
+        &state,
+        QUERY_UPDATE,
+        json!({
+            "protocolVersion": PROTOCOL_VERSION, "model": "Post", "filter": {"title": "on engines"},
+            "data": {"author": {"disconnect": false, "delete": false}},
+        }),
+    )
+    .await;
+
+    for (model, filter, data) in [
+        (
+            "Post",
+            json!({"title": "on engines"}),
+            json!({"author": {"disconnect": {"id": 99}}}),
+        ),
+        (
+            "Post",
+            json!({"title": "on engines"}),
+            json!({"author": {"delete": {"id": 99}}}),
+        ),
+        (
+            "User",
+            json!({"id": ada}),
+            json!({"posts": {"deleteMany": [false]}}),
+        ),
+        (
+            "User",
+            json!({"id": ada}),
+            json!({"posts": {"updateMany": {"where": false, "data": {"published": true}}}}),
+        ),
+    ] {
+        let response = call_rpc_response(
+            &state,
+            QUERY_UPDATE,
+            json!({
+                "protocolVersion": PROTOCOL_VERSION, "model": model, "filter": filter, "data": data,
+            }),
+        )
+        .await;
+        assert_eq!(
+            response.error.unwrap().code,
+            nautilus_protocol::error::ERR_INVALID_REQUEST_PARAMS
+        );
+    }
+    assert_eq!(
+        titles(&state, json!({"author_id": ada})).await,
+        ["on engines", "on looms"]
+    );
+    assert_eq!(
+        rows(&state, "Profile", json!({"user_id": ada})).await.len(),
+        1
+    );
+}
+
+#[tokio::test]
 async fn update_writes_columns_and_relations_in_one_call() {
     let (state, _dir) = sqlite_state("nested-update", schema_source()).await;
 

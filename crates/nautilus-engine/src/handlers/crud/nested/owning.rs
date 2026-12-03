@@ -85,11 +85,17 @@ async fn resolve_write(
     patch: &mut ParentPatch,
 ) -> Result<(), ProtocolError> {
     let binding = &write.binding;
-    for (operation, payload) in &write.operations {
-        match *operation {
+    for (operation, payload) in write.operations() {
+        if matches!(operation, "disconnect" | "delete") && payload.as_bool() != Some(true) {
+            return Err(ProtocolError::InvalidParams(format!(
+                "Nested '{operation}' on '{}.{}' requires a boolean",
+                model.logical_name, write.field_name
+            )));
+        }
+        match operation {
             "create" => {
                 let rows =
-                    create_related(state, &binding.target_model, (*payload).clone(), tx).await?;
+                    create_related(state, &binding.target_model, payload.clone(), tx).await?;
                 patch.point_at(
                     state,
                     binding,
@@ -126,8 +132,7 @@ async fn resolve_write(
                 let row = require_current(current, write.field_name, operation)?;
                 let filter = connected_filter(state, model, binding, row)?
                     .ok_or_else(|| not_found(operation, write.field_name, binding))?;
-                update_related(state, &binding.target_model, filter, (*payload).clone(), tx)
-                    .await?;
+                update_related(state, &binding.target_model, filter, payload.clone(), tx).await?;
             }
             "delete" => {
                 let row = require_current(current, write.field_name, operation)?;

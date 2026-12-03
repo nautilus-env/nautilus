@@ -27,7 +27,16 @@ const UPDATE_ONLY_OPERATIONS: &[&str] = &[
 pub(super) struct NestedWrite<'a> {
     pub(super) field_name: &'a str,
     pub(super) binding: RelationBinding,
-    pub(super) operations: Vec<(&'static str, &'a JsonValue)>,
+    operations: Vec<(&'static str, &'a JsonValue)>,
+}
+
+impl<'a> NestedWrite<'a> {
+    pub(super) fn operations(&self) -> impl Iterator<Item = (&'static str, &'a JsonValue)> + '_ {
+        self.operations.iter().copied().filter(|(name, payload)| {
+            !matches!(*name, "disconnect" | "delete" | "deleteMany")
+                || payload.as_bool() != Some(false)
+        })
+    }
 }
 
 /// A `data` payload split into the columns of the written model and the nested
