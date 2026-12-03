@@ -26,9 +26,9 @@ _{{ table_name }}_wire_columns: Tuple[Tuple[str, str, str], ...] = (
 
 _{{ table_name }}_py_to_db: Dict[str, str] = {
 {%- for f in scalar_fields %}
-    "{{ f.logical_name }}": "{{ f.db_name }}",
+    "{{ f.logical_name }}": "{{ f.input_name }}",
 {%- if f.name != f.logical_name %}
-    "{{ f.name }}": "{{ f.db_name }}",
+    "{{ f.name }}": "{{ f.input_name }}",
 {%- endif %}
 {%- endfor %}
 }

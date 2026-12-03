@@ -3,7 +3,8 @@ mod common;
 use common::{call_rpc_json, call_rpc_response, sqlite_state};
 use nautilus_engine::EngineState;
 use nautilus_protocol::{
-    PROTOCOL_VERSION, ProtocolError, QUERY_AGGREGATE, QUERY_CREATE, QUERY_FIND_MANY, QUERY_GROUP_BY,
+    PROTOCOL_VERSION, ProtocolError, QUERY_AGGREGATE, QUERY_CREATE, QUERY_FIND_MANY,
+    QUERY_GROUP_BY, QUERY_UPDATE,
 };
 use serde_json::json;
 
@@ -68,6 +69,18 @@ async fn field_names_take_precedence_over_another_fields_column_alias() {
     .await;
     assert_eq!(rows["data"][0]["metrics__metric_id"], 3);
 
+    let updated = call_rpc_json(
+        &state,
+        QUERY_UPDATE,
+        json!({
+            "protocolVersion": PROTOCOL_VERSION, "model": "Metric",
+            "filter": {"points": 20}, "data": {"bucket": "silver"},
+        }),
+    )
+    .await;
+    assert_eq!(updated["data"][0]["metrics__metric_id"], 1);
+    assert_eq!(updated["data"][0]["metrics__bucket"], 20);
+
     let groups = call_rpc_json(
         &state,
         QUERY_GROUP_BY,
@@ -84,8 +97,8 @@ async fn field_names_take_precedence_over_another_fields_column_alias() {
     assert_eq!(
         groups["data"],
         json!([
-            {"bucket": "silver", "_count": {"_all": 2}},
-            {"bucket": "gold", "_count": {"_all": 2}}
+            {"bucket": "silver", "_count": {"_all": 3}},
+            {"bucket": "gold", "_count": {"_all": 1}}
         ])
     );
 }

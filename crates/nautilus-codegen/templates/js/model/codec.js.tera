@@ -103,9 +103,9 @@ const _{{ table_name }}BooleanFields = new Set([
 /** Maps JS / logical field names to DB column names (handles @map renames). */
 const _{{ table_name }}FieldToDb = {
 {%- for f in scalar_fields %}
-  '{{ f.logical_name }}': '{{ f.db_name }}',
+  '{{ f.logical_name }}': '{{ f.input_name }}',
 {%- if f.name != f.logical_name %}
-  '{{ f.name }}': '{{ f.db_name }}',
+  '{{ f.name }}': '{{ f.input_name }}',
 {%- endif %}
 {%- endfor %}
 };

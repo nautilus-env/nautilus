@@ -50,6 +50,16 @@ impl ModelIr {
         self.fields.iter().find(|f| f.logical_name == name)
     }
 
+    /// Name used for a field in client requests. A physical column name is
+    /// ambiguous when it is also another field's logical name.
+    pub fn input_field_name<'a>(&self, field: &'a FieldIr) -> &'a str {
+        if field.logical_name == field.db_name || self.find_field(&field.db_name).is_some() {
+            &field.logical_name
+        } else {
+            &field.db_name
+        }
+    }
+
     /// Returns an iterator over scalar fields (non-relations).
     pub fn scalar_fields(&self) -> impl Iterator<Item = &FieldIr> {
         self.fields

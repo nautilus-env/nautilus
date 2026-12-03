@@ -96,7 +96,7 @@ pub(super) fn inserted_row_key<'a>(
 
     for name in model.primary_key.fields() {
         let field = primary_key_field(model, name)?;
-        match field_input_value(state, data_obj, field, FieldInputMode::Create)? {
+        match field_input_value(state, model, data_obj, field, FieldInputMode::Create)? {
             Some(value) => key.known.push((field, value)),
             None if key.generated.is_none()
                 && state.provider() == DatabaseProvider::Mysql
@@ -144,13 +144,14 @@ pub(super) fn updated_rows_filter(
         let mut conditions: Vec<Expr> = Vec::new();
         for name in model.primary_key.fields() {
             let field = primary_key_field(model, name)?;
-            let value = match field_input_value(state, data_obj, field, FieldInputMode::Update)? {
-                Some(assigned) => assigned,
-                None => row
-                    .get(&format!("{}__{}", model.db_name, field.db_name))
-                    .cloned()
-                    .ok_or_else(|| unresolvable_key(model, field))?,
-            };
+            let value =
+                match field_input_value(state, model, data_obj, field, FieldInputMode::Update)? {
+                    Some(assigned) => assigned,
+                    None => row
+                        .get(&format!("{}__{}", model.db_name, field.db_name))
+                        .cloned()
+                        .ok_or_else(|| unresolvable_key(model, field))?,
+                };
             conditions.push(qualified_column(model, field).eq(Expr::param(value)));
         }
         if let Some(predicate) = conditions.into_iter().reduce(Expr::and) {

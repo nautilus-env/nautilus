@@ -46,7 +46,7 @@ pub(super) fn read_rows<'a>(
         ensure_known_data_keys(model, data_obj)?;
         if let Some(relation) = model.fields.iter().find(|field| {
             matches!(field.field_type, ResolvedFieldType::Relation(_))
-                && row_field_json(data_obj, field).is_some()
+                && row_field_json(model, data_obj, field).is_some()
         }) {
             return Err(ProtocolError::InvalidParams(format!(
                 "createMany row {index} writes relation '{}': createMany takes the model's own fields, and nested writes need create",
@@ -58,6 +58,7 @@ pub(super) fn read_rows<'a>(
         for field in &fields {
             values.push(field_input_value(
                 state,
+                model,
                 data_obj,
                 field,
                 FieldInputMode::Create,

@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 
 use serde_json::Value as JsonValue;
 
-use nautilus_core::{ColumnRef, Expr, RelationCount, RelationCounts};
+use nautilus_core::{Expr, RelationCount, RelationCounts};
 use nautilus_protocol::ProtocolError;
 
 use super::context::{NestedIncludeContext, SchemaContext, nested_include_context};
@@ -362,17 +362,7 @@ pub(super) fn parse_include(
                 let order_by = if let Some(ob_val) = child_obj.get("orderBy") {
                     let child_field_types = child_ctx.as_ref().map(|ctx| ctx.field_types.as_ref());
                     let child_relations = child_ctx.as_ref().map(|ctx| ctx.relations.as_ref());
-                    let mut parsed = parse_order_by(ob_val, child_field_types, child_relations)?;
-                    if let Some(child_ctx) = child_ctx.as_ref() {
-                        for order in &mut parsed {
-                            if let Some(db_name) =
-                                child_ctx.logical_to_db.as_ref().get(order.column.name())
-                            {
-                                order.column = ColumnRef::new(db_name);
-                            }
-                        }
-                    }
-                    parsed
+                    parse_order_by(ob_val, child_field_types, child_relations)?
                 } else {
                     vec![]
                 };

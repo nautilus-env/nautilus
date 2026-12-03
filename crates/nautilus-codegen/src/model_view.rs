@@ -23,6 +23,7 @@ use crate::type_helpers::{is_orderable_composite_field, is_orderable_model_field
 /// One scalar field of a model, with the classifications every backend needs.
 pub(crate) struct FieldView<'a> {
     pub field: &'a FieldIr,
+    pub input_name: &'a str,
     /// Position among the model's scalar fields, used for column indexing.
     pub index: usize,
     pub is_pk: bool,
@@ -284,6 +285,7 @@ impl<'a> ModelView<'a> {
 
             let view = FieldView {
                 field,
+                input_name: model.input_field_name(field),
                 index,
                 is_pk: primary_key_fields.contains(&field.logical_name.as_str()),
                 extension_type,
@@ -294,7 +296,7 @@ impl<'a> ModelView<'a> {
                 vector_field_names.push(field.logical_name.clone());
             }
             if view.is_object_valued() {
-                object_value_db_names.push(field.db_name.clone());
+                object_value_db_names.push(view.input_name.to_string());
             }
             scalars.push(view);
         }

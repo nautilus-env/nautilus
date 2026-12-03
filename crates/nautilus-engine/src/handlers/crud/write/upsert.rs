@@ -56,15 +56,12 @@ fn unique_conflict_target<'a>(
 
     let mut filter_fields = Vec::with_capacity(filter_obj.len());
     for (key, value) in filter_obj {
-        let field = model
-            .scalar_fields()
-            .find(|field| field.logical_name == *key || field.db_name == *key)
-            .ok_or_else(|| {
-                ProtocolError::InvalidFilter(format!(
-                    "Unknown field '{}' in upsert where on model '{}'",
-                    key, model.logical_name
-                ))
-            })?;
+        let field = crate::metadata::resolve_scalar_field(model, key).ok_or_else(|| {
+            ProtocolError::InvalidFilter(format!(
+                "Unknown field '{}' in upsert where on model '{}'",
+                key, model.logical_name
+            ))
+        })?;
         let operand = unique_equality_operand(value).ok_or_else(|| {
             ProtocolError::InvalidFilter(format!(
                 "upsert where '{}' must be a non-null equality",
@@ -92,7 +89,7 @@ fn unique_conflict_target<'a>(
             filter_fields
                 .iter()
                 .copied()
-                .find(|(field, _)| field.logical_name == *name || field.db_name == *name)
+                .find(|(field, _)| field.logical_name == *name)
         })
         .collect())
 }

@@ -56,6 +56,7 @@ pub(super) fn build_relation_fields(
                 name: crate::names::python_ident(&relation.snake_name()),
                 logical_name: relation.logical_name().to_string(),
                 db_name: field.db_name.clone(),
+                input_name: view.model.input_field_name(field).to_string(),
                 input_python_type: python_type.clone(),
                 model_python_type: python_type.clone(),
                 python_type,

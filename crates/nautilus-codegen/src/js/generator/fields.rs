@@ -20,6 +20,7 @@ pub(super) struct JsFieldContext {
     pub(super) logical_name: String,
     /// Database column name.
     pub(super) db_name: String,
+    pub(super) input_name: String,
     /// Full TypeScript type, e.g. `string | null`, `number[]`.
     pub(super) ts_type: String,
     pub(super) input_ts_type: String,
@@ -129,6 +130,7 @@ pub(super) fn build_scalar_fields(
             name: field.logical_name.clone(),
             logical_name: field.logical_name.clone(),
             db_name: field.db_name.clone(),
+            input_name: scalar.input_name.to_string(),
             ts_type: ts_type.clone(),
             input_ts_type: input_ts_type.clone(),
             base_type: base_type.clone(),

@@ -34,6 +34,7 @@ pub(super) fn build_relation_fields(view: &ModelView<'_>) -> Vec<JsFieldContext>
                 name: relation.logical_name().to_string(),
                 logical_name: relation.logical_name().to_string(),
                 db_name: relation.field.db_name.clone(),
+                input_name: view.model.input_field_name(relation.field).to_string(),
                 input_ts_type: ts_type.clone(),
                 ts_type,
                 raw_base_type: base_type.clone(),

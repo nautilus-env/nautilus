@@ -23,12 +23,13 @@ use crate::handlers::field_marker;
 use crate::state::EngineState;
 
 pub(super) fn row_field_json<'a>(
+    model: &ModelIr,
     data_obj: &'a JsonMap<String, JsonValue>,
     field: &FieldIr,
 ) -> Option<&'a JsonValue> {
     data_obj
         .get(&field.logical_name)
-        .or_else(|| data_obj.get(&field.db_name))
+        .or_else(|| data_obj.get(model.input_field_name(field)))
 }
 
 /// Reject a `data` key that matches no field of the model.
@@ -183,7 +184,7 @@ fn field_assignment(
     data_obj: &JsonMap<String, JsonValue>,
     field: &FieldIr,
 ) -> Result<Option<Assignment>, ProtocolError> {
-    if let Some(json) = row_field_json(data_obj, field)
+    if let Some(json) = row_field_json(model, data_obj, field)
         && let Some((operator, operand)) = list_operator(json, field)?
     {
         return match operator {
@@ -192,20 +193,20 @@ fn field_assignment(
                 .map(|value| Some(Assignment::Value(value))),
         };
     }
-    let operator = match row_field_json(data_obj, field) {
+    let operator = match row_field_json(model, data_obj, field) {
         Some(json) => atomic_operator(json, field)?,
         None => None,
     };
 
     let Some((operator, operand)) = operator else {
         return Ok(
-            field_input_value(state, data_obj, field, FieldInputMode::Update)?
+            field_input_value(state, model, data_obj, field, FieldInputMode::Update)?
                 .map(Assignment::Value),
         );
     };
     let Some(op) = atomic_operator_sql(operator) else {
         return Ok(
-            field_input_value(state, data_obj, field, FieldInputMode::Update)?
+            field_input_value(state, model, data_obj, field, FieldInputMode::Update)?
                 .map(Assignment::Value),
         );
     };
@@ -333,12 +334,13 @@ pub(super) enum FieldInputMode {
 
 pub(super) fn field_input_value(
     state: &EngineState,
+    model: &ModelIr,
     data_obj: &JsonMap<String, JsonValue>,
     field: &FieldIr,
     mode: FieldInputMode,
 ) -> Result<Option<Value>, ProtocolError> {
     if field.is_updated_at {
-        return match row_field_json(data_obj, field) {
+        return match row_field_json(model, data_obj, field) {
             Some(json_val) if !json_val.is_null() => {
                 Ok(Some(convert_field_input(state, json_val, field)?))
             }
@@ -353,7 +355,7 @@ pub(super) fn field_input_value(
         };
     }
 
-    let Some(json_val) = row_field_json(data_obj, field) else {
+    let Some(json_val) = row_field_json(model, data_obj, field) else {
         return Ok(None);
     };
 
@@ -549,7 +551,7 @@ pub(super) fn with_generated_ids<'a>(
         let Some(generator) = id_generator(field) else {
             continue;
         };
-        if row_field_json(&data, field).is_some_and(|value| !value.is_null()) {
+        if row_field_json(model, &data, field).is_some_and(|value| !value.is_null()) {
             continue;
         }
         let data = data.to_mut();
@@ -603,7 +605,9 @@ pub(super) fn insert_columns(
         if matches!(field.field_type, ResolvedFieldType::Relation(_)) {
             continue;
         }
-        if let Some(value) = field_input_value(state, data_obj, field, FieldInputMode::Create)? {
+        if let Some(value) =
+            field_input_value(state, model, data_obj, field, FieldInputMode::Create)?
+        {
             columns.push(field_marker(model, field));
             values.push(value);
         }

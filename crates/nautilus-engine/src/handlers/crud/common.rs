@@ -93,12 +93,6 @@ pub(super) fn matching_unique_constraint<'a>(
     model: &'a ModelIr,
     keys: &[&str],
 ) -> Option<Vec<&'a str>> {
-    let names_field = |name: &str| {
-        model
-            .scalar_fields()
-            .find(|field| field.logical_name == name || field.db_name == name)
-    };
-
     std::iter::once(model.primary_key.fields())
         .chain(
             model
@@ -110,9 +104,8 @@ pub(super) fn matching_unique_constraint<'a>(
             candidate.len() == keys.len()
                 && candidate.iter().all(|name| {
                     keys.iter().any(|key| {
-                        names_field(key).is_some_and(|field| {
-                            field.logical_name == *name || field.db_name == *name
-                        })
+                        crate::metadata::resolve_scalar_field(model, key)
+                            .is_some_and(|field| field.logical_name == *name)
                     })
                 })
         })
