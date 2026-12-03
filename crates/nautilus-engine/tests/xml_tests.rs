@@ -7,6 +7,7 @@ use common::{call_rpc_json, call_rpc_response, parse_ir};
 use nautilus_engine::EngineState;
 use nautilus_migrate::{DatabaseProvider, DdlGenerator};
 use nautilus_protocol::PROTOCOL_VERSION;
+use nautilus_protocol::error::ERR_INVALID_REQUEST_PARAMS;
 use serde_json::{Value, json};
 
 async fn call(state: &EngineState, method: &str, params: Value) -> Value {
@@ -156,10 +157,6 @@ model Order {{
             ("query.groupBy", json!({"by": [field]})),
             (
                 "query.groupBy",
-                json!({"by": ["region"], "orderBy": [{field: "asc"}]}),
-            ),
-            (
-                "query.groupBy",
                 json!({"by": ["region"], "having": {field: {"eq": document}}}),
             ),
             (
@@ -181,6 +178,21 @@ model Order {{
             assert!(error.message.contains("Xml"), "{}", error.message);
             assert_eq!(error.code, 2001, "{}", error.message);
         }
+        let response = call_rpc_response(
+            &state,
+            "query.groupBy",
+            json!({"protocolVersion": PROTOCOL_VERSION, "model": "Order", "args": {
+                "by": ["region"], "orderBy": [{field: "asc"}]
+            }}),
+        )
+        .await;
+        let error = response.error.expect("orderBy must use a grouped field");
+        assert_eq!(error.code, ERR_INVALID_REQUEST_PARAMS);
+        assert!(
+            error.message.contains("must appear in by"),
+            "{}",
+            error.message
+        );
     }
     state
         .execute_ddl_sql(vec![format!("DROP TABLE \"{table}\"")])
