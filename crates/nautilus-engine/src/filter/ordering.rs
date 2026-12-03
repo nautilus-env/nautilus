@@ -411,8 +411,16 @@ pub(crate) fn parse_int(value: &JsonValue, field_name: &str) -> Result<u32, Prot
         })
 }
 
-pub(super) fn parse_signed_int(value: &JsonValue, field_name: &str) -> Result<i64, ProtocolError> {
-    value
+pub(super) fn parse_take(value: &JsonValue, field_name: &str) -> Result<i32, ProtocolError> {
+    let value = value
         .as_i64()
-        .ok_or_else(|| ProtocolError::InvalidParams(format!("{} must be an integer", field_name)))
+        .ok_or_else(|| ProtocolError::InvalidParams(format!("{field_name} must be an integer")))?;
+    i32::try_from(value)
+        .ok()
+        .filter(|&value| value != i32::MIN)
+        .ok_or_else(|| {
+            ProtocolError::InvalidParams(format!(
+                "{field_name} must fit in a 32-bit integer, got {value}"
+            ))
+        })
 }

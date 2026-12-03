@@ -315,22 +315,26 @@ async fn load_relation_include_value(
     } else {
         join_filter
     });
+    let take = include_node.take.or((!rel_info.is_array).then_some(1));
+    let magnitude = take
+        .map(|limit| {
+            limit
+                .checked_abs()
+                .ok_or_else(|| ProtocolError::InvalidParams("include take is out of range".into()))
+        })
+        .transpose()?;
 
     let query_args = QueryArgs {
         filter,
         order_by: include_node.order_by.clone(),
-        take: if rel_info.is_array {
-            include_node.take
-        } else {
-            include_node.take.or(Some(1))
-        },
+        take: magnitude,
         skip: include_node.skip,
         include: include_node.nested.clone(),
         select: HashSet::new(),
         omit: child_query_omit(state, target_model, rel_info, include_node),
         counts: include_node.counts.clone(),
         cursor: None,
-        backward: false,
+        backward: take.is_some_and(|take| take < 0),
         distinct: vec![],
         nearest: None,
         partition: None,

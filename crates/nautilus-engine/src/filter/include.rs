@@ -9,7 +9,7 @@ use nautilus_core::{ColumnRef, Expr, RelationCount, RelationCounts};
 use nautilus_protocol::ProtocolError;
 
 use super::context::{NestedIncludeContext, SchemaContext, nested_include_context};
-use super::ordering::parse_order_by;
+use super::ordering::{parse_int, parse_order_by, parse_take};
 use super::types::{FieldTypeMap, IncludeNode, OmitMap, RelationMap};
 use super::where_filter::{parse_where_filter, qualify_filter_columns};
 
@@ -353,12 +353,12 @@ pub(super) fn parse_include(
                 };
                 let take = child_obj
                     .get("take")
-                    .and_then(|v| v.as_i64())
-                    .map(|v| v as i32);
+                    .map(|value| parse_take(value, &format!("include.{field}.take")))
+                    .transpose()?;
                 let skip = child_obj
                     .get("skip")
-                    .and_then(|v| v.as_u64())
-                    .map(|v| v as u32);
+                    .map(|value| parse_int(value, &format!("include.{field}.skip")))
+                    .transpose()?;
                 let order_by = if let Some(ob_val) = child_obj.get("orderBy") {
                     let child_field_types = child_ctx.as_ref().map(|ctx| ctx.field_types.as_ref());
                     let child_relations = child_ctx.as_ref().map(|ctx| ctx.relations.as_ref());

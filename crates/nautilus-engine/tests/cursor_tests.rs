@@ -121,6 +121,24 @@ async fn cursors_bind_as_the_key_type(state: &EngineState, table: &str) {
         page(state, "Token", table, json!({ "id": simple }), -2).await,
         ["third", "fourth"]
     );
+    let rows = call_rpc_json(
+        state,
+        QUERY_FIND_MANY,
+        json!({
+            "protocolVersion": PROTOCOL_VERSION,
+            "model": "Token",
+            "args": {"take": -2, "skip": 1},
+        }),
+    )
+    .await;
+    let label = format!("{table}__label");
+    let labels: Vec<_> = rows["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row[&label].as_str().unwrap())
+        .collect();
+    assert_eq!(labels, ["second", "third"]);
 
     let tickets = format!("{table}_tickets");
     let ticket = "22222222-2222-4222-8222-222222222222";

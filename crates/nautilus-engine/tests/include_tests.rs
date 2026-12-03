@@ -1,6 +1,6 @@
 mod common;
 
-use common::{call_rpc_json, sqlite_state};
+use common::{call_rpc_json, call_rpc_response, sqlite_state};
 use std::collections::HashMap;
 
 use nautilus_core::{Column, FindManyArgs, FindUniqueArgs, IncludeRelation, OrderBy};
@@ -42,6 +42,41 @@ model Comment {
   @@map("post_comments")
 }
 "#
+}
+
+#[tokio::test]
+async fn include_pagination_rejects_non_integers_and_out_of_range_values() {
+    let (state, _dir) = sqlite_state("include-invalid-pagination", schema_source()).await;
+    for (field, value) in [
+        ("take", json!("1")),
+        ("take", json!(1.5)),
+        ("take", json!(4_294_967_297_i64)),
+        ("take", json!(i32::MIN)),
+        ("skip", json!(-1)),
+        ("skip", json!(4_294_967_296_i64)),
+    ] {
+        let response = call_rpc_response(
+            &state,
+            QUERY_FIND_MANY,
+            json!({
+                "protocolVersion": PROTOCOL_VERSION, "model": "User",
+                "args": {"include": {"posts": {field: value}}}
+            }),
+        )
+        .await;
+        let error = response
+            .error
+            .expect("invalid include pagination must fail");
+        assert_eq!(
+            error.code,
+            nautilus_protocol::error::ERR_INVALID_REQUEST_PARAMS
+        );
+        assert!(
+            error.message.contains(&format!("include.posts.{field}")),
+            "{}",
+            error.message
+        );
+    }
 }
 
 #[tokio::test]
@@ -153,6 +188,28 @@ async fn array_includes_apply_ordering_and_pagination_before_json_serialization(
     assert_eq!(comments.len(), 1, "nested include should honor take/skip");
     assert_eq!(comments[0]["body"], json!("second-mid"));
     assert_eq!(comments[0]["sort"], json!(2));
+
+    for spec in [
+        json!({"take": -2, "orderBy": [{"sort": "asc"}]}),
+        json!({"take": -2}),
+    ] {
+        let found = call_rpc_json(
+            &state,
+            QUERY_FIND_MANY,
+            json!({
+                "protocolVersion": PROTOCOL_VERSION, "model": "User",
+                "args": {"where": {"id": user_id}, "include": {"posts": spec}}
+            }),
+        )
+        .await;
+        let titles: Vec<_> = found["data"][0]["posts_json"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["title"].as_str().unwrap())
+            .collect();
+        assert_eq!(titles, ["second", "third"]);
+    }
 
     drop(state);
     drop(temp_dir);

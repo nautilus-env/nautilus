@@ -15,7 +15,7 @@ use nautilus_schema::ir::{ResolvedFieldType, ScalarType};
 
 use super::context::SchemaContext;
 use super::include::{parse_include, parse_omit, parse_select};
-use super::ordering::{parse_int, parse_order_by, parse_signed_int};
+use super::ordering::{parse_int, parse_order_by, parse_take};
 use super::types::{
     FieldTypeMap, FilterFieldType, OmitMap, QueryArgs, RelationMap, VectorNearestQuery,
 };
@@ -163,14 +163,8 @@ impl QueryArgs {
         };
 
         let (take, backward) = if let Some(take_value) = args.get("take") {
-            let n = parse_signed_int(take_value, "take")?;
-            let magnitude = i32::try_from(n.unsigned_abs()).map_err(|_| {
-                ProtocolError::InvalidParams(format!(
-                    "take must fit in a 32-bit integer, got {}",
-                    n
-                ))
-            })?;
-            (Some(magnitude), n < 0)
+            let take = parse_take(take_value, "take")?;
+            (Some(take.abs()), take < 0)
         } else {
             (None, false)
         };
@@ -184,8 +178,7 @@ impl QueryArgs {
             let obj = cursor_value.as_object().ok_or_else(|| {
                 ProtocolError::InvalidParams("cursor must be an object".to_string())
             })?;
-            // Each value binds as the type of the key it names, as in `where`:
-            // untyped, UUID-shaped text would bind as `uuid` against a text key.
+            // Each value binds as the type of the key it names, as in `where`.
             let mut map = HashMap::new();
             for (k, v) in obj {
                 let value = match field_types.get(k) {

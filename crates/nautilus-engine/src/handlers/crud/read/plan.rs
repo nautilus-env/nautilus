@@ -169,6 +169,12 @@ pub(super) fn build_find_many_plan(
         builder = builder.filter(filter_expr);
     }
 
+    if backward && order_by.is_empty() && distinct.is_empty() {
+        for field in pk_fields {
+            builder = builder.order_by(field.column().clone(), OrderDir::Desc);
+        }
+    }
+
     if let Some(nearest) = nearest {
         let db_col = logical_to_db
             .get(nearest.field.as_str())
