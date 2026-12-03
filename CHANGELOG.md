@@ -1096,6 +1096,22 @@ standard library's `typing` module.
   sum, keeps the 15 significant digits a float holds. The Rust client's
   direct path, which writes without the engine, binds and reads decimals the
   same way but neither rounds nor refuses them.
+- **Decimals past 28 digits on PostgreSQL and MySQL.** A `Decimal(38, 10)`
+  column holds values that `rust_decimal` does not: more than 28 fractional
+  digits, or a magnitude of 2^96 or more. The engine rounded
+  `"12345678901234567890.1234567891"` to `…123456789` before writing it,
+  refused `"99999999999999999999999999999"` and `"1e30"` as invalid decimals,
+  and failed every read and aggregate of a table holding such a value, whether
+  another client wrote it or `multiply` reached it, which still wrote the row.
+  The engine now carries these values as their decimal text and writes, reads,
+  filters, aggregates and computes them exactly, in lists and raw SQL too, so
+  the Python, JavaScript and Java clients receive every digit. The Rust client
+  reads them as `rust_decimal::Decimal`, rounded past 28 fractional digits and
+  refused at 2^96 or more, as before. On SQLite such a value is rounded to the
+  field's scale from its text, then kept or refused like any other decimal.
+  For crates that depend on Nautilus directly, `Value` has a `WideDecimal`
+  variant holding the text, and `nautilus_core::parse_decimal` reads decimal
+  text into it or into a `Value::Decimal`.
 - **SQLite timestamps from `now()` and `@updatedAt`.** SQLite compares
   datetimes as text, and the column default `CURRENT_TIMESTAMP` wrote
   `2026-12-02 08:01:19`, with a space where the engine writes a `T`. A row

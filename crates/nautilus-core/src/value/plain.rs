@@ -28,6 +28,7 @@ impl Value {
                 .map(serde_json::Value::Number)
                 .unwrap_or(serde_json::Value::Null),
             Value::Decimal(v) => serde_json::Value::String(v.to_string()),
+            Value::WideDecimal(v) => serde_json::Value::String(v.clone()),
             Value::DateTime(v) => serde_json::Value::String(format_datetime(*v)),
             Value::DateTimeTz(v) => serde_json::Value::String(format_datetime_tz(*v)),
             Value::Date(v) => serde_json::Value::String(IsoDate(*v).to_string()),
@@ -135,6 +136,7 @@ impl Serialize for PlainValueRef<'_> {
             Value::F64(v) => PlainF64(*v).serialize(serializer),
             Value::F32(v) => PlainF64(widen_f32(*v).unwrap_or(f64::NAN)).serialize(serializer),
             Value::Decimal(v) => serializer.collect_str(v),
+            Value::WideDecimal(v) => serializer.serialize_str(v),
             Value::DateTime(v) => DateTimeString(*v).serialize(serializer),
             Value::DateTimeTz(v) => DateTimeString(utc_wall_time(*v)).serialize(serializer),
             Value::Date(v) => serializer.collect_str(&IsoDate(*v)),

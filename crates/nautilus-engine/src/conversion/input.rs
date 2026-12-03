@@ -5,12 +5,12 @@
 //! types); the untyped entry point stays available for paths without a field
 //! type.
 
-use std::str::FromStr;
-
 use base64::{Engine, engine::general_purpose::STANDARD};
 use uuid::Uuid;
 
-use nautilus_core::{Interval, Value, parse_date, parse_datetime, parse_datetime_tz, parse_time};
+use nautilus_core::{
+    Interval, Value, parse_date, parse_datetime, parse_datetime_tz, parse_decimal, parse_time,
+};
 use nautilus_protocol::{ProtocolError, RawParamType};
 use nautilus_schema::ir::{ResolvedFieldType, ScalarType};
 
@@ -92,10 +92,7 @@ fn raw_param_scalar(
         (RawParamType::BigInt, _) => Err(invalid("a 64-bit integer")),
         (RawParamType::Decimal, serde_json::Value::Number(number)) => decimal_field_value(number),
         (RawParamType::Decimal, serde_json::Value::String(text)) => {
-            rust_decimal::Decimal::from_str(text)
-                .or_else(|_| rust_decimal::Decimal::from_scientific(text))
-                .map(Value::Decimal)
-                .map_err(|_| invalid("a decimal number"))
+            parse_decimal(text).ok_or_else(|| invalid("a decimal number"))
         }
         (RawParamType::Decimal, _) => Err(invalid("a decimal number")),
         (RawParamType::Bytes, serde_json::Value::String(encoded)) => STANDARD
@@ -403,10 +400,9 @@ fn number_boolean_or_uuid_value(
         }
         (ScalarType::Float, Json::Number(number)) => float_field_value(number),
         (ScalarType::Decimal { .. }, Json::Number(number)) => decimal_field_value(number),
-        (ScalarType::Decimal { .. }, Json::String(text)) => rust_decimal::Decimal::from_str(text)
-            .or_else(|_| rust_decimal::Decimal::from_scientific(text))
-            .map(Value::Decimal)
-            .map_err(|_| refused(format!("'{text}'"))),
+        (ScalarType::Decimal { .. }, Json::String(text)) => {
+            parse_decimal(text).ok_or_else(|| refused(format!("'{text}'")))
+        }
         (ScalarType::Boolean, Json::Bool(flag)) => Ok(Value::Bool(*flag)),
         (ScalarType::Uuid, Json::String(text)) => Uuid::parse_str(text)
             .map(Value::Uuid)
@@ -574,11 +570,8 @@ fn float_field_value(number: &serde_json::Number) -> Result<Value, ProtocolError
 ///
 /// The number is read from its JSON text, which may use an exponent.
 fn decimal_field_value(number: &serde_json::Number) -> Result<Value, ProtocolError> {
-    let text = number.to_string();
-    rust_decimal::Decimal::from_str(&text)
-        .or_else(|_| rust_decimal::Decimal::from_scientific(&text))
-        .map(Value::Decimal)
-        .map_err(|_| ProtocolError::InvalidParams(format!("{} is not a valid Decimal", number)))
+    parse_decimal(&number.to_string())
+        .ok_or_else(|| ProtocolError::InvalidParams(format!("{} is not a valid Decimal", number)))
 }
 
 /// Whether the elements of a list of `field_type` can be compared by the list

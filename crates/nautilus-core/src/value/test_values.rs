@@ -22,6 +22,7 @@ pub(super) fn plain_equivalence_samples() -> Vec<Value> {
         Value::F64(f64::INFINITY),
         Value::Decimal(rust_decimal::Decimal::new(-12345, 2)),
         Value::Decimal("12345678901234567890.123456789".parse().unwrap()),
+        Value::WideDecimal("123456789012345678901234567890.0000000001".to_string()),
         Value::DateTime(time::macros::datetime!(2026-02-18 10:30:45.123456)),
         Value::DateTimeTz(time::macros::datetime!(2026-02-18 12:30:45.123456 +02:00)),
         Value::Date(time::macros::date!(-0044 - 03 - 15)),

@@ -332,6 +332,7 @@ pub(crate) fn bind_value(
             Some(whole) => query.bind(whole),
             None => query.bind(d.to_string()),
         }),
+        Value::WideDecimal(text) => Ok(query.bind(text.as_str())),
         Value::DateTime(dt) => Ok(query.bind(nautilus_core::IsoDateTime(*dt).to_string())),
         Value::DateTimeTz(dt) => {
             Ok(query

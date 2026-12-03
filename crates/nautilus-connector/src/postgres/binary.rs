@@ -242,7 +242,7 @@ fn decode_pg_json_text(bytes: &[u8], type_name: &str) -> std::result::Result<Str
     }
 }
 
-fn decode_pg_numeric_text(bytes: &[u8]) -> std::result::Result<String, String> {
+pub(super) fn decode_pg_numeric_text(bytes: &[u8]) -> std::result::Result<String, String> {
     if bytes.len() < 8 || !bytes.len().is_multiple_of(2) {
         return Err(format!("invalid numeric payload length: {}", bytes.len()));
     }

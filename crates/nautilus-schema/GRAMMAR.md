@@ -422,6 +422,16 @@ value that was written. `Date`, `Time`, `Interval`, `Inet` and `Cidr` take a
 string `@default` in the spelling the database parses, such as
 `@default("2026-01-01")`; `DateTimeTz` takes `@default(now())`.
 
+#### Decimals past 28 digits
+
+PostgreSQL holds a `Decimal(p, s)` of up to 1000 digits and MySQL one of up to
+65. The engine keeps every digit of such a value, including one past 28
+fractional digits or at 2^96 or more, which `rust_decimal` cannot hold: it is
+written, read, compared and computed as its decimal text. The Python,
+JavaScript and Java clients read it in full. The Rust client reads decimals as
+`rust_decimal::Decimal`, so it rounds such a value past 28 fractional digits
+and fails on one of 2^96 or more.
+
 #### Decimals on SQLite
 
 SQLite has no decimal type. A `Decimal` column holds a whole number that fits

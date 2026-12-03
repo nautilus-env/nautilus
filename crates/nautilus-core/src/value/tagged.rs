@@ -1,7 +1,6 @@
 //! Tagged serde preserves variant identity and PostgreSQL type names.
 
 use std::collections::BTreeMap;
-use std::str::FromStr;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
@@ -9,7 +8,9 @@ use super::datetime::{IsoDate, IsoTime, utc_wall_time};
 use super::scalar_text::{
     Base64String, DateTimeString, DisplayString, format_datetime, format_datetime_tz,
 };
-use super::{Interval, Value, parse_date, parse_datetime, parse_datetime_tz, parse_time};
+use super::{
+    Interval, Value, parse_date, parse_datetime, parse_datetime_tz, parse_decimal, parse_time,
+};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "value", rename_all = "snake_case")]
@@ -69,6 +70,7 @@ impl From<&Value> for SerdeValue {
             Value::F64(v) => SerdeValue::F64(*v),
             Value::F32(v) => SerdeValue::F32(*v),
             Value::Decimal(v) => SerdeValue::Decimal(v.to_string()),
+            Value::WideDecimal(v) => SerdeValue::Decimal(v.clone()),
             Value::DateTime(v) => SerdeValue::DateTime(format_datetime(*v)),
             Value::DateTimeTz(v) => SerdeValue::DateTimeTz(format_datetime_tz(*v)),
             Value::Date(v) => SerdeValue::Date(IsoDate(*v).to_string()),
@@ -119,9 +121,9 @@ impl TryFrom<SerdeValue> for Value {
             SerdeValue::I64(v) => Ok(Value::I64(v)),
             SerdeValue::F64(v) => Ok(Value::F64(v)),
             SerdeValue::F32(v) => Ok(Value::F32(v)),
-            SerdeValue::Decimal(raw) => rust_decimal::Decimal::from_str(&raw)
-                .map(Value::Decimal)
-                .map_err(|e| format!("invalid decimal '{}': {}", raw, e)),
+            SerdeValue::Decimal(raw) => {
+                parse_decimal(&raw).ok_or_else(|| format!("invalid decimal '{}'", raw))
+            }
             SerdeValue::DateTime(raw) => parse_datetime_string(&raw).map(Value::DateTime),
             SerdeValue::DateTimeTz(raw) => parse_datetime_tz(&raw)
                 .map(Value::DateTimeTz)
@@ -187,6 +189,8 @@ enum SerdeValueRef<'a> {
     F64(f64),
     F32(f32),
     Decimal(DisplayString<&'a rust_decimal::Decimal>),
+    #[serde(rename = "decimal")]
+    WideDecimal(&'a str),
     DateTime(DateTimeString),
     DateTimeTz(DateTimeString),
     Date(DisplayString<IsoDate>),
@@ -231,6 +235,7 @@ impl<'a> From<&'a Value> for SerdeValueRef<'a> {
             Value::F64(v) => SerdeValueRef::F64(*v),
             Value::F32(v) => SerdeValueRef::F32(*v),
             Value::Decimal(v) => SerdeValueRef::Decimal(DisplayString(v)),
+            Value::WideDecimal(v) => SerdeValueRef::WideDecimal(v),
             Value::DateTime(v) => SerdeValueRef::DateTime(DateTimeString(*v)),
             Value::DateTimeTz(v) => SerdeValueRef::DateTimeTz(DateTimeString(utc_wall_time(*v))),
             Value::Date(v) => SerdeValueRef::Date(DisplayString(IsoDate(*v))),
@@ -317,6 +322,7 @@ mod tests {
             Value::F64(f64::consts::E),
             Value::Decimal(rust_decimal::Decimal::new(314, 2)),
             Value::Decimal("12345678901234567890.123456789".parse().unwrap()),
+            Value::WideDecimal("-123456789012345678901234567890.5".to_string()),
             Value::DateTime(time::macros::datetime!(2026-02-18 10:30:45)),
             Value::DateTimeTz(time::macros::datetime!(2026-02-18 10:30:45.25 UTC)),
             Value::Date(time::macros::date!(2026 - 02 - 18)),

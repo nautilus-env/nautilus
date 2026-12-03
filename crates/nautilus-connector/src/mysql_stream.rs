@@ -130,10 +130,18 @@ fn decode_value(
             }
         }
 
+        // MySQL sends a `DECIMAL` as its text, read exactly rather than
+        // through `rust_decimal`, which fails past 28 or 29 digits.
         "DECIMAL" | "NUMERIC" => row
-            .try_get::<rust_decimal::Decimal, _>(idx)
-            .map(Value::Decimal)
-            .map_err(|e| Error::row_decode(e, "Failed to decode DECIMAL")),
+            .try_get_unchecked::<String, _>(idx)
+            .map_err(|e| Error::row_decode(e, "Failed to decode DECIMAL"))
+            .and_then(|text| {
+                nautilus_core::parse_decimal(&text).ok_or_else(|| {
+                    Error::row_decode_msg(format!(
+                        "Failed to decode DECIMAL: '{text}' is not a decimal number"
+                    ))
+                })
+            }),
 
         "DATE" => row
             .try_get::<time::Date, _>(idx)

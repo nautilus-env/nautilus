@@ -336,6 +336,11 @@ fn parse_aggregate_operators(
                             "{number} cannot be compared with an aggregate of {field}"
                         ))
                     }),
+                    Value::WideDecimal(number) => number.parse().map(Value::F64).map_err(|_| {
+                        ProtocolError::InvalidFilter(format!(
+                            "{number} cannot be compared with an aggregate of {field}"
+                        ))
+                    }),
                     other => Ok(other),
                 }
             });

@@ -7,6 +7,7 @@
 use nautilus_core::Value;
 use sqlx::postgres::types::{PgHstore, PgInterval};
 
+use super::numeric::PgNumericText;
 use crate::SqlxQuery;
 use crate::error::{ConnectorError as Error, Result};
 
@@ -22,6 +23,7 @@ enum PgArrayBinding {
     F32s(Vec<f32>),
     Bools(Vec<bool>),
     Decimals(Vec<rust_decimal::Decimal>),
+    Numerics(Vec<PgNumericText>),
     Uuids(Vec<uuid::Uuid>),
     DateTimes(Vec<time::PrimitiveDateTime>),
     DateTimeTzs(Vec<time::OffsetDateTime>),
@@ -100,9 +102,7 @@ fn bindable_pg_array(items: &[Value]) -> Result<Option<PgArrayBinding>> {
         Value::F64(_) => PgArrayBinding::F64s(collect_pg_array!(items, F64, v => *v, "F64")),
         Value::F32(_) => PgArrayBinding::F32s(collect_pg_array!(items, F32, v => *v, "F32")),
         Value::Bool(_) => PgArrayBinding::Bools(collect_pg_array!(items, Bool, v => *v, "Bool")),
-        Value::Decimal(_) => {
-            PgArrayBinding::Decimals(collect_pg_array!(items, Decimal, v => *v, "Decimal"))
-        }
+        Value::Decimal(_) | Value::WideDecimal(_) => collect_pg_decimal_array(items)?,
         Value::Uuid(_) => PgArrayBinding::Uuids(collect_pg_array!(items, Uuid, v => *v, "Uuid")),
         Value::DateTime(_) => {
             PgArrayBinding::DateTimes(collect_pg_array!(items, DateTime, v => *v, "DateTime"))
@@ -119,6 +119,36 @@ fn bindable_pg_array(items: &[Value]) -> Result<Option<PgArrayBinding>> {
     };
 
     Ok(Some(binding))
+}
+
+/// Decimals bind as `numeric[]`: natively while every element is a
+/// [`Value::Decimal`], and as exact text once one is a [`Value::WideDecimal`].
+fn collect_pg_decimal_array(items: &[Value]) -> Result<PgArrayBinding> {
+    if items.iter().all(|item| matches!(item, Value::Decimal(_))) {
+        return Ok(PgArrayBinding::Decimals(
+            collect_pg_array!(items, Decimal, v => *v, "Decimal"),
+        ));
+    }
+    let mut values = Vec::with_capacity(items.len());
+    for (idx, item) in items.iter().enumerate() {
+        match item {
+            Value::Decimal(decimal) => values.push(PgNumericText(decimal.to_string())),
+            Value::WideDecimal(text) => values.push(PgNumericText(text.clone())),
+            Value::Null => {
+                return Err(Error::database_msg(format!(
+                    "PostgreSQL typed array binding does not support NULL element at index {}",
+                    idx
+                )));
+            }
+            other => {
+                return Err(Error::database_msg(format!(
+                    "PostgreSQL array element at index {} has type {:?}; expected Decimal",
+                    idx, other
+                )));
+            }
+        }
+    }
+    Ok(PgArrayBinding::Numerics(values))
 }
 
 fn collect_pg_extension_array(items: &[Value]) -> Result<Vec<String>> {
@@ -184,6 +214,7 @@ pub(crate) fn bind_value(
         Value::F64(f) => Ok(query.bind(f)),
         Value::F32(f) => Ok(query.bind(f)),
         Value::Decimal(d) => Ok(query.bind(d)),
+        Value::WideDecimal(text) => Ok(query.bind(PgNumericText(text.clone()))),
         Value::DateTime(dt) => Ok(query.bind(*dt)),
         Value::DateTimeTz(dt) => Ok(query.bind(*dt)),
         Value::Date(d) => Ok(query.bind(*d)),
@@ -207,6 +238,7 @@ pub(crate) fn bind_value(
             Some(PgArrayBinding::F32s(values)) => Ok(query.bind(values)),
             Some(PgArrayBinding::Bools(values)) => Ok(query.bind(values)),
             Some(PgArrayBinding::Decimals(values)) => Ok(query.bind(values)),
+            Some(PgArrayBinding::Numerics(values)) => Ok(query.bind(values)),
             Some(PgArrayBinding::Uuids(values)) => Ok(query.bind(values)),
             Some(PgArrayBinding::DateTimes(values)) => Ok(query.bind(values)),
             Some(PgArrayBinding::DateTimeTzs(values)) => Ok(query.bind(values)),
@@ -279,6 +311,7 @@ fn composite_field_text(value: &Value) -> Result<Option<String>> {
         Value::F64(f) => f.to_string(),
         Value::F32(f) => f.to_string(),
         Value::Decimal(d) => d.to_string(),
+        Value::WideDecimal(text) => text.clone(),
         Value::DateTime(dt) => format!(
             "{} {}",
             nautilus_core::IsoDate(dt.date()),
@@ -461,6 +494,25 @@ mod tests {
         let err =
             bindable_pg_array(&[Value::Uuid(id), Value::String("text".to_string())]).unwrap_err();
         assert!(err.to_string().contains("expected Uuid"));
+    }
+
+    #[test]
+    fn bindable_pg_array_binds_decimals_as_text_once_one_is_wide() {
+        let price = rust_decimal::Decimal::new(150, 2);
+        let wide = "123456789012345678901234567890".to_string();
+
+        for items in [
+            vec![Value::Decimal(price), Value::WideDecimal(wide.clone())],
+            vec![Value::WideDecimal(wide.clone()), Value::Decimal(price)],
+        ] {
+            let Some(PgArrayBinding::Numerics(values)) = bindable_pg_array(&items).unwrap() else {
+                panic!("{items:?} should bind as numeric text");
+            };
+            let texts: Vec<&str> = values.iter().map(|value| value.0.as_str()).collect();
+            assert!(texts.contains(&"1.50") && texts.contains(&wide.as_str()));
+        }
+        let err = bindable_pg_array(&[Value::WideDecimal(wide), Value::Null]).unwrap_err();
+        assert!(err.to_string().contains("NULL element at index 1"));
     }
 
     #[test]

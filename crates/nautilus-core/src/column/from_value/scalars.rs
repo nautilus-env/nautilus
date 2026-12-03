@@ -144,16 +144,20 @@ impl FromValue for f32 {
     }
 }
 
+/// A [`Value::WideDecimal`] reads as `rust_decimal` parses its text: rounded
+/// past 28 fractional digits, and refused at 2^96 or more.
 impl FromValue for rust_decimal::Decimal {
     fn from_value(value: &Value) -> Result<Self> {
         match value {
             Value::Decimal(v) => Ok(*v),
-            Value::String(v) => v.parse::<rust_decimal::Decimal>().map_err(|e| {
-                crate::Error::TypeError(format!(
-                    "failed to parse Decimal from string {:?}: {}",
-                    v, e
-                ))
-            }),
+            Value::String(v) | Value::WideDecimal(v) => {
+                v.parse::<rust_decimal::Decimal>().map_err(|e| {
+                    crate::Error::TypeError(format!(
+                        "failed to parse Decimal from string {:?}: {}",
+                        v, e
+                    ))
+                })
+            }
             Value::Null => Err(crate::Error::TypeError(
                 "NULL value for Decimal".to_string(),
             )),

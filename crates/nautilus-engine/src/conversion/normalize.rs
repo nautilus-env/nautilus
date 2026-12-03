@@ -194,6 +194,7 @@ fn normalize_int_value(column: &str, index: usize, value: Value) -> Result<Value
         Value::Decimal(d) => i64::try_from(d)
             .map(Value::I64)
             .map_err(|_| invalid_hint_parse(column, index, "Int", d.to_string())),
+        Value::WideDecimal(raw) => Err(invalid_hint_parse(column, index, "Int", raw)),
         Value::String(ref raw) => raw
             .parse::<i64>()
             .map(Value::I64)
@@ -212,7 +213,7 @@ fn normalize_float_value(column: &str, index: usize, value: Value) -> Result<Val
             .parse::<f64>()
             .map(Value::F64)
             .map_err(|_| invalid_hint_parse(column, index, "Float", d.to_string())),
-        Value::String(ref raw) => raw
+        Value::WideDecimal(ref raw) | Value::String(ref raw) => raw
             .parse::<f64>()
             .map(Value::F64)
             .map_err(|_| invalid_hint_parse(column, index, "Float", raw.clone())),

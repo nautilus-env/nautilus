@@ -312,8 +312,10 @@ fn json_to_value_field_reads_a_decimal_number_from_its_json_text() {
             "input: {input}"
         );
     }
-    let err = json_to_value_field(&json!(1e40), &decimal).unwrap_err();
-    assert!(err.to_string().contains("is not a valid Decimal"), "{err}");
+    assert_eq!(
+        json_to_value_field(&json!(1e40), &decimal).unwrap(),
+        Value::WideDecimal(format!("1{}", "0".repeat(40)))
+    );
 }
 
 #[test]

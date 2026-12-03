@@ -605,6 +605,7 @@ fn is_array_element(value: &Value) -> bool {
             | Value::F32(_)
             | Value::F64(_)
             | Value::Decimal(_)
+            | Value::WideDecimal(_)
             | Value::DateTime(_)
             | Value::DateTimeTz(_)
             | Value::Date(_)
@@ -634,6 +635,9 @@ fn same_element_type(first: &Value, item: &Value) -> bool {
                 type_name: other, ..
             },
         ) => type_name == other,
+        (Value::Decimal(_) | Value::WideDecimal(_), Value::Decimal(_) | Value::WideDecimal(_)) => {
+            true
+        }
         _ => std::mem::discriminant(first) == std::mem::discriminant(item),
     }
 }
@@ -1060,6 +1064,17 @@ mod tests {
                 "rendering and binds_list_as_array agree"
             );
         }
+    }
+
+    #[test]
+    fn decimals_past_rust_decimal_share_the_array_of_the_others() {
+        let mut values = vec![Value::Decimal(rust_decimal::Decimal::new(150, 2)); 9];
+        values.push(Value::WideDecimal(
+            "123456789012345678901234567890".to_string(),
+        ));
+        assert!(PostgresDialect.binds_list_as_array(&values));
+        values.reverse();
+        assert!(PostgresDialect.binds_list_as_array(&values));
     }
 
     #[test]

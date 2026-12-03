@@ -9,7 +9,7 @@
 
 use std::borrow::Cow;
 
-use nautilus_core::{Assignment, BinaryOp, ColumnMarker, Expr, Value};
+use nautilus_core::{Assignment, BinaryOp, ColumnMarker, Expr, Value, parse_decimal};
 use nautilus_migrate::DatabaseProvider;
 use nautilus_protocol::ProtocolError;
 use nautilus_schema::ast::StorageStrategy;
@@ -277,6 +277,13 @@ fn field_assignment(
         {
             f64::try_from(divisor).map_or(Value::Decimal(divisor), Value::F64)
         }
+        Value::WideDecimal(divisor)
+            if op == BinaryOp::Div && state.provider() == DatabaseProvider::Sqlite =>
+        {
+            divisor
+                .parse()
+                .map_or(Value::WideDecimal(divisor), Value::F64)
+        }
         operand => operand,
     };
     let result = Expr::Binary {
@@ -506,11 +513,10 @@ pub(super) fn convert_field_input(
     }
     let value = json_to_value_field(json_val, &field.field_type)?;
     if state.provider() == DatabaseProvider::Sqlite
-        && let Value::Decimal(decimal) = value
         && let ResolvedFieldType::Scalar(ScalarType::Decimal { precision, scale }) =
             field.field_type
     {
-        return sqlite_decimal(decimal, precision, scale, field).map(Value::Decimal);
+        return sqlite_decimal(value, precision, scale, field);
     }
     Ok(value)
 }
@@ -530,32 +536,109 @@ const SQLITE_DECIMAL_LIMIT: f64 = 79_228_162_514_264_328_797_450_928_128.0;
 /// the precision, as PostgreSQL and MySQL do. A value the column would not
 /// keep as written is refused, where SQLite would round it to 15 significant
 /// digits. What remains stays below [`SQLITE_DECIMAL_LIMIT`].
+///
+/// A [`Value::WideDecimal`] is rounded the same way from its text, and
+/// refused if it is still too wide for `rust_decimal`.
 fn sqlite_decimal(
-    decimal: Decimal,
+    value: Value,
     precision: u32,
     scale: u32,
     field: &FieldIr,
-) -> Result<Decimal, ProtocolError> {
-    let rounded = decimal.round_dp_with_strategy(scale, RoundingStrategy::MidpointAwayFromZero);
+) -> Result<Value, ProtocolError> {
     let whole_digits = precision.saturating_sub(scale);
+    let written = |value: &Value| match value {
+        Value::Decimal(decimal) => decimal.to_string(),
+        Value::WideDecimal(text) => text.clone(),
+        _ => String::new(),
+    };
+    let out_of_range = |value: &Value| {
+        ProtocolError::InvalidParams(format!(
+            "{} is out of range for Decimal({precision}, {scale}) field '{}': it must round to an absolute value less than 10^{whole_digits}",
+            written(value),
+            field.logical_name
+        ))
+    };
+    let too_many_digits = |value: &Value| {
+        ProtocolError::InvalidParams(format!(
+            "{} has more digits than SQLite keeps for Decimal field '{}': it stores a decimal as a 64-bit float, which holds {} significant digits, unless it is a whole number that fits in 64 bits",
+            written(value),
+            field.logical_name,
+            f64::DIGITS
+        ))
+    };
+    let rounded = match &value {
+        Value::Decimal(decimal) => {
+            decimal.round_dp_with_strategy(scale, RoundingStrategy::MidpointAwayFromZero)
+        }
+        Value::WideDecimal(text) => match round_decimal_text(text, scale as usize) {
+            Some(Value::Decimal(rounded)) => rounded,
+            Some(Value::WideDecimal(rounded)) => {
+                let whole = rounded.trim_start_matches('-').split('.').next();
+                return Err(if whole.unwrap_or_default().len() > whole_digits as usize {
+                    out_of_range(&value)
+                } else {
+                    too_many_digits(&value)
+                });
+            }
+            _ => return Err(out_of_range(&value)),
+        },
+        _ => return Ok(value),
+    };
     if let Some(bound) = 10_i128
         .checked_pow(whole_digits)
         .filter(|bound| *bound <= Decimal::MAX.mantissa())
         && rounded.abs() >= Decimal::from_i128_with_scale(bound, 0)
     {
-        return Err(ProtocolError::InvalidParams(format!(
-            "{decimal} is out of range for Decimal({precision}, {scale}) field '{}': it must round to an absolute value less than 10^{whole_digits}",
-            field.logical_name
-        )));
+        return Err(out_of_range(&value));
     }
     if !nautilus_connector::sqlite_keeps_decimal(&rounded) {
-        return Err(ProtocolError::InvalidParams(format!(
-            "{decimal} has more digits than SQLite keeps for Decimal field '{}': it stores a decimal as a 64-bit float, which holds {} significant digits, unless it is a whole number that fits in 64 bits",
-            field.logical_name,
-            f64::DIGITS
-        )));
+        return Err(too_many_digits(&value));
     }
-    Ok(rounded)
+    Ok(Value::Decimal(rounded))
+}
+
+/// Plain decimal text rounded to `scale` fractional digits, half away from
+/// zero, as [`parse_decimal`] reads it.
+///
+/// Only the first dropped digit decides the rounding, so the text is rounded
+/// exactly, where `rust_decimal` would round it to 28 digits first.
+fn round_decimal_text(text: &str, scale: usize) -> Option<Value> {
+    let (negative, unsigned) = match text.strip_prefix('-') {
+        Some(rest) => (true, rest),
+        None => (false, text),
+    };
+    let (whole, fraction) = unsigned.split_once('.').unwrap_or((unsigned, ""));
+    if fraction.len() <= scale {
+        return parse_decimal(text);
+    }
+
+    let mut digits: Vec<u8> = whole.bytes().chain(fraction[..scale].bytes()).collect();
+    if fraction.as_bytes()[scale] >= b'5' {
+        match digits.iter().rposition(|digit| *digit != b'9') {
+            Some(at) => {
+                digits[at] += 1;
+                digits[at + 1..].fill(b'0');
+            }
+            None => {
+                digits.fill(b'0');
+                digits.insert(0, b'1');
+            }
+        }
+    }
+    let split = digits.len() - scale;
+    let mut rounded = String::with_capacity(digits.len() + 3);
+    if negative {
+        rounded.push('-');
+    }
+    if split == 0 {
+        rounded.push('0');
+    }
+    rounded.extend(digits[..split].iter().map(|digit| char::from(*digit)));
+    if scale > 0 {
+        rounded.push('.');
+        rounded.extend(digits[split..].iter().map(|digit| char::from(*digit)));
+    }
+    parse_decimal(&rounded)
 }
 
 /// Refuse a value of a composite field stored as JSON that is not an object of

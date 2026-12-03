@@ -357,6 +357,7 @@ pub(crate) fn bind_value(
         Value::F64(f) => Ok(query.bind(f)),
         Value::F32(f) => Ok(query.bind(f)),
         Value::Decimal(d) => Ok(query.bind(d.to_string())),
+        Value::WideDecimal(text) => Ok(query.bind(text.as_str())),
         Value::DateTime(dt) => Ok(query.bind(nautilus_core::IsoDateTime(*dt).to_string())),
         Value::DateTimeTz(dt) => {
             Ok(query

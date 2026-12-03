@@ -5,8 +5,6 @@
 //! could not be produced, so the connector and the engine can keep their own
 //! error mapping while sharing one implementation per hint.
 
-use std::str::FromStr;
-
 use nautilus_core::{Interval, Value, parse_date, parse_datetime, parse_datetime_tz, parse_time};
 use uuid::Uuid;
 
@@ -162,7 +160,7 @@ pub fn normalize_mapped_enum<'a>(
 
 fn normalize_decimal(value: Value) -> Result<Value, HintMismatch> {
     match value {
-        Value::Decimal(decimal) => Ok(Value::Decimal(decimal)),
+        Value::Decimal(_) | Value::WideDecimal(_) => Ok(value),
         Value::I32(n) => parse_decimal(&n.to_string()),
         Value::I64(n) => parse_decimal(&n.to_string()),
         Value::F64(n) if n.is_finite() => decimal_from_float(n),
@@ -179,9 +177,11 @@ fn normalize_decimal(value: Value) -> Result<Value, HintMismatch> {
 /// digits reads back as written, as SQLite also prints it.
 fn decimal_from_float(n: f64) -> Result<Value, HintMismatch> {
     let digits = (f64::DIGITS - 1) as usize;
-    rust_decimal::Decimal::from_scientific_lossy(&format!("{n:.digits$e}"))
-        .map(|decimal| Value::Decimal(decimal.normalize()))
-        .map_err(|_| HintMismatch::Parse(n.to_string()))
+    match nautilus_core::parse_decimal(&format!("{n:.digits$e}")) {
+        Some(Value::Decimal(decimal)) => Ok(Value::Decimal(decimal.normalize())),
+        Some(wide) => Ok(wide),
+        None => Err(HintMismatch::Parse(n.to_string())),
+    }
 }
 
 fn normalize_datetime(value: Value) -> Result<Value, HintMismatch> {
@@ -285,7 +285,5 @@ fn normalize_geography(value: Value) -> Result<Value, HintMismatch> {
 }
 
 fn parse_decimal(raw: &str) -> Result<Value, HintMismatch> {
-    rust_decimal::Decimal::from_str(raw)
-        .map(Value::Decimal)
-        .map_err(|_| HintMismatch::Parse(raw.to_string()))
+    nautilus_core::parse_decimal(raw).ok_or_else(|| HintMismatch::Parse(raw.to_string()))
 }

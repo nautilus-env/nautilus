@@ -266,3 +266,54 @@ async fn sqlite_decimal_arithmetic_rounds_to_its_scale_and_stops_at_its_precisio
     }
     assert_eq!(stored(&state, 3, "amount").await, json!("99999999"));
 }
+
+#[tokio::test]
+async fn sqlite_decimal_rounds_digits_past_rust_decimal_from_the_text_written() {
+    let (state, _dir) = sqlite_state("decimal-wide-text", SCHEMA).await;
+
+    for (id, written, read) in [
+        (1, "0.1249999999999999999999999999999", "0.12"),
+        (2, "-1.2350000000000000000000000000001", "-1.24"),
+        (3, "99999999.994999999999999999999999999", "99999999.99"),
+    ] {
+        assert_eq!(create(&state, id, "amount", written).await, json!(read));
+    }
+    assert_eq!(
+        ids(
+            &state,
+            json!({ "amount": { "lt": "0.1250000000000000000000000000001" } })
+        )
+        .await,
+        [json!(1), json!(2)]
+    );
+
+    for (field, written, refused) in [
+        (
+            "amount",
+            "99999999.995000000000000000000000000001",
+            "is out of range for Decimal(10, 2) field 'amount'",
+        ),
+        (
+            "whole",
+            "123456789012345678901234567890",
+            "is out of range for Decimal(20, 0) field 'whole'",
+        ),
+        (
+            "wide",
+            "1234567890123456789012345678901.5",
+            "has more digits than SQLite keeps for Decimal field 'wide'",
+        ),
+    ] {
+        let (code, message) = refusal(
+            &state,
+            QUERY_CREATE,
+            json!({ "data": { "id": 10, field: written } }),
+        )
+        .await;
+        assert_eq!(code, ERR_INVALID_REQUEST_PARAMS, "{message}");
+        assert!(
+            message.contains(&format!("{written} {refused}")),
+            "{message}"
+        );
+    }
+}

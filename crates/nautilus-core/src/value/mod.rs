@@ -2,6 +2,7 @@
 
 mod conversions;
 mod datetime;
+mod decimal;
 mod interval;
 mod plain;
 mod scalar_text;
@@ -17,6 +18,7 @@ pub use datetime::{
     IsoDate, IsoDateTime, IsoTime, parse_date, parse_datetime, parse_datetime_tz, parse_time,
     utc_wall_time,
 };
+pub use decimal::parse_decimal;
 pub use interval::{Interval, ParseIntervalError};
 pub use plain::PlainValueRef;
 pub(crate) use plain::json_to_value_ref;
@@ -44,6 +46,14 @@ pub enum Value {
     F32(f32),
     /// Fixed-precision decimal number.
     Decimal(rust_decimal::Decimal),
+    /// A decimal number [`Value::Decimal`] cannot hold exactly, with more
+    /// than 28 fractional digits or a magnitude of 2^96 or more, as its plain
+    /// decimal text, such as `"123456789012345678901234567890.5"`.
+    ///
+    /// PostgreSQL `NUMERIC` and MySQL `DECIMAL` columns hold such values.
+    /// [`parse_decimal`] builds one only for a value `Decimal` cannot hold,
+    /// and both serialize as the same decimal string.
+    WideDecimal(String),
     /// Date and time (without timezone).
     DateTime(time::PrimitiveDateTime),
     /// An instant with a time zone (PostgreSQL `timestamptz`).

@@ -17,6 +17,7 @@ pub(crate) fn value_to_json(v: &Value) -> serde_json::Value {
         ),
         Value::F32(_) => v.to_json_plain(),
         Value::Decimal(d) => serde_json::Value::String(d.to_string()),
+        Value::WideDecimal(text) => serde_json::Value::String(text.clone()),
         Value::DateTime(dt) => serde_json::Value::String(stored_datetime_text(*dt)),
         Value::DateTimeTz(_) | Value::Date(_) | Value::Time(_) | Value::Interval(_) => {
             v.to_json_plain()

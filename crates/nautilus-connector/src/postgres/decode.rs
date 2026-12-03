@@ -14,6 +14,7 @@ use super::composite::{PgRecordLiteral, decode_pg_composite_literal};
 use super::decode_plan::{PgArrayElem, PgColumnDecode, PgColumnPlan};
 use super::inet::PgInet;
 use super::ltree::PgLtree;
+use super::numeric::PgNumericText;
 
 fn interval_value(value: PgInterval) -> Value {
     Value::Interval(Interval::new(value.months, value.days, value.microseconds))
@@ -162,11 +163,13 @@ fn decode_value(row: &PgRow, idx: usize, kind: &PgColumnDecode) -> Result<Value>
             .map(|address| Value::String(address.0))
             .map_err(|e| Error::row_decode(e, "Failed to decode INET")),
 
-        PgColumnDecode::Numeric => {
-            sqlx::Row::try_get_unchecked::<rust_decimal::Decimal, _>(row, idx)
-                .map(Value::Decimal)
-                .map_err(|e| Error::row_decode(e, "Failed to decode NUMERIC"))
-        }
+        PgColumnDecode::Numeric => sqlx::Row::try_get_unchecked::<PgNumericText, _>(row, idx)
+            .map_err(|e| Error::row_decode(e, "Failed to decode NUMERIC"))
+            .and_then(|number| {
+                number.into_value().map_err(|message| {
+                    Error::row_decode_msg(format!("Failed to decode NUMERIC: {message}"))
+                })
+            }),
 
         // Handle PostgreSQL 2D array types (TEXT[][], INT4[][], etc.)
         // sqlx doesn't support 2D array decoding natively, so we decode
@@ -226,11 +229,18 @@ fn decode_value(row: &PgRow, idx: usize, kind: &PgColumnDecode) -> Result<Value>
             PgArrayElem::Bool => sqlx::Row::try_get_unchecked::<Vec<bool>, _>(row, idx)
                 .map(|vec| Value::Array(vec.into_iter().map(Value::Bool).collect()))
                 .map_err(|e| Error::row_decode(e, "Failed to decode BOOL[]")),
-            PgArrayElem::Numeric => {
-                sqlx::Row::try_get_unchecked::<Vec<rust_decimal::Decimal>, _>(row, idx)
-                    .map(|vec| Value::Array(vec.into_iter().map(Value::Decimal).collect()))
-                    .map_err(|e| Error::row_decode(e, "Failed to decode NUMERIC[]"))
-            }
+            PgArrayElem::Numeric => sqlx::Row::try_get_unchecked::<Vec<PgNumericText>, _>(row, idx)
+                .map_err(|e| Error::row_decode(e, "Failed to decode NUMERIC[]"))
+                .and_then(|numbers| {
+                    numbers
+                        .into_iter()
+                        .map(PgNumericText::into_value)
+                        .collect::<std::result::Result<_, _>>()
+                        .map(Value::Array)
+                        .map_err(|message| {
+                            Error::row_decode_msg(format!("Failed to decode NUMERIC[]: {message}"))
+                        })
+                }),
             PgArrayElem::Uuid => sqlx::Row::try_get_unchecked::<Vec<Uuid>, _>(row, idx)
                 .map(|vec| Value::Array(vec.into_iter().map(Value::Uuid).collect()))
                 .map_err(|e| Error::row_decode(e, "Failed to decode UUID[]")),
