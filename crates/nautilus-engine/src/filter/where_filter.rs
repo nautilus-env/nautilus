@@ -494,26 +494,42 @@ pub(super) fn parse_field_operators(
                     field_expr.clone().is_null()
                 }
             }
-            "in" => {
+            "in" | "notIn" => {
                 let arr = value.as_array().ok_or_else(|| {
-                    ProtocolError::InvalidFilter("in value must be an array".to_string())
+                    ProtocolError::InvalidFilter(format!("{op} value must be an array"))
                 })?;
-                if arr.is_empty() {
-                    constant_predicate(false)
-                } else {
-                    let exprs: Result<Vec<Expr>, _> = arr.iter().map(operand).collect();
-                    compared.clone().in_list(exprs?)
+                let mut has_null = false;
+                let mut values = Vec::with_capacity(arr.len());
+                for item in arr {
+                    if item.is_null() {
+                        has_null = true;
+                    } else {
+                        values.push(operand(item)?);
+                    }
                 }
-            }
-            "notIn" => {
-                let arr = value.as_array().ok_or_else(|| {
-                    ProtocolError::InvalidFilter("notIn value must be an array".to_string())
-                })?;
-                if arr.is_empty() {
-                    constant_predicate(true)
+                let negated = op == "notIn";
+                if values.is_empty() {
+                    if !has_null {
+                        constant_predicate(negated)
+                    } else if negated {
+                        field_expr.clone().is_not_null()
+                    } else {
+                        field_expr.clone().is_null()
+                    }
+                } else if negated {
+                    let not_in = compared.clone().not_in_list(values);
+                    if has_null {
+                        not_in.and(field_expr.clone().is_not_null())
+                    } else {
+                        not_in
+                    }
                 } else {
-                    let exprs: Result<Vec<Expr>, _> = arr.iter().map(operand).collect();
-                    compared.clone().not_in_list(exprs?)
+                    let in_list = compared.clone().in_list(values);
+                    if has_null {
+                        in_list.or(field_expr.clone().is_null())
+                    } else {
+                        in_list
+                    }
                 }
             }
             _ => {

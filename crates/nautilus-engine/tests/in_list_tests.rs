@@ -40,6 +40,7 @@ model Sample {{
   small SmallInt
   big   BigInt
   label String
+  note  String?
   ratio Float
   price Decimal(10, 2)
   flag  Boolean
@@ -123,6 +124,9 @@ async fn seed(state: &EngineState) {
         for field in FIELDS {
             data[field] = value(field, id);
         }
+        if id > 1 {
+            data["note"] = value("label", id);
+        }
         call_rpc_json(
             state,
             QUERY_CREATE,
@@ -197,10 +201,20 @@ async fn lists_on_every_scalar(state: &EngineState) {
             );
             assert_eq!(
                 sample_ids(state, json!({ field: { "notIn": with_null } })).await,
-                Vec::<i64>::new(),
-                "nothing is NOT IN a list holding a null"
+                others,
+                "{field} notIn {} values and a null",
+                values.len()
             );
         }
+    }
+
+    for (filter, expected) in [
+        (json!({"in": [null]}), vec![1]),
+        (json!({"notIn": [null]}), (2..=ROWS).collect()),
+        (json!({"in": ["sample 2", null]}), vec![1, 2]),
+        (json!({"notIn": ["sample 2", null]}), (3..=ROWS).collect()),
+    ] {
+        assert_eq!(sample_ids(state, json!({"note": filter})).await, expected);
     }
 
     let count = call(
