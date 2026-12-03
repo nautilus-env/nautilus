@@ -123,12 +123,14 @@ pub enum Change {
         index_name: String,
     },
 
-    /// The generation expression of a computed column has changed.
+    /// A column gained or lost a generation expression, or the expression changed.
     ComputedExprChanged {
         /// DB table name.
         table: TableName,
         /// DB column name.
         column: String,
+        /// Whether the live column had a generation expression.
+        was_computed: bool,
         /// Target field IR (needed to regenerate the column definition).
         field: FieldIr,
     },
@@ -299,8 +301,19 @@ impl Change {
             | Change::DefaultChanged { .. }
             | Change::IndexAdded { .. }
             | Change::IndexDropped { .. }
-            | Change::ComputedExprChanged { .. }
             | Change::CheckChanged { .. } => ChangeRisk::Safe,
+
+            Change::ComputedExprChanged {
+                was_computed,
+                field,
+                ..
+            } => {
+                if *was_computed == field.computed.is_some() {
+                    ChangeRisk::Safe
+                } else {
+                    ChangeRisk::Destructive
+                }
+            }
 
             Change::AddedColumn { field, .. } => {
                 if field.is_required && field.default_value.is_none() && field.computed.is_none() {
@@ -467,10 +480,20 @@ impl Change {
                 format!("{} ({})", table, columns.join(", ")),
                 "DROP INDEX (safe)".into(),
             ),
-            Change::ComputedExprChanged { table, column, .. } => (
+            Change::ComputedExprChanged {
+                table,
+                column,
+                was_computed,
+                field,
+            } => (
                 "~",
                 format!("{}.{}", table, column),
-                "COMPUTED expression changed (safe — DROP + ADD COLUMN)".into(),
+                match (was_computed, field.computed.is_some()) {
+                    (false, true) => "COMPUTED expression added (destructive)",
+                    (true, false) => "COMPUTED expression removed (destructive)",
+                    _ => "COMPUTED expression changed (safe)",
+                }
+                .into(),
             ),
             Change::CheckChanged {
                 table,

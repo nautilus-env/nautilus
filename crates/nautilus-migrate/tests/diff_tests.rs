@@ -260,12 +260,12 @@ fn detects_nullability_change() {
 }
 
 #[test]
-fn detects_computed_expr_change() {
+fn distinguishes_computed_expression_edits_from_storage_changes() {
     let target =
         common::parse("model Order { id Int @id  total Int @computed(price * quantity, Stored) }")
             .unwrap();
 
-    let live = common::make_live_schema(vec![LiveTable {
+    let mut live = common::make_live_schema(vec![LiveTable {
         name: TableName::new("Order".to_string()),
         columns: vec![
             LiveColumn {
@@ -297,13 +297,31 @@ fn detects_computed_expr_change() {
         foreign_keys: vec![],
     }]);
 
-    let changes = SchemaDiff::compute(&live, &target, DatabaseProvider::Postgres);
+    let plain = common::parse("model Order { id Int @id total Int }").unwrap();
+    let risk = |live: &LiveSchema, target: &SchemaIr| {
+        SchemaDiff::compute(live, target, DatabaseProvider::Postgres)
+            .iter()
+            .find(|change| {
+                matches!(change,
+                    Change::ComputedExprChanged { table, column, .. }
+                        if table == "Order" && column == "total"
+                )
+            })
+            .map(change_risk)
+    };
 
-    assert!(changes.iter().any(|c| matches!(
-        c,
-        Change::ComputedExprChanged { table, column, .. }
-            if table == "Order" && column == "total"
-    )));
+    assert_eq!(risk(&live, &target), Some(ChangeRisk::Safe));
+    assert_eq!(risk(&live, &plain), Some(ChangeRisk::Destructive));
+
+    let column = &mut live
+        .tables
+        .get_mut(&TableName::new("Order"))
+        .unwrap()
+        .columns[1];
+    column.generated_expr = None;
+    column.computed_kind = None;
+    assert_eq!(risk(&live, &target), Some(ChangeRisk::Destructive));
+    assert_eq!(risk(&live, &plain), None);
 }
 
 #[test]

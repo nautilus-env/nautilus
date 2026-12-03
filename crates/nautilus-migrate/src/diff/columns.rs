@@ -163,6 +163,7 @@ impl DiffAccumulator {
                 self.changes.push(Change::ComputedExprChanged {
                     table: table_name.clone(),
                     column: field.db_name.clone(),
+                    was_computed: live_col.generated_expr.is_some(),
                     field: (*field).clone(),
                 });
             }
