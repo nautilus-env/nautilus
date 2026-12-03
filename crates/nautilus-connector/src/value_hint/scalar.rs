@@ -165,10 +165,23 @@ fn normalize_decimal(value: Value) -> Result<Value, HintMismatch> {
         Value::Decimal(decimal) => Ok(Value::Decimal(decimal)),
         Value::I32(n) => parse_decimal(&n.to_string()),
         Value::I64(n) => parse_decimal(&n.to_string()),
-        Value::F64(n) if n.is_finite() => parse_decimal(&n.to_string()),
+        Value::F64(n) if n.is_finite() => decimal_from_float(n),
         Value::String(raw) => parse_decimal(&raw),
         other => Err(HintMismatch::Incompatible(other)),
     }
+}
+
+/// Read a float that stands for a decimal, as SQLite stores one, to the
+/// [`f64::DIGITS`] significant digits a float holds exactly.
+///
+/// The digits past them are the float's own rounding: the sum of `0.1` and
+/// `0.2` would read `0.30000000000000004`. A decimal of at most that many
+/// digits reads back as written, as SQLite also prints it.
+fn decimal_from_float(n: f64) -> Result<Value, HintMismatch> {
+    let digits = (f64::DIGITS - 1) as usize;
+    rust_decimal::Decimal::from_scientific_lossy(&format!("{n:.digits$e}"))
+        .map(|decimal| Value::Decimal(decimal.normalize()))
+        .map_err(|_| HintMismatch::Parse(n.to_string()))
 }
 
 fn normalize_datetime(value: Value) -> Result<Value, HintMismatch> {

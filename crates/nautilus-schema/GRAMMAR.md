@@ -422,6 +422,17 @@ value that was written. `Date`, `Time`, `Interval`, `Inet` and `Cidr` take a
 string `@default` in the spelling the database parses, such as
 `@default("2026-01-01")`; `DateTimeTz` takes `@default(now())`.
 
+#### Decimals on SQLite
+
+SQLite has no decimal type. A `Decimal` column holds a whole number that fits
+in 64 bits as an integer and any other value as a 64-bit float, which keeps 15
+significant digits. The engine rounds a written value to the field's scale and
+refuses one past its precision, as PostgreSQL and MySQL do, and refuses a value
+the column would not keep as written, such as `1234567890123.4567`. Arithmetic
+updates and aggregates run in floating point: an update is rounded to the
+scale, and a result is read to 15 significant digits. A value reads back
+without trailing zeros, so `12.50` is `12.5`.
+
 ## Attributes
 
 ### Field Attributes

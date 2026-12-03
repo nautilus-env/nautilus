@@ -98,7 +98,7 @@ pub use pool_options::ConnectorPoolOptions;
 pub use postgres::{PgExecutor, PgRowStream};
 pub use row::Row;
 pub use row_stream::RowStream;
-pub use sqlite::SqliteExecutor;
+pub use sqlite::{SqliteExecutor, sqlite_keeps_decimal};
 pub use sqlite_stream::SqliteRowStream;
 pub use transaction::{
     IsolationLevel, MysqlWarning, MysqlWarnings, TransactionExecutor, TransactionOptions,

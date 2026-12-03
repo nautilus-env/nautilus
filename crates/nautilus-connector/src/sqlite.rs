@@ -282,10 +282,41 @@ impl Executor for SqliteExecutor {
     impl_execute_affected!();
 }
 
+/// Whether a SQLite `DECIMAL` column stores `decimal` as written and reads it
+/// back unchanged.
+///
+/// SQLite has no decimal type. The column holds a whole number that fits in 64
+/// bits as an integer, which [`bind_value`] binds it as, and anything else as a
+/// 64-bit float, which keeps [`f64::DIGITS`] significant digits.
+pub fn sqlite_keeps_decimal(decimal: &rust_decimal::Decimal) -> bool {
+    if whole_i64(decimal).is_some() {
+        return true;
+    }
+    let mut mantissa = decimal.mantissa().unsigned_abs();
+    if mantissa == 0 {
+        return true;
+    }
+    while mantissa.is_multiple_of(10) {
+        mantissa /= 10;
+    }
+    mantissa.ilog10() < f64::DIGITS
+}
+
+fn whole_i64(decimal: &rust_decimal::Decimal) -> Option<i64> {
+    decimal
+        .is_integer()
+        .then(|| i64::try_from(*decimal).ok())
+        .flatten()
+}
+
 /// Binds a [`Value`] to a SQLite sqlx query as a typed parameter.
 ///
 /// `Decimal`, `DateTime`, and `Uuid` are serialized to strings because SQLite
 /// has no native support for those types.  Arrays are serialized as JSON strings.
+///
+/// A whole `Decimal` that fits in 64 bits is bound as an integer. A `DECIMAL`
+/// column converts the text `12345678901234567.00` through a float, which
+/// keeps 15 significant digits, and stores it as `12345678901234568`.
 pub(crate) fn bind_value(
     query: SqlxQuery<sqlx::Sqlite>,
     value: &Value,
@@ -297,7 +328,10 @@ pub(crate) fn bind_value(
         Value::I64(i) => Ok(query.bind(i)),
         Value::F64(f) => Ok(query.bind(f)),
         Value::F32(f) => Ok(query.bind(f)),
-        Value::Decimal(d) => Ok(query.bind(d.to_string())),
+        Value::Decimal(d) => Ok(match whole_i64(d) {
+            Some(whole) => query.bind(whole),
+            None => query.bind(d.to_string()),
+        }),
         Value::DateTime(dt) => Ok(query.bind(nautilus_core::IsoDateTime(*dt).to_string())),
         Value::DateTimeTz(dt) => {
             Ok(query

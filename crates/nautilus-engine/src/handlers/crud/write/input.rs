@@ -16,6 +16,7 @@ use nautilus_schema::ast::StorageStrategy;
 use nautilus_schema::ir::{
     DefaultValue, FieldIr, IdGenerator, ModelIr, ResolvedFieldType, ScalarType,
 };
+use rust_decimal::{Decimal, RoundingStrategy};
 use serde_json::{Map as JsonMap, Value as JsonValue};
 
 use crate::conversion::json_to_value_field;
@@ -268,6 +269,16 @@ fn field_assignment(
     } else {
         op
     };
+    // SQLite stores a whole decimal as an integer and divides two integers as
+    // integers, so `10.00 / 3` gave `3`.
+    let operand = match operand {
+        Value::Decimal(divisor)
+            if op == BinaryOp::Div && state.provider() == DatabaseProvider::Sqlite =>
+        {
+            f64::try_from(divisor).map_or(Value::Decimal(divisor), Value::F64)
+        }
+        operand => operand,
+    };
     let result = Expr::Binary {
         left: Box::new(Expr::column(&field.db_name)),
         op,
@@ -285,8 +296,25 @@ fn field_assignment(
 
 /// Abort the statement when an arithmetic result is one the column cannot
 /// hold: an integer past its declared width or promoted to a float, or a
-/// decimal at [`SQLITE_DECIMAL_LIMIT`] or past it.
+/// decimal past its precision or at [`SQLITE_DECIMAL_LIMIT`].
+///
+/// A decimal result is rounded to the column's scale first, as PostgreSQL and
+/// MySQL store it. An integer result is left as it is, since `ROUND` would
+/// turn it into a float and drop the digits of a whole number past 2^53.
 fn checked_sqlite_result(result: Expr, scalar: ScalarType) -> Expr {
+    let result = match scalar {
+        ScalarType::Decimal { scale, .. } => Expr::function_call(
+            "COALESCE",
+            vec![
+                Expr::case_when(
+                    Expr::function_call("TYPEOF", vec![result.clone()]).eq(Expr::param("integer")),
+                    result.clone(),
+                ),
+                Expr::function_call("ROUND", vec![result, Expr::param(i64::from(scale))]),
+            ],
+        ),
+        _ => result,
+    };
     let non_integer = || {
         Expr::function_call("TYPEOF", vec![result.clone()])
             .ne(Expr::param("integer"))
@@ -301,8 +329,16 @@ fn checked_sqlite_result(result: Expr, scalar: ScalarType) -> Expr {
         ScalarType::SmallInt => outside(i16::MIN.into(), i16::MAX.into()),
         ScalarType::Int => outside(i32::MIN, i32::MAX),
         ScalarType::BigInt => non_integer(),
-        ScalarType::Decimal { .. } => {
-            Expr::function_call("ABS", vec![result.clone()]).ge(Expr::param(SQLITE_DECIMAL_LIMIT))
+        ScalarType::Decimal { precision, scale } => {
+            let bound = 10_f64
+                .powi(
+                    precision
+                        .saturating_sub(scale)
+                        .try_into()
+                        .unwrap_or(i32::MAX),
+                )
+                .min(SQLITE_DECIMAL_LIMIT);
+            Expr::function_call("ABS", vec![result.clone()]).ge(Expr::param(bound))
         }
         _ => return result,
     };
@@ -470,9 +506,11 @@ pub(super) fn convert_field_input(
     }
     let value = json_to_value_field(json_val, &field.field_type)?;
     if state.provider() == DatabaseProvider::Sqlite
-        && let Value::Decimal(decimal) = &value
+        && let Value::Decimal(decimal) = value
+        && let ResolvedFieldType::Scalar(ScalarType::Decimal { precision, scale }) =
+            field.field_type
     {
-        ensure_sqlite_decimal_range(decimal, field)?;
+        return sqlite_decimal(decimal, precision, scale, field).map(Value::Decimal);
     }
     Ok(value)
 }
@@ -484,21 +522,40 @@ pub(super) fn convert_field_input(
 /// just below 2^96 rather than 2^96 itself.
 const SQLITE_DECIMAL_LIMIT: f64 = 79_228_162_514_264_328_797_450_928_128.0;
 
-/// Refuse a decimal that SQLite would store as a float of
-/// [`SQLITE_DECIMAL_LIMIT`] or past it, as the largest decimals are: the row
-/// would be written, and every later read of the table would fail to decode it.
-fn ensure_sqlite_decimal_range(
-    decimal: &rust_decimal::Decimal,
+/// A decimal written to a SQLite `Decimal(precision, scale)` column, which
+/// the database stores as an integer or a float without applying the
+/// precision or the scale.
+///
+/// The value is rounded to the scale, half away from zero, and refused past
+/// the precision, as PostgreSQL and MySQL do. A value the column would not
+/// keep as written is refused, where SQLite would round it to 15 significant
+/// digits. What remains stays below [`SQLITE_DECIMAL_LIMIT`].
+fn sqlite_decimal(
+    decimal: Decimal,
+    precision: u32,
+    scale: u32,
     field: &FieldIr,
-) -> Result<(), ProtocolError> {
-    let stored = decimal.to_string().parse::<f64>().unwrap_or(f64::INFINITY);
-    if stored.abs() < SQLITE_DECIMAL_LIMIT {
-        return Ok(());
+) -> Result<Decimal, ProtocolError> {
+    let rounded = decimal.round_dp_with_strategy(scale, RoundingStrategy::MidpointAwayFromZero);
+    let whole_digits = precision.saturating_sub(scale);
+    if let Some(bound) = 10_i128
+        .checked_pow(whole_digits)
+        .filter(|bound| *bound <= Decimal::MAX.mantissa())
+        && rounded.abs() >= Decimal::from_i128_with_scale(bound, 0)
+    {
+        return Err(ProtocolError::InvalidParams(format!(
+            "{decimal} is out of range for Decimal({precision}, {scale}) field '{}': it must round to an absolute value less than 10^{whole_digits}",
+            field.logical_name
+        )));
     }
-    Err(ProtocolError::InvalidParams(format!(
-        "{decimal} is out of range for Decimal field '{}': SQLite stores decimals as 64-bit floats, and one this large no longer reads back as a decimal",
-        field.logical_name
-    )))
+    if !nautilus_connector::sqlite_keeps_decimal(&rounded) {
+        return Err(ProtocolError::InvalidParams(format!(
+            "{decimal} has more digits than SQLite keeps for Decimal field '{}': it stores a decimal as a 64-bit float, which holds {} significant digits, unless it is a whole number that fits in 64 bits",
+            field.logical_name,
+            f64::DIGITS
+        )));
+    }
+    Ok(rounded)
 }
 
 /// Refuse a value of a composite field stored as JSON that is not an object of

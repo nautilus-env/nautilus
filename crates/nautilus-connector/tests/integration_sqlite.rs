@@ -893,6 +893,74 @@ async fn datetime_columns_read_every_storage_form_sqlite_tools_write() {
 }
 
 #[tokio::test]
+async fn whole_decimals_keep_every_digit_in_a_decimal_column() {
+    let executor = setup_executor().await.expect("Failed to create executor");
+    execute_all(
+        &executor,
+        &Sql::new(
+            "CREATE TABLE wide_values (id INTEGER PRIMARY KEY, amount DECIMAL(20, 2))".to_string(),
+            vec![],
+        ),
+    )
+    .await
+    .expect("Failed to create wide_values table");
+
+    let whole: rust_decimal::Decimal = "12345678901234567.00".parse().unwrap();
+    execute_all(
+        &executor,
+        &Sql::new(
+            "INSERT INTO wide_values (id, amount) VALUES (1, ?)".to_string(),
+            vec![Value::Decimal(whole)],
+        ),
+    )
+    .await
+    .expect("Failed to insert a whole decimal");
+
+    let rows = execute_all(
+        &executor,
+        &Sql::new(
+            "SELECT amount, typeof(amount) AS stored FROM wide_values WHERE amount = ?".to_string(),
+            vec![Value::Decimal(whole)],
+        ),
+    )
+    .await
+    .expect("Failed to select the whole decimal");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(
+        rows[0].get("amount"),
+        Some(&Value::I64(12_345_678_901_234_567))
+    );
+    assert_eq!(
+        rows[0].get("stored"),
+        Some(&Value::String("integer".to_string()))
+    );
+}
+
+#[test]
+fn sqlite_keeps_decimals_of_fifteen_digits_or_whole_in_64_bits() {
+    for (decimal, kept) in [
+        ("0", true),
+        ("0.1", true),
+        ("123456789012.345", true),
+        ("12345678901234500000", true),
+        ("79228162514264300000000000000", true),
+        ("9223372036854775807.00", true),
+        ("-9223372036854775808", true),
+        ("1234567890123.4567", false),
+        ("0.1234567890123456", false),
+        ("9223372036854775808", false),
+        ("12345678901234567.5", false),
+    ] {
+        let parsed: rust_decimal::Decimal = decimal.parse().unwrap();
+        assert_eq!(
+            nautilus_connector::sqlite_keeps_decimal(&parsed),
+            kept,
+            "{decimal}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn test_decimal_and_json_columns_survive_sqlite_null_type_fallback() {
     let executor = setup_executor().await.expect("Failed to create executor");
     let create_table = Sql::new(

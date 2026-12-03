@@ -189,6 +189,25 @@ mod tests {
     }
 
     #[test]
+    fn decimal_read_from_a_float_keeps_the_digits_a_float_holds() {
+        for (float, decimal) in [
+            (0.1 + 0.2, "0.3"),
+            (12.5, "12.5"),
+            (-0.0, "0"),
+            (1e-7, "0.0000001"),
+            (1.2345678901234567e19, "12345678901234600000"),
+            (7.92281625142643e28, "79228162514264300000000000000"),
+            (-123456789012.345, "-123456789012.345"),
+        ] {
+            let read = normalize_scalar(Value::F64(float), ValueHint::Decimal).unwrap();
+            let Value::Decimal(read) = read else {
+                panic!("{float} read as {read:?}");
+            };
+            assert_eq!(read.to_string(), decimal, "{float}");
+        }
+    }
+
+    #[test]
     fn normalize_row_with_hints_rejects_invalid_json() {
         let row = Row::new(vec![(
             "profile".to_string(),

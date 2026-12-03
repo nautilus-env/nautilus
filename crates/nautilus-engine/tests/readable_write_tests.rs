@@ -231,13 +231,13 @@ async fn sqlite_refuses_decimals_it_would_store_past_what_it_reads_back() {
         let error = response.error.expect("an out-of-range decimal is refused");
         assert_eq!(error.code, ERR_INVALID_REQUEST_PARAMS, "{}", error.message);
         assert!(
-            error.message.contains("is out of range"),
+            error.message.contains("has more digits than SQLite keeps"),
             "{}",
             error.message
         );
     }
 
-    let largest = "79228162514264320000000000000";
+    let largest = "79228162514264300000000000000";
     call(
         &state,
         "Ledger",

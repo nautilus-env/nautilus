@@ -1082,6 +1082,20 @@ standard library's `typing` module.
   reported an error, yet the row stayed and the table no longer read. Such a
   value is now refused before any SQL runs, and an arithmetic update that
   reaches it aborts the statement, as one past an integer's width does.
+- **SQLite decimals that lost digits.** SQLite has no decimal type, and a
+  `Decimal` column turned `"1234567890123456789.12"` into
+  `1234567890123456768`, kept `123.456` in a `Decimal(10, 2)` and read the sum
+  of `0.10` and `0.20` as `0.30000000000000004`. A written value is now
+  rounded to the field's scale and refused past its precision, as PostgreSQL
+  and MySQL do. It is also refused when the column would not keep it: past 15
+  significant digits, unless it is a whole number that fits in 64 bits, which
+  is now bound as an integer, so `12345678901234567.00` no longer becomes
+  `12345678901234568`. An arithmetic update rounds its result to the scale and
+  aborts past the precision, and `divide` no longer divides a whole value as
+  an integer: `10.00 / 3` gave `3`. A float read from the column, such as a
+  sum, keeps the 15 significant digits a float holds. The Rust client's
+  direct path, which writes without the engine, binds and reads decimals the
+  same way but neither rounds nor refuses them.
 - **SQLite timestamps from `now()` and `@updatedAt`.** SQLite compares
   datetimes as text, and the column default `CURRENT_TIMESTAMP` wrote
   `2026-12-02 08:01:19`, with a space where the engine writes a `T`. A row
