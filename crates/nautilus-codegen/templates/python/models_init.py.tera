@@ -10,16 +10,13 @@ from .{{ module_name }} import *
 # Resolve forward references for models with cross-model relations.
 # Pydantic v2 requires model_rebuild() to be called after all referenced
 # model classes are available in the current scope.
-{%- for class_name in model_classes %}
-{{ class_name }}.model_rebuild()
-{%- endfor %}
-
 __all__ = []
 for _module in (
 {%- for module_name in model_modules %}
     _{{ module_name }},
 {%- endfor %}
 ):
+    _module.__nautilus_model__.model_rebuild()
     __all__.extend(getattr(_module, "__all__", ()))
 
 {%- if model_modules | length > 0 %}

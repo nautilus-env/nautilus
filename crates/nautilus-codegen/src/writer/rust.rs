@@ -1,7 +1,6 @@
 //! How a generated Rust client is laid out.
 
 use anyhow::{Context, Result};
-use heck::ToSnakeCase;
 use std::collections::HashMap;
 use tera::Context as TeraContext;
 
@@ -31,10 +30,13 @@ pub(crate) fn package(
     standalone: bool,
 ) -> Result<GeneratedPackage> {
     let mut package = GeneratedPackage::default();
+    let modules = crate::names::snake_model_names(models.keys().map(String::as_str));
 
     for (model_name, code) in models {
-        package.add(format!("src/{}.rs", model_name.to_snake_case()), code);
+        package.add(format!("src/{}.rs", modules[model_name.as_str()]), code);
     }
+    let mut model_modules: Vec<_> = modules.into_values().collect();
+    model_modules.sort_unstable();
 
     let has_enums = enums_code.is_some();
     if let Some(enums_code) = enums_code {
@@ -51,7 +53,7 @@ pub(crate) fn package(
     package.add(
         "src/lib.rs",
         generate_lib_rs(
-            models,
+            &model_modules,
             has_enums,
             has_composite_types,
             !extension_files.is_empty(),
@@ -89,20 +91,12 @@ fn generate_rust_cargo_toml(standalone: bool) -> String {
 
 /// Generate the lib.rs file content with module declarations and re-exports.
 fn generate_lib_rs(
-    models: &HashMap<String, String>,
+    model_modules: &[String],
     has_enums: bool,
     has_composite_types: bool,
     has_extensions: bool,
     schema_source: &str,
 ) -> Result<String> {
-    let mut model_names: Vec<_> = models.keys().cloned().collect();
-    model_names.sort();
-
-    let model_modules: Vec<String> = model_names
-        .iter()
-        .map(|model_name| model_name.to_snake_case())
-        .collect();
-
     let mut context = TeraContext::new();
     context.insert("has_enums", &has_enums);
     context.insert("has_composite_types", &has_composite_types);

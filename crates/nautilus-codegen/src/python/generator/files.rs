@@ -1,11 +1,10 @@
 //! Private Python modules with the existing per-model import facade.
 
 use anyhow::Result;
-use heck::ToSnakeCase;
 use nautilus_schema::ir::SchemaIr;
 
 use super::{model_context, templates::render};
-use crate::{GeneratedFile, extension_types::ExtensionRegistry};
+use crate::{GeneratedFile, extension_types::ExtensionRegistry, model_view::ModelView};
 
 pub(crate) struct ModelFiles {
     pub(crate) facades: Vec<GeneratedFile>,
@@ -23,8 +22,9 @@ pub(crate) fn generate_python_model_files(
         parts: Vec::new(),
     };
     for model in ir.models.values() {
-        let mut context = model_context(model, ir, is_async, recursive_type_depth, extensions);
-        let snake_name = model.logical_name.to_snake_case();
+        let view = ModelView::new(model, ir, extensions);
+        let mut context = model_context(&view, ir, is_async, recursive_type_depth, extensions);
+        let snake_name = view.snake_name();
         let base = if model.is_view { "Read" } else { "Write" };
         context.insert(
             "delegate_bases",

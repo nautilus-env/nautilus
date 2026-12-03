@@ -1988,6 +1988,8 @@ class PostDelegate:
 
 
 
+__nautilus_model__ = Post
+
 __all__ = [
     "Post",
     "PostProjection",

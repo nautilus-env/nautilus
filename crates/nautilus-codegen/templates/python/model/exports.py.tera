@@ -1,3 +1,5 @@
+__nautilus_model__ = {{ model_name }}
+
 __all__ = [
     "{{ model_name }}",
     "{{ model_name }}Projection",

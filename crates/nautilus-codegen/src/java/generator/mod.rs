@@ -149,7 +149,8 @@ pub(crate) fn generate_java_client_with_registry(
         ));
     }
 
-    for model in sorted_named(ir.models.values(), |item| item.logical_name.clone()) {
+    for metadata in &models {
+        let model = &ir.models[&metadata.name];
         files.push((
             java_source_path(
                 &config.root_package,
@@ -173,7 +174,7 @@ pub(crate) fn generate_java_client_with_registry(
                 "model",
                 &format!("{}.java", model.logical_name),
             ),
-            generate_model_file(&config, model, &counted).with_context(|| {
+            generate_model_file(&config, model, &counted, &metadata.camel).with_context(|| {
                 format!("Failed to generate Java model '{}'", model.logical_name)
             })?,
         ));

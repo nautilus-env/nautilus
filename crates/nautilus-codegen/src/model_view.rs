@@ -15,7 +15,7 @@ use nautilus_schema::ir::{
     DefaultValue, FieldIr, ManyToManyJoinIr, ModelIr, RelationIr, ResolvedFieldType, ScalarType,
     SchemaIr,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::extension_types::{ExtensionRegistry, ExtensionType};
 use crate::type_helpers::{is_orderable_composite_field, is_orderable_model_field};
@@ -232,6 +232,7 @@ pub(crate) struct ExtensionImportView {
 /// types.
 pub(crate) struct ModelView<'a> {
     pub model: &'a ModelIr,
+    pub model_modules: HashMap<&'a str, String>,
     pub primary_key_fields: Vec<&'a str>,
     pub scalars: Vec<FieldView<'a>>,
     pub relations: Vec<RelationView<'a>>,
@@ -307,6 +308,7 @@ impl<'a> ModelView<'a> {
 
         Self {
             model,
+            model_modules: crate::names::snake_model_names(ir.models.keys().map(String::as_str)),
             primary_key_fields,
             scalars,
             relations,
@@ -325,7 +327,14 @@ impl<'a> ModelView<'a> {
     }
 
     pub(crate) fn snake_name(&self) -> String {
-        self.model.logical_name.to_snake_case()
+        self.module_name(self.logical_name())
+    }
+
+    pub(crate) fn module_name(&self, model: &str) -> String {
+        self.model_modules
+            .get(model)
+            .cloned()
+            .unwrap_or_else(|| model.to_snake_case())
     }
 
     pub(crate) fn db_name(&self) -> &str {
@@ -350,7 +359,7 @@ impl<'a> ModelView<'a> {
                 wire_name: relation.logical_name().to_string(),
                 snake_name: relation.snake_name(),
                 target_model: target.logical_name.clone(),
-                target_snake: target.logical_name.to_snake_case(),
+                target_snake: self.module_name(&target.logical_name),
             })
             .collect()
     }

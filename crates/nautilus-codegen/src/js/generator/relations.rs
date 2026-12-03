@@ -1,7 +1,6 @@
 //! JavaScript relation hydration and include inputs.
 
 use crate::model_view::ModelView;
-use heck::{ToLowerCamelCase, ToSnakeCase};
 use serde::Serialize;
 use std::collections::BTreeMap;
 
@@ -12,8 +11,6 @@ pub(super) struct JsIncludeFieldContext {
     name: String,
     target_model: String,
     target_snake: String,
-    /// camelCase — property name on the generated Nautilus class.
-    target_camel: String,
     is_array: bool,
 }
 
@@ -67,8 +64,7 @@ pub(super) fn build_include_fields(view: &ModelView<'_>) -> Vec<JsIncludeFieldCo
         .map(|relation| JsIncludeFieldContext {
             name: relation.logical_name().to_string(),
             target_model: relation.target_model_name().to_string(),
-            target_snake: relation.target_model_name().to_snake_case(),
-            target_camel: relation.target_model_name().to_lower_camel_case(),
+            target_snake: view.module_name(relation.target_model_name()),
             is_array: relation.is_array(),
         })
         .collect()

@@ -1,7 +1,7 @@
 use super::support::{assert_codegen_snapshot, generated_java_file, validate};
 use nautilus_codegen::generator::generate_all_models;
 use nautilus_codegen::java::generate_java_client;
-use nautilus_codegen::js::{generate_js_client, js_runtime_files};
+use nautilus_codegen::js::{generate_all_js_models, generate_js_client, js_runtime_files};
 use nautilus_codegen::python::{
     generate_all_python_models, generate_python_client, python_runtime_files,
 };
@@ -45,6 +45,51 @@ fn test_python_async_generates_async_defs() {
 
 /// Exercises `generate_python_client`: verifies the output contains the top-level
 /// `NautilusClient` class and per-model delegate attributes.
+#[test]
+fn converted_model_names_are_unique_and_relation_imports_match() {
+    let ir = validate(
+        r#"
+model AuditEvent { id Int @id note String }
+model Audit_Event {
+  id Int @id
+  payload String
+  links AuditLink[]
+}
+model AuditLink {
+  id Int @id
+  eventId Int
+  event Audit_Event @relation(fields: [eventId], references: [id])
+}
+"#,
+    );
+
+    let python = generate_all_python_models(&ir, false, 0).unwrap();
+    assert!(
+        python
+            .iter()
+            .any(|(name, code)| name == "audit_event.py" && code.contains("class AuditEvent("))
+    );
+    assert!(
+        python
+            .iter()
+            .any(|(name, code)| name == "audit_event_2.py" && code.contains("class Audit_Event("))
+    );
+    let (_, link) = python
+        .iter()
+        .find(|(name, _)| name == "audit_link.py")
+        .unwrap();
+    assert!(link.contains("from .audit_event_2 import _audit_event_2_reader"));
+
+    let (js, _) = generate_all_js_models(&ir).unwrap();
+    assert!(js.iter().any(|(name, _)| name == "audit_event.js"));
+    assert!(js.iter().any(|(name, _)| name == "audit_event_2.js"));
+    let (_, link) = js.iter().find(|(name, _)| name == "audit_link.js").unwrap();
+    assert!(link.contains("from './audit_event_2.js'"));
+    let (client, declarations) = generate_js_client(&ir.models, "schema.nautilus").unwrap();
+    assert!(client.contains("this.auditEvent2 = new Audit_EventDelegate(this)"));
+    assert!(declarations.contains("readonly auditEvent2: Audit_EventDelegate"));
+}
+
 #[test]
 fn generated_model_delegates_keep_client_properties_available() {
     let ir = validate(

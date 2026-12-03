@@ -2,7 +2,6 @@
 
 use crate::GeneratedFile;
 use anyhow::Result;
-use heck::{ToLowerCamelCase, ToSnakeCase};
 use nautilus_schema::ir::ModelIr;
 use serde::Serialize;
 use std::collections::HashMap;
@@ -27,11 +26,14 @@ pub fn generate_js_client(
         delegate_name: String,
     }
 
+    let names = || models.keys().map(String::as_str);
+    let modules = crate::names::snake_model_names(names());
+    let properties = crate::names::camel_model_names(names());
     let mut model_list: Vec<ModelCtx> = models
         .values()
         .map(|m| ModelCtx {
             camel_name: crate::names::delegate_property(
-                m.logical_name.to_lower_camel_case(),
+                properties[m.logical_name.as_str()].clone(),
                 &[
                     "autoRestart",
                     "connected",
@@ -62,11 +64,9 @@ pub fn generate_js_client(
                     "valueOf",
                 ],
                 "Model",
-                models
-                    .values()
-                    .map(|model| model.logical_name.to_lower_camel_case()),
+                properties.values().cloned(),
             ),
-            snake_name: m.logical_name.to_snake_case(),
+            snake_name: modules[m.logical_name.as_str()].clone(),
             delegate_name: format!("{}Delegate", m.logical_name),
         })
         .collect();

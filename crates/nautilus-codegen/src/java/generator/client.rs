@@ -1,7 +1,6 @@
 //! Java client, transaction client and Maven manifest.
 
 use anyhow::Result;
-use heck::ToLowerCamelCase;
 use nautilus_schema::ir::ModelIr;
 use serde::Serialize;
 use std::collections::BTreeSet;
@@ -12,8 +11,8 @@ use super::templates::render;
 
 #[derive(Debug, Clone)]
 pub(super) struct ModelMeta {
-    name: String,
-    camel: String,
+    pub(super) name: String,
+    pub(super) camel: String,
     delegate_name: String,
 }
 
@@ -149,10 +148,14 @@ pub(super) fn generate_nautilus_client(
 }
 
 pub(super) fn sorted_model_meta<'a>(models: impl Iterator<Item = &'a ModelIr>) -> Vec<ModelMeta> {
+    let models: Vec<_> = models.collect();
+    let properties =
+        crate::names::camel_model_names(models.iter().map(|model| model.logical_name.as_str()));
     let mut values: Vec<ModelMeta> = models
+        .iter()
         .map(|model| ModelMeta {
             name: model.logical_name.clone(),
-            camel: model.logical_name.to_lower_camel_case(),
+            camel: properties[model.logical_name.as_str()].clone(),
             delegate_name: format!("{}Delegate", model.logical_name),
         })
         .collect();

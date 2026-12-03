@@ -2,7 +2,7 @@
 
 use crate::GeneratedFile;
 use anyhow::Result;
-use heck::{ToPascalCase, ToSnakeCase};
+use heck::ToSnakeCase;
 use nautilus_schema::ir::ModelIr;
 use serde::Serialize;
 use std::collections::HashMap;
@@ -10,9 +10,12 @@ use tera::Context;
 
 use super::templates::render;
 
-pub(super) fn python_delegate_property(name: &str, models: &HashMap<String, ModelIr>) -> String {
+pub(super) fn python_delegate_property(name: &str, modules: &HashMap<&str, String>) -> String {
     crate::names::delegate_property(
-        name.to_snake_case(),
+        modules
+            .get(name)
+            .cloned()
+            .unwrap_or_else(|| name.to_snake_case()),
         &[
             "connect",
             "disconnect",
@@ -33,9 +36,7 @@ pub(super) fn python_delegate_property(name: &str, models: &HashMap<String, Mode
             "transaction_batch",
         ],
         "_model",
-        models
-            .values()
-            .map(|model| model.logical_name.to_snake_case()),
+        modules.values().cloned(),
     )
 }
 
@@ -57,11 +58,12 @@ pub fn generate_python_client(
         delegate_name: String,
     }
 
+    let modules = crate::names::snake_model_names(models.keys().map(String::as_str));
     let mut model_contexts: Vec<ModelContext> = models
         .values()
         .map(|m| ModelContext {
-            snake_name: m.logical_name.to_snake_case(),
-            property: python_delegate_property(&m.logical_name, models),
+            snake_name: modules[m.logical_name.as_str()].clone(),
+            property: python_delegate_property(&m.logical_name, &modules),
             delegate_name: format!("{}Delegate", m.logical_name),
         })
         .collect();
@@ -92,11 +94,7 @@ pub fn generate_models_init(models: &[GeneratedFile]) -> Result<String> {
         .collect();
     model_modules.sort();
 
-    let mut model_classes: Vec<String> = model_modules.iter().map(|m| m.to_pascal_case()).collect();
-    model_classes.sort();
-
     context.insert("model_modules", &model_modules);
-    context.insert("model_classes", &model_classes);
 
     render("models_init.py.tera", &context)
 }

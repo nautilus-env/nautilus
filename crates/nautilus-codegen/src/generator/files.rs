@@ -2,7 +2,6 @@
 //! private access and public type paths while separating source responsibilities.
 
 use anyhow::Result;
-use heck::ToSnakeCase;
 use nautilus_schema::ir::SchemaIr;
 use std::collections::HashMap;
 
@@ -23,10 +22,11 @@ pub(crate) fn generate_model_files(
         facades: HashMap::new(),
         parts: Vec::new(),
     };
+    let modules = crate::names::snake_model_names(ir.models.keys().map(String::as_str));
 
     for (name, model) in &ir.models {
         let mut context = model_context(model, ir, is_async, extensions);
-        let directory = name.to_snake_case();
+        let directory = &modules[name.as_str()];
         let mut files = Vec::new();
 
         for (file, templates) in [
@@ -59,14 +59,14 @@ pub(crate) fn generate_model_files(
                 code.push_str(&render(template, &context)?);
                 code.push('\n');
             }
-            add_part(&mut generated.parts, &mut files, &directory, file, code);
+            add_part(&mut generated.parts, &mut files, directory, file, code);
         }
 
         let state = render("delegate/state.tera", &context)? + "}\n";
         add_part(
             &mut generated.parts,
             &mut files,
-            &directory,
+            directory,
             "delegate",
             state,
         );
@@ -98,7 +98,7 @@ pub(crate) fn generate_model_files(
             if let Some(builder) = builder {
                 code.push_str(&render(builder, &context)?);
             }
-            add_part(&mut generated.parts, &mut files, &directory, file, code);
+            add_part(&mut generated.parts, &mut files, directory, file, code);
         }
 
         context.insert("files", &files);

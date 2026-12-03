@@ -2,7 +2,6 @@
 
 use crate::java::type_mapper::{composite_field_to_java_type, field_to_java_type};
 use anyhow::Result;
-use heck::ToLowerCamelCase;
 use nautilus_schema::ir::{CompositeTypeIr, EnumIr, ModelIr};
 use serde::Serialize;
 use std::collections::BTreeSet;
@@ -196,6 +195,7 @@ pub(super) fn generate_model_file(
     config: &JavaConfig,
     model: &ModelIr,
     counted: &[CountedRelation],
+    delegate_property: &str,
 ) -> Result<String> {
     let extra_imports = [
         format!("{}.client.Nautilus", config.root_package),
@@ -232,7 +232,7 @@ pub(super) fn generate_model_file(
         "NautilusModel".to_string(),
         Some((
             format!("{}Delegate", model.logical_name),
-            model.logical_name.to_lower_camel_case(),
+            delegate_property.to_owned(),
         )),
     );
     render("java_model.tera", &context)

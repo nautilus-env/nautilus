@@ -4,7 +4,6 @@ use crate::GeneratedFile;
 use crate::extension_types::ExtensionRegistry;
 use crate::model_view::ModelView;
 use anyhow::{Context as _, Result};
-use heck::ToSnakeCase;
 use nautilus_schema::ir::{ModelIr, SchemaIr};
 use serde::Serialize;
 use tera::Context;
@@ -56,29 +55,26 @@ fn generate_python_model_with_registry(
     recursive_type_depth: usize,
     extensions: &ExtensionRegistry,
 ) -> Result<GeneratedFile> {
-    let context = model_context(model, ir, is_async, recursive_type_depth, extensions);
+    let view = ModelView::new(model, ir, extensions);
+    let context = model_context(&view, ir, is_async, recursive_type_depth, extensions);
     let model_code = render("model_file.py.tera", &context)
         .with_context(|| format!("Failed to generate Python model '{}'", model.logical_name))?;
-    Ok((
-        format!("{}.py", model.logical_name.to_snake_case()),
-        model_code,
-    ))
+    Ok((format!("{}.py", view.snake_name()), model_code))
 }
 
 fn model_context(
-    model: &ModelIr,
+    view: &ModelView<'_>,
     ir: &SchemaIr,
     is_async: bool,
     recursive_type_depth: usize,
     extensions: &ExtensionRegistry,
 ) -> Context {
-    let view = ModelView::new(model, ir, extensions);
     let mut context = Context::new();
     crate::template::insert_protocol_version(&mut context);
-    insert_derived_names(&mut context, &view);
+    insert_derived_names(&mut context, view);
     context.insert(
         "delegate_property",
-        &client::python_delegate_property(view.logical_name(), &ir.models),
+        &client::python_delegate_property(view.logical_name(), &view.model_modules),
     );
 
     context.insert("primary_key_fields", &view.primary_key_fields);
@@ -92,7 +88,7 @@ fn model_context(
             .collect::<Vec<_>>(),
     );
 
-    let fields = build_scalar_fields(&view, ir, extensions);
+    let fields = build_scalar_fields(view, ir, extensions);
 
     context.insert("has_datetime", &fields.has_datetime);
     context.insert("has_date", &fields.has_date);
@@ -117,7 +113,7 @@ fn model_context(
     );
     context.insert("composite_type_imports", &view.composite_type_imports);
 
-    let extension_imports = build_extension_imports(&view);
+    let extension_imports = build_extension_imports(view);
     context.insert("has_extension_types", &!extension_imports.is_empty());
     context.insert("extension_imports", &extension_imports);
     context.insert("has_relations", &!view.relation_imports.is_empty());
@@ -132,7 +128,7 @@ fn model_context(
         "has_dotted_order_by_fields",
         &!view.dotted_order_by.is_empty(),
     );
-    let include_fields = build_include_fields(&view);
+    let include_fields = build_include_fields(view);
     // Several relations may load the same model. Their shared argument type
     // is declared once and supports pagination if any is a list relation.
     let mut include_arg_fields: Vec<relations::IncludeFieldContext> = Vec::new();
@@ -169,10 +165,10 @@ fn model_context(
     context.insert("scalar_fields", &fields.scalar);
     context.insert(
         "relation_fields",
-        &build_relation_fields(&view, ir, extensions),
+        &build_relation_fields(view, ir, extensions),
     );
     context.insert("create_fields", &fields.create);
-    context.insert("relations", &build_relations(&view));
+    context.insert("relations", &build_relations(view));
     context.insert("is_async", &is_async);
     context.insert("recursive_type_depth", &recursive_type_depth);
 

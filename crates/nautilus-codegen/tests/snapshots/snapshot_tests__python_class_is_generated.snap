@@ -1946,6 +1946,8 @@ class UserDelegate:
 
 
 
+__nautilus_model__ = User
+
 __all__ = [
     "User",
     "UserProjection",

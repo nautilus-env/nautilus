@@ -4,7 +4,6 @@ use crate::backend::LanguageBackend;
 use crate::extension_types::ExtensionRegistry;
 use crate::model_view::ModelView;
 use crate::python::backend::PythonBackend;
-use heck::ToSnakeCase;
 use nautilus_schema::ir::SchemaIr;
 use serde::Serialize;
 
@@ -103,7 +102,7 @@ pub(super) fn build_include_fields(view: &ModelView<'_>) -> Vec<IncludeFieldCont
             name: relation.snake_name(),
             logical_name: relation.logical_name().to_string(),
             target_model: relation.target_model_name().to_string(),
-            target_snake: relation.target_model_name().to_snake_case(),
+            target_snake: view.module_name(relation.target_model_name()),
             is_array: relation.is_array(),
         })
         .collect()
