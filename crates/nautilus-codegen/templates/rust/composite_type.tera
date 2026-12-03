@@ -3,7 +3,7 @@
 pub struct {{ type_name }} {
 {%- for field in fields %}
 {%- if field.serde_name %}
-    #[serde(rename = {{ field.serde_name }}, alias = "{{ field.name }}")]
+    #[serde(rename = {{ field.serde_name }}, alias = "{{ field.snake_name }}")]
 {%- endif %}
     pub {{ field.name }}: {{ field.rust_type }},
 {%- endfor %}

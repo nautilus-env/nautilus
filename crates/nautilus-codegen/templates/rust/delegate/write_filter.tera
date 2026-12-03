@@ -11,7 +11,7 @@ fn single_record_filter_field_name(column: &nautilus_core::ColumnRef) -> Option<
         || (column.table().is_none() && column.name() == "{{ field.logical_name }}")
 {%- endif %}
     {
-        return Some("{{ field.name }}");
+        return Some("{{ field.snake_name }}");
     }
 {%- endfor %}
     None

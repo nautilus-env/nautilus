@@ -39,9 +39,9 @@ fn vector_distance_column({% if has_vector_fields %}field{% else %}_field{% endi
 /// anything else is passed through as a bare column name.
 fn distinct_column(field: &str) -> nautilus_core::ColumnRef {
 {%- for field in scalar_fields %}
-    if field == "{{ field.name }}"
-{%- if field.logical_name != field.name %} || field == "{{ field.logical_name }}"{% endif %}
-{%- if field.db_name != field.name and field.db_name != field.logical_name %} || field == "{{ field.db_name }}"{% endif %} {
+    if field == "{{ field.snake_name }}"
+{%- if field.logical_name != field.snake_name %} || field == "{{ field.logical_name }}"{% endif %}
+{%- if field.db_name != field.snake_name and field.db_name != field.logical_name %} || field == "{{ field.db_name }}"{% endif %} {
         return nautilus_core::ColumnRef::from_static("{{ table_name }}", "{{ field.db_name }}");
     }
 {%- endfor %}

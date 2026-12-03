@@ -10,21 +10,21 @@
         }
 
 {%- for field in create_fields %}
-        public CreateInput {{ field.name }}({{ field.java_type }} value) {
+        public CreateInput {{ field.name | java_ident }}({{ field.java_type }} value) {
             this.node.set("{{ field.db_name }}", JsonSupport.toJsonNode(value));
             return this;
         }
 
 {%- if field.raw_java_type %}
-        public CreateInput {{ field.name }}({{ field.raw_java_type }} value) {
-            return {{ field.name }}(new {{ field.java_type }}(value));
+        public CreateInput {{ field.name | java_ident }}({{ field.raw_java_type }} value) {
+            return {{ field.name | java_ident }}(new {{ field.java_type }}(value));
         }
 
 {%- endif %}
 {%- endfor %}
 {%- for nested in nested_writes %}
         /** Nested writes on the {{ nested.wire_name }} relation. */
-        public CreateInput {{ nested.method_name }}(Consumer<{{ nested.create_nested_name }}> spec) {
+        public CreateInput {{ nested.method_name | java_ident }}(Consumer<{{ nested.create_nested_name }}> spec) {
             {{ nested.create_nested_name }} nested = new {{ nested.create_nested_name }}();
             if (spec != null) {
                 spec.accept(nested);
@@ -49,14 +49,14 @@
         }
 
 {%- for field in update_fields %}
-        public UpdateInput {{ field.name }}({{ field.java_type }} value) {
+        public UpdateInput {{ field.name | java_ident }}({{ field.java_type }} value) {
             this.node.set("{{ field.db_name }}", JsonSupport.toJsonNode(value));
             return this;
         }
 
 {%- if field.raw_java_type %}
-        public UpdateInput {{ field.name }}({{ field.raw_java_type }} value) {
-            return {{ field.name }}(new {{ field.java_type }}(value));
+        public UpdateInput {{ field.name | java_ident }}({{ field.raw_java_type }} value) {
+            return {{ field.name | java_ident }}(new {{ field.java_type }}(value));
         }
 
 {%- endif %}
@@ -103,7 +103,7 @@
 {%- endfor %}
 {%- for nested in nested_writes %}
         /** Nested writes on the {{ nested.wire_name }} relation. */
-        public UpdateInput {{ nested.method_name }}(Consumer<{{ nested.update_nested_name }}> spec) {
+        public UpdateInput {{ nested.method_name | java_ident }}(Consumer<{{ nested.update_nested_name }}> spec) {
             {{ nested.update_nested_name }} nested = new {{ nested.update_nested_name }}();
             if (spec != null) {
                 spec.accept(nested);

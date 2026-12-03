@@ -173,6 +173,10 @@ pub static TEMPLATES: std::sync::LazyLock<Tera> = std::sync::LazyLock::new(|| {
         ),
     ])
     .expect("embedded Rust templates must parse");
+    tera.register_filter("rust_ident", |value: &tera::Value, _: &_| {
+        let name = tera::try_get_value!("rust_ident", "value", String, value);
+        Ok(tera::Value::String(crate::names::rust_ident(&name)))
+    });
     tera
 });
 

@@ -2,6 +2,7 @@
 
 use crate::extension_types::ExtensionRegistry;
 use crate::model_view::ModelView;
+use crate::names::rust_ident;
 use crate::type_helpers::{field_to_rust_base_type, field_to_rust_type};
 use heck::ToPascalCase;
 use nautilus_schema::ir::SchemaIr;
@@ -17,7 +18,7 @@ use super::fields::{FieldContext, scalar_field_context};
 /// operation at a time, while the side pointed at takes lists of them.
 #[derive(Debug, Clone, Serialize)]
 pub(super) struct NestedWriteContext {
-    /// Rust field name on the create/update input.
+    /// Rust identifier of the field on the create/update input.
     pub(super) field_name: String,
     /// Name the engine matches the relation by.
     pub(super) wire_name: String,
@@ -31,7 +32,11 @@ pub(super) struct NestedWriteContext {
 
 #[derive(Debug, Clone, Serialize)]
 pub(super) struct RelationContext {
+    /// The Rust identifier of the relation field.
     field_name: String,
+    /// The relation's snake_case name, which names its filters and its
+    /// included column.
+    snake_name: String,
     target_model: String,
     target_table: String,
     is_array: bool,
@@ -68,8 +73,10 @@ pub(super) fn build_relation_fields(
         .iter()
         .map(|relation| {
             let field = relation.field;
+            let snake_name = relation.snake_name();
             FieldContext {
-                name: relation.snake_name(),
+                name: rust_ident(&snake_name),
+                snake_name,
                 logical_name: field.logical_name.clone(),
                 db_name: field.db_name.clone(),
                 rust_type: field_to_rust_type(field, extensions),
@@ -77,7 +84,7 @@ pub(super) fn build_relation_fields(
                 base_rust_type: field_to_rust_base_type(field, extensions),
                 column_type: String::new(),
                 read_hint_expr: "None".to_string(),
-                variant_name: field.logical_name.to_pascal_case(),
+                variant_name: rust_ident(&field.logical_name.to_pascal_case()),
                 is_array: field.is_array,
                 index: 0,
                 is_pk: false,
@@ -107,7 +114,7 @@ pub(super) fn build_nested_writes(view: &ModelView<'_>) -> Vec<NestedWriteContex
         .map(|(relation, target)| {
             let relation_pascal = relation.logical_name().to_pascal_case();
             NestedWriteContext {
-                field_name: relation.snake_name(),
+                field_name: rust_ident(&relation.snake_name()),
                 wire_name: relation.logical_name().to_string(),
                 target_model: target.logical_name.clone(),
                 create_nested_name: format!(
@@ -157,8 +164,10 @@ pub(super) fn build_relations(
     view.resolved_relations()
         .map(|(relation, target)| {
             let target_view = ModelView::new(target, ir, extensions);
+            let snake_name = relation.snake_name();
             RelationContext {
-                field_name: relation.snake_name(),
+                field_name: rust_ident(&snake_name),
+                snake_name,
                 target_model: relation.target_model_name().to_string(),
                 target_table: target.db_name.clone(),
                 is_array: relation.is_array(),

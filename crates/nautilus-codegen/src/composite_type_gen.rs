@@ -15,7 +15,10 @@ use crate::type_helpers::scalar_to_rust_type;
 
 #[derive(Debug, Clone, Serialize)]
 struct CompositeFieldContext {
+    /// The Rust identifier of the field.
     name: String,
+    /// The field's snake_case name, which a serialized value may use.
+    snake_name: String,
     rust_type: String,
     serde_name: Option<String>,
 }
@@ -82,11 +85,12 @@ pub(crate) fn generate_all_composite_types_with_registry(
             .fields
             .iter()
             .map(|f| {
-                let name = f.logical_name.to_snake_case();
+                let snake_name = f.logical_name.to_snake_case();
                 CompositeFieldContext {
-                    serde_name: (native_array && name != f.logical_name)
+                    serde_name: (native_array && snake_name != f.logical_name)
                         .then(|| format!("{:?}", f.logical_name)),
-                    name,
+                    name: crate::names::rust_ident(&snake_name),
+                    snake_name,
                     rust_type: composite_field_rust_type(
                         &f.field_type,
                         f.is_required,

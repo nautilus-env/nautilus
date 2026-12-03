@@ -11,6 +11,7 @@ use super::config::JavaConfig;
 use super::readers::{generate_composite_field_read, generate_model_field_read};
 use super::templates::render;
 use crate::model_view::CountedRelation;
+use crate::names::java_ident;
 
 #[derive(Debug, Serialize)]
 struct EnumTemplateContext {
@@ -22,8 +23,12 @@ struct EnumTemplateContext {
 #[derive(Debug, Serialize)]
 struct RecordComponentContext {
     ty: String,
+    /// The Java identifier of the component.
     name: String,
     doc_comment: String,
+    /// The key the component has in a JSON row.
+    #[serde(skip)]
+    wire_name: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -69,11 +74,13 @@ fn base_record_imports(root_package: &str) -> BTreeSet<String> {
 }
 
 /// Render the per-field `toJsonNode` write guard used by composite and model
-/// records. Field name doubles as the wire key because composite and model
-/// records both serialize using the logical name unchanged.
-fn format_record_field_write(field_name: &str) -> String {
+/// records, which both serialize a field under its logical name.
+fn format_record_field_write(component: &RecordComponentContext) -> String {
+    let RecordComponentContext {
+        name, wire_name, ..
+    } = component;
     format!(
-        "        if (this.{field_name} != null) {{\n            node.set(\"{field_name}\", JsonSupport.toJsonNode(this.{field_name}));\n        }}\n",
+        "        if (this.{name} != null) {{\n            node.set(\"{wire_name}\", JsonSupport.toJsonNode(this.{name}));\n        }}\n",
     )
 }
 
@@ -109,7 +116,7 @@ where
         .chain(trailing_fields)
     {
         imports.extend(rendered.imports);
-        writes.push(format_record_field_write(&rendered.component.name));
+        writes.push(format_record_field_write(&rendered.component));
         components.push(rendered.component);
         reads.push(rendered.read);
         ctor_args.push(rendered.ctor_arg);
@@ -155,12 +162,13 @@ pub(super) fn generate_composite_file(
             RecordField {
                 component: RecordComponentContext {
                     ty,
-                    name: field.logical_name.clone(),
+                    name: java_ident(&field.logical_name),
                     doc_comment: String::new(),
+                    wire_name: field.logical_name.clone(),
                 },
                 imports: field_imports,
                 read: generate_composite_field_read(config, field),
-                ctor_arg: field.logical_name.clone(),
+                ctor_arg: java_ident(&field.logical_name),
             }
         },
         Vec::new(),
@@ -185,6 +193,7 @@ fn relation_count_field(model: &ModelIr, counted: &[CountedRelation]) -> Option<
             ty,
             name: "relationCount".to_string(),
             doc_comment: "The relations the read counted ({@code _count}), {@code null} when it counted none.".to_string(),
+            wire_name: "relationCount".to_string(),
         },
         imports: BTreeSet::new(),
         ctor_arg: "relationCount".to_string(),
@@ -220,12 +229,13 @@ pub(super) fn generate_model_file(
             RecordField {
                 component: RecordComponentContext {
                     ty,
-                    name: field.logical_name.clone(),
+                    name: java_ident(&field.logical_name),
                     doc_comment: crate::schema_docs::field_modifier_doc(model, field),
+                    wire_name: field.logical_name.clone(),
                 },
                 imports: field_imports,
                 read: generate_model_field_read(config, model, field),
-                ctor_arg: field.logical_name.clone(),
+                ctor_arg: java_ident(&field.logical_name),
             }
         },
         relation_count_field(model, counted).into_iter().collect(),

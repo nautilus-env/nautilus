@@ -221,6 +221,10 @@ pub static PYTHON_TEMPLATES: std::sync::LazyLock<Tera> = std::sync::LazyLock::ne
         ),
     ])
     .expect("embedded Python templates must parse");
+    tera.register_filter("python_ident", |value: &tera::Value, _: &_| {
+        let name = tera::try_get_value!("python_ident", "value", String, value);
+        Ok(tera::Value::String(crate::names::python_ident(&name)))
+    });
     tera
 });
 

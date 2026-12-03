@@ -6,7 +6,7 @@ class {{ model_name }}RelationCount(BaseModel):
     ``None``.
     """
 {%- for relation in counted_relations %}
-    {{ relation.snake_name }}: Optional[int] = None
+    {{ relation.snake_name | python_ident }}: Optional[int] = None
 {%- endfor %}
 
 

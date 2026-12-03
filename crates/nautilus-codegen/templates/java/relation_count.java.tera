@@ -10,7 +10,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
  */
 public record {{ name }}(
 {%- for relation in relations %}
-    Long {{ relation.wire_name }}{% if not loop.last %},{% endif %}
+    Long {{ relation.wire_name | java_ident }}{% if not loop.last %},{% endif %}
 {%- endfor %}
 ) {
     public static {{ name }} fromJsonNode(JsonNode node) {
@@ -27,8 +27,8 @@ public record {{ name }}(
     public JsonNode toJsonNode() {
         ObjectNode node = JsonSupport.object();
 {%- for relation in relations %}
-        if (this.{{ relation.wire_name }} != null) {
-            node.put("{{ relation.wire_name }}", this.{{ relation.wire_name }});
+        if (this.{{ relation.wire_name | java_ident }} != null) {
+            node.put("{{ relation.wire_name }}", this.{{ relation.wire_name | java_ident }});
         }
 {%- endfor %}
         return node;

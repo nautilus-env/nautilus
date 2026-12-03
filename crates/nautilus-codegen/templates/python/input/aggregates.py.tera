@@ -13,33 +13,69 @@ class {{ model_name }}CountAggregateInput(TypedDict, total=False):
 
 
 {% if has_numeric_fields %}
+{% if keyword_keys -%}
+{{ model_name }}AvgAggregateInput = TypedDict(
+    "{{ model_name }}AvgAggregateInput",
+    {
+{%- else -%}
 class {{ model_name }}AvgAggregateInput(TypedDict, total=False):
     """Select which numeric fields to include in AVG aggregation."""
+{%- endif %}
     {% for field in numeric_fields %}
-    {{ field.name }}: NotRequired[bool]
-    {% endfor %}
+    {{ key_q }}{{ field.name }}{{ key_q }}: {{ type_q }}NotRequired[bool]{{ entry_end }}
+    {% endfor %}{% if keyword_keys %}
+    },
+    total=False,
+){% endif %}
 
 
+{% if keyword_keys -%}
+{{ model_name }}SumAggregateInput = TypedDict(
+    "{{ model_name }}SumAggregateInput",
+    {
+{%- else -%}
 class {{ model_name }}SumAggregateInput(TypedDict, total=False):
     """Select which numeric fields to include in SUM aggregation."""
+{%- endif %}
     {% for field in numeric_fields %}
-    {{ field.name }}: NotRequired[bool]
-    {% endfor %}
+    {{ key_q }}{{ field.name }}{{ key_q }}: {{ type_q }}NotRequired[bool]{{ entry_end }}
+    {% endfor %}{% if keyword_keys %}
+    },
+    total=False,
+){% endif %}
 
 {% endif %}
 
+{% if keyword_keys -%}
+{{ model_name }}MinAggregateInput = TypedDict(
+    "{{ model_name }}MinAggregateInput",
+    {
+{%- else -%}
 class {{ model_name }}MinAggregateInput(TypedDict, total=False):
     """Select which fields to include in MIN aggregation."""
+{%- endif %}
     {% for field in min_max_fields %}
-    {{ field.name }}: NotRequired[bool]
-    {% endfor %}
+    {{ key_q }}{{ field.name }}{{ key_q }}: {{ type_q }}NotRequired[bool]{{ entry_end }}
+    {% endfor %}{% if keyword_keys %}
+    },
+    total=False,
+){% endif %}
 
 
+{% if keyword_keys -%}
+{{ model_name }}MaxAggregateInput = TypedDict(
+    "{{ model_name }}MaxAggregateInput",
+    {
+{%- else -%}
 class {{ model_name }}MaxAggregateInput(TypedDict, total=False):
     """Select which fields to include in MAX aggregation."""
+{%- endif %}
     {% for field in min_max_fields %}
-    {{ field.name }}: NotRequired[bool]
-    {% endfor %}
+    {{ key_q }}{{ field.name }}{{ key_q }}: {{ type_q }}NotRequired[bool]{{ entry_end }}
+    {% endfor %}{% if keyword_keys %}
+    },
+    total=False,
+){% endif %}
 
 
 class {{ model_name }}AggregateOutput(TypedDict, total=False):

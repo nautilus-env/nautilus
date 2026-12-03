@@ -1,28 +1,46 @@
 {% if has_includes %}
 
+{% if keyword_keys -%}
+{{ model_name }}IncludeInput = TypedDict(
+    "{{ model_name }}IncludeInput",
+    {
+{%- else -%}
 class {{ model_name }}IncludeInput(TypedDict, total=False):
     """Relations to include in {{ model_name }} queries.
 
     Each field accepts either ``True`` (include with defaults) or a typed-args
     dict to filter / paginate the included records.
     """
+{%- endif %}
     {% for field in include_fields %}
-    {{ field.name }}: NotRequired[Union[bool, "FindMany{{ field.target_model }}ArgsFrom{{ model_name }}"]]
+    {{ key_q }}{{ field.name }}{{ key_q }}: {{ type_q }}NotRequired[Union[bool, "FindMany{{ field.target_model }}ArgsFrom{{ model_name }}"]]{{ entry_end }}
     {% endfor %}
     {% if counted_relations %}
-    _count: NotRequired[Union[bool, "{{ model_name }}RelationCountArgs"]]
-    {% endif %}
+    {{ key_q }}_count{{ key_q }}: {{ type_q }}NotRequired[Union[bool, "{{ model_name }}RelationCountArgs"]]{{ entry_end }}
+    {% endif %}{% if keyword_keys %}
+    },
+    total=False,
+){% endif %}
 
 {% if counted_relations %}
+{% if keyword_keys -%}
+{{ model_name }}RelationCountSelect = TypedDict(
+    "{{ model_name }}RelationCountSelect",
+    {
+{%- else -%}
 class {{ model_name }}RelationCountSelect(TypedDict, total=False):
     """The relations of {{ model_name }} to count.
 
     Each takes ``True``, or ``{"where": ...}`` to count only the children the
     filter keeps.
     """
+{%- endif %}
     {% for relation in counted_relations %}
-    {{ relation.snake_name }}: NotRequired[Union[bool, "Count{{ relation.target_model }}ArgsFrom{{ model_name }}"]]
-    {% endfor %}
+    {{ key_q }}{{ relation.snake_name }}{{ key_q }}: {{ type_q }}NotRequired[Union[bool, "Count{{ relation.target_model }}ArgsFrom{{ model_name }}"]]{{ entry_end }}
+    {% endfor %}{% if keyword_keys %}
+    },
+    total=False,
+){% endif %}
 
 
 class {{ model_name }}RelationCountArgs(TypedDict):
@@ -56,14 +74,23 @@ class FindMany{{ field.target_model }}ArgsFrom{{ model_name }}(TypedDict, total=
    the Nth level; at the maximum depth the `include` field is omitted to avoid
    infinite type recursion. #}
 {% for depth in range(end=recursive_type_depth) %}{% set d = depth + 1 %}
+{% if keyword_keys -%}
+{{ model_name }}IncludeRecursive{{ d }} = TypedDict(
+    "{{ model_name }}IncludeRecursive{{ d }}",
+    {
+{%- else -%}
 class {{ model_name }}IncludeRecursive{{ d }}(TypedDict, total=False):
     """Depth-{{ d }} include for {{ model_name }} (recursive nesting)."""
+{%- endif %}
     {% for field in include_fields %}
-    {{ field.name }}: NotRequired[Union[bool, "FindMany{{ field.target_model }}ArgsFrom{{ model_name }}Recursive{{ d }}"]]
+    {{ key_q }}{{ field.name }}{{ key_q }}: {{ type_q }}NotRequired[Union[bool, "FindMany{{ field.target_model }}ArgsFrom{{ model_name }}Recursive{{ d }}"]]{{ entry_end }}
     {% endfor %}
     {% if counted_relations %}
-    _count: NotRequired[Union[bool, "{{ model_name }}RelationCountArgs"]]
-    {% endif %}
+    {{ key_q }}_count{{ key_q }}: {{ type_q }}NotRequired[Union[bool, "{{ model_name }}RelationCountArgs"]]{{ entry_end }}
+    {% endif %}{% if keyword_keys %}
+    },
+    total=False,
+){% endif %}
 
 {% for field in include_arg_fields %}
 class FindMany{{ field.target_model }}ArgsFrom{{ model_name }}Recursive{{ d }}(TypedDict, total=False):

@@ -1,9 +1,11 @@
 use super::support::{assert_codegen_snapshot, generated_java_file, validate};
+use nautilus_codegen::composite_type_gen::generate_all_composite_types;
 use nautilus_codegen::generator::generate_all_models;
 use nautilus_codegen::java::generate_java_client;
 use nautilus_codegen::js::{generate_all_js_models, generate_js_client, js_runtime_files};
 use nautilus_codegen::python::{
-    generate_all_python_models, generate_python_client, python_runtime_files,
+    generate_all_python_models, generate_python_client, generate_python_composite_types,
+    python_runtime_files,
 };
 
 const JAVA_CLIENT_ASYNC_SCHEMA: &str =
@@ -88,6 +90,82 @@ model AuditLink {
     let (client, declarations) = generate_js_client(&ir.models, "schema.nautilus").unwrap();
     assert!(client.contains("this.auditEvent2 = new Audit_EventDelegate(this)"));
     assert!(declarations.contains("readonly auditEvent2: Audit_EventDelegate"));
+}
+
+#[test]
+fn keyword_names_are_escaped_and_keep_their_wire_names() {
+    let ir = validate(
+        r#"
+datasource db { provider = "sqlite" url = "sqlite:test.db" }
+generator client {
+  provider    = "nautilus-client-java"
+  output      = "./java"
+  package     = "com.acme.db"
+  group_id    = "com.acme"
+  artifact_id = "db-client"
+}
+type Point { match Int  from Int? }
+model Item {
+  id Int @id
+  class String
+  default Int
+  type String
+  self Int?
+  where Point? @store(json)
+  in Owner? @relation(fields: [ownerId], references: [id])
+  ownerId Int?
+}
+model Owner {
+  id Int @id
+  loop Item[]
+}
+"#,
+    );
+
+    let rust = generate_all_models(&ir, false).unwrap();
+    let item = &rust["Item"];
+    for expected in [
+        "pub r#type: String",
+        "pub self_: Option<i32>",
+        "pub r#where: Option<Point>",
+        "pub r#in: Option<Box<Owner>>",
+        r#"nautilus_core::Column::new("Item", "type")"#,
+        r#"alias = "in_json""#,
+    ] {
+        assert!(item.contains(expected), "missing {expected}:\n{item}");
+    }
+    assert!(rust["Owner"].contains("pub r#loop: Vec<Item>"));
+    let composites = generate_all_composite_types(&ir).unwrap().unwrap();
+    assert!(composites.contains("pub r#match: i32"), "{composites}");
+
+    let python = generate_all_python_models(&ir, false, 0).unwrap();
+    let (_, item) = python.iter().find(|(name, _)| name == "item.py").unwrap();
+    for expected in [
+        "    class_: str\n",
+        "    in_: Optional[Owner] = None\n",
+        "ItemWhereInput = TypedDict(\n",
+        "    \"class\": 'NotRequired[Union[str, StringFilter]]',\n",
+    ] {
+        assert!(item.contains(expected), "missing {expected}:\n{item}");
+    }
+    let composites = generate_python_composite_types(&ir.composite_types)
+        .unwrap()
+        .unwrap();
+    assert!(composites.contains("Point = TypedDict(\n"), "{composites}");
+    assert!(
+        composites.contains("\"from\": 'NotRequired[Optional[int]]',"),
+        "{composites}"
+    );
+
+    let java = generate_java_client(&ir, "schema.nautilus", false).unwrap();
+    let item = generated_java_file(&java, "model/Item.java");
+    for expected in [
+        "    String class_,\n",
+        "    Integer default_,\n",
+        r#"node.set("class", JsonSupport.toJsonNode(this.class_));"#,
+    ] {
+        assert!(item.contains(expected), "missing {expected}:\n{item}");
+    }
 }
 
 #[test]

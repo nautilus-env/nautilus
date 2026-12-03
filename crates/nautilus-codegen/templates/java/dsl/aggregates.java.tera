@@ -7,7 +7,7 @@
         }
 
 {%- for name in all_scalar_field_names %}
-        public CountAggregate {{ name }}() {
+        public CountAggregate {{ name | java_ident }}() {
             this.node.put("{{ name }}", true);
             return this;
         }
@@ -20,7 +20,7 @@
         private final ObjectNode node = JsonSupport.object();
 
 {%- for name in numeric_field_names %}
-        public AvgAggregate {{ name }}() {
+        public AvgAggregate {{ name | java_ident }}() {
             this.node.put("{{ name }}", true);
             return this;
         }
@@ -33,7 +33,7 @@
         private final ObjectNode node = JsonSupport.object();
 
 {%- for name in numeric_field_names %}
-        public SumAggregate {{ name }}() {
+        public SumAggregate {{ name | java_ident }}() {
             this.node.put("{{ name }}", true);
             return this;
         }
@@ -46,7 +46,7 @@
         private final ObjectNode node = JsonSupport.object();
 
 {%- for name in min_max_field_names %}
-        public MinAggregate {{ name }}() {
+        public MinAggregate {{ name | java_ident }}() {
             this.node.put("{{ name }}", true);
             return this;
         }
@@ -59,7 +59,7 @@
         private final ObjectNode node = JsonSupport.object();
 
 {%- for name in min_max_field_names %}
-        public MaxAggregate {{ name }}() {
+        public MaxAggregate {{ name | java_ident }}() {
             this.node.put("{{ name }}", true);
             return this;
         }

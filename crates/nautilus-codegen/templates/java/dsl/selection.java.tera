@@ -2,11 +2,11 @@
         private final ObjectNode node = JsonSupport.object();
 
 {%- for field in scalar_fields %}
-        public Select {{ field.name }}() {
-            return {{ field.name }}(true);
+        public Select {{ field.name | java_ident }}() {
+            return {{ field.name | java_ident }}(true);
         }
 
-        public Select {{ field.name }}(boolean selected) {
+        public Select {{ field.name | java_ident }}(boolean selected) {
             this.node.put("{{ field.name }}", selected);
             return this;
         }
@@ -41,12 +41,12 @@
 
 {%- for name in omittable_field_names %}
         /** Leave {{ name }} out of the result. */
-        public Omit {{ name }}() {
-            return {{ name }}(true);
+        public Omit {{ name | java_ident }}() {
+            return {{ name | java_ident }}(true);
         }
 
         /** Leave {{ name }} out of the result ({@code true}), or bring it back ({@code false}). */
-        public Omit {{ name }}(boolean omitted) {
+        public Omit {{ name | java_ident }}(boolean omitted) {
             this.node.put("{{ name }}", omitted);
             return this;
         }
@@ -68,12 +68,12 @@
         private final ObjectNode node = JsonSupport.object();
 
 {%- for rel in relation_fields %}
-        public Include {{ rel.name }}() {
+        public Include {{ rel.name | java_ident }}() {
             this.node.put("{{ rel.name }}", true);
             return this;
         }
 
-        public Include {{ rel.name }}(Consumer<{{ rel.target_model }}Dsl.FindManyArgs> spec) {
+        public Include {{ rel.name | java_ident }}(Consumer<{{ rel.target_model }}Dsl.FindManyArgs> spec) {
             {{ rel.target_model }}Dsl.FindManyArgs args = new {{ rel.target_model }}Dsl.FindManyArgs();
             if (spec != null) {
                 spec.accept(args);
@@ -112,13 +112,13 @@
         private final ObjectNode node = JsonSupport.object();
 
 {%- for relation in counted_relations %}
-        public RelationCount {{ relation.wire_name }}() {
+        public RelationCount {{ relation.wire_name | java_ident }}() {
             this.node.put("{{ relation.wire_name }}", true);
             return this;
         }
 
         /** Count only the {{ relation.wire_name }} {@code where} keeps. */
-        public RelationCount {{ relation.wire_name }}(Consumer<{{ relation.target_model }}Dsl.Where> where) {
+        public RelationCount {{ relation.wire_name | java_ident }}(Consumer<{{ relation.target_model }}Dsl.Where> where) {
             {{ relation.target_model }}Dsl.Where filter = new {{ relation.target_model }}Dsl.Where();
             if (where != null) {
                 where.accept(filter);
@@ -149,15 +149,15 @@
         private final ObjectNode node = JsonSupport.object();
 
 {%- for field in order_by_fields %}
-        public OrderBy {{ field.method_name }}(SortOrder order) {
+        public OrderBy {{ field.method_name | java_ident }}(SortOrder order) {
             this.node.put("{{ field.wire_name }}", order.wireValue());
             return this;
         }
 
 {%- endfor %}
 {%- for relation in counted_relations %}
-        /** Order by the {{ relation.wire_name }}, e.g. {@code {{ relation.wire_name }}(r -> r.count(SortOrder.DESC))}. */
-        public OrderBy {{ relation.wire_name }}(Consumer<RelationOrderBy> spec) {
+        /** Order by the {{ relation.wire_name }}, e.g. {@code {{ relation.wire_name | java_ident }}(r -> r.count(SortOrder.DESC))}. */
+        public OrderBy {{ relation.wire_name | java_ident }}(Consumer<RelationOrderBy> spec) {
             RelationOrderBy order = new RelationOrderBy();
             if (spec != null) {
                 spec.accept(order);

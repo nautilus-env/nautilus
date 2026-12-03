@@ -47,6 +47,16 @@ else:
 {%- for ctype in composite_types %}
 
 
+{% if ctype.keyword_keys -%}
+{{ ctype.name }} = TypedDict(
+    "{{ ctype.name }}",
+    {
+{%- for f in ctype.fields %}
+        "{{ f.name }}": '{{ f.python_type }}',
+{%- endfor %}
+    },
+)
+{%- else -%}
 class {{ ctype.name }}(TypedDict):
     """{{ ctype.name }} composite type, keyed by the schema's field names.
 
@@ -56,6 +66,7 @@ class {{ ctype.name }}(TypedDict):
 {%- for f in ctype.fields %}
     {{ f.name }}: {{ f.python_type }}
 {%- endfor %}
+{%- endif %}
 {%- endfor %}
 
 

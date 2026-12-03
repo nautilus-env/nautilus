@@ -268,6 +268,10 @@ static JAVA_TEMPLATES: std::sync::LazyLock<Tera> = std::sync::LazyLock::new(|| {
         ),
     ])
     .expect("embedded Java templates must parse");
+    tera.register_filter("java_ident", |value: &tera::Value, _: &_| {
+        let name = tera::try_get_value!("java_ident", "value", String, value);
+        Ok(tera::Value::String(crate::names::java_ident(&name)))
+    });
     tera
 });
 

@@ -120,6 +120,9 @@ pub fn generate_python_composite_types(
     struct CompositeTypeCtx {
         name: String,
         fields: Vec<CompositeFieldCtx>,
+        /// Whether a field name is a Python keyword, which only the
+        /// functional `TypedDict` syntax can declare.
+        keyword_keys: bool,
     }
 
     let mut scalar_types = BTreeSet::new();
@@ -159,6 +162,10 @@ pub fn generate_python_composite_types(
                 .collect();
             CompositeTypeCtx {
                 name: ct.logical_name.clone(),
+                keyword_keys: ct
+                    .fields
+                    .iter()
+                    .any(|f| crate::names::is_python_keyword(&f.logical_name)),
                 fields,
             }
         })

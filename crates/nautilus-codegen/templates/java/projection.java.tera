@@ -26,7 +26,7 @@ public final class {{ name }} implements WireSerializable {
 {%- if field.doc_comment %}
     /** {{ field.doc_comment }} */
 {%- endif %}
-    public {{ field.ty }} {{ field.name }}() {
+    public {{ field.ty }} {{ field.name | java_ident }}() {
         return {{ field.read_expr }};
     }
 

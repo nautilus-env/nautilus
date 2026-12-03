@@ -380,7 +380,7 @@ fn scalar_field_context(
     );
 
     PythonFieldContext {
-        name: field.logical_name.to_snake_case(),
+        name: crate::names::python_ident(&field.logical_name.to_snake_case()),
         logical_name: field.logical_name.clone(),
         db_name: field.db_name.clone(),
         model_python_type,

@@ -53,7 +53,7 @@ pub(super) fn build_relation_fields(
             };
 
             PythonFieldContext {
-                name: relation.snake_name(),
+                name: crate::names::python_ident(&relation.snake_name()),
                 logical_name: relation.logical_name().to_string(),
                 db_name: field.db_name.clone(),
                 input_python_type: python_type.clone(),

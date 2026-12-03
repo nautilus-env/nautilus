@@ -4,6 +4,7 @@ use crate::extension_types::ExtensionRegistry;
 use nautilus_schema::ir::{CompositeFieldIr, FieldIr, ModelIr, ResolvedFieldType, ScalarType};
 
 use super::config::JavaConfig;
+use crate::names::java_ident;
 
 pub(super) fn generate_model_field_read(
     config: &JavaConfig,
@@ -16,14 +17,14 @@ pub(super) fn generate_model_field_read(
                 format!(
                     "        List<{target}> {name} = JsonSupport.asList(JsonSupport.firstPresent(row, \"{logical}_json\"), {target}::fromJsonNode);\n",
                     target = rel.target_model,
-                    name = field.logical_name,
+                    name = java_ident(&field.logical_name),
                     logical = field.logical_name,
                 )
             } else {
                 format!(
                     "        {target} {name} = JsonSupport.asObject(JsonSupport.firstPresent(row, \"{logical}_json\"), {target}::fromJsonNode);\n",
                     target = rel.target_model,
-                    name = field.logical_name,
+                    name = java_ident(&field.logical_name),
                     logical = field.logical_name,
                 )
             }
@@ -61,6 +62,7 @@ fn generate_regular_field_read(
     field_type: &ResolvedFieldType,
     is_array: bool,
 ) -> String {
+    let name = java_ident(logical_name);
     let source = match table_name {
         Some(table) => format!(
             "JsonSupport.firstPresent(row, \"{}__{}\", \"{}\")",
@@ -85,7 +87,6 @@ fn generate_regular_field_read(
                     return format!(
                         "        List<{ty}> {name} = {as_list}({source}, {ty}::fromJsonNode);\n",
                         ty = ext.type_name,
-                        name = logical_name,
                         as_list = as_list,
                     );
                 }
@@ -93,18 +94,15 @@ fn generate_regular_field_read(
                 format!(
                     "        List<{ty}> {name} = {as_list}({source}, {reader});\n",
                     ty = base_java_type_name(field_type, &config.extensions),
-                    name = logical_name,
                     as_list = as_list,
                 )
             }
             ResolvedFieldType::Enum { enum_name, .. } => format!(
                 "        List<{enum_name}> {name} = {as_list}({source}, value -> JsonSupport.asEnum(value, {enum_name}.class));\n",
-                name = logical_name,
                 as_list = as_list,
             ),
             ResolvedFieldType::CompositeType { type_name, .. } => format!(
                 "        List<{type_name}> {name} = {as_list}({source}, {type_name}::fromJsonNode);\n",
-                name = logical_name,
                 as_list = as_list,
             ),
             ResolvedFieldType::Relation(_) => unreachable!(),
@@ -116,23 +114,19 @@ fn generate_regular_field_read(
                     return format!(
                         "        {ty} {name} = {ty}.fromJsonNode({source});\n",
                         ty = ext.type_name,
-                        name = logical_name,
                     );
                 }
                 let reader = scalar_reader_for_type(scalar);
                 format!(
                     "        {ty} {name} = JsonSupport.{reader}({source});\n",
                     ty = base_java_type_name(field_type, &config.extensions),
-                    name = logical_name,
                 )
             }
             ResolvedFieldType::Enum { enum_name, .. } => format!(
                 "        {enum_name} {name} = JsonSupport.asEnum({source}, {enum_name}.class);\n",
-                name = logical_name,
             ),
             ResolvedFieldType::CompositeType { type_name, .. } => format!(
                 "        {type_name} {name} = JsonSupport.asObject({source}, {type_name}::fromJsonNode);\n",
-                name = logical_name,
             ),
             ResolvedFieldType::Relation(_) => unreachable!(),
         }

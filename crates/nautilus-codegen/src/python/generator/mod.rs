@@ -84,7 +84,7 @@ fn model_context(
             .scalars
             .iter()
             .filter(|field| field.is_comparable())
-            .map(|field| field.snake_name())
+            .map(|field| crate::names::python_ident(&field.snake_name()))
             .collect::<Vec<_>>(),
     );
 
@@ -120,6 +120,7 @@ fn model_context(
     context.insert("relation_imports", &view.relation_imports);
 
     context.insert("needs_typeddict", &true);
+    insert_typed_dict_syntax(&mut context, has_keyword_keys(view));
     context.insert("where_input_fields", &fields.where_input);
     context.insert("create_input_fields", &fields.create_input);
     context.insert("update_input_fields", &fields.update_input);
@@ -173,6 +174,35 @@ fn model_context(
     context.insert("recursive_type_depth", &recursive_type_depth);
 
     context
+}
+
+/// Whether a key of the model's input `TypedDict`s, which spell fields and
+/// relations as the engine does, is a Python keyword.
+fn has_keyword_keys(view: &ModelView<'_>) -> bool {
+    view.scalars
+        .iter()
+        .map(|scalar| scalar.logical_name().to_string())
+        .chain(
+            view.relations
+                .iter()
+                .flat_map(|relation| [relation.logical_name().to_string(), relation.snake_name()]),
+        )
+        .any(|key| crate::names::is_python_keyword(&key))
+}
+
+/// Insert how the input `TypedDict` entries are spelled. A keyword cannot be
+/// a class attribute, so a model with a keyword key declares them with the
+/// functional syntax: quoted keys, and annotations as forward references.
+fn insert_typed_dict_syntax(context: &mut Context, functional: bool) {
+    let (key_q, type_q, entry_end) = if functional {
+        ("\"", "'", "',")
+    } else {
+        ("", "", "")
+    };
+    context.insert("keyword_keys", &functional);
+    context.insert("key_q", key_q);
+    context.insert("type_q", type_q);
+    context.insert("entry_end", entry_end);
 }
 
 /// Insert the `{Model}Delegate` / `{Model}FindMany` / … class names the

@@ -110,7 +110,7 @@ async def subclass_context() -> None:
     }
     if source == SCHEMA {
         consumer.push_str(&format!(
-            "\n\nimport datetime as _dt\nimport ipaddress as _ip\nfrom generated import Interval, QueryEvent, Sql, join, off_query, on_query, raw\nfrom generated.enums import OrderStatus\n\n{async_def}def lists(client: Nautilus) -> None:\n"
+            "\n\nimport datetime as _dt\nimport ipaddress as _ip\nfrom generated import Interval, QueryEvent, Sql, join, off_query, on_query, raw\nfrom generated.enums import OrderStatus\nfrom generated.models import Lesson\n\n{async_def}def lists(client: Nautilus) -> None:\n"
         ));
         for field in LIST_FIELDS {
             consumer.push_str(&format!(
@@ -142,6 +142,15 @@ async def subclass_context() -> None:
     {await_call}client.customer.create(data={{\"id\": 1, \"name\": \"a\", \"secret\": \"s\"}}, omit={{\"secret\": False}})
     {await_call}client.customer.find_unique(where={{\"id\": 1}}, omit={{\"secret\": False}})
     {await_call}client.customer.update(where={{\"id\": 1}}, data={{\"secret\": \"t\"}}, omit={{\"name\": True}})
+"
+        ));
+        consumer.push_str(&format!(
+            "    lessons = {await_call}client.lesson.find_many(where={{\"class\": \"intro\", \"from\": {{\"gte\": 1}}}}, include={{\"in\": True, \"global\": True}}, order_by={{\"class\": \"asc\"}})
+    assert_type(lessons[0].class_, str)
+    assert_type(lessons[0].from_, int | None)
+    assert_type(lessons[0].in_, Lesson | None)
+    assert_type(lessons[0].global_, list[Lesson])
+    {await_call}client.lesson.create({{\"id\": 1, \"class\": \"intro\", \"slot\": {{\"from\": 9}}}})
 "
         ));
         let transaction = if interface == "async" {

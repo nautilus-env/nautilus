@@ -38,9 +38,9 @@ def _{{ snake_name }}_reader(columns: List[Any]) -> Callable[[List[Any]], "{{ mo
             from .{{ field.target_snake }} import _{{ field.target_snake }}_reader
 
             relations.append(
-                ("{{ field.name }}", position, {% if field.is_array %}True{% else %}False{% endif %}, _{{ field.target_snake }}_reader(column["columns"]))
+                ("{{ field.name | python_ident }}", position, {% if field.is_array %}True{% else %}False{% endif %}, _{{ field.target_snake }}_reader(column["columns"]))
             )
-            fields_set.add("{{ field.name }}")
+            fields_set.add("{{ field.name | python_ident }}")
 {%- endfor %}
 {%- endif %}
 
@@ -83,14 +83,14 @@ def _{{ snake_name }}_relation_count(counts: Any) -> Optional["{{ model_name }}R
         return None
     values: Dict[str, Any] = {
 {%- for relation in counted_relations %}
-        "{{ relation.snake_name }}": counts.get("{{ relation.wire_name }}"),
+        "{{ relation.snake_name | python_ident }}": counts.get("{{ relation.wire_name }}"),
 {%- endfor %}
     }
     fields_set = {
         name
         for name, wire in (
 {%- for relation in counted_relations %}
-            ("{{ relation.snake_name }}", "{{ relation.wire_name }}"),
+            ("{{ relation.snake_name | python_ident }}", "{{ relation.wire_name }}"),
 {%- endfor %}
         )
         if wire in counts

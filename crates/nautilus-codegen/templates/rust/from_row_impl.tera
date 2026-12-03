@@ -14,7 +14,7 @@ impl crate::FromRow for {{ model_name }} {
             .get("{{ field.db_name }}")
             .or_else(|| row.get("{{ table_name }}__{{ field.db_name }}"))
             .ok_or_else(|| nautilus_core::Error::TypeError(
-                "missing required column '{{ field.db_name }}' ({{ field.name }}) while decoding full {{ model_name }}".to_string()
+                "missing required column '{{ field.db_name }}' ({{ field.snake_name }}) while decoding full {{ model_name }}".to_string()
             ))
             .and_then(nautilus_core::FromValue::from_value)?;
 {%- endif %}
@@ -24,7 +24,7 @@ impl crate::FromRow for {{ model_name }} {
         // Decode relation fields from JSON (if included via .include()).
 {%- for rel in relations %}
 {%- if rel.is_array %}
-        let {{ rel.field_name }} = row.get("{{ rel.field_name }}_json")
+        let {{ rel.field_name }} = row.get("{{ rel.snake_name }}_json")
             .map(|v| match v {
                 nautilus_core::Value::Null => vec![],
                 other => decode_relation_json_ref::<Vec<{{ rel.target_model }}>>(other)
@@ -32,7 +32,7 @@ impl crate::FromRow for {{ model_name }} {
             })
             .unwrap_or_default();
 {%- else %}
-        let {{ rel.field_name }} = row.get("{{ rel.field_name }}_json")
+        let {{ rel.field_name }} = row.get("{{ rel.snake_name }}_json")
             .and_then(|v| decode_relation_json_ref::<{{ rel.target_model }}>(v).map(Box::new));
 {%- endif %}
 {%- endfor %}

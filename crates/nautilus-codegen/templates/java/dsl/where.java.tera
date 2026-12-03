@@ -42,14 +42,14 @@
 
 {%- for field in scalar_fields %}
 {%- if field.accepts_equality %}
-        public Where {{ field.name }}({{ field.java_type }} value) {
+        public Where {{ field.name | java_ident }}({{ field.java_type }} value) {
             Filters.equals(this.node, "{{ field.db_name }}", value);
             return this;
         }
 
 {%- if field.raw_java_type %}
-        public Where {{ field.name }}({{ field.raw_java_type }} value) {
-            return {{ field.name }}(new {{ field.java_type }}(value));
+        public Where {{ field.name | java_ident }}({{ field.raw_java_type }} value) {
+            return {{ field.name | java_ident }}(new {{ field.java_type }}(value));
         }
 
 {%- endif %}

@@ -88,6 +88,21 @@ model Tag {
   orders Order[]
 }
 
+type Slot {
+  from Int
+  import String?
+}
+
+model Lesson {
+  id Int @id
+  class String
+  from Int?
+  slot Slot?
+  parentId Int?
+  in Lesson? @relation(name: "LessonTree", fields: [parentId], references: [id])
+  global Lesson[] @relation(name: "LessonTree")
+}
+
 view Summary {
   id String @id
   label String

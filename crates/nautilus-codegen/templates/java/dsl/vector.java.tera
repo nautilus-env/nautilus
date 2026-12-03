@@ -19,7 +19,7 @@
         private final ObjectNode node = JsonSupport.object();
 
 {%- for name in vector_field_names %}
-        public Nearest {{ name }}() {
+        public Nearest {{ name | java_ident }}() {
             this.node.put("field", "{{ name }}");
             return this;
         }

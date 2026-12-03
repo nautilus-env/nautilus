@@ -8,7 +8,7 @@ pub struct {{ model_name }} {
 {%- if field.doc_comment %}
     /// {{ field.doc_comment }}
 {%- endif %}
-{%- if field.name != field.logical_name %}
+{%- if field.snake_name != field.logical_name %}
     #[serde(alias = "{{ field.logical_name }}")]
 {%- endif %}
 {%- if field.is_omitted %}
@@ -20,7 +20,7 @@ pub struct {{ model_name }} {
 {%- endif %}
 {%- endfor %}
 {%- for field in relation_fields %}
-    #[serde(default, alias = "{{ field.name }}_json")]
+    #[serde(default, alias = "{{ field.snake_name }}_json")]
     /// Relation field (lazy-loaded)
     pub {{ field.name }}: {{ field.rust_type }},
 {%- endfor %}
@@ -38,7 +38,7 @@ pub struct {{ model_name }} {
 pub struct {{ model_name }}RelationCount {
 {%- for relation in counted_relations %}
     #[serde(default{% if relation.snake_name != relation.wire_name %}, rename = "{{ relation.wire_name }}"{% endif %}, skip_serializing_if = "Option::is_none")]
-    pub {{ relation.snake_name }}: Option<i64>,
+    pub {{ relation.snake_name | rust_ident }}: Option<i64>,
 {%- endfor %}
 }
 {%- endif %}

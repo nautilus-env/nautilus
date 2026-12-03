@@ -12,72 +12,101 @@ class {{ model_name }}NearestInput(TypedDict):
 
 {% endif %}
 
+{% if keyword_keys -%}
+{{ model_name }}WhereInput = TypedDict(
+    "{{ model_name }}WhereInput",
+    {
+{%- else -%}
 class {{ model_name }}WhereInput(TypedDict, total=False):
     """Filter conditions for {{ model_name }} queries."""
+{%- endif %}
     {% for field in where_input_fields %}
     {% if field.where_python_type %}
-    {{ field.name }}: NotRequired[{{ field.where_python_type }}]
+    {{ key_q }}{{ field.name }}{{ key_q }}: {{ type_q }}NotRequired[{{ field.where_python_type }}]{{ entry_end }}
     {% elif field.is_vector %}
-    {{ field.name }}: NotRequired[Union[List[float]{% if field.is_nullable %}, None{% endif %}, VectorFilter]]
+    {{ key_q }}{{ field.name }}{{ key_q }}: {{ type_q }}NotRequired[Union[List[float]{% if field.is_nullable %}, None{% endif %}, VectorFilter]]{{ entry_end }}
     {% elif field.python_type == "str" %}
-    {{ field.name }}: NotRequired[Union[str{% if field.is_nullable %}, None{% endif %}, StringFilter]]
+    {{ key_q }}{{ field.name }}{{ key_q }}: {{ type_q }}NotRequired[Union[str{% if field.is_nullable %}, None{% endif %}, StringFilter]]{{ entry_end }}
     {% elif field.python_type == "int" %}
-    {{ field.name }}: NotRequired[Union[int{% if field.is_nullable %}, None{% endif %}, IntFilter]]
+    {{ key_q }}{{ field.name }}{{ key_q }}: {{ type_q }}NotRequired[Union[int{% if field.is_nullable %}, None{% endif %}, IntFilter]]{{ entry_end }}
     {% elif field.python_type == "float" %}
-    {{ field.name }}: NotRequired[Union[float{% if field.is_nullable %}, None{% endif %}, FloatFilter]]
+    {{ key_q }}{{ field.name }}{{ key_q }}: {{ type_q }}NotRequired[Union[float{% if field.is_nullable %}, None{% endif %}, FloatFilter]]{{ entry_end }}
     {% elif field.python_type == "Decimal" %}
-    {{ field.name }}: NotRequired[Union[Decimal{% if field.is_nullable %}, None{% endif %}, DecimalFilter]]
+    {{ key_q }}{{ field.name }}{{ key_q }}: {{ type_q }}NotRequired[Union[Decimal{% if field.is_nullable %}, None{% endif %}, DecimalFilter]]{{ entry_end }}
     {% elif field.python_type == "datetime" %}
-    {{ field.name }}: NotRequired[Union[datetime{% if field.is_nullable %}, None{% endif %}, DateTimeFilter]]
+    {{ key_q }}{{ field.name }}{{ key_q }}: {{ type_q }}NotRequired[Union[datetime{% if field.is_nullable %}, None{% endif %}, DateTimeFilter]]{{ entry_end }}
     {% elif field.python_type == "Date" %}
-    {{ field.name }}: NotRequired[Union[Date{% if field.is_nullable %}, None{% endif %}, DateFilter]]
+    {{ key_q }}{{ field.name }}{{ key_q }}: {{ type_q }}NotRequired[Union[Date{% if field.is_nullable %}, None{% endif %}, DateFilter]]{{ entry_end }}
     {% elif field.python_type == "Time" %}
-    {{ field.name }}: NotRequired[Union[Time{% if field.is_nullable %}, None{% endif %}, TimeFilter]]
+    {{ key_q }}{{ field.name }}{{ key_q }}: {{ type_q }}NotRequired[Union[Time{% if field.is_nullable %}, None{% endif %}, TimeFilter]]{{ entry_end }}
     {% elif field.python_type == "Interval" %}
-    {{ field.name }}: NotRequired[Union[Interval, timedelta{% if field.is_nullable %}, None{% endif %}, IntervalFilter]]
+    {{ key_q }}{{ field.name }}{{ key_q }}: {{ type_q }}NotRequired[Union[Interval, timedelta{% if field.is_nullable %}, None{% endif %}, IntervalFilter]]{{ entry_end }}
     {% elif field.python_type == "IPvAnyInterface" %}
-    {{ field.name }}: NotRequired[Union[IPvAnyInterface, str{% if field.is_nullable %}, None{% endif %}, InetFilter]]
+    {{ key_q }}{{ field.name }}{{ key_q }}: {{ type_q }}NotRequired[Union[IPvAnyInterface, str{% if field.is_nullable %}, None{% endif %}, InetFilter]]{{ entry_end }}
     {% elif field.python_type == "IPvAnyNetwork" %}
-    {{ field.name }}: NotRequired[Union[IPvAnyNetwork, str{% if field.is_nullable %}, None{% endif %}, CidrFilter]]
+    {{ key_q }}{{ field.name }}{{ key_q }}: {{ type_q }}NotRequired[Union[IPvAnyNetwork, str{% if field.is_nullable %}, None{% endif %}, CidrFilter]]{{ entry_end }}
     {% elif field.python_type == "UUID" %}
-    {{ field.name }}: NotRequired[Union[UUID{% if field.is_nullable %}, None{% endif %}, UuidFilter]]
+    {{ key_q }}{{ field.name }}{{ key_q }}: {{ type_q }}NotRequired[Union[UUID{% if field.is_nullable %}, None{% endif %}, UuidFilter]]{{ entry_end }}
     {% elif field.python_type == "bool" %}
-    {{ field.name }}: NotRequired[Union[bool{% if field.is_nullable %}, None{% endif %}, BoolFilter]]
+    {{ key_q }}{{ field.name }}{{ key_q }}: {{ type_q }}NotRequired[Union[bool{% if field.is_nullable %}, None{% endif %}, BoolFilter]]{{ entry_end }}
     {% elif field.python_type == "JsonValue" %}
-    {{ field.name }}: NotRequired[Union[JsonScalarOrArray, JsonFilter]]
+    {{ key_q }}{{ field.name }}{{ key_q }}: {{ type_q }}NotRequired[Union[JsonScalarOrArray, JsonFilter]]{{ entry_end }}
     {% elif field.python_type == "HstoreValue" %}
-    {{ field.name }}: NotRequired[{% if field.is_nullable %}Union[None, HstoreFilter]{% else %}HstoreFilter{% endif %}]
+    {{ key_q }}{{ field.name }}{{ key_q }}: {{ type_q }}NotRequired[{% if field.is_nullable %}Union[None, HstoreFilter]{% else %}HstoreFilter{% endif %}]{{ entry_end }}
     {% elif field.enum_filter %}
-    {{ field.name }}: NotRequired[Union[{{ field.python_type }}{% if field.is_nullable %}, None{% endif %}, {{ field.enum_filter }}]]
+    {{ key_q }}{{ field.name }}{{ key_q }}: {{ type_q }}NotRequired[Union[{{ field.python_type }}{% if field.is_nullable %}, None{% endif %}, {{ field.enum_filter }}]]{{ entry_end }}
     {% else %}
-    {{ field.name }}: NotRequired[{% if field.is_nullable %}Optional[{{ field.python_type }}]{% else %}{{ field.python_type }}{% endif %}]
+    {{ key_q }}{{ field.name }}{{ key_q }}: {{ type_q }}NotRequired[{% if field.is_nullable %}Optional[{{ field.python_type }}]{% else %}{{ field.python_type }}{% endif %}]{{ entry_end }}
     {% endif %}
     {% endfor %}
-    AND: NotRequired[Union[{{ model_name }}WhereInput, List[{{ model_name }}WhereInput]]]
-    OR: NotRequired[Union[{{ model_name }}WhereInput, List[{{ model_name }}WhereInput]]]
-    NOT: NotRequired[Union[{{ model_name }}WhereInput, List[{{ model_name }}WhereInput]]]
+    {{ key_q }}AND{{ key_q }}: {{ type_q }}NotRequired[Union[{{ model_name }}WhereInput, List[{{ model_name }}WhereInput]]]{{ entry_end }}
+    {{ key_q }}OR{{ key_q }}: {{ type_q }}NotRequired[Union[{{ model_name }}WhereInput, List[{{ model_name }}WhereInput]]]{{ entry_end }}
+    {{ key_q }}NOT{{ key_q }}: {{ type_q }}NotRequired[Union[{{ model_name }}WhereInput, List[{{ model_name }}WhereInput]]]{{ entry_end }}{% if keyword_keys %}
+    },
+    total=False,
+){% endif %}
 
 
+{% if keyword_keys -%}
+{{ model_name }}CreateInput = TypedDict(
+    "{{ model_name }}CreateInput",
+    {
+{%- else -%}
 class {{ model_name }}CreateInput(TypedDict{% if create_input_fields %}, total=False{% endif %}):
     """Input data for creating a {{ model_name }}."""
+{%- endif %}
     {% for field in create_input_fields %}
     {% if field.is_required %}
-    {{ field.name }}: Required[{{ field.python_type }}]
+    {{ key_q }}{{ field.name }}{{ key_q }}: {{ type_q }}Required[{{ field.python_type }}]{{ entry_end }}
     {% else %}
-    {{ field.name }}: NotRequired[{{ field.python_type }}]
+    {{ key_q }}{{ field.name }}{{ key_q }}: {{ type_q }}NotRequired[{{ field.python_type }}]{{ entry_end }}
     {% endif %}
-    {% endfor %}
+    {% endfor %}{% if keyword_keys %}
+    },
+{%- if create_input_fields %}
+    total=False,
+{%- endif %}
+){% endif %}
 
 
+{% if keyword_keys -%}
+{{ model_name }}UpdateInput = TypedDict(
+    "{{ model_name }}UpdateInput",
+    {
+{%- else -%}
 class {{ model_name }}UpdateInput(TypedDict, total=False):
     """Input data for updating a {{ model_name }}."""
+{%- endif %}
     {% for field in update_input_fields %}
     {% if field.operator_type %}
-    {{ field.name }}: NotRequired[Union[{{ field.python_type }}, {{ field.operator_type }}]]
+    {{ key_q }}{{ field.name }}{{ key_q }}: {{ type_q }}NotRequired[Union[{{ field.python_type }}, {{ field.operator_type }}]]{{ entry_end }}
     {% else %}
-    {{ field.name }}: NotRequired[{{ field.python_type }}]
+    {{ key_q }}{{ field.name }}{{ key_q }}: {{ type_q }}NotRequired[{{ field.python_type }}]{{ entry_end }}
     {% endif %}
-    {% endfor %}
+    {% endfor %}{% if keyword_keys %}
+    },
+    total=False,
+){% endif %}
 
 
 {% if counted_relations -%}
@@ -87,7 +116,7 @@ class RelationCountOrder(TypedDict):
 
 
 {% endif -%}
-{% if has_dotted_order_by_fields %}
+{% if has_dotted_order_by_fields or keyword_keys %}
 {{ model_name }}OrderByInput = TypedDict(
     "{{ model_name }}OrderByInput",
     {

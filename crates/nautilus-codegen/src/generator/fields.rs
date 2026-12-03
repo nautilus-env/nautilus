@@ -2,6 +2,7 @@
 
 use crate::extension_types::ExtensionRegistry;
 use crate::model_view::{FieldView, ModelView};
+use crate::names::rust_ident;
 use crate::type_helpers::{
     field_to_rust_avg_type, field_to_rust_base_type, field_to_rust_sum_type, field_to_rust_type,
     scalar_to_rust_type,
@@ -14,7 +15,11 @@ use serde::Serialize;
 /// Rust field types, column markers and decoding expressions for the templates.
 #[derive(Debug, Clone, Serialize)]
 pub(super) struct FieldContext {
+    /// The Rust identifier of the field: its snake_case name, escaped when
+    /// that is a keyword.
     pub(super) name: String,
+    /// The field's snake_case name as select keys spell it.
+    pub(super) snake_name: String,
     pub(super) logical_name: String,
     pub(super) db_name: String,
     pub(super) rust_type: String,
@@ -159,23 +164,23 @@ pub(super) fn build_scalar_fields(
 
         if scalar.numeric_scalar().is_some() {
             contexts.numeric.push(AggregateFieldContext {
-                name: scalar.snake_name(),
+                name: rust_ident(&scalar.snake_name()),
                 logical_name: field.logical_name.clone(),
                 rust_type: base_rust_type.clone(),
                 avg_rust_type: field_to_rust_avg_type(field),
                 sum_rust_type: field_to_rust_sum_type(field, extensions),
-                variant_name: field.logical_name.to_pascal_case(),
+                variant_name: rust_ident(&field.logical_name.to_pascal_case()),
             });
         }
 
         if scalar.has_min_and_max() {
             contexts.min_max.push(AggregateFieldContext {
-                name: scalar.snake_name(),
+                name: rust_ident(&scalar.snake_name()),
                 logical_name: field.logical_name.clone(),
                 rust_type: base_rust_type,
                 avg_rust_type: String::new(),
                 sum_rust_type: String::new(),
-                variant_name: field.logical_name.to_pascal_case(),
+                variant_name: rust_ident(&field.logical_name.to_pascal_case()),
             });
         }
     }
@@ -203,8 +208,10 @@ pub(super) fn scalar_field_context(
     let rust_type = field_to_rust_type(field, extensions);
     let is_optional = !field.is_required && !field.is_array;
 
+    let snake_name = scalar.snake_name();
     FieldContext {
-        name: scalar.snake_name(),
+        name: rust_ident(&snake_name),
+        snake_name,
         logical_name: field.logical_name.clone(),
         db_name: field.db_name.clone(),
         model_rust_type: if field.is_omitted && !is_optional {
@@ -216,7 +223,7 @@ pub(super) fn scalar_field_context(
         base_rust_type: field_to_rust_base_type(field, extensions),
         column_type,
         read_hint_expr: field_read_hint_expr(field),
-        variant_name: field.logical_name.to_pascal_case(),
+        variant_name: rust_ident(&field.logical_name.to_pascal_case()),
         is_array: field.is_array,
         index: scalar.index,
         is_pk: scalar.is_pk,
