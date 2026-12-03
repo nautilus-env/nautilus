@@ -15,6 +15,8 @@ mod naming;
 mod relations;
 mod types;
 
+pub(crate) use expressions::parse_catalog_sql_expr;
+
 use std::collections::HashMap;
 
 use crate::ddl::DatabaseProvider;

@@ -11,7 +11,7 @@ use crate::normalize::defaults::{
     normalize_default, normalize_enum_default, normalize_float_default,
     normalize_mysql_time_default,
 };
-use crate::normalize::predicates::{normalize_check_expr, normalize_generated_expr};
+use crate::normalize::predicates::{generated_expressions_match, normalize_check_expr};
 use crate::normalize::types::column_types_match;
 use nautilus_core::TableName;
 
@@ -151,15 +151,14 @@ impl DiffAccumulator {
             // Database engines reformat generated expressions heavily
             // (adding casts, parens, spacing), so canonicalise both sides
             // before comparing.
-            let target_expr = field
-                .computed
-                .as_ref()
-                .map(|(expr, _)| normalize_generated_expr(expr, self.provider));
-            let live_expr = live_col
-                .generated_expr
-                .as_deref()
-                .map(|expr| normalize_generated_expr(expr, self.provider));
-            if target_expr != live_expr {
+            let expression_changed = match (&field.computed, &live_col.generated_expr) {
+                (Some((target, _)), Some(live)) => {
+                    !generated_expressions_match(target, live, self.provider)
+                }
+                (None, None) => false,
+                _ => true,
+            };
+            if expression_changed {
                 self.changes.push(Change::ComputedExprChanged {
                     table: table_name.clone(),
                     column: field.db_name.clone(),

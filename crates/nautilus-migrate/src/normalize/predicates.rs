@@ -290,9 +290,9 @@ fn unparenthesized(expr: &BoolExpr) -> &BoolExpr {
 ///   - MySQL lower-cases and may rewrite operator spacing
 ///   - SQLite preserves the original expression mostly as-is
 ///
-pub(crate) fn normalize_generated_expr(s: &str, provider: DatabaseProvider) -> String {
+fn normalize_generated_expr(s: &str, provider: DatabaseProvider) -> String {
     let sql = match provider {
-        DatabaseProvider::Postgres => strip_casts(s),
+        DatabaseProvider::Postgres => strip_casts(&unquote_numeric_cast_literals(s)),
         DatabaseProvider::Mysql => unescape_mysql_expression(s),
         DatabaseProvider::Sqlite => s.to_owned(),
     };
@@ -333,6 +333,83 @@ pub(crate) fn normalize_generated_expr(s: &str, provider: DatabaseProvider) -> S
     }
     push_generated_sql(&mut canonical, rest);
     canonical
+}
+
+pub(crate) fn generated_expressions_match(
+    target: &str,
+    live: &str,
+    provider: DatabaseProvider,
+) -> bool {
+    let target = normalize_generated_expr(target, provider);
+    let live = normalize_generated_expr(live, provider);
+    if target == live {
+        return true;
+    }
+    // The catalog parenthesizes subexpressions. Compare their trees, preserving
+    // grouping when it changes evaluation. PostgreSQL and the schema parser
+    // differ on precedence between comparisons and concatenation.
+    if provider != DatabaseProvider::Postgres
+        || (target.contains("||") && target.contains(['<', '>']))
+    {
+        return false;
+    }
+    let parse = |sql: &str| crate::serializer::parse_catalog_sql_expr(sql, provider);
+    parse(&target)
+        .zip(parse(&live))
+        .is_some_and(|(target, live)| same_expression(&target, &live))
+}
+
+fn same_expression(
+    left: &nautilus_schema::sql_expr::SqlExpr,
+    right: &nautilus_schema::sql_expr::SqlExpr,
+) -> bool {
+    use nautilus_schema::sql_expr::SqlExpr;
+
+    match (left, right) {
+        (SqlExpr::Paren(inner), right) => same_expression(inner, right),
+        (left, SqlExpr::Paren(inner)) => same_expression(left, inner),
+        (
+            SqlExpr::BinaryOp {
+                left: lhs,
+                op: left_op,
+                right: rhs,
+            },
+            SqlExpr::BinaryOp {
+                left: other_lhs,
+                op: right_op,
+                right: other_rhs,
+            },
+        ) => {
+            left_op == right_op
+                && same_expression(lhs, other_lhs)
+                && same_expression(rhs, other_rhs)
+        }
+        (
+            SqlExpr::UnaryOp {
+                op: left_op,
+                operand: lhs,
+            },
+            SqlExpr::UnaryOp {
+                op: right_op,
+                operand: rhs,
+            },
+        ) => left_op == right_op && same_expression(lhs, rhs),
+        (
+            SqlExpr::FnCall { name, args },
+            SqlExpr::FnCall {
+                name: other_name,
+                args: other_args,
+            },
+        ) => {
+            name == other_name
+                && args.len() == other_args.len()
+                && args
+                    .iter()
+                    .zip(other_args)
+                    .all(|(left, right)| same_expression(left, right))
+        }
+        _ => left == right,
+    }
 }
 
 fn push_generated_sql(sql: &mut String, text: &str) {
@@ -518,6 +595,39 @@ mod tests {
             normalize_generated_expr("((price * quantity))", DatabaseProvider::Postgres),
             "price*quantity"
         );
+    }
+
+    #[test]
+    fn postgres_generated_expressions_compare_their_grouping() {
+        let provider = DatabaseProvider::Postgres;
+        for (target, live) in [
+            (
+                "first_name || ' ' || last_name",
+                "((first_name || ' '::text) || last_name)",
+            ),
+            ("a * -1", "(a * '-1'::integer)"),
+            ("a + b * 2", "(a + (b * 2))"),
+            ("- -a", "(- (- a))"),
+            ("abs(a * -1)", "abs((a * '-1'::integer))"),
+        ] {
+            assert!(
+                generated_expressions_match(target, live, provider),
+                "{target} vs {live}"
+            );
+        }
+        for (target, live) in [
+            ("a - (b - c)", "((a - b) - c)"),
+            ("(a + b) * 2", "(a + (b * 2))"),
+            (
+                "first_name || ' ' || last_name",
+                "((first_name || '_'::text) || last_name)",
+            ),
+        ] {
+            assert!(
+                !generated_expressions_match(target, live, provider),
+                "{target} vs {live}"
+            );
+        }
     }
 
     #[test]

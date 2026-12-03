@@ -231,7 +231,7 @@ fn restore_sql_in_lists(expr: &str) -> String {
     result
 }
 
-fn parse_catalog_sql_expr(expr: &str, provider: DatabaseProvider) -> Option<SqlExpr> {
+pub(crate) fn parse_catalog_sql_expr(expr: &str, provider: DatabaseProvider) -> Option<SqlExpr> {
     let mysql = provider == DatabaseProvider::Mysql;
     let sql = if mysql {
         std::borrow::Cow::Owned(unescape_mysql_expression(expr))
