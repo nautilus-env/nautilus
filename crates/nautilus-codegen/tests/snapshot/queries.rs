@@ -269,6 +269,23 @@ fn test_python_select_input_supports_projection_safe_models() {
 }
 
 #[test]
+fn generated_python_delete_reads_the_model_attributes_of_compound_keys() {
+    let ir = validate(
+        r#"
+model Line {
+  orderId Int @map("order_id")
+  lineNumber Int
+  @@id([orderId, lineNumber])
+}
+"#,
+    );
+    let models = generate_all_python_models(&ir, false, 0).unwrap();
+    let line = generated_python_file(&models, "line.py");
+    assert!(line.contains(r#""orderId": getattr(record, "order_id")"#));
+    assert!(line.contains(r#""lineNumber": getattr(record, "line_number")"#));
+}
+
+#[test]
 fn test_python_single_row_finds_use_dedicated_engine_methods() {
     let ir = validate(USER_SCHEMA);
     let py_models = generate_all_python_models(&ir, false, 0)

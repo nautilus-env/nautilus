@@ -77,7 +77,6 @@ fn model_context(
         &client::python_delegate_property(view.logical_name(), &view.model_modules),
     );
 
-    context.insert("primary_key_fields", &view.primary_key_fields);
     context.insert(
         "comparable_field_names",
         &view

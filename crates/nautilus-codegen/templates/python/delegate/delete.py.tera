@@ -32,8 +32,10 @@
                 f"delete: no {{ model_name }} record found matching the given filter"
             )
         pk_filter = {
-{%- for pk in primary_key_fields %}
-            "{{ pk }}": getattr(record, "{{ pk }}"),
+{%- for field in scalar_fields %}
+{%- if field.is_pk %}
+            "{{ field.logical_name }}": getattr(record, "{{ field.name }}"),
+{%- endif %}
 {%- endfor %}
         }
         _args: Dict[str, Any] = {"where": where, "return_data": return_data}
