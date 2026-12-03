@@ -3120,6 +3120,42 @@ fn generated_js_preserves_exact_bigint_keys() {
 }
 
 #[test]
+fn generated_js_preserves_fields_named_like_object_properties() {
+    let Some(values) = run_generated_js(
+        "model Sample { id Int @id constructor String toString String isPrototypeOf String valueOf String hasOwnProperty String __proto__ String }",
+        (
+            "object_fields.mjs",
+            r#"
+import assert from 'node:assert/strict';
+import { Nautilus } from './jsclient/index.js';
+const db = new Nautilus();
+await db.connect();
+try {
+  const keys = ['constructor', 'toString', 'isPrototypeOf', 'valueOf', 'hasOwnProperty', '__proto__'];
+  await db.$executeRawUnsafe('CREATE TABLE "Sample" (id INTEGER PRIMARY KEY, '
+    + keys.map(key => `"${key}" TEXT NOT NULL`).join(', ') + ')');
+  const data = Object.fromEntries([['id', 1], ...keys.map(key => [key, `value for ${key}`])]);
+  const row = await db.sample.create({data});
+  assert.deepEqual(row, data);
+  for (const key of keys) {
+    assert.deepEqual(await db.sample.findMany({where: {[key]: data[key]}}), [data]);
+  }
+  const updated = await db.sample.update({where: {id: 1}, data: {['__proto__']: 'updated'}});
+  assert.equal(updated[0].__proto__, 'updated');
+} finally {
+  await db.disconnect();
+}
+console.log('object_fields=ok');
+"#,
+        ),
+        "JavaScript object keys as fields",
+    ) else {
+        return;
+    };
+    assert_eq!(values.get("object_fields").map(String::as_str), Some("ok"));
+}
+
+#[test]
 fn generated_js_bigint_declarations_compile() {
     let Some(dependencies) = typescript_dependencies() else {
         return;

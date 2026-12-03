@@ -70,11 +70,13 @@ const _usersBooleanFields = new Set([
 
 /** Maps JS / logical field names to DB column names (handles @map renames). */
 const _usersFieldToDb = {
-  'id': 'user_id',
-  'displayName': 'display_name',
+  __proto__: null,
+  ['id']: 'user_id',
+  ['displayName']: 'display_name',
 };
 
 const _usersFieldExtensionToWire = {
+  __proto__: null,
 };
 
 const _usersObjectValueDbFields = new Set([
@@ -199,7 +201,7 @@ function _toWireValue(value) {
 }
 
 export function _coerceUser(row) {
-  const out = {};
+  const out = Object.create(null);
   {
     const value = _getWireValue(row, 'users__user_id', 'id');
     if (value !== _MISSING) {
@@ -224,11 +226,11 @@ export function _coerceUser(row) {
       }
     }
   }
-  return out;
+  return { ...out };
 }
 
 function _processWhereFilters(where, fieldToDb) {
-  const out = {};
+  const out = Object.create(null);
   for (const [k, v] of Object.entries(where)) {
     if (k === 'AND' || k === 'OR' || k === 'NOT') {
       if (Array.isArray(v)) {
@@ -259,7 +261,7 @@ function _processWhereFilters(where, fieldToDb) {
         if (_usersObjectValueDbFields.has(dbKey) && !_looksLikeFilterOperatorObject(v)) {
           _objectEqualityRequiresExplicitEquals(k);
         }
-        const ops = {};
+        const ops = Object.create(null);
         for (const [op, opVal] of Object.entries(v)) {
           const actualOp = op === 'equals' ? 'eq' : op;
           ops[actualOp] = _serializeFilterInput(k, actualOp, opVal);
@@ -274,7 +276,7 @@ function _processWhereFilters(where, fieldToDb) {
 }
 
 function _processCreateData(data, fieldToDb) {
-  const out = {};
+  const out = Object.create(null);
   for (const [k, v] of Object.entries(data)) {
     const dbKey = fieldToDb[k] ?? k;
     out[dbKey] = _serializeScalarInput(k, v);
@@ -308,7 +310,7 @@ export function _serializeUserIncludeArgs(spec) {
 /** Prepare the relations User eager-loads, each against its own model. */
 function _serializeUserInclude(include) {
   if (include == null || typeof include !== 'object' || Array.isArray(include)) return include;
-  const result = {};
+  const result = Object.create(null);
   for (const [field, spec] of Object.entries(include)) {
     result[field] = spec;
   }

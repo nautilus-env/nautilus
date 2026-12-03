@@ -102,20 +102,22 @@ const _{{ table_name }}BooleanFields = new Set([
 
 /** Maps JS / logical field names to DB column names (handles @map renames). */
 const _{{ table_name }}FieldToDb = {
+  __proto__: null,
 {%- for f in scalar_fields %}
-  '{{ f.logical_name }}': '{{ f.input_name }}',
+  ['{{ f.logical_name }}']: '{{ f.input_name }}',
 {%- if f.name != f.logical_name %}
-  '{{ f.name }}': '{{ f.input_name }}',
+  ['{{ f.name }}']: '{{ f.input_name }}',
 {%- endif %}
 {%- endfor %}
 };
 
 const _{{ table_name }}FieldExtensionToWire = {
+  __proto__: null,
 {%- for f in scalar_fields %}
 {%- if f.extension_input_serializer %}
-  '{{ f.logical_name }}': {{ f.extension_input_serializer }},
+  ['{{ f.logical_name }}']: {{ f.extension_input_serializer }},
 {%- if f.name != f.logical_name %}
-  '{{ f.name }}': {{ f.extension_input_serializer }},
+  ['{{ f.name }}']: {{ f.extension_input_serializer }},
 {%- endif %}
 {%- endif %}
 {%- endfor %}
@@ -264,7 +266,7 @@ function _toWireValue(value) {
 }
 
 export function _coerce{{ model_name }}(row) {
-  const out = {};
+  const out = Object.create(null);
 {%- for f in scalar_fields %}
   {
     const value = _getWireValue(row, '{{ table_name }}__{{ f.db_name }}', '{{ f.logical_name }}');
@@ -303,11 +305,11 @@ export function _coerce{{ model_name }}(row) {
     if (counts != null && counts !== _MISSING && typeof counts === 'object') out['_count'] = counts;
   }
 {%- endif %}
-  return out;
+  return { ...out };
 }
 
 function _processWhereFilters(where, fieldToDb) {
-  const out = {};
+  const out = Object.create(null);
   for (const [k, v] of Object.entries(where)) {
     if (k === 'AND' || k === 'OR' || k === 'NOT') {
       if (Array.isArray(v)) {
@@ -338,7 +340,7 @@ function _processWhereFilters(where, fieldToDb) {
         if (_{{ table_name }}ObjectValueDbFields.has(dbKey) && !_looksLikeFilterOperatorObject(v)) {
           _objectEqualityRequiresExplicitEquals(k);
         }
-        const ops = {};
+        const ops = Object.create(null);
         for (const [op, opVal] of Object.entries(v)) {
           const actualOp = op === 'equals' ? 'eq' : op;
           ops[actualOp] = _serializeFilterInput(k, actualOp, opVal);
@@ -353,7 +355,7 @@ function _processWhereFilters(where, fieldToDb) {
 }
 
 function _processCreateData(data, fieldToDb) {
-  const out = {};
+  const out = Object.create(null);
   for (const [k, v] of Object.entries(data)) {
     const dbKey = fieldToDb[k] ?? k;
     out[dbKey] = _serializeScalarInput(k, v);
@@ -387,7 +389,7 @@ export function _serialize{{ model_name }}IncludeArgs(spec) {
 /** Prepare the relations {{ model_name }} eager-loads, each against its own model. */
 function _serialize{{ model_name }}Include(include) {
   if (include == null || typeof include !== 'object' || Array.isArray(include)) return include;
-  const result = {};
+  const result = Object.create(null);
   for (const [field, spec] of Object.entries(include)) {
 {%- if counted_relations %}
     if (field === '_count') {
@@ -413,7 +415,7 @@ function _serialize{{ model_name }}Include(include) {
  */
 function _serialize{{ model_name }}RelationCount(spec) {
   if (spec == null || typeof spec !== 'object' || spec.select == null || typeof spec.select !== 'object') return spec;
-  const counted = {};
+  const counted = Object.create(null);
   for (const [field, relation] of Object.entries(spec.select)) {
 {%- for relation in counted_relations %}
     if (field === '{{ relation.wire_name }}') {
