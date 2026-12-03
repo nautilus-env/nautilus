@@ -183,8 +183,14 @@ pub(super) fn build_find_many_plan(
     }
 
     if !distinct.is_empty() {
-        let existing_order_cols: std::collections::HashSet<&str> =
-            order_by.iter().map(|order| order.column.name()).collect();
+        let existing_order_cols: std::collections::HashSet<&str> = order_by
+            .iter()
+            .filter(|order| order.counted_relation().is_none())
+            .map(|order| {
+                let name = order.column.name();
+                logical_to_db.get(name).map_or(name, String::as_str)
+            })
+            .collect();
         for column in &distinct {
             let db_col = logical_to_db
                 .get(column.as_str())

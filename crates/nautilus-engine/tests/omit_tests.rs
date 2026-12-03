@@ -358,6 +358,19 @@ async fn distinct_on_an_omit_field(state: &EngineState) {
     let ids: Vec<&JsonValue> = posts.iter().map(|post| &post["om_posts__id"]).collect();
     assert_eq!(ids, [&json!(10), &json!(20)]);
     assert_eq!(keys(&posts[0]), ["om_posts__id", "om_posts__title"]);
+
+    let posts = find_many(
+        state,
+        "Post",
+        json!({
+            "distinct": ["authorId"],
+            "orderBy": [{"authorId": "desc"}, {"id": "asc"}],
+            "take": 1,
+        }),
+    )
+    .await;
+    assert_eq!(posts.len(), 1);
+    assert_eq!(posts[0]["om_posts__id"], 20);
 }
 
 async fn distinct_on_an_unselected_field(state: &EngineState) {
