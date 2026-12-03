@@ -1050,6 +1050,22 @@ standard library's `typing` module.
   `3.0`, only up to 2^53: past it the number arrives already rounded, and
   `-9223372036854775809` was stored as the smallest `BigInt`. This was already
   the case in 1.4.2.
+- **Filter operands of another type than the field.** A number or boolean
+  compared with a `String`, `Char`, `VarChar`, `Citext` or `Ltree` field, or
+  with an enum without `@map`, was bound as one, and each database converted
+  one side its own way: on MySQL `where: {label: 0}` matched every label that
+  is not a number, on SQLite `{gt: 0}` matched every text that sorts after
+  `"0"`. Such a value is now refused, in filters and in writes, where a
+  native PostgreSQL `String[]` stored `[5]` as `["5"]`. `contains`,
+  `startsWith`, `endsWith` and `like` are refused on a field that is not
+  text: SQLite and MySQL matched the text the database spells the value
+  with, such as an enum's `@map` label, and PostgreSQL failed. The operands
+  of `having` are converted as values of the aggregate: an integer for
+  `_count` and the `_sum` of integers, a number for the other sums and
+  averages, the field's type for `_min` and `_max`. The aggregates of a
+  `Decimal` take a number or a decimal string and compare as floats. Before,
+  `{gt: "x"}` compared a number with text, which SQLite sorts after every
+  number, and a decimal string never compared as a number on SQLite.
 - **JSON documents that are not objects or arrays.** A string, number or
   boolean written to a `Json` field was bound as a plain value. PostgreSQL
   refused it. MySQL refused a number, then failed valid documents on alternate

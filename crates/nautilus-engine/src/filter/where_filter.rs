@@ -383,15 +383,28 @@ pub(super) fn parse_field_operators(
     operators: &serde_json::Map<String, JsonValue>,
     field_type: Option<&ResolvedFieldType>,
 ) -> Result<Expr, ProtocolError> {
+    parse_operators(
+        field_expr,
+        operators,
+        field_type,
+        &|value| match field_type {
+            Some(field_type) => json_to_value_field(value, field_type),
+            None => json_to_value(value),
+        },
+    )
+}
+
+/// [`parse_field_operators`] with the operands converted by `convert`, for a
+/// comparison whose operands bind otherwise than values of `field_type`.
+pub(super) fn parse_operators(
+    field_expr: Expr,
+    operators: &serde_json::Map<String, JsonValue>,
+    field_type: Option<&ResolvedFieldType>,
+    convert: &dyn Fn(&JsonValue) -> Result<Value, ProtocolError>,
+) -> Result<Expr, ProtocolError> {
     let mut conditions = Vec::new();
     let insensitive = case_insensitive_mode(operators, field_type)?;
 
-    let convert = |v: &JsonValue| -> Result<Value, ProtocolError> {
-        match field_type {
-            Some(ft) => json_to_value_field(v, ft),
-            None => json_to_value(v),
-        }
-    };
     let fold = |expr: Expr| {
         if insensitive { Expr::lower(expr) } else { expr }
     };
@@ -437,6 +450,13 @@ pub(super) fn parse_field_operators(
                 )
             };
             return Err(ProtocolError::InvalidFilter(message.to_string()));
+        }
+        if matches!(op.as_str(), "contains" | "startsWith" | "endsWith" | "like")
+            && field_type.is_some_and(|field_type| !matches_patterns(field_type))
+        {
+            return Err(ProtocolError::InvalidFilter(format!(
+                "Operator '{op}' is only supported on String fields"
+            )));
         }
 
         let condition = match op.as_str() {
@@ -550,6 +570,15 @@ pub(super) fn parse_field_operators(
     }
 
     combine_conditions(conditions, BinaryOp::And)
+}
+
+/// The field types the pattern operators (`contains`, `startsWith`,
+/// `endsWith`, `like`) apply to: the text scalars and `Ltree`, matched as
+/// text. On any other column SQLite and MySQL matched the text the database
+/// spells the value with, such as an enum's `@map` label, and PostgreSQL
+/// failed.
+fn matches_patterns(field_type: &ResolvedFieldType) -> bool {
+    folds_case(field_type) || matches!(field_type, ResolvedFieldType::Scalar(ScalarType::Ltree))
 }
 
 fn is_opaque_postgres_scalar_field(field_type: Option<&ResolvedFieldType>) -> bool {

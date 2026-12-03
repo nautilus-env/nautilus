@@ -171,17 +171,22 @@ pub fn json_to_value_field(
                     type_name: enum_name.to_lowercase(),
                 });
             }
-            _ if !variant_mappings.is_empty() => {
+            serde_json::Value::Array(_) if variant_mappings.is_empty() => {}
+            _ => {
                 return Err(ProtocolError::InvalidParams(format!(
-                    "Enum {enum_name} expects a variant name or null"
+                    "{json} is not a valid {enum_name} value; expected a variant name or null"
                 )));
             }
-            _ => {}
         }
     }
 
     if let ResolvedFieldType::Scalar(scalar) = field_type
         && let Some(value) = number_boolean_or_uuid_value(json, scalar)
+    {
+        return value;
+    }
+    if let ResolvedFieldType::Scalar(scalar) = field_type
+        && let Some(value) = text_value(json, scalar)
     {
         return value;
     }
@@ -242,19 +247,41 @@ pub fn json_to_value_field(
         };
     }
 
-    if let ResolvedFieldType::Scalar(scalar @ (ScalarType::Citext | ScalarType::Ltree)) = field_type
-        && let serde_json::Value::String(s) = json
-    {
-        let type_name = match scalar {
-            ScalarType::Citext => "citext",
-            _ => "ltree",
-        };
-        return Ok(Value::Extension {
-            value: s.clone(),
-            type_name: type_name.to_string(),
-        });
-    }
     json_to_value(json)
+}
+
+/// Convert a value written to a `String`, `Char`, `VarChar`, `Citext` or
+/// `Ltree` field, or `None` for any other field type and for a list, which
+/// the list conversion handles.
+///
+/// A number or boolean is refused rather than bound as one: SQLite and MySQL
+/// compared the column with it numerically, so `0` matched the text `"0"` and
+/// `{gt: 0}` every text that does not start with a digit.
+fn text_value(
+    json: &serde_json::Value,
+    scalar: &ScalarType,
+) -> Option<Result<Value, ProtocolError>> {
+    let type_name = match scalar {
+        ScalarType::Citext => Some("citext"),
+        ScalarType::Ltree => Some("ltree"),
+        ScalarType::String | ScalarType::Char { .. } | ScalarType::VarChar { .. } => None,
+        _ => return None,
+    };
+    Some(match json {
+        serde_json::Value::Null => Ok(Value::Null),
+        serde_json::Value::Array(_) => return None,
+        serde_json::Value::String(text) => Ok(match type_name {
+            Some(type_name) => Value::Extension {
+                value: text.clone(),
+                type_name: type_name.to_string(),
+            },
+            None => Value::String(text.clone()),
+        }),
+        other => Err(ProtocolError::InvalidParams(format!(
+            "{other} is not a valid {} value; expected a string",
+            scalar_name(scalar)
+        ))),
+    })
 }
 
 /// The scalars whose lists stored as JSON reach [`json_to_value_field`] whole
@@ -329,6 +356,7 @@ fn scalar_name(scalar: &ScalarType) -> &'static str {
         ScalarType::Char { .. } => "Char",
         ScalarType::VarChar { .. } => "VarChar",
         ScalarType::Citext => "Citext",
+        ScalarType::Ltree => "Ltree",
         ScalarType::Boolean => "Boolean",
         ScalarType::Int => "Int",
         ScalarType::BigInt => "BigInt",

@@ -5,13 +5,16 @@ use std::collections::HashMap;
 
 use serde_json::Value as JsonValue;
 
-use nautilus_core::{BinaryOp, ColumnRef, Expr, OrderBy, OrderDir};
+use rust_decimal::prelude::ToPrimitive;
+
+use nautilus_core::{BinaryOp, ColumnRef, Expr, OrderBy, OrderDir, Value};
 use nautilus_protocol::ProtocolError;
 use nautilus_schema::ir::{FieldIr, ModelIr, ResolvedFieldType, ScalarType};
 
 use super::include::RELATION_COUNT_KEY;
 use super::types::{FieldTypeMap, RelationMap};
-use super::where_filter::{combine_conditions, folds_case, parse_field_operators};
+use super::where_filter::{combine_conditions, folds_case, parse_field_operators, parse_operators};
+use crate::conversion::json_to_value_field;
 
 /// An `orderBy` entry whose value is an object: `{"_count": direction}` on a
 /// to-many relation.
@@ -299,6 +302,56 @@ fn ensure_aggregate_mode(
     Ok(())
 }
 
+/// The conditions on one aggregate in `having`, each operand converted as a
+/// value of the aggregate's result: an integer for `_count` and the `_sum` of
+/// integers, a float for the other sums and averages, the field's own type for
+/// `_min` and `_max`. Converted by its JSON shape, `"x"` was compared with a
+/// number, which SQLite sorts after every number.
+///
+/// The aggregates of a `Decimal` take a number or a decimal string and bind it
+/// as a float: SQLite compares an aggregate, which has no column affinity, with
+/// a text parameter as text, and holds the column's values as floats anyway.
+/// An aggregate without such a type (an unknown field, a list, the sum or
+/// average of a field that is not a number) keeps the conversion by shape.
+fn parse_aggregate_operators(
+    agg_fn: &str,
+    field: &str,
+    aggregate: Expr,
+    operators: &serde_json::Map<String, JsonValue>,
+    field_types: &FieldTypeMap,
+) -> Result<Expr, ProtocolError> {
+    use ScalarType::{BigInt, Decimal, Float, Float4, Int, SmallInt};
+
+    let field_type = field_types
+        .get(field)
+        .filter(|field| !field.is_array)
+        .map(|field| &field.field_type);
+    let result_type = match (agg_fn, field_type) {
+        ("COUNT", _) => Some(ResolvedFieldType::Scalar(BigInt)),
+        (_, Some(decimal @ ResolvedFieldType::Scalar(Decimal { .. }))) => {
+            return parse_operators(aggregate, operators, Some(decimal), &|value| {
+                match json_to_value_field(value, decimal)? {
+                    Value::Decimal(number) => number.to_f64().map(Value::F64).ok_or_else(|| {
+                        ProtocolError::InvalidFilter(format!(
+                            "{number} cannot be compared with an aggregate of {field}"
+                        ))
+                    }),
+                    other => Ok(other),
+                }
+            });
+        }
+        ("MIN" | "MAX", Some(field_type)) => Some(field_type.clone()),
+        ("SUM", Some(ResolvedFieldType::Scalar(Int | SmallInt | BigInt))) => {
+            Some(ResolvedFieldType::Scalar(BigInt))
+        }
+        (_, Some(ResolvedFieldType::Scalar(Int | SmallInt | BigInt | Float | Float4))) => {
+            Some(ResolvedFieldType::Scalar(Float))
+        }
+        _ => None,
+    };
+    parse_field_operators(aggregate, operators, result_type.as_ref())
+}
+
 fn having_column(table: &str, logical_to_db: &HashMap<String, String>, field: &str) -> Expr {
     if field == "_all" {
         return Expr::Star;
@@ -359,7 +412,13 @@ pub(crate) fn parse_having(
                 );
                 let operators = having_operators(filter_val, &format!("{}.{}", key, field))?;
                 ensure_aggregate_mode(agg_fn, key, field, &field_types, operators)?;
-                conditions.push(parse_field_operators(agg_expr, operators, None)?);
+                conditions.push(parse_aggregate_operators(
+                    agg_fn,
+                    field,
+                    agg_expr,
+                    operators,
+                    &field_types,
+                )?);
             }
             continue;
         }
@@ -384,7 +443,13 @@ pub(crate) fn parse_having(
                     let operators =
                         having_operators(filter_val, &format!("{}.{}", key, inner_key))?;
                     ensure_aggregate_mode(agg_fn, inner_key, key, &field_types, operators)?;
-                    nested.push(parse_field_operators(agg_expr, operators, None)?);
+                    nested.push(parse_aggregate_operators(
+                        agg_fn,
+                        key,
+                        agg_expr,
+                        operators,
+                        &field_types,
+                    )?);
                 }
                 None => {
                     nested.push(parse_field_operators(
