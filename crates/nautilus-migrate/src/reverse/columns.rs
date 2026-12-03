@@ -47,10 +47,7 @@ impl ChangeReverser<'_> {
                         .as_deref()
                         .map(|default| format!(" DEFAULT {}", default))
                         .unwrap_or_default();
-                    format!(
-                        "{}{not_null}{default_clause}",
-                        live_column.col_type.to_uppercase()
-                    )
+                    format!("{}{not_null}{default_clause}", live_column.col_type)
                 };
 
                 let mut statements = vec![format!(
@@ -110,7 +107,7 @@ impl ChangeReverser<'_> {
             "ALTER TABLE {} MODIFY COLUMN {} {}{}{}",
             self.quote_table(table),
             self.quote(column),
-            live_column.col_type.to_uppercase(),
+            live_column.col_type,
             not_null,
             auto_increment,
         )]

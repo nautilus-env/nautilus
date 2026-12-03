@@ -71,6 +71,48 @@ fn dropping_a_computed_column_preserves_its_expression_and_storage_in_down_sql()
 }
 
 #[test]
+fn mysql_down_sql_preserves_enum_labels_for_dropped_columns_and_tables() {
+    let provider = DatabaseProvider::Mysql;
+    let ddl = DdlGenerator::new(provider);
+    let target = common::parse("model Keep { id Int @id }").unwrap();
+    let table = TableName::new("Paint");
+    let live = common::make_live_schema(vec![LiveTable {
+        name: table.clone(),
+        columns: vec![LiveColumn {
+            name: "color".into(),
+            col_type: "enum('Blue','warm Red')".into(),
+            nullable: false,
+            default_value: Some("'Blue'".into()),
+            generated_expr: None,
+            computed_kind: None,
+            check_expr: None,
+            auto_increment: false,
+            self_updating: false,
+        }],
+        primary_key: vec![],
+        foreign_keys: vec![],
+        indexes: vec![],
+        check_constraints: vec![],
+    }]);
+
+    for change in [
+        Change::DroppedColumn {
+            table: table.clone(),
+            column: "color".into(),
+        },
+        Change::DroppedTable { name: table },
+    ] {
+        let applier = DiffApplier::new(provider, &ddl, &target, &live);
+        let migration = ApplyPlan::from_changes(provider, vec![applier.plan_for(&change).unwrap()])
+            .into_migration("drop_color".into());
+        assert!(
+            migration.down_sql[0]
+                .contains("`color` enum('Blue','warm Red') NOT NULL DEFAULT 'Blue'")
+        );
+    }
+}
+
+#[test]
 fn postgres_enum_plans_follow_the_order_of_mapped_labels() {
     let target = common::parse(
         r#"

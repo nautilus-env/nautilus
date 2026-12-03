@@ -30,8 +30,7 @@ pub(super) fn create_table_sql_from_live(
         let mut definition = if sqlite_inline_pk && is_pk {
             format!("{} INTEGER PRIMARY KEY AUTOINCREMENT", q(&col.name))
         } else {
-            let type_upper = col.col_type.to_uppercase();
-            let mut parts = vec![q(&col.name), type_upper];
+            let mut parts = vec![q(&col.name), col.col_type.clone()];
             if !col.nullable {
                 parts.push("NOT NULL".to_string());
             }
@@ -304,7 +303,7 @@ mod tests {
         let (sql, deferred) = ChangeReverser::new(DatabaseProvider::Sqlite, &live)
             .reverse(&change)
             .into_statement_groups();
-        assert!(sql[0].contains(r#""net amount" INTEGER NOT NULL CHECK ("net amount" >= 0)"#));
+        assert!(sql[0].contains(r#""net amount" integer NOT NULL CHECK ("net amount" >= 0)"#));
         assert!(sql[0].contains(r#"FOREIGN KEY ("net amount") REFERENCES "Parent" ("id") ON DELETE CASCADE ON UPDATE RESTRICT"#));
         assert!(deferred.is_empty());
     }
