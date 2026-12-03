@@ -3,7 +3,7 @@ mod common;
 use common::{call_rpc_json, call_rpc_response, sqlite_state};
 use nautilus_engine::EngineState;
 use nautilus_protocol::{
-    PROTOCOL_VERSION, ProtocolError, QUERY_AGGREGATE, QUERY_CREATE, QUERY_GROUP_BY,
+    PROTOCOL_VERSION, ProtocolError, QUERY_AGGREGATE, QUERY_CREATE, QUERY_FIND_MANY, QUERY_GROUP_BY,
 };
 use serde_json::json;
 
@@ -48,6 +48,46 @@ async fn seed_metrics(state: &EngineState) {
         )
         .await;
     }
+}
+
+#[tokio::test]
+async fn field_names_take_precedence_over_another_fields_column_alias() {
+    let schema = schema_source().replace("points_value", "bucket");
+    let (state, _temp_dir) = sqlite_state("overlapping-field-names", &schema).await;
+    seed_metrics(&state).await;
+
+    let rows = call_rpc_json(
+        &state,
+        QUERY_FIND_MANY,
+        json!({
+            "protocolVersion": PROTOCOL_VERSION,
+            "model": "Metric",
+            "args": {"orderBy": [{"bucket": "desc"}, {"id": "asc"}], "take": 1}
+        }),
+    )
+    .await;
+    assert_eq!(rows["data"][0]["metrics__metric_id"], 3);
+
+    let groups = call_rpc_json(
+        &state,
+        QUERY_GROUP_BY,
+        json!({
+            "protocolVersion": PROTOCOL_VERSION,
+            "model": "Metric",
+            "args": {
+                "by": ["bucket"], "orderBy": [{"bucket": "desc"}], "count": true,
+                "where": {"bucket": {"in": ["gold", "silver"]}}
+            }
+        }),
+    )
+    .await;
+    assert_eq!(
+        groups["data"],
+        json!([
+            {"bucket": "silver", "_count": {"_all": 2}},
+            {"bucket": "gold", "_count": {"_all": 2}}
+        ])
+    );
 }
 
 #[tokio::test]

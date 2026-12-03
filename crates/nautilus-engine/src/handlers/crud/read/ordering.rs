@@ -57,13 +57,9 @@ pub(super) fn resolve_order_target(
     field_path: &str,
 ) -> Result<ResolvedOrderTarget, ProtocolError> {
     let Some((parent_name, nested_name)) = field_path.split_once('.') else {
-        if model
-            .scalar_fields()
-            .find(|field| field.logical_name == field_path || field.db_name == field_path)
-            .is_some_and(|field| {
-                matches!(field.field_type, ResolvedFieldType::CompositeType { .. })
-            })
-        {
+        if crate::metadata::resolve_scalar_field(model, field_path).is_some_and(|field| {
+            matches!(field.field_type, ResolvedFieldType::CompositeType { .. })
+        }) {
             return Err(ProtocolError::InvalidFilter(format!(
                 "Composite field '{}' cannot be ordered directly; use '{}.<field>'",
                 field_path, field_path
@@ -77,10 +73,8 @@ pub(super) fn resolve_order_target(
         return Ok(ResolvedOrderTarget::Column(db_col));
     };
 
-    let parent_field = model
-        .scalar_fields()
-        .find(|field| field.logical_name == parent_name || field.db_name == parent_name)
-        .ok_or_else(|| {
+    let parent_field =
+        crate::metadata::resolve_scalar_field(model, parent_name).ok_or_else(|| {
             ProtocolError::InvalidFilter(format!("Unknown orderBy field '{}'", parent_name))
         })?;
 

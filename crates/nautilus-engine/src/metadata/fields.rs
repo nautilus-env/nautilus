@@ -111,37 +111,41 @@ impl PrimaryKeyFieldMetadata {
 }
 
 pub(crate) fn build_field_type_map(model: &ModelIr) -> FieldTypeMap {
-    model
-        .fields
-        .iter()
-        .filter(|field| !matches!(field.field_type, ResolvedFieldType::Relation(_)))
-        .flat_map(|field| {
-            let metadata = FilterFieldType {
-                field_type: field.field_type.clone(),
-                is_array: field.is_array,
-                stored_as_json: field.is_array
-                    && field.storage_strategy == Some(StorageStrategy::Json),
-            };
-            let mut entries = vec![(field.logical_name.clone(), metadata.clone())];
-            if field.db_name != field.logical_name {
-                entries.push((field.db_name.clone(), metadata));
-            }
-            entries
-        })
-        .collect()
+    let mut fields = FieldTypeMap::new();
+    for field in model.scalar_fields() {
+        let metadata = FilterFieldType {
+            field_type: field.field_type.clone(),
+            is_array: field.is_array,
+            stored_as_json: field.is_array && field.storage_strategy == Some(StorageStrategy::Json),
+        };
+        if field.db_name != field.logical_name {
+            fields
+                .entry(field.db_name.clone())
+                .or_insert_with(|| metadata.clone());
+        }
+        fields.insert(field.logical_name.clone(), metadata);
+    }
+    fields
 }
 
 pub(crate) fn build_logical_to_db_map(model: &ModelIr) -> HashMap<String, String> {
+    let mut columns = HashMap::new();
+    for field in model.scalar_fields() {
+        columns.insert(field.logical_name.clone(), field.db_name.clone());
+        if field.db_name != field.logical_name {
+            columns
+                .entry(field.db_name.clone())
+                .or_insert_with(|| field.db_name.clone());
+        }
+    }
+    columns
+}
+
+pub(crate) fn resolve_scalar_field<'a>(model: &'a ModelIr, name: &str) -> Option<&'a FieldIr> {
     model
-        .scalar_fields()
-        .flat_map(|field| {
-            let mut entries = vec![(field.logical_name.clone(), field.db_name.clone())];
-            if field.db_name != field.logical_name {
-                entries.push((field.db_name.clone(), field.db_name.clone()));
-            }
-            entries
-        })
-        .collect()
+        .find_field(name)
+        .filter(|field| !matches!(field.field_type, ResolvedFieldType::Relation(_)))
+        .or_else(|| model.scalar_fields().find(|field| field.db_name == name))
 }
 
 pub(crate) fn build_db_to_logical_map(model: &ModelIr) -> HashMap<String, String> {

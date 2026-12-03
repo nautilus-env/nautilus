@@ -147,10 +147,8 @@ pub(crate) fn aggregate_call(
         BOOLEAN_MAX_FUNCTION, BOOLEAN_MIN_FUNCTION, UUID_MAX_FUNCTION, UUID_MIN_FUNCTION,
     };
 
-    let scalar = model
-        .scalar_fields()
-        .find(|candidate| candidate.logical_name == field || candidate.db_name == field)
-        .and_then(|found| match found {
+    let scalar =
+        crate::metadata::resolve_scalar_field(model, field).and_then(|found| match found {
             FieldIr {
                 is_array: false,
                 field_type: ResolvedFieldType::Scalar(scalar),

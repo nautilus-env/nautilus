@@ -96,15 +96,12 @@ fn collect_agg_fields(
 
     let mut fields = Vec::new();
     for field_name in selected_aggregate_fields(value, agg_key)? {
-        let field = model
-            .scalar_fields()
-            .find(|field| field.logical_name == field_name || field.db_name == field_name)
-            .ok_or_else(|| {
-                ProtocolError::InvalidParams(format!(
-                    "{}: model '{}' has no field '{}'",
-                    agg_key, model.logical_name, field_name
-                ))
-            })?;
+        let field = crate::metadata::resolve_scalar_field(model, field_name).ok_or_else(|| {
+            ProtocolError::InvalidParams(format!(
+                "{}: model '{}' has no field '{}'",
+                agg_key, model.logical_name, field_name
+            ))
+        })?;
         if !domain.accepts(field) {
             return Err(ProtocolError::InvalidParams(format!(
                 "{} needs {} field, and '{}' is not one",
@@ -270,9 +267,7 @@ fn aggregate_hint(model: &ModelIr, agg_key: &str, field_name: &str) -> Option<Va
         return Some(ValueHint::Float);
     }
 
-    let field = model
-        .scalar_fields()
-        .find(|field| field.logical_name == field_name || field.db_name == field_name)?;
+    let field = crate::metadata::resolve_scalar_field(model, field_name)?;
 
     if agg_key != "sum" {
         return crate::metadata::field_value_hint(field, &HashMap::new(), false);
@@ -358,10 +353,14 @@ fn projection_hints(
     let mut hints: Vec<Option<ValueHint>> = by_fields
         .iter()
         .map(|field_name| {
+            let column = metadata
+                .logical_to_db()
+                .get(field_name)
+                .unwrap_or(field_name);
             metadata
                 .scalar_fields()
                 .iter()
-                .find(|field| field.logical_name() == field_name || field.db_name() == field_name)
+                .find(|field| field.db_name() == column)
                 .and_then(|field| field.hint())
         })
         .collect();
