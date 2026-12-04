@@ -1,5 +1,7 @@
 use anyhow::{Context, ensure};
-use nautilus_migrate::{Change, LiveSchema, Migration, MigrationFileStore, SchemaDiff};
+use nautilus_migrate::{
+    Change, LiveSchema, Migration, MigrationFileStore, MigrationSession, SchemaDiff,
+};
 
 use crate::context::MigrateContext;
 use crate::context::database::{detect_provider, resolve_db_url};
@@ -31,11 +33,10 @@ pub async fn run(
     } else {
         let sp = tui::spinner("Loading schema and connecting…");
         let ctx = MigrateContext::build(schema, database_url, migrations_dir, true).await?;
-        ctx.executor
-            .init()
-            .await
-            .context("Failed to initialise migration tracking table")?;
         tui::spinner_ok(sp, "Connected");
+
+        let mut session = ctx.lock().await?;
+        ensure_nothing_pending(&mut session, &ctx.store).await?;
 
         let sp = tui::spinner("Inspecting live schema…");
         let live = ctx
@@ -51,6 +52,7 @@ pub async fn run(
                 if live.tables.len() == 1 { "" } else { "s" },
             ),
         );
+        drop(session);
         (ctx.schema_ir, ctx.store, ctx.provider, live)
     };
 
@@ -133,6 +135,33 @@ pub async fn run(
     Ok(())
 }
 
+/// Refuse to diff while migration files wait to be applied: the database
+/// lacks their changes, so a new migration would repeat them.
+async fn ensure_nothing_pending(
+    session: &mut MigrationSession<'_>,
+    store: &MigrationFileStore,
+) -> anyhow::Result<()> {
+    let mut pending = Vec::new();
+    for name in store
+        .list_migration_names()
+        .context("Failed to list migration files")?
+    {
+        if !session
+            .is_applied(&name)
+            .await
+            .context("Failed to query migration status")?
+        {
+            pending.push(name);
+        }
+    }
+    ensure!(
+        pending.is_empty(),
+        "Pending migrations: [{}]. A new migration is computed against the database, which does not have their changes yet. Run `nautilus migrate apply` first, then generate again.",
+        pending.join(", "),
+    );
+    Ok(())
+}
+
 fn ensure_first_migration(store: &MigrationFileStore) -> anyhow::Result<()> {
     ensure!(
         store.list_migration_names()?.is_empty(),
@@ -179,7 +208,8 @@ fn sanitize_migration_label(label: Option<&str>) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::sanitize_migration_label;
+    use super::{run, sanitize_migration_label};
+    use crate::commands::migrate::apply;
 
     #[test]
     fn sanitize_migration_label_normalizes_for_portable_directory_names() {
@@ -190,5 +220,52 @@ mod tests {
         );
         assert_eq!(sanitize_migration_label(Some("___")), "auto");
         assert_eq!(sanitize_migration_label(None), "auto");
+    }
+
+    #[tokio::test]
+    async fn generate_refuses_while_a_migration_is_pending() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let schema_path = dir.path().join("schema.nautilus");
+        let db_path = dir.path().join("database.db");
+        let db_url = format!("{}?mode=rwc", crate::test_support::sqlite_url(&db_path));
+        let schema = || Some(schema_path.to_string_lossy().into_owned());
+        let url = || Some(db_url.replacen("sqlite:", "sqlite://", 1));
+        let write_schema = |fields: &str| {
+            std::fs::write(
+                &schema_path,
+                format!(
+                    r#"datasource db {{ provider = "sqlite" url = env("NAUTILUS_R149_URL") }}
+model Note {{ id Int @id {fields} }}
+"#
+                ),
+            )
+        };
+        let store = nautilus_migrate::MigrationFileStore::new(dir.path().join("migrations"));
+
+        write_schema("")?;
+        run(Some("first".into()), false, schema(), url(), None).await?;
+        let first = store.list_migration_names()?.remove(0);
+
+        write_schema("tag String?")?;
+        let error = run(Some("second".into()), false, schema(), url(), None)
+            .await
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains(&format!("Pending migrations: [{first}]")),
+            "{error}"
+        );
+        assert_eq!(store.list_migration_names()?, [first]);
+
+        apply::run(schema(), url(), None).await?;
+        run(Some("second".into()), false, schema(), url(), None).await?;
+        apply::run(schema(), url(), None).await?;
+
+        let pool = sqlx::SqlitePool::connect(&db_url).await?;
+        sqlx::query("INSERT INTO Note (id, tag) VALUES (1, 'kept')")
+            .execute(&pool)
+            .await?;
+        Ok(())
     }
 }

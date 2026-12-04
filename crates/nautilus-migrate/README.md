@@ -392,6 +392,7 @@ Both paths call the same `SchemaDiff::compute` + `DiffApplier::sql_for` logic in
 nautilus db push
 
 # Generate versioned migration files from current diff
+# (stops while a migration file is pending: apply it first)
 nautilus migrate generate <label> [--schema schema.nautilus]
 
 # Show applied / pending status of all migration files

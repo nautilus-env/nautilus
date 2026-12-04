@@ -86,7 +86,10 @@ nautilus migrate apply --schema schema.nautilus
 nautilus migrate status --schema schema.nautilus
 ```
 
-`migrate apply`, `migrate rollback`, `migrate resolve`, and `db push` share a per-database lock.
+`migrate generate` compares the schema with the database, so it stops while a
+migration file is still pending: apply it first.
+
+`migrate apply`, `migrate rollback`, `migrate resolve`, `migrate generate`, and `db push` share a per-database lock.
 Each command waits up to 10 seconds for the lock.
 For PostgreSQL and MySQL, use a direct connection or a session-mode pooler.
 Set `direct_url` if application traffic goes through a transaction-mode pooler.

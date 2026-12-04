@@ -943,6 +943,13 @@ has `orders_enums_by_declaration`.
   `1999-12-31T23:59:59.9999995Z` to `2000-01-01T00:00:00Z`, while later values
   were cut.
 
+- `migrate generate` stops while a migration file is pending and names it. It
+  compared the schema with a database that did not have the pending changes
+  yet, so the new migration repeated them: a table created by a pending
+  migration was written again as `CREATE TABLE IF NOT EXISTS`, a column added
+  to it since was never created while `migrate apply` reported the database up
+  to date, and rolling the new migration back dropped the table and its rows.
+
 - Generated Rust clients re-export `nautilus_core`, so consumers can import
   shared arguments such as `FindManyArgs` through the generated crate.
 
