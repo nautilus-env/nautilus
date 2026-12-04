@@ -243,7 +243,17 @@ fn expr_contains_column(expr: &Expr, expected: &nautilus_core::ColumnRef) -> boo
         Expr::CaseWhen { condition, then } => {
             expr_contains_column(condition, expected) || expr_contains_column(then, expected)
         }
-        Expr::CompositeField { .. } | Expr::Param(_) | Expr::Literal(_) | Expr::Star => false,
+        Expr::Case { operand, branches } => {
+            expr_contains_column(operand, expected)
+                || branches.iter().any(|(when, then)| {
+                    expr_contains_column(when, expected) || expr_contains_column(then, expected)
+                })
+        }
+        Expr::CompositeField { .. }
+        | Expr::Param(_)
+        | Expr::Literal(_)
+        | Expr::Integer(_)
+        | Expr::Star => false,
     }
 }
 
@@ -405,10 +415,18 @@ fn expr_contains_enum(expr: &Expr, expected_value: &str, expected_type: &str) ->
             expr_contains_enum(condition, expected_value, expected_type)
                 || expr_contains_enum(then, expected_value, expected_type)
         }
+        Expr::Case { operand, branches } => {
+            expr_contains_enum(operand, expected_value, expected_type)
+                || branches.iter().any(|(when, then)| {
+                    expr_contains_enum(when, expected_value, expected_type)
+                        || expr_contains_enum(then, expected_value, expected_type)
+                })
+        }
         Expr::Column(_)
         | Expr::CompositeField { .. }
         | Expr::Param(_)
         | Expr::Literal(_)
+        | Expr::Integer(_)
         | Expr::Star => false,
     }
 }
@@ -444,10 +462,18 @@ fn expr_contains_subquery_table(expr: &Expr, expected_table: &str) -> bool {
             expr_contains_subquery_table(condition, expected_table)
                 || expr_contains_subquery_table(then, expected_table)
         }
+        Expr::Case { operand, branches } => {
+            expr_contains_subquery_table(operand, expected_table)
+                || branches.iter().any(|(when, then)| {
+                    expr_contains_subquery_table(when, expected_table)
+                        || expr_contains_subquery_table(then, expected_table)
+                })
+        }
         Expr::Column(_)
         | Expr::CompositeField { .. }
         | Expr::Param(_)
         | Expr::Literal(_)
+        | Expr::Integer(_)
         | Expr::Star => false,
     }
 }
@@ -1128,7 +1154,13 @@ fn insensitive_mode_reaches_relation_filters_and_having() {
     let user = &ir.models["User"];
     let logical_to_db = crate::metadata::build_logical_to_db_map(user);
     let having = |having: serde_json::Value| {
-        super::ordering::parse_having(&having, user, &logical_to_db, &["email".to_string()])
+        super::ordering::parse_having(
+            &having,
+            user,
+            &logical_to_db,
+            &["email".to_string()],
+            super::EnumOrder::Ranked,
+        )
     };
     having(json!({ "_max": { "email": { "startsWith": "a", "mode": "insensitive" } } }))
         .expect("the _max of a String field is text");

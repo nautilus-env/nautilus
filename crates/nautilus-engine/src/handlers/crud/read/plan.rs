@@ -15,7 +15,7 @@ use nautilus_protocol::ProtocolError;
 use nautilus_schema::ir::ModelIr;
 
 use super::counts::{relation_count_column, relation_count_order};
-use super::ordering::{ResolvedOrderTarget, resolve_order_target};
+use super::ordering::{ResolvedOrderTarget, column_order_target, resolve_order_target};
 use crate::conversion::ValueHint;
 use crate::filter::{IncludeNode, QueryArgs, qualify_filter_columns};
 use crate::state::EngineState;
@@ -200,15 +200,19 @@ pub(super) fn build_find_many_plan(
         for column in &distinct {
             let db_col = logical_to_db
                 .get(column.as_str())
-                .cloned()
-                .unwrap_or_else(|| column.clone());
-            if !existing_order_cols.contains(db_col.as_str()) {
+                .map_or(column.as_str(), String::as_str);
+            if !existing_order_cols.contains(db_col) {
                 let dir = if backward {
                     OrderDir::Desc
                 } else {
                     OrderDir::Asc
                 };
-                builder = builder.order_by(ColumnRef::new(db_col), dir);
+                builder = match column_order_target(state, model, logical_to_db, column) {
+                    ResolvedOrderTarget::Column(db_col) => {
+                        builder.order_by(ColumnRef::new(db_col), dir)
+                    }
+                    ResolvedOrderTarget::Expr(expr) => builder.order_by_expr(expr, dir),
+                };
             }
         }
     }
@@ -387,7 +391,8 @@ fn resolved_projection(
 ///
 /// The values follow the order the dialect binds them in: the filter's, then
 /// the offset, which comes last in the statement because the ordering of a
-/// cacheable request names columns only.
+/// cacheable request binds no parameter: it names columns, or ranks an enum
+/// column against labels written into the text.
 pub(super) fn find_many_cache_request(
     state: &EngineState,
     model: &ModelIr,

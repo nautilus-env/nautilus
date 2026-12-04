@@ -467,6 +467,15 @@ pub(super) fn parse_operators(
                 "Operator '{op}' is only supported on String fields"
             )));
         }
+        if let Some(variants) = field_type
+            .zip(value.as_str())
+            .and_then(|(field_type, bound)| {
+                super::enum_order::variants_in_range(field_type, op, bound)
+            })
+        {
+            conditions.push(enum_range(&field_expr, &compared, variants, &operand)?);
+            continue;
+        }
 
         let condition = match op {
             // SQL equality against NULL is never true, so the null operand of
@@ -581,6 +590,29 @@ pub(super) fn parse_operators(
     }
 
     combine_conditions(conditions, BinaryOp::And)
+}
+
+/// A range operator on an enum, as the list of the variants it keeps: a
+/// comparison would follow the text of the labels on SQLite and MySQL rather
+/// than their declaration. The value of a NULL column stays unknown, as it is
+/// for a comparison, also when no variant is in range.
+fn enum_range(
+    field_expr: &Expr,
+    compared: &Expr,
+    variants: &[String],
+    operand: &dyn Fn(&JsonValue) -> Result<Expr, ProtocolError>,
+) -> Result<Expr, ProtocolError> {
+    if variants.is_empty() {
+        return Ok(Expr::case_when(
+            field_expr.clone().is_not_null(),
+            constant_predicate(false),
+        ));
+    }
+    let values = variants
+        .iter()
+        .map(|variant| operand(&JsonValue::String(variant.clone())))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(compared.clone().in_list(values))
 }
 
 /// The field types the pattern operators (`contains`, `startsWith`,

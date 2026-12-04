@@ -132,6 +132,17 @@ pub trait Dialect {
         true
     }
 
+    /// Whether the database orders the values of an enum column as the enum
+    /// declares them, in comparisons and `MIN`/`MAX` as well as in ORDER BY.
+    ///
+    /// A dialect that returns `false` has the engine order an enum value by
+    /// its position among the declared labels: SQLite stores the label as
+    /// text, and MySQL sorts an `ENUM` column by declaration but compares its
+    /// values, and takes their `MIN` and `MAX`, as text.
+    fn orders_enums_by_declaration(&self) -> bool {
+        false
+    }
+
     /// Whether a SELECT that skips `skip` rows binds its offset, so the pages
     /// of a listing share one statement text, rather than writing it into the
     /// text. A statement with a written-in offset cannot be replayed for

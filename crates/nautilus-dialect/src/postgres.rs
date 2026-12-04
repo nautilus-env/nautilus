@@ -34,6 +34,10 @@ impl Dialect for PostgresDialect {
         false
     }
 
+    fn orders_enums_by_declaration(&self) -> bool {
+        true
+    }
+
     fn numbers_placeholders(&self) -> bool {
         true
     }

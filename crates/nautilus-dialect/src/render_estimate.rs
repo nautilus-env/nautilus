@@ -381,6 +381,17 @@ fn estimate_expr_render(expr: &nautilus_core::Expr) -> RenderEstimate {
             estimate.merge(estimate_expr_render(then));
             estimate
         }
+        Expr::Case { operand, branches } => {
+            let mut estimate = RenderEstimate::new(9, 0);
+            estimate.merge(estimate_expr_render(operand));
+            for (when, then) in branches {
+                estimate.add_sql(12);
+                estimate.merge(estimate_expr_render(when));
+                estimate.merge(estimate_expr_render(then));
+            }
+            estimate
+        }
+        Expr::Integer(_) => RenderEstimate::new(20, 0),
         Expr::Star => RenderEstimate::new(1, 0),
     }
 }

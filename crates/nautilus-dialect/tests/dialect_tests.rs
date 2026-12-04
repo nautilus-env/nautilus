@@ -291,6 +291,45 @@ fn check_order_by(h: &Harness) {
     assert!(sql.params.is_empty(), "[{}]", h.name);
 }
 
+fn check_label_rank_orders_by_position(h: &Harness) {
+    let q = h.q;
+    let column = || Expr::qualified_column("items", "size");
+    let labels = ["S", r"m\'"];
+    let select = Select::from_table("items")
+        .computed(
+            Expr::label_at(
+                Expr::function_call("MIN", vec![Expr::label_rank(column(), &labels)]),
+                &labels,
+            ),
+            "smallest",
+        )
+        .order_by_expr(Expr::label_rank(column(), &labels), OrderDir::Desc)
+        .build()
+        .unwrap();
+    let sql = h.dialect.render_select(&select).unwrap();
+    let label = if h.name == "mysql" {
+        "_utf8mb4 X'6D5C27'"
+    } else {
+        r"'m\'''"
+    };
+    let rank = format!(
+        "CASE {}.{} WHEN 'S' THEN 0 WHEN {label} THEN 1 END",
+        q("items"),
+        q("size")
+    );
+    assert_eq!(
+        sql.text,
+        format!(
+            "SELECT (CASE MIN({rank}) WHEN 0 THEN 'S' WHEN 1 THEN {label} END) AS {} FROM {} ORDER BY {rank} DESC",
+            q("smallest"),
+            q("items"),
+        ),
+        "[{}]",
+        h.name
+    );
+    assert!(sql.params.is_empty(), "[{}]", h.name);
+}
+
 fn check_qualified_order_by_without_projection_alias(h: &Harness) {
     let q = h.q;
     let select = Select::from_table("users")
@@ -1675,6 +1714,13 @@ fn case_insensitive_where() {
 fn order_by() {
     for h in all_harnesses() {
         check_order_by(&h);
+    }
+}
+
+#[test]
+fn label_rank_orders_by_position() {
+    for h in all_harnesses() {
+        check_label_rank_orders_by_position(&h);
     }
 }
 

@@ -264,6 +264,12 @@ On PostgreSQL, an enum's `@@map("OrderStatus")` sets its exact database type
 name. Without `@@map`, Nautilus uses the lowercase form of the enum name.
 `db pull` adds this mapping when adopting an existing type with a different spelling.
 
+Enums sort in the order their variants are declared, on every provider: in
+`orderBy` and cursor pages, in `gt`, `gte`, `lt` and `lte` filters, and in
+`_min` and `_max`. SQLite and MySQL would compare the stored labels as text, so
+there a sort by an enum ranks each value by its position and does not use an
+index on the column.
+
 PostgreSQL also stores values that JSON cannot represent, and the clients read them as follows:
 
 - A `Float` NaN or infinity reads as a NaN or infinite float, separate from `NULL`.

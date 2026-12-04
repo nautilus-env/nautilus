@@ -159,6 +159,20 @@ macro_rules! render_expr_common_mut {
                 $render_expr($ctx, then.as_mut());
                 $ctx.sql.push_str(" ELSE NULL END");
             }
+            nautilus_core::Expr::Case { operand, branches } => {
+                $ctx.sql.push_str("CASE ");
+                $render_expr($ctx, operand.as_mut());
+                for (when, then) in branches.iter_mut() {
+                    $ctx.sql.push_str(" WHEN ");
+                    $render_expr($ctx, when);
+                    $ctx.sql.push_str(" THEN ");
+                    $render_expr($ctx, then);
+                }
+                $ctx.sql.push_str(" END");
+            }
+            nautilus_core::Expr::Integer(value) => {
+                let _ = std::fmt::Write::write_fmt(&mut $ctx.sql, format_args!("{value}"));
+            }
             nautilus_core::Expr::Star => {
                 $ctx.sql.push('*');
             }

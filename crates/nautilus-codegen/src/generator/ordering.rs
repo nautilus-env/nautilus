@@ -1,11 +1,14 @@
-//! Rust ordering methods for paths inside composite columns.
+//! Rust ordering methods for paths inside composite columns, and the ranks
+//! that sort enums by declaration where the database sorts them as text.
 
 use crate::extension_types::ExtensionRegistry;
 use crate::type_helpers::{
     is_orderable_composite_field, json_path_cast_variant, scalar_to_rust_type,
 };
 use heck::ToSnakeCase;
-use nautilus_schema::ir::{CompositeFieldIr, ModelIr, ResolvedFieldType, SchemaIr};
+use nautilus_schema::ir::{
+    CompositeFieldIr, DatabaseProvider, ModelIr, ResolvedFieldType, SchemaIr,
+};
 use serde::Serialize;
 use std::collections::HashSet;
 
@@ -18,6 +21,52 @@ pub(super) struct NestedOrderByFieldContext {
     json_key: String,
     json_cast: String,
     rust_type: String,
+    /// The variant names to rank an enum by, as the JSON of the composite
+    /// holds them, written as Rust string literals; empty when the field is
+    /// not ranked.
+    enum_names: Vec<String>,
+}
+
+/// An enum column of the model that a query sorts by its rank among
+/// `labels`, its database labels in declaration order written as Rust string
+/// literals.
+#[derive(Debug, Clone, Serialize)]
+pub(super) struct EnumOrderFieldContext {
+    db_name: String,
+    labels: Vec<String>,
+}
+
+/// Whether the schema's database sorts enum values as text: SQLite stores
+/// them as text, and MySQL compares an `ENUM` with a string as text. The
+/// generated client sorts them by rank there, as the engine does.
+fn ranks_enums(ir: &SchemaIr) -> bool {
+    ir.datasource
+        .as_ref()
+        .and_then(|datasource| datasource.provider.parse::<DatabaseProvider>().ok())
+        .is_some_and(|provider| provider != DatabaseProvider::Postgres)
+}
+
+pub(super) fn build_enum_order_fields(
+    model: &ModelIr,
+    ir: &SchemaIr,
+) -> Vec<EnumOrderFieldContext> {
+    if !ranks_enums(ir) {
+        return Vec::new();
+    }
+    model
+        .scalar_fields()
+        .filter(|field| !field.is_array)
+        .filter_map(|field| match &field.field_type {
+            ResolvedFieldType::Enum { variants, .. } => Some(EnumOrderFieldContext {
+                db_name: field.db_name.clone(),
+                labels: variants
+                    .iter()
+                    .map(|variant| format!("{:?}", field.field_type.enum_db_label(variant)))
+                    .collect(),
+            }),
+            _ => None,
+        })
+        .collect()
 }
 
 fn composite_field_rust_type(
@@ -39,6 +88,7 @@ pub(super) fn build_nested_order_by_fields(
 ) -> Vec<NestedOrderByFieldContext> {
     let mut fields = Vec::new();
     let mut used_methods = reserved_methods.clone();
+    let ranks_enums = ranks_enums(ir);
 
     for parent in model.scalar_fields() {
         if parent.is_array {
@@ -83,6 +133,13 @@ pub(super) fn build_nested_order_by_fields(
                 json_key: nested.logical_name.clone(),
                 json_cast: json_path_cast_variant(&nested.field_type).to_string(),
                 rust_type,
+                enum_names: match &nested.field_type {
+                    ResolvedFieldType::Enum { variants, .. } if ranks_enums => variants
+                        .iter()
+                        .map(|variant| format!("{variant:?}"))
+                        .collect(),
+                    _ => Vec::new(),
+                },
             });
         }
     }

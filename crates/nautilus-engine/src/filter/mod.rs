@@ -7,6 +7,7 @@
 //! `select` — plus the checks that span several of them.
 
 mod context;
+mod enum_order;
 mod include;
 mod json_args;
 mod ordering;
@@ -23,6 +24,7 @@ pub use types::{
 };
 
 pub(crate) use context::SchemaContext;
+pub(crate) use enum_order::EnumOrder;
 pub(crate) use include::{RELATION_COUNT_KEY, parse_omit};
 pub(crate) use json_args::ensure_known_arg_keys;
 pub(crate) use ordering::{

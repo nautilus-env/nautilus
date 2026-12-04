@@ -161,7 +161,10 @@ where
             for col in &distinct {
                 if !existing_cols.contains(col) {
                     let dir = if backward { OrderDir::Desc } else { OrderDir::Asc };
-                    builder = builder.order_by(col.clone(), dir);
+                    builder = match enum_order_expr(col) {
+                        Some(expr) => builder.order_by_expr(expr, dir),
+                        None => builder.order_by(col.clone(), dir),
+                    };
                 }
             }
         }
@@ -185,7 +188,9 @@ where
             } else {
                 order.direction
             };
-            if let Some(expr) = composite_order_expr(&order.column) {
+            if let Some(expr) = composite_order_expr(&order.column)
+                .or_else(|| enum_order_expr(&order.column))
+            {
                 builder = builder.order_by_expr(expr, dir);
             } else {
                 builder = builder.order_by(order.column, dir);
@@ -272,7 +277,10 @@ where
             for col in &distinct {
                 if !existing_cols.contains(col) {
                     let dir = if backward { OrderDir::Desc } else { OrderDir::Asc };
-                    builder = builder.order_by(col.clone(), dir);
+                    builder = match enum_order_expr(col) {
+                        Some(expr) => builder.order_by_expr(expr, dir),
+                        None => builder.order_by(col.clone(), dir),
+                    };
                 }
             }
         }
@@ -295,7 +303,9 @@ where
             } else {
                 order.direction
             };
-            if let Some(expr) = composite_order_expr(&order.column) {
+            if let Some(expr) = composite_order_expr(&order.column)
+                .or_else(|| enum_order_expr(&order.column))
+            {
                 builder = builder.order_by_expr(expr, dir);
             } else {
                 builder = builder.order_by(order.column, dir);

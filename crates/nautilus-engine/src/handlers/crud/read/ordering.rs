@@ -2,7 +2,8 @@
 //!
 //! An `orderBy` entry names either a column of the model or a single path into
 //! a composite field. Both spellings resolve here, so the planner only has to
-//! place the resulting term and pick its direction.
+//! place the resulting term and pick its direction. An enum sorts by
+//! declaration on every provider, see [`EnumOrder`].
 
 use std::collections::HashMap;
 
@@ -10,6 +11,7 @@ use nautilus_core::{Expr, JsonPathCast};
 use nautilus_protocol::ProtocolError;
 use nautilus_schema::ir::{CompositeFieldIr, ModelIr, ResolvedFieldType, ScalarType};
 
+use crate::filter::EnumOrder;
 use crate::state::EngineState;
 
 pub(super) enum ResolvedOrderTarget {
@@ -50,6 +52,30 @@ fn json_cast_for_nested_field(field: &CompositeFieldIr) -> JsonPathCast {
     }
 }
 
+/// The term that sorts the column of `model`'s field `field`: the column
+/// itself, or the rank of an enum the dialect does not order by declaration.
+pub(super) fn column_order_target(
+    state: &EngineState,
+    model: &ModelIr,
+    logical_to_db: &HashMap<String, String>,
+    field: &str,
+) -> ResolvedOrderTarget {
+    let db_col = logical_to_db
+        .get(field)
+        .cloned()
+        .unwrap_or_else(|| field.to_string());
+    let enum_order = EnumOrder::of(state.dialect());
+    match crate::metadata::resolve_scalar_field(model, field)
+        .filter(|found| !found.is_array && enum_order.ranks(&found.field_type))
+    {
+        Some(found) => ResolvedOrderTarget::Expr(enum_order.sort_key(
+            &found.field_type,
+            Expr::qualified_column(&model.db_name, db_col),
+        )),
+        None => ResolvedOrderTarget::Column(db_col),
+    }
+}
+
 pub(super) fn resolve_order_target(
     state: &EngineState,
     model: &ModelIr,
@@ -66,11 +92,7 @@ pub(super) fn resolve_order_target(
             )));
         }
 
-        let db_col = logical_to_db
-            .get(field_path)
-            .cloned()
-            .unwrap_or_else(|| field_path.to_string());
-        return Ok(ResolvedOrderTarget::Column(db_col));
+        return Ok(column_order_target(state, model, logical_to_db, field_path));
     };
 
     let parent_field =
@@ -120,11 +142,16 @@ pub(super) fn resolve_order_target(
         )));
     }
 
-    Ok(ResolvedOrderTarget::Expr(Expr::composite_field(
-        model.db_name.clone(),
-        parent_field.db_name.clone(),
-        nested_field.db_name.clone(),
-        nested_field.logical_name.clone(),
-        json_cast_for_nested_field(nested_field),
-    )))
+    Ok(ResolvedOrderTarget::Expr(
+        EnumOrder::of(state.dialect()).json_sort_key(
+            &nested_field.field_type,
+            Expr::composite_field(
+                model.db_name.clone(),
+                parent_field.db_name.clone(),
+                nested_field.db_name.clone(),
+                nested_field.logical_name.clone(),
+                json_cast_for_nested_field(nested_field),
+            ),
+        ),
+    ))
 }

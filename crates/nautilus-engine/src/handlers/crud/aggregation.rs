@@ -15,7 +15,8 @@ use nautilus_connector::Row;
 
 use crate::conversion::{ValueHint, data_result};
 use crate::filter::{
-    aggregate_call, parse_group_by_order_by, parse_having, parse_int, qualify_filter_columns,
+    EnumOrder, aggregate_call, parse_group_by_order_by, parse_having, parse_int,
+    qualify_filter_columns,
 };
 use crate::handlers::{get_model_or_error, parse_params};
 use crate::state::EngineState;
@@ -152,6 +153,7 @@ pub(super) async fn execute_group_by_rows(
     let logical_to_db = metadata.logical_to_db();
     let relation_map = state.relation_map_for_model(model)?;
     let args = params.args.as_ref();
+    let enum_order = EnumOrder::of(state.dialect());
 
     ensure_aggregate_arg_keys(args, "groupBy", &GROUP_BY_ARG_KEYS)?;
 
@@ -194,16 +196,16 @@ pub(super) async fn execute_group_by_rows(
 
     let having_expr = args
         .and_then(|value| value.get("having"))
-        .map(|value| parse_having(value, model, logical_to_db, &by_fields))
+        .map(|value| parse_having(value, model, logical_to_db, &by_fields, enum_order))
         .transpose()?;
 
     let group_orders = args
         .and_then(|value| value.get("orderBy"))
-        .map(|value| parse_group_by_order_by(value, model, logical_to_db, &by_fields))
+        .map(|value| parse_group_by_order_by(value, model, logical_to_db, &by_fields, enum_order))
         .transpose()?
         .unwrap_or_default();
 
-    let aggregate_items = build_aggregate_items(model, args, logical_to_db)?;
+    let aggregate_items = build_aggregate_items(model, args, logical_to_db, enum_order)?;
     let row_hints = projection_hints(metadata, &by_fields, &aggregate_items);
 
     let select = build_group_by_select(GroupBySelect {
@@ -296,6 +298,7 @@ fn build_aggregate_items(
     model: &ModelIr,
     args: Option<&serde_json::Value>,
     logical_to_db: &HashMap<String, String>,
+    enum_order: EnumOrder,
 ) -> Result<Vec<(String, Expr, Option<ValueHint>)>, ProtocolError> {
     let mut items: Vec<(String, Expr, Option<ValueHint>)> = Vec::new();
 
@@ -343,6 +346,7 @@ fn build_aggregate_items(
                     model,
                     &field,
                     aggregate_column(model, logical_to_db, &field),
+                    enum_order,
                 ),
                 aggregate_hint(model, agg_key, &field),
             ));
@@ -563,7 +567,8 @@ async fn execute_aggregate_rows(
 
     ensure_aggregate_arg_keys(args, "aggregate", &AGGREGATE_ARG_KEYS)?;
 
-    let aggregate_items = build_aggregate_items(model, args, logical_to_db)?;
+    let aggregate_items =
+        build_aggregate_items(model, args, logical_to_db, EnumOrder::of(state.dialect()))?;
     if aggregate_items.is_empty() {
         return Err(ProtocolError::InvalidParams(
             "aggregate requires at least one of count, avg, sum, min, max".to_string(),

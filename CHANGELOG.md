@@ -550,6 +550,24 @@ The PyPI packages and generated Python clients require Python 3.11 or later.
 Generated client types use `Never`, `Required`, and `NotRequired` from the
 standard library's `typing` module.
 
+### ⚠️ Breaking — enums sort by declaration
+
+An enum now sorts in the order its variants are declared on every provider,
+as it already did on PostgreSQL: in `orderBy`, cursor pages, `distinct`,
+`groupBy`, `gt`, `gte`, `lt` and `lte`, `_min`, `_max` and `having`, and as a
+field of a composite type. SQLite sorted and compared the label stored in the
+column as text, so an `@map` label moved its variant. MySQL sorted an `ENUM`
+column by declaration but compared its values, and took their `MIN` and `MAX`,
+as text in the column's collation: `{ gt: "MEDIUM" }` matched by spelling, and
+the pages of a cursor ordered by an enum returned earlier rows again without
+end. On SQLite and MySQL a sort by an enum now ranks each value by its
+position, which an index on the column does not serve; a range filter on an
+enum becomes an `in` over the variants in range on every provider.
+**Regenerate Rust clients**: their direct path sorts the same way. For crates
+that depend on Nautilus directly, `Expr` has `Case` and `Integer` variants,
+built by `Expr::label_rank` and `Expr::label_at` among others, and `Dialect`
+has `orders_enums_by_declaration`.
+
 ### Added
 
 - **Find references, rename, outline and folding in the editor.** The

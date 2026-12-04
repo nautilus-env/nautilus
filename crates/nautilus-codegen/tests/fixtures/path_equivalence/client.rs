@@ -45,6 +45,45 @@ async fn mapped_enum_values_agree_in_direct_and_embedded_modes() {
     }
 }
 
+/// The labels of `Delivery` sort as text in another order than the
+/// declaration (`LOST`, `SENT`, `in transit`); every path sorts and pages by
+/// the declaration.
+#[tokio::test]
+async fn enums_sort_by_declaration_in_every_mode() {
+    use nautilus_client::{Delivery, Shipment, ShipmentCreateInput};
+
+    for mode in [EngineMode::Auto, EngineMode::Always, EngineMode::Never] {
+        let (_state, client, _dir) = fixture().await;
+        let client = client.with_engine_mode(mode);
+        let shipments = Shipment::nautilus(&client);
+        for (id, status) in [(1, Delivery::LOST), (2, Delivery::READY), (3, Delivery::SENT), (4, Delivery::READY)] {
+            shipments.create(ShipmentCreateInput {
+                id: Some(id),
+                status: Some(status),
+                history: Some(vec![]),
+            }).await.unwrap();
+        }
+        let ids = |rows: Vec<Shipment>| rows.into_iter().map(|row| row.id).collect::<Vec<_>>();
+        let ascending = shipments.find_many(FindManyArgs {
+            order_by: vec![Shipment::status().asc(), Shipment::id().asc()],
+            ..Default::default()
+        }).await.unwrap();
+        assert_eq!(ids(ascending), [2, 4, 3, 1], "{mode:?}");
+        let descending = shipments.find_many(FindManyArgs {
+            order_by: vec![Shipment::status().desc(), Shipment::id().asc()],
+            ..Default::default()
+        }).await.unwrap();
+        assert_eq!(ids(descending), [1, 3, 2, 4], "{mode:?}");
+        let page = shipments.find_many(FindManyArgs {
+            order_by: vec![Shipment::status().asc(), Shipment::id().asc()],
+            cursor: Some([("id".to_string(), nautilus_core::Value::I32(4))].into()),
+            take: Some(2),
+            ..Default::default()
+        }).await.unwrap();
+        assert_eq!(ids(page), [4, 3], "{mode:?}");
+    }
+}
+
 #[tokio::test]
 async fn generated_mutations_preserve_values_and_upsert_return_data_in_every_mode() {
     let mut transcripts = Vec::new();

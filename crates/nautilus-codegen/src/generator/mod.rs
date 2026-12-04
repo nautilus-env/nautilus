@@ -9,7 +9,7 @@ use tera::Context;
 
 use fields::build_scalar_fields;
 use keys::{build_pk_fields, build_single_record_constraints, build_vector_fields};
-use ordering::build_nested_order_by_fields;
+use ordering::{build_enum_order_fields, build_nested_order_by_fields};
 use relations::{
     build_nested_writes, build_relation_fields, build_relations, nested_write_imports,
 };
@@ -128,6 +128,7 @@ fn model_context(
     context.insert("numeric_fields", &fields.numeric);
     context.insert("min_max_fields", &fields.min_max);
     context.insert("nested_order_by_fields", &nested_order_by_fields);
+    context.insert("enum_order_fields", &build_enum_order_fields(model, ir));
     context.insert("has_numeric_fields", &!fields.numeric.is_empty());
     context.insert("has_min_max_fields", &!fields.min_max.is_empty());
     context.insert("is_async", &is_async);

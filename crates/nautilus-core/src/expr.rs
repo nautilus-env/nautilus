@@ -292,6 +292,16 @@ pub enum Expr {
         /// The THEN result.
         then: Box<Expr>,
     },
+    /// `CASE operand WHEN w1 THEN r1 … END`: the result of the first branch
+    /// whose value equals `operand`, or NULL when none does.
+    Case {
+        /// The value the branches are matched against.
+        operand: Box<Expr>,
+        /// `(WHEN value, THEN result)` pairs, tried in order.
+        branches: Vec<(Expr, Expr)>,
+    },
+    /// An integer written into the SQL text rather than bound.
+    Integer(i64),
     /// SQL wildcard `*` — used inside aggregate functions like `COUNT(*)`.
     Star,
 }
@@ -779,6 +789,60 @@ impl Expr {
         }
     }
 
+    /// Creates a `CASE operand WHEN … THEN … END` expression from its
+    /// `(WHEN value, THEN result)` branches.
+    pub fn case(operand: Expr, branches: Vec<(Expr, Expr)>) -> Self {
+        Expr::Case {
+            operand: Box::new(operand),
+            branches,
+        }
+    }
+
+    /// Creates an integer written into the SQL text.
+    pub fn integer(value: i64) -> Self {
+        Expr::Integer(value)
+    }
+
+    /// The position of `value` among `labels`, from 0, or NULL when it is
+    /// none of them: `CASE value WHEN 'a' THEN 0 WHEN 'b' THEN 1 … END`.
+    ///
+    /// Sorting by it orders the labels as `labels` lists them, whatever order
+    /// the database gives their text: it orders an enum by declaration where
+    /// the database compares its values as text.
+    pub fn label_rank(value: Expr, labels: &[&str]) -> Self {
+        Self::case(
+            value,
+            labels
+                .iter()
+                .zip(0_i64..)
+                .map(|(label, position)| {
+                    (
+                        Expr::Literal(LiteralSql::trusted(*label)),
+                        Expr::integer(position),
+                    )
+                })
+                .collect(),
+        )
+    }
+
+    /// The label at position `rank` among `labels`, the inverse of
+    /// [`Expr::label_rank`].
+    pub fn label_at(rank: Expr, labels: &[&str]) -> Self {
+        Self::case(
+            rank,
+            labels
+                .iter()
+                .zip(0_i64..)
+                .map(|(label, position)| {
+                    (
+                        Expr::integer(position),
+                        Expr::Literal(LiteralSql::trusted(*label)),
+                    )
+                })
+                .collect(),
+        )
+    }
+
     /// Creates the SQL wildcard `*` (for use in `COUNT(*)`).
     pub fn star() -> Self {
         Expr::Star
@@ -822,6 +886,13 @@ impl Expr {
             Expr::Not(inner) | Expr::IsNull(inner) | Expr::IsNotNull(inner) => {
                 inner.requalify_table(table, alias);
             }
+            Expr::Case { operand, branches } => {
+                operand.requalify_table(table, alias);
+                for (when, then) in branches {
+                    when.requalify_table(table, alias);
+                    then.requalify_table(table, alias);
+                }
+            }
             Expr::FunctionCall { args: items, .. } | Expr::List(items) => {
                 for item in items {
                     item.requalify_table(table, alias);
@@ -844,7 +915,7 @@ impl Expr {
                     relation.parent_table = alias.to_string();
                 }
             }
-            Expr::Param(_) | Expr::Literal(_) | Expr::Star => {}
+            Expr::Param(_) | Expr::Literal(_) | Expr::Integer(_) | Expr::Star => {}
         }
     }
 }

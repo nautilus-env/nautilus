@@ -7,6 +7,18 @@ fn composite_order_expr(
     }
     match column.name() {
 {%- for field in nested_order_by_fields %}
+{%- if field.enum_names %}
+        "{{ field.path }}" => Some(nautilus_core::Expr::label_rank(
+            nautilus_core::Expr::composite_field(
+                "{{ table_name }}",
+                "{{ field.parent_db_name }}",
+                "{{ field.field_db_name }}",
+                "{{ field.json_key }}",
+                nautilus_core::JsonPathCast::{{ field.json_cast }},
+            ),
+            &[{{ field.enum_names | join(sep=", ") }}],
+        )),
+{%- else %}
         "{{ field.path }}" => Some(nautilus_core::Expr::composite_field(
             "{{ table_name }}",
             "{{ field.parent_db_name }}",
@@ -14,9 +26,32 @@ fn composite_order_expr(
             "{{ field.json_key }}",
             nautilus_core::JsonPathCast::{{ field.json_cast }},
         )),
+{%- endif %}
 {%- endfor %}
         _ => None,
     }
+}
+
+/// Sort an enum column by declaration: the database would sort its labels as
+/// text, so the column sorts by the rank of its label instead.
+fn enum_order_expr({% if enum_order_fields %}column{% else %}_column{% endif %}: &nautilus_core::ColumnRef) -> Option<nautilus_core::Expr> {
+{%- if enum_order_fields %}
+    if column.table().is_some_and(|table| table != "{{ table_name }}") {
+        return None;
+    }
+    let labels: &[&str] = match column.name() {
+{%- for field in enum_order_fields %}
+        "{{ field.db_name }}" => &[{{ field.labels | join(sep=", ") }}],
+{%- endfor %}
+        _ => return None,
+    };
+    Some(nautilus_core::Expr::label_rank(
+        nautilus_core::Expr::qualified_column("{{ table_name }}", column.name()),
+        labels,
+    ))
+{%- else %}
+    None
+{%- endif %}
 }
 
 /// Resolve a `nearest.field` reference to the pgvector column it names,

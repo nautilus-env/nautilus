@@ -9,8 +9,9 @@ use rust_decimal::prelude::ToPrimitive;
 
 use nautilus_core::{BinaryOp, ColumnRef, Expr, OrderBy, OrderDir, Value};
 use nautilus_protocol::ProtocolError;
-use nautilus_schema::ir::{FieldIr, ModelIr, ResolvedFieldType, ScalarType};
+use nautilus_schema::ir::{ModelIr, ResolvedFieldType, ScalarType};
 
+use super::enum_order::EnumOrder;
 use super::include::RELATION_COUNT_KEY;
 use super::types::{FieldTypeMap, RelationMap};
 use super::where_filter::{combine_conditions, folds_case, parse_field_operators, parse_operators};
@@ -139,26 +140,30 @@ pub(crate) enum GroupByOrderItem {
 ///
 /// PostgreSQL orders `uuid` and `boolean` values but has no `min` or `max` for
 /// either, so on those fields `MIN` and `MAX` become markers that each dialect
-/// renders for its database.
+/// renders for its database. On an enum they take the extreme by declaration
+/// order, see [`EnumOrder::extreme`].
 pub(crate) fn aggregate_call(
     agg_fn: &'static str,
     model: &ModelIr,
     field: &str,
     column: Expr,
+    enum_order: EnumOrder,
 ) -> Expr {
     use nautilus_core::expr::{
         BOOLEAN_MAX_FUNCTION, BOOLEAN_MIN_FUNCTION, UUID_MAX_FUNCTION, UUID_MIN_FUNCTION,
     };
 
-    let scalar =
-        crate::metadata::resolve_scalar_field(model, field).and_then(|found| match found {
-            FieldIr {
-                is_array: false,
-                field_type: ResolvedFieldType::Scalar(scalar),
-                ..
-            } => Some(scalar),
-            _ => None,
-        });
+    let found = crate::metadata::resolve_scalar_field(model, field).filter(|found| !found.is_array);
+    if matches!(agg_fn, "MIN" | "MAX")
+        && let Some(found) = found
+        && let Some(extreme) = enum_order.extreme(agg_fn, &found.field_type, &column)
+    {
+        return extreme;
+    }
+    let scalar = found.and_then(|found| match &found.field_type {
+        ResolvedFieldType::Scalar(scalar) => Some(scalar),
+        _ => None,
+    });
     let name = match (agg_fn, scalar) {
         ("MIN", Some(ScalarType::Uuid)) => UUID_MIN_FUNCTION,
         ("MAX", Some(ScalarType::Uuid)) => UUID_MAX_FUNCTION,
@@ -169,11 +174,32 @@ pub(crate) fn aggregate_call(
     Expr::function_call(name, vec![column])
 }
 
+/// The term a groupBy `orderBy` on an aggregate sorts by: [`aggregate_call`],
+/// except that the `MIN` or `MAX` of an enum the query ranks sorts by its rank,
+/// not by the label it stands for.
+fn aggregate_order(
+    agg_fn: &'static str,
+    model: &ModelIr,
+    field: &str,
+    column: Expr,
+    enum_order: EnumOrder,
+) -> Expr {
+    if matches!(agg_fn, "MIN" | "MAX")
+        && let Some(found) = crate::metadata::resolve_scalar_field(model, field)
+        && !found.is_array
+        && enum_order.ranks(&found.field_type)
+    {
+        return Expr::function_call(agg_fn, vec![enum_order.sort_key(&found.field_type, column)]);
+    }
+    aggregate_call(agg_fn, model, field, column, enum_order)
+}
+
 pub(crate) fn parse_group_by_order_by(
     order_value: &JsonValue,
     model: &ModelIr,
     logical_to_db: &HashMap<String, String>,
     by_fields: &[String],
+    enum_order: EnumOrder,
 ) -> Result<Vec<GroupByOrderItem>, ProtocolError> {
     let table = model.db_name.as_str();
     let field_types = crate::metadata::build_field_type_map(model);
@@ -221,7 +247,7 @@ pub(crate) fn parse_group_by_order_by(
                                 .unwrap_or_else(|| field.clone());
                             Expr::qualified_column(table, db_col)
                         };
-                        let agg_expr = aggregate_call(agg_fn, model, field, agg_arg);
+                        let agg_expr = aggregate_order(agg_fn, model, field, agg_arg, enum_order);
                         orders.push(GroupByOrderItem::Expr(agg_expr, dir));
                     }
                 }
@@ -242,10 +268,22 @@ pub(crate) fn parse_group_by_order_by(
                         )
                     })?;
                     let dir = parse_order_dir(dir_str)?;
-                    orders.push(GroupByOrderItem::Column(OrderBy::new(
-                        ColumnRef::qualified(table, db_col),
-                        dir,
-                    )));
+                    match field_types
+                        .get(key)
+                        .filter(|field| !field.is_array && enum_order.ranks(&field.field_type))
+                    {
+                        Some(field) => orders.push(GroupByOrderItem::Expr(
+                            enum_order.sort_key(
+                                &field.field_type,
+                                Expr::qualified_column(table, db_col.clone()),
+                            ),
+                            dir,
+                        )),
+                        None => orders.push(GroupByOrderItem::Column(OrderBy::new(
+                            ColumnRef::qualified(table, db_col),
+                            dir,
+                        ))),
+                    }
                 }
             }
         }
@@ -421,6 +459,7 @@ pub(crate) fn parse_having(
     model: &ModelIr,
     logical_to_db: &HashMap<String, String>,
     by_fields: &[String],
+    enum_order: EnumOrder,
 ) -> Result<Expr, ProtocolError> {
     let table = model.db_name.as_str();
     let field_types = crate::metadata::build_field_type_map(model);
@@ -442,6 +481,7 @@ pub(crate) fn parse_having(
                     model,
                     field,
                     having_column(table, logical_to_db, field),
+                    enum_order,
                 );
                 let operators = having_operators(filter_val, &format!("{}.{}", key, field))?;
                 ensure_aggregate_mode(agg_fn, key, field, &field_types, operators)?;
@@ -466,7 +506,7 @@ pub(crate) fn parse_having(
             match having_aggregate_fn(inner_key) {
                 Some(agg_fn) => {
                     validate_aggregate_field(model, &field_types, key, agg_fn, "having aggregate")?;
-                    let agg_expr = aggregate_call(agg_fn, model, key, column.clone());
+                    let agg_expr = aggregate_call(agg_fn, model, key, column.clone(), enum_order);
                     let operators =
                         having_operators(filter_val, &format!("{}.{}", key, inner_key))?;
                     ensure_aggregate_mode(agg_fn, inner_key, key, &field_types, operators)?;

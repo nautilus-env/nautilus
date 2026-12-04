@@ -1977,6 +1977,12 @@ fn composite_order_expr(
     }
 }
 
+/// Sort an enum column by declaration: the database would sort its labels as
+/// text, so the column sorts by the rank of its label instead.
+fn enum_order_expr(_column: &nautilus_core::ColumnRef) -> Option<nautilus_core::Expr> {
+    None
+}
+
 /// Resolve a `nearest.field` reference to the pgvector column it names,
 /// accepting the logical name and the database column.
 fn vector_distance_column(_field: &str) -> Option<nautilus_core::ColumnRef> {
@@ -2190,7 +2196,10 @@ where
             for col in &distinct {
                 if !existing_cols.contains(col) {
                     let dir = if backward { OrderDir::Desc } else { OrderDir::Asc };
-                    builder = builder.order_by(col.clone(), dir);
+                    builder = match enum_order_expr(col) {
+                        Some(expr) => builder.order_by_expr(expr, dir),
+                        None => builder.order_by(col.clone(), dir),
+                    };
                 }
             }
         }
@@ -2214,7 +2223,9 @@ where
             } else {
                 order.direction
             };
-            if let Some(expr) = composite_order_expr(&order.column) {
+            if let Some(expr) = composite_order_expr(&order.column)
+                .or_else(|| enum_order_expr(&order.column))
+            {
                 builder = builder.order_by_expr(expr, dir);
             } else {
                 builder = builder.order_by(order.column, dir);
@@ -2299,7 +2310,10 @@ where
             for col in &distinct {
                 if !existing_cols.contains(col) {
                     let dir = if backward { OrderDir::Desc } else { OrderDir::Asc };
-                    builder = builder.order_by(col.clone(), dir);
+                    builder = match enum_order_expr(col) {
+                        Some(expr) => builder.order_by_expr(expr, dir),
+                        None => builder.order_by(col.clone(), dir),
+                    };
                 }
             }
         }
@@ -2322,7 +2336,9 @@ where
             } else {
                 order.direction
             };
-            if let Some(expr) = composite_order_expr(&order.column) {
+            if let Some(expr) = composite_order_expr(&order.column)
+                .or_else(|| enum_order_expr(&order.column))
+            {
                 builder = builder.order_by_expr(expr, dir);
             } else {
                 builder = builder.order_by(order.column, dir);
