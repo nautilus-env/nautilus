@@ -115,14 +115,22 @@ impl ProviderStrategy {
     }
 
     pub(crate) fn drop_index_sql(&self, table: &TableName, name: &str) -> String {
-        let name = self.provider.quote_identifier(name);
         match self.provider {
-            DatabaseProvider::Postgres | DatabaseProvider::Sqlite => {
-                format!("DROP INDEX IF EXISTS {}", name)
+            DatabaseProvider::Postgres => format!(
+                "DROP INDEX IF EXISTS {}",
+                self.quote_table(&TableName::with_schema(table.schema(), name)),
+            ),
+            DatabaseProvider::Sqlite => {
+                format!(
+                    "DROP INDEX IF EXISTS {}",
+                    self.provider.quote_identifier(name)
+                )
             }
-            DatabaseProvider::Mysql => {
-                format!("DROP INDEX {} ON {}", name, self.quote_table(table))
-            }
+            DatabaseProvider::Mysql => format!(
+                "DROP INDEX {} ON {}",
+                self.provider.quote_identifier(name),
+                self.quote_table(table),
+            ),
         }
     }
 }

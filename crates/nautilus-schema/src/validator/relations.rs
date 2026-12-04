@@ -28,6 +28,43 @@ fn are_ends_of_a_self_relation(sharing: &[&RelationSlot], model: &ModelDecl, tar
     many_to_many || owning == 1
 }
 
+fn foreign_key_types_match(local: &FieldDecl, referenced: &FieldDecl, mysql: bool) -> bool {
+    use FieldType::Decimal;
+    use FieldType::{BigInt, Char, Citext, Int, SmallInt, String, VarChar};
+
+    if local.is_array() != referenced.is_array() {
+        return false;
+    }
+    let types = (&local.field_type, &referenced.field_type);
+    types.0 == types.1
+        || matches!(
+            types,
+            (
+                String | Char { .. } | VarChar { .. } | Citext,
+                String | Char { .. } | VarChar { .. } | Citext
+            )
+        )
+        || (!mysql
+            && matches!(
+                types,
+                (Int | BigInt | SmallInt, Int | BigInt | SmallInt)
+                    | (Decimal { .. }, Decimal { .. })
+            ))
+}
+
+fn foreign_key_is_unique(model: &ModelDecl, fields: &[Ident]) -> bool {
+    let key_uses = |name: &str| fields.iter().any(|field| field.value == name);
+    model.fields.iter().any(|field| {
+        key_uses(&field.name.value)
+            && (field.find_attribute("id").is_some() || field.find_attribute("unique").is_some())
+    }) || model.attributes.iter().any(|attr| match attr {
+        ModelAttribute::Id(key) | ModelAttribute::Unique(key) => {
+            !key.is_empty() && key.iter().all(|field| key_uses(&field.value))
+        }
+        _ => false,
+    })
+}
+
 impl SchemaValidator<'_> {
     pub(super) fn validate_relations(&mut self) {
         let models: Vec<_> = self.schema.models().cloned().collect();
@@ -38,6 +75,7 @@ impl SchemaValidator<'_> {
 
     pub(super) fn validate_model_relations(&mut self, model: &ModelDecl) {
         let mut relations_to_models: HashMap<String, Vec<RelationSlot>> = HashMap::new();
+        let mysql = self.schema.datasource().and_then(|ds| ds.provider()) == Some("mysql");
 
         for field in &model.fields {
             for attr in &field.attributes {
@@ -114,6 +152,15 @@ impl SchemaValidator<'_> {
                 let (Some(fk_fields), Some(ref_fields)) = (fields, references) else {
                     continue;
                 };
+                if mysql && [on_delete, on_update].contains(&&Some(ReferentialAction::SetDefault)) {
+                    self.errors.push_back(SchemaError::Validation(
+                        format!(
+                            "Relation '{}' uses SetDefault, which MySQL InnoDB does not support",
+                            field.name.value
+                        ),
+                        field.span,
+                    ));
+                }
                 if fk_fields.len() != ref_fields.len() {
                     self.errors.push_back(SchemaError::Validation(
                         format!(
@@ -169,6 +216,22 @@ impl SchemaValidator<'_> {
                     continue;
                 }
 
+                for (fk, reference) in fk_fields.iter().zip(ref_fields) {
+                    if let (Some(local), Some(referenced)) = (
+                        model.find_field(&fk.value),
+                        target_model_decl.find_field(&reference.value),
+                    ) && !foreign_key_types_match(local, referenced, mysql)
+                    {
+                        self.errors.push_back(SchemaError::Validation(
+                            format!(
+                                "Foreign key '{}.{}' has type {}, incompatible with '{}.{}' of type {}",
+                                model.name.value, fk.value, local.field_type,
+                                target_model, reference.value, referenced.field_type
+                            ),
+                            fk.span,
+                        ));
+                    }
+                }
                 self.validate_referenced_fields_are_unique(
                     &target_model_decl,
                     ref_fields,
@@ -243,7 +306,7 @@ impl SchemaValidator<'_> {
                         continue;
                     };
 
-                    let (Some(_), Some(_)) = (fields, references) else {
+                    let (Some(foreign_keys), Some(_)) = (fields, references) else {
                         continue;
                     };
 
@@ -324,6 +387,20 @@ impl SchemaValidator<'_> {
                     }
 
                     let back_field = matching_back_relations[0];
+                    if !back_field.is_array()
+                        && !model.is_view
+                        && !target_model_decl.is_view
+                        && !model.is_ignored()
+                        && !foreign_key_is_unique(model, foreign_keys)
+                    {
+                        self.errors.push_back(SchemaError::Validation(
+                            format!(
+                                "One-to-one relation '{}.{}' requires a unique constraint on its foreign-key fields",
+                                model.name.value, field.name.value
+                            ),
+                            field.span,
+                        ));
+                    }
                     let back_field_key = (target_model_name.clone(), back_field.name.value.clone());
                     if let Some(existing_field) =
                         used_back_fields.insert(back_field_key, field.name.value.clone())

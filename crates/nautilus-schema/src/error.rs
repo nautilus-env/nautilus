@@ -18,6 +18,8 @@ pub enum SchemaError {
     Parse(String, Span),
     /// Semantic validation error.
     Validation(String, Span),
+    /// Semantic validation error with a span for the first declaration.
+    DuplicateDeclaration(String, Span, Span),
     /// Non-blocking semantic warning.
     Warning(String, Span),
     /// Generic error without span.
@@ -40,6 +42,11 @@ impl SchemaError {
             | SchemaError::Warning(msg, span) => {
                 let (start_pos, _) = span.to_positions_with_index(source, line_index);
                 format!("{} at {}", msg, start_pos)
+            }
+            SchemaError::DuplicateDeclaration(msg, span, first) => {
+                let start = line_index.position_at_offset(source, span.start);
+                let first = line_index.position_at_offset(source, first.start);
+                format!("{msg} at {start} (first defined at {first})")
             }
             SchemaError::UnterminatedString(span) => {
                 let (start_pos, _) = span.to_positions_with_index(source, line_index);
@@ -83,6 +90,11 @@ impl SchemaError {
                     filepath, start_pos.line, start_pos.column, msg
                 )
             }
+            SchemaError::DuplicateDeclaration(msg, span, first) => {
+                let start = line_index.position_at_offset(source, span.start);
+                let first = line_index.position_at_offset(source, first.start);
+                format!("{filepath}:{start}: {msg} (first defined at {filepath}:{first})")
+            }
             SchemaError::UnterminatedString(span) => {
                 let (start_pos, _) = span.to_positions_with_index(source, line_index);
                 format!(
@@ -119,6 +131,12 @@ impl SchemaError {
             SchemaError::Lexer(msg, span) => SchemaError::Lexer(msg.clone(), shift(span)),
             SchemaError::Parse(msg, span) => SchemaError::Parse(msg.clone(), shift(span)),
             SchemaError::Validation(msg, span) => SchemaError::Validation(msg.clone(), shift(span)),
+            SchemaError::DuplicateDeclaration(msg, span, first) if first.start >= offset => {
+                SchemaError::DuplicateDeclaration(msg.clone(), shift(span), shift(first))
+            }
+            SchemaError::DuplicateDeclaration(msg, span, _) => {
+                SchemaError::Validation(msg.clone(), shift(span))
+            }
             SchemaError::Warning(msg, span) => SchemaError::Warning(msg.clone(), shift(span)),
             SchemaError::UnterminatedString(span) => SchemaError::UnterminatedString(shift(span)),
             SchemaError::InvalidNumber(num, span) => {
@@ -137,11 +155,20 @@ impl SchemaError {
             SchemaError::Lexer(_, span)
             | SchemaError::Parse(_, span)
             | SchemaError::Validation(_, span)
+            | SchemaError::DuplicateDeclaration(_, span, _)
             | SchemaError::Warning(_, span)
             | SchemaError::UnterminatedString(span)
             | SchemaError::InvalidNumber(_, span)
             | SchemaError::UnexpectedCharacter(_, span) => Some(*span),
             SchemaError::Other(_) => None,
+        }
+    }
+
+    /// The original definition a duplicate declaration conflicts with.
+    pub fn first_definition(&self) -> Option<Span> {
+        match self {
+            SchemaError::DuplicateDeclaration(_, _, first) => Some(*first),
+            _ => None,
         }
     }
 }
@@ -154,7 +181,9 @@ impl fmt::Display for SchemaError {
             SchemaError::InvalidNumber(num, _) => write!(f, "Invalid number: {}", num),
             SchemaError::UnexpectedCharacter(ch, _) => write!(f, "Unexpected character: '{}'", ch),
             SchemaError::Parse(msg, _) => write!(f, "Parse error: {}", msg),
-            SchemaError::Validation(msg, _) => write!(f, "Validation error: {}", msg),
+            SchemaError::Validation(msg, _) | SchemaError::DuplicateDeclaration(msg, _, _) => {
+                write!(f, "Validation error: {}", msg)
+            }
             SchemaError::Warning(msg, _) => write!(f, "Warning: {}", msg),
             SchemaError::Other(msg) => write!(f, "{}", msg),
         }

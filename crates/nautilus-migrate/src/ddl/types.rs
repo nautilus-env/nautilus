@@ -11,8 +11,8 @@ impl DdlGenerator {
     /// preserve type information for pull; FLOAT4 also keeps a `Float4` apart
     /// from the `REAL` of a `Float`, on SQLite and PostgreSQL alike. MySQL
     /// DATETIME(6) and TIME(6) preserve fractional seconds; its native ENUM
-    /// supports defaults and indexes without TEXT's restrictions. PostgreSQL enum
-    /// names stay lowercase and unquoted to match introspection.
+    /// supports defaults and indexes without TEXT's restrictions. PostgreSQL
+    /// user-defined type names are quoted to preserve their physical spelling.
     pub(super) fn generate_column_type(
         &self,
         field_type: &ResolvedFieldType,
@@ -34,9 +34,9 @@ impl DdlGenerator {
                 return Err(MigrationError::ValidationError(
                     strategy.native_array_support_error(),
                 ));
-            } else if let ResolvedFieldType::Enum { enum_name, .. } = field_type {
+            } else if let ResolvedFieldType::Enum { db_name, .. } = field_type {
                 if self.provider == DatabaseProvider::Postgres {
-                    return Ok(format!("{}[]", enum_name.to_lowercase()));
+                    return Ok(format!("{}[]", self.quote_type_identifier(db_name)));
                 }
                 if let Some(storage_sql) = strategy.array_storage_sql(storage_strategy) {
                     return Ok(storage_sql.to_string());
@@ -147,10 +147,11 @@ impl DdlGenerator {
             },
             ResolvedFieldType::Enum {
                 enum_name,
+                db_name,
                 variants,
                 ..
             } => match self.provider {
-                DatabaseProvider::Postgres => return Ok(enum_name.to_lowercase()),
+                DatabaseProvider::Postgres => return Ok(self.quote_type_identifier(db_name)),
                 DatabaseProvider::Mysql => {
                     return mysql_enum_type(
                         enum_name,
@@ -181,10 +182,8 @@ impl DdlGenerator {
 
     /// Return the canonical SQL type string for a field (used by the diff engine).
     ///
-    /// The result is lower-cased so it can be compared directly with the
-    /// normalised live-DB type returned by `SchemaInspector`. Text inside
-    /// single quotes keeps its case, because a MySQL `enum('DRAFT','PUBLISHED')`
-    /// is reported by the server with the variants spelled as declared.
+    /// SQL keywords are lowercased for comparison with the inspector.
+    /// Quoted PostgreSQL type names and MySQL enum labels keep their case.
     pub fn column_type_sql(&self, field: &FieldIr) -> Result<String> {
         self.generate_column_type(
             &field.field_type,
@@ -192,7 +191,7 @@ impl DdlGenerator {
             field.is_array,
             field.storage_strategy,
         )
-        .map(|s| crate::utils::lowercase_outside_quotes(&s))
+        .map(normalize_generated_type)
     }
 
     /// Return the comparison type for a composite field, using the same storage
@@ -204,7 +203,7 @@ impl DdlGenerator {
             field.is_array,
             field.storage_strategy,
         )
-        .map(|s| crate::utils::lowercase_outside_quotes(&s))
+        .map(normalize_generated_type)
     }
 
     /// Map scalar type to PostgreSQL base type for arrays
@@ -255,6 +254,14 @@ impl DdlGenerator {
 ///
 /// A variant containing a quote is escaped by doubling it, the only escape
 /// MySQL accepts inside a string literal in ANSI_QUOTES mode as well.
+fn normalize_generated_type(sql: String) -> String {
+    if sql.starts_with('"') {
+        sql
+    } else {
+        crate::utils::lowercase_outside_quotes(&sql)
+    }
+}
+
 fn mysql_enum_type<'a>(enum_name: &str, variants: impl Iterator<Item = &'a str>) -> Result<String> {
     let labels = variants
         .map(|label| {

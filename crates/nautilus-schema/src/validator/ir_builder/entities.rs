@@ -7,6 +7,7 @@ impl SchemaValidator<'_> {
     pub(in crate::validator) fn build_enum_ir(&self, enum_decl: &EnumDecl) -> EnumIr {
         EnumIr {
             logical_name: enum_decl.name.value.clone(),
+            db_name: enum_decl.db_type_name(),
             variants: enum_decl
                 .variants
                 .iter()
@@ -46,6 +47,7 @@ impl SchemaValidator<'_> {
                     .as_deref()?;
                 Some(crate::sql_expr::quote_sql_string(label, provider))
             },
+            provider,
         )
     }
 
@@ -54,14 +56,12 @@ impl SchemaValidator<'_> {
             return name.to_owned();
         };
         let column = field.column_name();
-        if !field
-            .attributes
-            .iter()
-            .any(|attr| matches!(attr, FieldAttribute::Map(_)))
-        {
+        let provider = self.schema.datasource().and_then(|ds| ds.provider());
+        // A model parsed without a datasource may be reused across providers.
+        if provider.is_none() && column == name {
             return column.to_owned();
         }
-        if self.schema.datasource().and_then(|ds| ds.provider()) == Some("mysql") {
+        if provider == Some("mysql") {
             format!("`{}`", column.replace('`', "``"))
         } else {
             format!("\"{}\"", column.replace('"', "\"\""))

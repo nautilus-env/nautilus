@@ -9,8 +9,8 @@ use super::expressions::{
     infer_default_attr, remap_bool_expr_identifiers, remap_sql_expr_identifiers,
 };
 use super::naming::{
-    TableNamingContext, apply_scalar_field_case, choose_unique_field_name, join_logical_fields,
-    to_pascal_case,
+    TableNamingContext, apply_scalar_field_case, choose_unique_field_name, enum_source_name,
+    join_logical_fields, to_pascal_case,
 };
 use super::relations::{BackRelation, ForwardRelation, ManyToManyEnd};
 use super::types::{
@@ -75,8 +75,14 @@ pub(super) fn render_composite_type_block(
     lines.join("\n")
 }
 
-pub(super) fn render_enum_block(db_name: &str, variants: &[String]) -> String {
-    let mut lines = vec![format!("enum {} {{", to_pascal_case(db_name))];
+pub(super) fn render_enum_block(
+    live: &LiveSchema,
+    provider: DatabaseProvider,
+    db_name: &str,
+) -> String {
+    let logical_name = enum_source_name(db_name, &live.enums, &live.composite_types);
+    let variants = &live.enums[db_name];
+    let mut lines = vec![format!("enum {logical_name} {{")];
     for (label, name) in variants.iter().zip(enum_variant_names(variants)) {
         if name == *label {
             lines.push(format!("  {name}"));
@@ -86,6 +92,9 @@ pub(super) fn render_enum_block(db_name: &str, variants: &[String]) -> String {
                 escape_schema_string(label)
             ));
         }
+    }
+    if provider == DatabaseProvider::Postgres && logical_name.to_lowercase() != db_name {
+        lines.push(format!("  @@map(\"{}\")", escape_schema_string(db_name)));
     }
     lines.push("}".to_string());
     lines.join("\n")
@@ -133,7 +142,13 @@ pub(super) fn render_model_block(
         lines.push("  @@ignore".to_string());
     }
     let unmodellable = unmodellable_columns(live, table);
-    lines.extend(render_index_lines(table_name, table, naming, &unmodellable));
+    lines.extend(render_index_lines(
+        table_name,
+        table,
+        naming,
+        &unmodellable,
+        provider,
+    ));
 
     for check in &table.check_constraints {
         if mentions_unmodellable_column(check, &unmodellable) {
@@ -141,7 +156,7 @@ pub(super) fn render_model_block(
         }
         lines.push(format!(
             "  @@check({})",
-            remap_bool_expr_identifiers(check, &naming.db_to_logical_field)
+            remap_bool_expr_identifiers(check, &naming.db_to_logical_field, provider)
         ));
     }
 
@@ -249,7 +264,7 @@ fn render_column_lines(
             if !is_unmodellable {
                 attrs.push(format!(
                     "@check({})",
-                    remap_bool_expr_identifiers(check, &naming.db_to_logical_field)
+                    remap_bool_expr_identifiers(check, &naming.db_to_logical_field, provider)
                 ));
             }
         }
@@ -378,6 +393,7 @@ fn render_index_lines(
     table: &LiveTable,
     naming: &TableNamingContext,
     unmodellable_columns: &HashSet<&str>,
+    provider: DatabaseProvider,
 ) -> Vec<String> {
     table
         .indexes
@@ -411,13 +427,13 @@ fn render_index_lines(
                     push_pgvector_option_args(&mut args, &p.options);
                 }
             }
-            if idx.name != default_index_name(&table_name.name, &idx.columns) {
+            if idx.name != default_index_name(provider, &table_name.name, &idx.columns) {
                 args.push(format!("map: \"{}\"", escape_schema_string(&idx.name)));
             }
             if let Some(predicate) = &idx.predicate {
                 args.push(format!(
                     "where: {}",
-                    remap_bool_expr_identifiers(predicate, &naming.db_to_logical_field)
+                    remap_bool_expr_identifiers(predicate, &naming.db_to_logical_field, provider)
                 ));
             }
 

@@ -69,17 +69,12 @@ impl fmt::Display for Operand {
     }
 }
 
-/// Escape a string literal for SQL, where doubling the quote is the portable
-/// spelling on all three providers and a backslash means itself.
-fn escape_sql_literal(value: &str) -> String {
-    value.replace('\'', "''")
-}
-
 impl Operand {
-    fn to_sql(&self) -> String {
+    fn to_sql(&self, provider: Option<&str>) -> String {
         match self {
-            Operand::StringLit(s) => format!("'{}'", escape_sql_literal(s)),
-            Operand::EnumVariant(v) => format!("'{}'", escape_sql_literal(v)),
+            Operand::StringLit(s) | Operand::EnumVariant(s) => {
+                crate::sql_expr::quote_sql_string(s, provider)
+            }
             other => other.to_string(),
         }
     }
@@ -221,7 +216,12 @@ impl BoolExpr {
     /// This differs from `Display` in that `IN` lists use SQL `IN (...)` syntax
     /// and enum variants are rendered as quoted string literals.
     pub fn to_sql(&self) -> String {
-        self.to_sql_mapped(&|name| name.to_string())
+        self.to_sql_for_provider(None)
+    }
+
+    /// Render SQL literals using the datasource provider's quoting rules.
+    pub fn to_sql_for_provider(&self, provider: Option<&str>) -> String {
+        self.to_sql_with_enum_labels(&str::to_owned, &|_, _| None, provider)
     }
 
     /// Render this expression as valid SQL, mapping logical field names to their
@@ -230,38 +230,42 @@ impl BoolExpr {
     where
         F: Fn(&str) -> String,
     {
-        self.to_sql_with_enum_labels(map_field, &|_, _| None)
+        self.to_sql_with_enum_labels(map_field, &|_, _| None, None)
     }
 
     pub(crate) fn to_sql_with_enum_labels(
         &self,
         map_field: &impl Fn(&str) -> String,
         map_enum: &impl Fn(&str, &str) -> Option<String>,
+        provider: Option<&str>,
     ) -> String {
         match self {
             BoolExpr::Comparison { left, op, right } => {
                 let left_s = match left {
                     Operand::Field(name) => map_field(name),
-                    other => other.to_sql(),
+                    other => other.to_sql(provider),
                 };
                 let right_s = match right {
                     Operand::Field(name) => map_field(name),
-                    other => other.to_sql(),
+                    other => other.to_sql(provider),
                 };
                 format!("{} {} {}", left_s, op, right_s)
             }
             BoolExpr::And(left, right) => format!(
                 "{} AND {}",
-                left.to_sql_with_enum_labels(map_field, map_enum),
-                right.to_sql_with_enum_labels(map_field, map_enum)
+                left.to_sql_with_enum_labels(map_field, map_enum, provider),
+                right.to_sql_with_enum_labels(map_field, map_enum, provider)
             ),
             BoolExpr::Or(left, right) => format!(
                 "{} OR {}",
-                left.to_sql_with_enum_labels(map_field, map_enum),
-                right.to_sql_with_enum_labels(map_field, map_enum)
+                left.to_sql_with_enum_labels(map_field, map_enum, provider),
+                right.to_sql_with_enum_labels(map_field, map_enum, provider)
             ),
             BoolExpr::Not(inner) => {
-                format!("NOT {}", inner.to_sql_with_enum_labels(map_field, map_enum))
+                format!(
+                    "NOT {}",
+                    inner.to_sql_with_enum_labels(map_field, map_enum, provider)
+                )
             }
             BoolExpr::In { field, values } => {
                 let vals: Vec<String> = values
@@ -272,13 +276,16 @@ impl BoolExpr {
                         {
                             return sql;
                         }
-                        operand.to_sql()
+                        operand.to_sql(provider)
                     })
                     .collect();
                 format!("{} IN ({})", map_field(field), vals.join(", "))
             }
             BoolExpr::Paren(inner) => {
-                format!("({})", inner.to_sql_with_enum_labels(map_field, map_enum))
+                format!(
+                    "({})",
+                    inner.to_sql_with_enum_labels(map_field, map_enum, provider)
+                )
             }
             BoolExpr::Raw(sql) => sql.clone(),
         }
@@ -595,6 +602,10 @@ impl<'a> BoolExprParser<'a> {
 ///
 /// `fallback_span` is used for error reporting when the slice is empty.
 pub fn parse_bool_expr(tokens: &[Token], fallback_span: Span) -> Result<BoolExpr> {
+    crate::parser::check_expression_depth(tokens, |kind| {
+        matches!(kind, TokenKind::Ident(keyword)
+            if ["AND", "OR", "NOT"].iter().any(|op| keyword.eq_ignore_ascii_case(op)))
+    })?;
     if tokens.is_empty() {
         return Err(SchemaError::Parse(
             "@check expression is empty".to_string(),

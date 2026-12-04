@@ -189,16 +189,29 @@ impl SchemaValidator<'_> {
         for model in &models {
             for field in &model.fields {
                 let computed_attr = field.attributes.iter().find_map(|a| {
-                    if let FieldAttribute::Computed { kind, span, .. } = a {
-                        Some((*kind, *span))
+                    if let FieldAttribute::Computed { expr, kind, span } = a {
+                        Some((expr, *kind, *span))
                     } else {
                         None
                     }
                 });
 
-                let Some((kind, span)) = computed_attr else {
+                let Some((expr, kind, span)) = computed_attr else {
                     continue;
                 };
+                let name = &field.name.value;
+                let column = field.column_name();
+                if expr.references(name)
+                    || (model.find_field(column).is_none() && expr.references(column))
+                {
+                    self.errors.push_back(SchemaError::Validation(
+                        format!(
+                            "Computed field '{}.{name}' cannot reference itself",
+                            model.name.value
+                        ),
+                        span,
+                    ));
+                }
 
                 if field
                     .attributes

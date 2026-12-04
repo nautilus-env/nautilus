@@ -2,6 +2,7 @@ use super::*;
 
 impl SchemaValidator<'_> {
     pub(super) fn validate_defaults(&mut self) {
+        let provider = self.schema.datasource().and_then(|ds| ds.provider());
         let models: Vec<_> = self.schema.models().cloned().collect();
         for model in &models {
             for field in &model.fields {
@@ -13,10 +14,36 @@ impl SchemaValidator<'_> {
                             &field.name.value,
                             &model.name.value,
                         );
+                        if matches!(provider, Some("sqlite" | "mysql"))
+                            && !model.is_view
+                            && !model.is_ignored()
+                            && !field.is_ignored()
+                            && matches!(&field.field_type, FieldType::Int | FieldType::BigInt)
+                            && matches!(expr, Expr::FunctionCall { name, args, .. } if name.value == "autoincrement" && args.is_empty())
+                            && !Self::is_single_field_primary_key(model, field)
+                        {
+                            self.errors.push_back(SchemaError::Validation(
+                                format!(
+                                    "autoincrement() on '{}.{}' requires a single-column primary key on {}",
+                                    model.name.value, field.name.value, provider.unwrap_or_default()
+                                ),
+                                expr.span(),
+                            ));
+                        }
                     }
                 }
             }
         }
+    }
+
+    fn is_single_field_primary_key(model: &ModelDecl, field: &FieldDecl) -> bool {
+        if let Some(fields) = model.attributes.iter().find_map(|attr| match attr {
+            ModelAttribute::Id(fields) => Some(fields.as_slice()),
+            _ => None,
+        }) {
+            return matches!(fields, [key] if key.value == field.name.value);
+        }
+        field.find_attribute("id").is_some()
     }
 
     pub(super) fn validate_default_value(
@@ -217,13 +244,11 @@ impl SchemaValidator<'_> {
             // a time of day or an interval is written in the text it accepts.
             (FieldType::Date | FieldType::Time | FieldType::Interval, Literal::String(_, _)) => {}
             (FieldType::Boolean, Literal::Boolean(_, _)) => {}
+            (FieldType::SmallInt, Literal::Number(value, _)) if value.parse::<i16>().is_ok() => {}
+            (FieldType::Int, Literal::Number(value, _)) if value.parse::<i32>().is_ok() => {}
+            (FieldType::BigInt, Literal::Number(value, _)) if value.parse::<i64>().is_ok() => {}
             (
-                FieldType::Int
-                | FieldType::BigInt
-                | FieldType::SmallInt
-                | FieldType::Float
-                | FieldType::Float4
-                | FieldType::Decimal { .. },
+                FieldType::Float | FieldType::Float4 | FieldType::Decimal { .. },
                 Literal::Number(_, _),
             ) => {}
             _ => {

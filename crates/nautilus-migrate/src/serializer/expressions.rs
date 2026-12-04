@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 
 use nautilus_schema::{
-    Lexer, Span, Token, TokenKind,
+    Span,
     bool_expr::{BoolExpr, Operand, parse_bool_expr},
     sql_expr::{SqlExpr, parse_sql_expr},
 };
@@ -18,8 +18,8 @@ use super::types::{
     can_infer_autoincrement, enum_variant_names, matching_named_type, parse_inline_enum_variants,
 };
 use crate::ddl::is_sqlite_now;
-use crate::normalize::predicates::{decode_escaped_literal, unescape_mysql_expression};
-use crate::normalize::sql_text::quoted_sql_prefix_len;
+use crate::normalize::predicates::unescape_mysql_expression;
+use crate::normalize::sql_text::{decode_utf8_hex, lex_catalog_expr, restore_sql_in_lists};
 use crate::provider::DatabaseProvider;
 use crate::utils::{is_one_string_literal, quote_enum_label};
 
@@ -95,6 +95,14 @@ pub(super) fn infer_default_attr(
     // A JSON document has no literal in the schema, so its default is the
     // SQL text the database holds.
     let is_json = matches!(col_type.trim().to_lowercase().as_str(), "json" | "jsonb");
+    if !is_json
+        && let Some(hex) = raw
+            .strip_prefix("X'")
+            .and_then(|hex| hex.strip_suffix('\''))
+        && let Some(literal) = decode_utf8_hex(hex)
+    {
+        return Some(format!("@default(\"{}\")", escape_schema_string(&literal)));
+    }
     if is_one_string_literal(raw) && !is_json {
         let inner = &raw[1..raw.len() - 1];
         return Some(format!(
@@ -177,143 +185,33 @@ pub(super) fn remap_sql_expr_identifiers(
 pub(super) fn remap_bool_expr_identifiers(
     expr: &str,
     field_map: &HashMap<String, String>,
+    provider: DatabaseProvider,
 ) -> String {
-    parse_schema_bool_expr(expr)
+    lex_catalog_expr(expr, provider, false)
+        .and_then(|tokens| parse_bool_expr(&tokens, Span::new(0, expr.len())).ok())
+        .filter(|parsed| {
+            parsed
+                .field_references()
+                .iter()
+                .all(|field| field_map.contains_key(*field))
+        })
         .map(|parsed| render_bool_expr_with_field_map(&parsed, field_map))
-        .unwrap_or_else(|| format!("\"{}\"", escape_schema_string(&restore_sql_in_lists(expr))))
-}
-
-/// Undo the inspector's `IN (...)` -> `IN [...]` rewrite.
-///
-/// A raw predicate is pushed back to the database verbatim, so it has to be
-/// SQL. The inspector normalises live expressions into the schema dialect
-/// before the serializer sees them, and the bracket form is the one piece of
-/// that dialect no database accepts.
-fn restore_sql_in_lists(expr: &str) -> String {
-    let lower = expr.to_lowercase();
-    let marker = " in [";
-    if !lower.contains(marker) {
-        return expr.to_string();
-    }
-
-    let mut result = String::with_capacity(expr.len());
-    let mut pos = 0usize;
-
-    while let Some(rel) = lower[pos..].find(marker) {
-        let abs = pos + rel;
-        result.push_str(&expr[pos..abs]);
-        result.push_str(" IN (");
-
-        let after_open = abs + marker.len();
-        let rest = &expr[after_open..];
-
-        let mut depth = 1i32;
-        let mut close = rest.len();
-        for (i, c) in rest.char_indices() {
-            match c {
-                '[' => depth += 1,
-                ']' => {
-                    depth -= 1;
-                    if depth == 0 {
-                        close = i;
-                        break;
-                    }
-                }
-                _ => {}
-            }
-        }
-
-        result.push_str(&rest[..close]);
-        result.push(')');
-        pos = (after_open + close + 1).min(expr.len());
-    }
-
-    result.push_str(&expr[pos..]);
-    result
+        .unwrap_or_else(|| {
+            let sql = restore_sql_in_lists(expr, provider == DatabaseProvider::Mysql);
+            format!("\"{}\"", escape_schema_string(&sql))
+        })
 }
 
 pub(crate) fn parse_catalog_sql_expr(expr: &str, provider: DatabaseProvider) -> Option<SqlExpr> {
-    let mysql = provider == DatabaseProvider::Mysql;
-    let sql = if mysql {
-        std::borrow::Cow::Owned(unescape_mysql_expression(expr))
+    let mysql_expr;
+    let expr = if provider == DatabaseProvider::Mysql {
+        mysql_expr = unescape_mysql_expression(expr);
+        &mysql_expr
     } else {
-        std::borrow::Cow::Borrowed(expr)
+        expr
     };
-    let mut tokens = Vec::new();
-    let mut rest = sql.as_ref();
-    while let Some(index) = rest.find(['\'', '"', '`']) {
-        let mut prefix = &rest[..index];
-        rest = &rest[index..];
-        let quote = char::from(rest.as_bytes()[0]);
-        let pg_escape =
-            provider == DatabaseProvider::Postgres && quote == '\'' && prefix.ends_with(['E', 'e']);
-        if pg_escape {
-            prefix = &prefix[..prefix.len() - 1];
-        }
-        let escape = quote == '\'' && (pg_escape || mysql);
-        let len = quoted_sql_prefix_len(rest, escape);
-        let body = rest[..len].strip_prefix(quote)?.strip_suffix(quote)?;
-        rest = &rest[len..];
-        let kind = if mysql
-            && quote == '\''
-            && let Some(before) = prefix.strip_suffix("convert(unhex(")
-            && let Some(after) = rest.strip_prefix(") using utf8mb4)")
-        {
-            prefix = before;
-            rest = after;
-            TokenKind::String(decode_utf8_hex(body)?)
-        } else if quote == '\'' {
-            TokenKind::String(if escape {
-                decode_escaped_literal(body)
-            } else {
-                body.replace("''", "'")
-            })
-        } else {
-            let doubled = format!("{quote}{quote}");
-            TokenKind::Ident(body.replace(&doubled, &quote.to_string()))
-        };
-        tokens.extend(lex_expression_tokens(prefix).ok()?);
-        tokens.push(Token::new(kind, Span::new(0, len)));
-    }
-    tokens.extend(lex_expression_tokens(rest).ok()?);
+    let tokens = lex_catalog_expr(expr, provider, false)?;
     parse_sql_expr(&tokens, Span::new(0, expr.len())).ok()
-}
-
-fn decode_utf8_hex(hex: &str) -> Option<String> {
-    if !hex.is_ascii() || !hex.len().is_multiple_of(2) {
-        return None;
-    }
-    let bytes = (0..hex.len())
-        .step_by(2)
-        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16))
-        .collect::<Result<Vec<_>, _>>()
-        .ok()?;
-    String::from_utf8(bytes).ok()
-}
-
-fn parse_schema_bool_expr(expr: &str) -> Option<BoolExpr> {
-    let tokens = lex_expression_tokens(expr).ok()?;
-    // Double quotes delimit identifiers in catalog SQL. The schema lexer
-    // treats them as string literals, so preserve the SQL verbatim instead.
-    if tokens.iter().any(|token| {
-        matches!(&token.kind, TokenKind::String(_)) && expr[token.span.start..].starts_with('"')
-    }) {
-        return None;
-    }
-    parse_bool_expr(&tokens, Span::new(0, expr.len())).ok()
-}
-
-fn lex_expression_tokens(expr: &str) -> nautilus_schema::Result<Vec<Token>> {
-    let mut lexer = Lexer::new(expr);
-    let mut tokens = Vec::new();
-    loop {
-        let token = lexer.next_token()?;
-        if matches!(token.kind, TokenKind::Eof) {
-            break;
-        }
-        tokens.push(token);
-    }
-    Ok(tokens)
 }
 
 fn render_sql_expr_with_field_map(expr: &SqlExpr, field_map: &HashMap<String, String>) -> String {

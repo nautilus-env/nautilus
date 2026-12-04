@@ -162,7 +162,24 @@ impl<'a> Parser<'a> {
         self.skip_newlines();
 
         let mut variants = Vec::new();
+        let mut mapped_name = None;
         while !self.check(TokenKind::RBrace) && !self.is_at_end() {
+            if self.check(TokenKind::AtAt) {
+                let start = self.advance().span;
+                let attribute = self.parse_ident()?;
+                if attribute.value != "map" || mapped_name.is_some() {
+                    return Err(SchemaError::Parse(
+                        "An enum supports one @@map attribute".to_string(),
+                        attribute.span,
+                    ));
+                }
+                self.expect(TokenKind::LParen)?;
+                let database_name = self.parse_string()?;
+                let end = self.expect(TokenKind::RParen)?.span;
+                mapped_name = Some((database_name, start.merge(end)));
+                self.skip_newlines();
+                continue;
+            }
             let variant_name = self.parse_ident()?;
             let mut variant_span = variant_name.span;
             let mapped_name = if self.check(TokenKind::At) {
@@ -199,6 +216,7 @@ impl<'a> Parser<'a> {
         Ok(EnumDecl {
             name,
             variants,
+            mapped_name,
             span: start.merge(end),
         })
     }

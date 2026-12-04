@@ -145,7 +145,8 @@ impl DdlGenerator {
         if self.provider != DatabaseProvider::Sqlite {
             for field in managed_scalar_fields(model) {
                 if let Some(ref check_expr) = field.check {
-                    let cname = column_check_constraint_name(&model.db_name, &field.db_name);
+                    let cname =
+                        column_check_constraint_name(self.provider, &model.db_name, &field.db_name);
                     lines.push(format!(
                         "  CONSTRAINT {} CHECK ({})",
                         self.quote_identifier(&cname),
@@ -158,7 +159,7 @@ impl DdlGenerator {
             if self.provider == DatabaseProvider::Sqlite {
                 lines.push(format!("  CHECK ({})", check_expr));
             } else {
-                let cname = table_check_constraint_name(&model.db_name, check_expr);
+                let cname = table_check_constraint_name(self.provider, &model.db_name, check_expr);
                 lines.push(format!(
                     "  CONSTRAINT {} CHECK ({})",
                     self.quote_identifier(&cname),

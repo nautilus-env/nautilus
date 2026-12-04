@@ -3,7 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super::naming::to_pascal_case;
+use super::naming::{enum_source_name, to_pascal_case};
 use crate::live::{LiveCompositeType, LiveSchema};
 pub(super) use crate::utils::parse_inline_enum_variants;
 use nautilus_core::TableName;
@@ -72,14 +72,15 @@ pub(super) fn is_representable_type(
     enums: &HashMap<String, Vec<String>>,
     composite_types: &HashMap<String, LiveCompositeType>,
 ) -> bool {
-    let t = sql_type.trim().to_lowercase();
+    let t = sql_type.trim();
     if let Some(inner) = t.strip_suffix("[]") {
         return is_representable_type(inner, enums, composite_types);
     }
     if t.is_empty() {
         return false;
     }
-    infer_nautilus_type(sql_type, enums, composite_types) != "String" || is_known_string_type(&t)
+    infer_nautilus_type(sql_type, enums, composite_types) != "String"
+        || is_known_string_type(&t.to_lowercase())
 }
 
 /// The live types that legitimately map onto `String`, as opposed to reaching
@@ -104,24 +105,25 @@ pub(super) fn infer_nautilus_type(
             .find(|(_, known)| **known == variants)
             .map(|(name, _)| name)
     {
-        return to_pascal_case(name);
+        return enum_source_name(name, enums, composite_types);
     }
 
-    let t = sql_type.trim().to_lowercase();
+    let raw = sql_type.trim().trim_matches('"');
 
-    if let Some(inner) = t.strip_suffix("[]") {
+    if let Some(inner) = sql_type.trim().strip_suffix("[]") {
         let inner_type = infer_nautilus_type(inner, enums, composite_types);
         return format!("{}[]", inner_type);
     }
 
-    if let Some(enum_name) = matching_named_type(t.as_str(), enums) {
-        return to_pascal_case(enum_name);
+    if let Some(enum_name) = matching_named_type(raw, enums) {
+        return enum_source_name(enum_name, enums, composite_types);
     }
 
-    if let Some(composite_name) = matching_named_type(t.as_str(), composite_types) {
+    if let Some(composite_name) = matching_named_type(raw, composite_types) {
         return to_pascal_case(composite_name);
     }
 
+    let t = raw.to_ascii_lowercase();
     if let Some(inner) = t
         .strip_prefix("decimal(")
         .or_else(|| t.strip_prefix("numeric("))
@@ -193,6 +195,7 @@ pub(super) fn infer_nautilus_type(
         "bytea" | "blob" | "binary" | "varbinary" => "Bytes".to_string(),
         "json" => "Json".to_string(),
         "jsonb" => "Jsonb".to_string(),
+        "xml" => "Xml".to_string(),
         _ => "String".to_string(),
     }
 }
@@ -202,9 +205,17 @@ pub(super) fn matching_named_type<'a, T>(
     named_types: &'a HashMap<String, T>,
 ) -> Option<&'a str> {
     named_types
-        .keys()
-        .find(|type_name| type_name.eq_ignore_ascii_case(candidate))
-        .map(String::as_str)
+        .get_key_value(candidate)
+        .map(|(name, _)| name.as_str())
+        .or_else(|| {
+            let mut candidates = named_types
+                .keys()
+                .filter(|name| name.eq_ignore_ascii_case(candidate));
+            candidates
+                .next()
+                .filter(|_| candidates.next().is_none())
+                .map(String::as_str)
+        })
 }
 
 pub(super) fn render_column_type(live: &LiveSchema, column: &crate::live::LiveColumn) -> String {
@@ -267,7 +278,15 @@ pub(super) fn lift_inline_enums(live: &LiveSchema) -> Option<LiveSchema> {
             if lifted.iter().any(|(_, known)| *known == variants) {
                 continue;
             }
-            lifted.push((format!("{}_{}", table_name, column.name), variants));
+            let base = format!("{}_{}", table_name, column.name);
+            let name = std::iter::once(base.clone())
+                .chain((2..).map(|suffix| format!("{base}_{suffix}")))
+                .find(|name| {
+                    !live.enums.contains_key(name)
+                        && !lifted.iter().any(|(existing, _)| existing == name)
+                })
+                .expect("one enum declaration name is free");
+            lifted.push((name, variants));
         }
     }
 

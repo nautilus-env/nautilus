@@ -87,12 +87,20 @@ impl MigrationFileStore {
     /// file content, so hand-editing a file does not break checksum
     /// verification.
     pub fn load_migration(&self, name: &str) -> Result<Migration> {
+        self.load_migration_with_sql_mode(name, None)
+    }
+
+    pub(crate) fn load_migration_with_sql_mode(
+        &self,
+        name: &str,
+        mysql_sql_mode: Option<&str>,
+    ) -> Result<Migration> {
         let up_path = self.dir.join(name).join("up.sql");
         let down_path = self.dir.join(name).join("down.sql");
 
-        let up_sql = parse_sql_file(&up_path)?;
+        let up_sql = parse_sql_file(&up_path, mysql_sql_mode)?;
         let down_sql = if down_path.exists() {
-            parse_sql_file(&down_path)?
+            parse_sql_file(&down_path, mysql_sql_mode)?
         } else {
             Vec::new()
         };
@@ -171,7 +179,7 @@ fn format_sql_file(stmts: &[String]) -> String {
 /// Normalize line endings, then split on unquoted statement terminators.
 /// Blank lines inside a statement do not split it. Standalone comment blocks
 /// retain their own entries so generated migrations keep their checksums.
-fn parse_sql_file(path: &Path) -> Result<Vec<String>> {
+fn parse_sql_file(path: &Path, mysql_sql_mode: Option<&str>) -> Result<Vec<String>> {
     let content = fs::read_to_string(path)
         .map_err(|e| MigrationError::Other(format!("Cannot read {}: {}", path.display(), e)))?;
 
@@ -181,7 +189,7 @@ fn parse_sql_file(path: &Path) -> Result<Vec<String>> {
         return Ok(Vec::new());
     }
 
-    Ok(sql::split_statements(trimmed))
+    Ok(sql::split_statements(trimmed, mysql_sql_mode))
 }
 
 #[cfg(test)]
@@ -301,6 +309,9 @@ mod tests {
         let tmp = TempDir::new().unwrap();
         let path = tmp.path().join("up.sql");
         fs::write(&path, "-- (empty)\nSELECT 1;").unwrap();
-        assert_eq!(parse_sql_file(&path).unwrap(), vec!["-- (empty)\nSELECT 1"]);
+        assert_eq!(
+            parse_sql_file(&path, None).unwrap(),
+            vec!["-- (empty)\nSELECT 1"]
+        );
     }
 }

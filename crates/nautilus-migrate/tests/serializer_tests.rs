@@ -838,7 +838,7 @@ fn serialises_and_reparses_computed_column_with_sql_string_literal() {
 
     assert!(matches!(
         &display_name.computed,
-        Some((expr, ComputedKind::Stored)) if expr == "first_name || ' ' || last_name"
+        Some((expr, ComputedKind::Stored)) if expr == r#""first_name" || ' ' || "last_name""#
     ));
 }
 
@@ -894,11 +894,11 @@ fn serialises_and_reparses_check_constraints_with_sql_string_literals() {
 
     assert_eq!(
         status.check.as_deref(),
-        Some("status IN ('Draft', 'PUBLISHED')")
+        Some(r#""status" IN ('Draft', 'PUBLISHED')"#)
     );
     assert_eq!(
         accounts.check_constraints,
-        vec!["role IN ('ADMIN', 'User')"]
+        vec![r#""role" IN ('ADMIN', 'User')"#]
     );
 }
 

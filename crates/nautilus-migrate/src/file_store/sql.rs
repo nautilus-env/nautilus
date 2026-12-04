@@ -8,7 +8,17 @@ enum State<'a> {
     DollarQuote(&'a str),
 }
 
-pub(super) fn split_statements(content: &str) -> Vec<String> {
+pub(super) fn split_statements(content: &str, mysql_sql_mode: Option<&str>) -> Vec<String> {
+    let is_mysql = mysql_sql_mode.is_some();
+    let has_mode = |mode: &str| {
+        mysql_sql_mode.is_some_and(|modes| {
+            modes
+                .split(',')
+                .any(|value| value.eq_ignore_ascii_case(mode))
+        })
+    };
+    let mysql_backslash_escapes = is_mysql && !has_mode("NO_BACKSLASH_ESCAPES");
+    let ansi_quotes = has_mode("ANSI_QUOTES");
     let bytes = content.as_bytes();
     let mut state = State::Sql;
     let mut statements = Vec::new();
@@ -20,26 +30,37 @@ pub(super) fn split_statements(content: &str) -> Vec<String> {
         let next = bytes.get(pos + 1).copied();
         match state {
             State::Sql => match (byte, next) {
-                (b'-', Some(b'-')) => {
+                (b'-', Some(b'-'))
+                    if !is_mysql
+                        || bytes.get(pos + 2).is_none_or(|byte| {
+                            byte.is_ascii_whitespace() || byte.is_ascii_control()
+                        }) =>
+                {
                     state = State::LineComment;
                     pos += 1;
                 }
+                (b'#', _) if is_mysql => state = State::LineComment,
                 (b'/', Some(b'*')) => {
                     state = State::BlockComment(1);
                     pos += 1;
                 }
-                (b'\'' | b'"' | b'`' | b'[', _) => {
-                    let escape_string = byte == b'\''
-                        && pos > 0
-                        && matches!(bytes[pos - 1], b'e' | b'E')
-                        && (pos < 2 || !is_identifier_byte(bytes[pos - 2]));
+                (b'\'' | b'"' | b'`' | b'[', _) if byte != b'[' || !is_mysql => {
+                    let backslash_escape = if is_mysql {
+                        mysql_backslash_escapes && (byte == b'\'' || (byte == b'"' && !ansi_quotes))
+                    } else {
+                        byte == b'`'
+                            || (byte == b'\''
+                                && pos > 0
+                                && matches!(bytes[pos - 1], b'e' | b'E')
+                                && (pos < 2 || !is_identifier_byte(bytes[pos - 2])))
+                    };
                     state = State::Quote {
                         end: if byte == b'[' { b']' } else { byte },
-                        backslash_escape: escape_string || byte == b'`',
+                        backslash_escape,
                     };
                     has_sql = true;
                 }
-                (b'$', _) => {
+                (b'$', _) if !is_mysql => {
                     if let Some(tag) = dollar_tag(content, pos) {
                         state = State::DollarQuote(tag);
                         pos += tag.len() - 1;
@@ -145,7 +166,8 @@ mod tests {
     fn blank_lines_are_allowed_inside_sql_and_statements_need_no_blank_separator() {
         assert_eq!(
             split_statements(
-                "CREATE TABLE t (\n  id INTEGER,\n\n  label TEXT\n);INSERT INTO t VALUES (1, 'a');\nSELECT 1"
+                "CREATE TABLE t (\n  id INTEGER,\n\n  label TEXT\n);INSERT INTO t VALUES (1, 'a');\nSELECT 1",
+                None,
             ),
             vec![
                 "CREATE TABLE t (\n  id INTEGER,\n\n  label TEXT\n)",
@@ -159,7 +181,7 @@ mod tests {
     fn quoted_semicolons_and_escaped_delimiters_do_not_split_statements() {
         let sql = r#"SELECT 'a;''b', "a;""b", `a;``b`, [a;b], E'a\';b', 'c\';SELECT 'é;日';"#;
         assert_eq!(
-            split_statements(sql),
+            split_statements(sql, None),
             vec![
                 r#"SELECT 'a;''b', "a;""b", `a;``b`, [a;b], E'a\';b', 'c\'"#,
                 "SELECT 'é;日'",
@@ -171,12 +193,31 @@ mod tests {
     fn comments_and_dollar_quoted_bodies_keep_internal_semicolons() {
         let sql = "-- leading; comment\nDO $body$ BEGIN\n\n PERFORM ';'; END $body$;\n/* outer; /* inner; */ */ SELECT $$a;b$$;-- trailing; comment";
         assert_eq!(
-            split_statements(sql),
+            split_statements(sql, None),
             vec![
                 "-- leading; comment\nDO $body$ BEGIN\n\n PERFORM ';'; END $body$",
                 "/* outer; /* inner; */ */ SELECT $$a;b$$",
                 "-- trailing; comment",
             ]
+        );
+    }
+
+    #[test]
+    fn mysql_respects_the_session_quoting_mode() {
+        assert_eq!(
+            split_statements(
+                r#"SELECT 'It\'s; fine', "say \"hi\"; ok";SELECT 2;"#,
+                Some("")
+            ),
+            [r#"SELECT 'It\'s; fine', "say \"hi\"; ok""#, "SELECT 2"]
+        );
+        assert_eq!(
+            split_statements(r#"SELECT 'a\';SELECT 2;"#, Some("NO_BACKSLASH_ESCAPES")),
+            [r#"SELECT 'a\'"#, "SELECT 2"]
+        );
+        assert_eq!(
+            split_statements(r#"SELECT "identifier\";SELECT 2;"#, Some("ANSI_QUOTES")),
+            [r#"SELECT "identifier\""#, "SELECT 2"]
         );
     }
 }

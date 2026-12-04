@@ -5,6 +5,8 @@ mod postgres;
 mod postgres_indexes;
 mod sqlite;
 
+use std::collections::HashSet;
+
 pub(super) use postgres_indexes::group_pg_indexes;
 
 use crate::ddl::DatabaseProvider;
@@ -19,6 +21,7 @@ pub struct SchemaInspector {
     provider: DatabaseProvider,
     url: String,
     schemas: Vec<String>,
+    target_enums: HashSet<String>,
 }
 
 impl SchemaInspector {
@@ -28,6 +31,7 @@ impl SchemaInspector {
             provider,
             url: url.into(),
             schemas: Vec::new(),
+            target_enums: HashSet::new(),
         }
     }
 
@@ -40,6 +44,16 @@ impl SchemaInspector {
     #[must_use]
     pub fn with_schemas(mut self, schemas: Vec<String>) -> Self {
         self.schemas = schemas;
+        self
+    }
+
+    /// Names of PostgreSQL enums declared by the requested Nautilus schema.
+    ///
+    /// These remain visible even if the connection's default schema is outside
+    /// the table scan and no managed table has started using the enum yet.
+    #[must_use]
+    pub fn with_target_enums(mut self, names: impl IntoIterator<Item = String>) -> Self {
+        self.target_enums.extend(names);
         self
     }
 

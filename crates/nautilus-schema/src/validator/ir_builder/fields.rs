@@ -268,6 +268,7 @@ impl SchemaValidator<'_> {
                     let enum_ir = self.build_enum_ir(decl);
                     return Ok(ResolvedFieldType::Enum {
                         enum_name: enum_ir.logical_name,
+                        db_name: enum_ir.db_name,
                         variants: enum_ir.variants,
                         variant_mappings: enum_ir.variant_mappings,
                     });

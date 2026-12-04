@@ -11,7 +11,7 @@ use super::PullNameCase;
 use super::PullNamingOptions;
 use crate::live::LiveSchema;
 use nautilus_core::TableName;
-use nautilus_schema::TokenKind;
+use nautilus_schema::{TokenKind, ast::FieldType};
 
 #[derive(Debug, Clone)]
 pub(super) struct TableNamingContext {
@@ -27,7 +27,16 @@ pub(super) fn build_table_naming_contexts(
     options: PullNamingOptions,
 ) -> HashMap<TableName, TableNamingContext> {
     let mut contexts = HashMap::new();
-    let mut used_model_names = HashSet::new();
+    let mut used_model_names: HashSet<_> = live
+        .composite_types
+        .keys()
+        .map(|name| to_pascal_case(name))
+        .chain(
+            live.enums
+                .keys()
+                .map(|name| enum_source_name(name, &live.enums, &live.composite_types)),
+        )
+        .collect();
 
     for &table_name in table_names.iter().chain(view_names.iter()) {
         let table = live
@@ -195,6 +204,32 @@ fn sanitize_logical_identifier(name: &str) -> String {
     }
 
     candidate
+}
+
+pub(super) fn enum_source_name(
+    db_name: &str,
+    enums: &HashMap<String, Vec<String>>,
+    composites: &HashMap<String, crate::live::LiveCompositeType>,
+) -> String {
+    let base_name = |name| {
+        let sanitized =
+            sanitize_logical_identifier(&to_pascal_case(&sanitize_logical_identifier(name)));
+        if sanitized == "_" || FieldType::is_builtin_scalar_name(&sanitized) {
+            format!("Enum{sanitized}")
+        } else {
+            sanitized
+        }
+    };
+    let mut used: HashSet<_> = composites.keys().map(|name| to_pascal_case(name)).collect();
+    let mut physical_names: Vec<_> = enums.keys().map(String::as_str).collect();
+    physical_names.sort_unstable();
+    for physical_name in physical_names {
+        let logical_name = choose_unique_field_name(vec![base_name(physical_name)], &mut used);
+        if physical_name == db_name {
+            return logical_name;
+        }
+    }
+    base_name(db_name)
 }
 
 fn apply_model_case(name: &str, case: PullNameCase) -> String {

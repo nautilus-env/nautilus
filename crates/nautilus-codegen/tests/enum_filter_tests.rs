@@ -27,6 +27,7 @@ enum Status {
 enum Bool {
   YES
   NO
+  @@map("answer_bool")
 }
 
 model Task {

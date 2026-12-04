@@ -141,11 +141,13 @@ impl Workspace {
                 severity: diagnostic.severity,
                 message: diagnostic.message.clone(),
                 span: self.local_span(file, diagnostic.span),
+                first_definition: diagnostic.first_definition,
             };
             grouped[index].1.push(nautilus_diagnostic_to_lsp_with_index(
                 &file.source,
                 &file.line_index,
                 &local,
+                |span| self.locate(span),
             ));
         }
 

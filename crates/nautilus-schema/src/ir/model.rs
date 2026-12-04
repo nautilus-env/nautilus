@@ -217,6 +217,8 @@ pub struct UniqueConstraintIr {
 pub struct EnumIr {
     /// The logical enum name (e.g., "Role").
     pub logical_name: String,
+    /// Physical PostgreSQL type name.
+    pub db_name: String,
     /// Enum variant names.
     pub variants: Vec<String>,
     /// Pairs of logical names and database labels for renamed variants.

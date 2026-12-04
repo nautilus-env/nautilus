@@ -32,7 +32,37 @@ mod tokens;
 
 use crate::ast::*;
 use crate::error::{Result, SchemaError};
+use crate::span::Span;
 use crate::token::{Token, TokenKind};
+
+pub(crate) const MAX_EXPRESSION_NESTING: usize = 64;
+
+pub(crate) fn check_expression_depth(
+    tokens: &[Token],
+    is_operator: impl Fn(&TokenKind) -> bool,
+) -> Result<()> {
+    let mut groups = 0usize;
+    let mut operations = 0;
+    for token in tokens {
+        match token.kind {
+            TokenKind::LParen => groups += 1,
+            TokenKind::RParen => groups = groups.saturating_sub(1),
+            _ => {}
+        }
+        operations += usize::from(is_operator(&token.kind));
+        if groups > MAX_EXPRESSION_NESTING || operations > 256 {
+            return Err(expression_depth_error(token.span));
+        }
+    }
+    Ok(())
+}
+
+fn expression_depth_error(span: Span) -> SchemaError {
+    SchemaError::Parse(
+        "Expression is too deeply nested or has too many operators".to_string(),
+        span,
+    )
+}
 
 /// Parser for schema files.
 pub struct Parser<'a> {
@@ -40,6 +70,7 @@ pub struct Parser<'a> {
     tokens: &'a [Token],
     /// Current position in token stream.
     pos: usize,
+    expression_depth: usize,
     /// Errors collected during error-recovery (non-fatal parse failures).
     recovered_errors: Vec<SchemaError>,
 }
@@ -51,6 +82,7 @@ impl<'a> Parser<'a> {
         Self {
             tokens,
             pos: 0,
+            expression_depth: 0,
             recovered_errors: Vec::new(),
         }
     }

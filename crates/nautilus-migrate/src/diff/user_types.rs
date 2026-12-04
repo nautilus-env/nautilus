@@ -113,20 +113,16 @@ impl DiffAccumulator {
         }
 
         for enum_def in target.enums.values() {
-            let db_name = enum_def.logical_name.to_lowercase();
-            if !live.enums.contains_key(&db_name) {
+            if !live.enums.contains_key(&enum_def.db_name) {
                 self.pre_type.push(Change::CreateEnum {
-                    name: db_name,
+                    name: enum_def.db_name.clone(),
                     variants: enum_def.db_variants().map(str::to_owned).collect(),
                 });
             }
         }
 
         for live_enum_name in live.enums.keys() {
-            let still_in_target = target
-                .enums
-                .values()
-                .any(|e| e.logical_name.to_lowercase() == *live_enum_name);
+            let still_in_target = target.enums.values().any(|e| e.db_name == *live_enum_name);
             if !still_in_target {
                 self.post_type.push(Change::DropEnum {
                     name: live_enum_name.clone(),
@@ -135,8 +131,7 @@ impl DiffAccumulator {
         }
 
         for enum_def in target.enums.values() {
-            let db_name = enum_def.logical_name.to_lowercase();
-            let Some(live_variants) = live.enums.get(&db_name) else {
+            let Some(live_variants) = live.enums.get(&enum_def.db_name) else {
                 continue;
             };
 
@@ -168,7 +163,7 @@ impl DiffAccumulator {
 
             let destructive = !removed.is_empty();
             let change = Change::AlterEnum {
-                name: db_name,
+                name: enum_def.db_name.clone(),
                 added_variants: added,
                 removed_variants: removed,
                 reordered,

@@ -9,7 +9,8 @@ mod common;
 use nautilus_core::TableName;
 use nautilus_migrate::live::LiveSchema;
 use nautilus_migrate::{
-    DatabaseProvider, DdlGenerator, SchemaDiff, SchemaInspector, serialize_live_schema,
+    ApplyPlan, DatabaseProvider, DdlGenerator, DiffApplier, MigrationExecutor, SchemaDiff,
+    SchemaInspector, serialize_live_schema,
 };
 use sqlx::{AnyPool, Row};
 
@@ -158,6 +159,63 @@ async fn round_trip(
 }
 
 #[tokio::test]
+async fn sqlite_adds_expression_defaults_to_existing_rows() -> Result<(), Box<dyn std::error::Error>>
+{
+    let dir = tempfile::tempdir()?;
+    let url = format!(
+        "sqlite:{}?mode=rwc",
+        dir.path()
+            .join("add.db")
+            .display()
+            .to_string()
+            .replace('\\', "/")
+    );
+    let provider = DatabaseProvider::Sqlite;
+    sqlx::any::install_default_drivers();
+    let pool = AnyPool::connect(&url).await?;
+    sqlx::query("CREATE TABLE Item (id INTEGER NOT NULL PRIMARY KEY)")
+        .execute(&pool)
+        .await?;
+    sqlx::query("INSERT INTO Item (id) VALUES (17)")
+        .execute(&pool)
+        .await?;
+
+    let target = common::parse(
+        r#"model Item {
+            id        Int      @id
+            createdAt DateTime @default(now())
+            updatedAt DateTime @updatedAt
+            token     String   @default(dbgenerated("hex(randomblob(8))"))
+            label     String   @default("existing")
+        }"#,
+    )?;
+    let inspector = SchemaInspector::new(provider, &url);
+    let live = inspector.inspect().await?;
+    let ddl = DdlGenerator::new(provider);
+    let applier = DiffApplier::new(provider, &ddl, &target, &live);
+    let changes = SchemaDiff::compute(&live, &target, provider);
+    let plan = ApplyPlan::for_changes(provider, &applier, &live, &changes)?;
+    let outcome = MigrationExecutor::new(pool.clone(), provider)
+        .apply_plan(&plan)
+        .await?;
+    assert!(outcome.succeeded(), "{outcome:?}");
+
+    let row = sqlx::query(
+        "SELECT CAST(createdAt AS TEXT) AS createdAt, CAST(updatedAt AS TEXT) AS updatedAt, \
+         token, label FROM Item WHERE id = 17",
+    )
+    .fetch_one(&pool)
+    .await?;
+    assert!(row.try_get::<String, _>("createdAt")?.contains('T'));
+    assert!(row.try_get::<String, _>("updatedAt")?.contains('T'));
+    assert_eq!(row.try_get::<String, _>("token")?.len(), 16);
+    assert_eq!(row.try_get::<String, _>("label")?, "existing");
+    let remaining = SchemaDiff::compute(&inspector.inspect().await?, &target, provider);
+    assert!(remaining.is_empty(), "{remaining:?}");
+    Ok(())
+}
+
+#[tokio::test]
 async fn sqlite_dbgenerated_defaults_fill_rows_and_survive_a_pull()
 -> Result<(), Box<dyn std::error::Error>> {
     let dir = tempfile::tempdir()?;
@@ -178,6 +236,78 @@ async fn postgres_dbgenerated_defaults_fill_rows_and_survive_a_pull()
     let url = std::env::var("NAUTILUS_TEST_POSTGRES_URL")
         .unwrap_or_else(|_| "postgres://nautilus:nautilus@localhost/nautilus_test".to_string());
     round_trip(DatabaseProvider::Postgres, url).await
+}
+
+#[tokio::test]
+#[ignore = "requires MySQL; set NAUTILUS_TEST_MYSQL_URL"]
+async fn mysql_preserves_backslashes_in_defaults_checks_and_enums()
+-> Result<(), Box<dyn std::error::Error>> {
+    let url = std::env::var("NAUTILUS_TEST_MYSQL_URL")
+        .unwrap_or_else(|_| "mysql://nautilus:nautilus@localhost:3306/nautilus_test".to_string());
+    let Ok(pool) = sqlx::MySqlPool::connect(&url).await else {
+        return skip_missing_prerequisite("cannot connect to MySQL");
+    };
+    let provider = DatabaseProvider::Mysql;
+    let table = format!("escaped_{}", unique_suffix());
+    let quoted = provider.quote_identifier(&table);
+    let target = common::parse(&format!(
+        r#"datasource db {{ provider = "mysql" url = env("DATABASE_URL") }}
+            enum Drive {{ Plain Win @map("C:\\dir") }}
+            model Item {{
+                id    Int    @id
+                path  String @default("C:\\temp")
+                tail  String @default("a\\")
+                label String @check(label <> 'C:\\x')
+                kind  Drive  @default(Win)
+                @@map("{table}")
+            }}"#,
+    ))?;
+
+    let result = async {
+        for statement in DdlGenerator::new(provider).generate_create_tables(&target)? {
+            sqlx::query(sqlx::AssertSqlSafe(statement))
+                .execute(&pool)
+                .await?;
+        }
+        let insert = format!("INSERT INTO {quoted} (id, label) VALUES (?, ?)");
+        sqlx::query(sqlx::AssertSqlSafe(insert.as_str()))
+            .bind(1)
+            .bind("C:x")
+            .execute(&pool)
+            .await?;
+        let error = sqlx::query(sqlx::AssertSqlSafe(insert.as_str()))
+            .bind(2)
+            .bind(r"C:\x")
+            .execute(&pool)
+            .await
+            .expect_err("the check must reject the string with a backslash");
+        assert_eq!(
+            error.as_database_error().and_then(|e| e.code()).as_deref(),
+            Some("HY000")
+        );
+        let row: (String, String, String) = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "SELECT path, tail, kind FROM {quoted} WHERE id = 1"
+        )))
+        .fetch_one(&pool)
+        .await?;
+        assert_eq!(row, (r"C:\temp".into(), "a\\".into(), r"C:\dir".into()));
+
+        let mut inspected = SchemaInspector::new(provider, &url).inspect().await?;
+        inspected.tables.retain(|name, _| name.name == table);
+        let drift = SchemaDiff::compute(&inspected, &target, provider);
+        assert!(drift.is_empty(), "{drift:?}");
+        let pulled = serialize_live_schema(&inspected, provider, "env(\"DATABASE_URL\")");
+        let drift = SchemaDiff::compute(&inspected, &common::parse(&pulled)?, provider);
+        assert!(drift.is_empty(), "{drift:?}\n{pulled}");
+        Ok::<(), Box<dyn std::error::Error>>(())
+    }
+    .await;
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "DROP TABLE IF EXISTS {quoted}"
+    )))
+    .execute(&pool)
+    .await?;
+    result
 }
 
 #[tokio::test]

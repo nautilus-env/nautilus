@@ -1,6 +1,6 @@
 use anyhow::{Context, ensure};
 use clap::Subcommand;
-use nautilus_migrate::{Migration, MigrationFileStore, MigrationSession};
+use nautilus_migrate::{Migration, MigrationSession};
 
 pub mod apply;
 pub mod generate;
@@ -124,19 +124,6 @@ impl MigrateCommand {
             | MigrateCommand::Status { schema, .. } => schema.as_deref(),
         }
     }
-}
-
-fn load_migrations(store: &MigrationFileStore) -> anyhow::Result<Vec<Migration>> {
-    store
-        .list_migration_names()
-        .context("Failed to list migration files")?
-        .iter()
-        .map(|name| {
-            store
-                .load_migration(name)
-                .with_context(|| format!("Failed to load migration {name}"))
-        })
-        .collect()
 }
 
 async fn ensure_no_drift(

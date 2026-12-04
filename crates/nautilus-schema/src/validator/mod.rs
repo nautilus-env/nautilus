@@ -151,5 +151,6 @@ impl<'a> SchemaValidator<'a> {
         self.validate_omitted_fields();
         self.check_physical_name_collisions();
         self.check_postgres_identifier_lengths();
+        self.check_postgres_type_names();
     }
 }

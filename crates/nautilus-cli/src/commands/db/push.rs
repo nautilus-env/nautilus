@@ -62,6 +62,7 @@ pub async fn run(
             PostGenerateContext::AlreadyInSync,
             schema_arg_for_generate,
             no_generate,
+            ctx.schema_ir.generator.is_some(),
         )
         .await;
     }
@@ -119,6 +120,7 @@ pub async fn run(
             PostGenerateContext::AppliedChanges,
             schema_arg_for_generate,
             no_generate,
+            ctx.schema_ir.generator.is_some(),
         )
         .await
     } else {
@@ -144,10 +146,14 @@ async fn maybe_run_post_generate(
     context: PostGenerateContext,
     schema_arg: Option<String>,
     no_generate: bool,
+    has_generator: bool,
 ) -> anyhow::Result<()> {
     if no_generate {
         tui::print_section("Generating client code");
         tui::print_warning("--no-generate passed — skipping client generation");
+        return Ok(());
+    }
+    if !has_generator {
         return Ok(());
     }
 
@@ -335,6 +341,37 @@ model User {{ id Int @id }}
     }
 
     #[tokio::test]
+    async fn push_without_a_generator_leaves_the_workspace_alone() -> anyhow::Result<()> {
+        let _cwd_lock = lock_working_dir_async().await;
+        let temp_dir = TempDir::new()?;
+        let _dir_guard = CurrentDirGuard::set(temp_dir.path());
+        let database_url = sqlite_url(&temp_dir.path().join("push.db"));
+        let schema = temp_dir.path().join("schema.nautilus");
+        let manifest = temp_dir.path().join("Cargo.toml");
+        let manifest_content = "[workspace]\nmembers = []\n";
+        std::fs::write(&manifest, manifest_content)?;
+        std::fs::write(
+            &schema,
+            format!(
+                "datasource db {{ provider = \"sqlite\" url = \"{database_url}\" }}\n\
+                 model User {{ id Int @id }}"
+            ),
+        )?;
+        for _ in 0..2 {
+            super::run(
+                Some(schema.to_string_lossy().into_owned()),
+                None,
+                false,
+                false,
+            )
+            .await?;
+            assert!(!temp_dir.path().join("generated").exists());
+            assert_eq!(std::fs::read_to_string(&manifest)?, manifest_content);
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn maybe_run_post_generate_reports_generation_errors_when_enabled() {
         let _cwd_lock = lock_working_dir_async().await;
         let temp_dir = TempDir::new().expect("temp dir");
@@ -367,6 +404,7 @@ generator client {
             PostGenerateContext::AppliedChanges,
             Some(schema_path.to_string_lossy().to_string()),
             false,
+            true,
         )
         .await
         .expect_err("generation should fail when output path is occupied by a file");

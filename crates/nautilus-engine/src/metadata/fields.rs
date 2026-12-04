@@ -162,14 +162,14 @@ pub(crate) fn field_value_hint(
 ) -> Option<ValueHint> {
     let json_list = field.is_array && field.storage_strategy == Some(StorageStrategy::Json);
     if let ResolvedFieldType::Enum {
-        enum_name,
+        db_name,
         variant_mappings,
         ..
     } = &field.field_type
         && !variant_mappings.is_empty()
     {
         return Some(ValueHint::MappedEnum {
-            type_name: enum_name.to_lowercase().into(),
+            type_name: db_name.as_str().into(),
             mappings: variant_mappings.clone(),
             json_list,
         });

@@ -234,6 +234,7 @@ mod tests {
                 Declaration::Enum(EnumDecl {
                     name: Ident::new("Role".to_string(), Span::new(0, 4)),
                     variants: vec![],
+                    mapped_name: None,
                     span: Span::new(0, 10),
                 }),
             ],

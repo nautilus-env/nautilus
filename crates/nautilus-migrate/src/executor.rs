@@ -3,6 +3,7 @@ use crate::apply::{ApplyFailure, ApplyOutcome};
 use crate::ddl::{DatabaseProvider, DdlGenerator};
 use crate::diff::Change;
 use crate::error::{MigrationError, Result};
+use crate::file_store::MigrationFileStore;
 use crate::live::LiveSchema;
 use crate::lock::Lock;
 use crate::migration::Migration;
@@ -185,6 +186,39 @@ impl MigrationSession<'_> {
     pub async fn init(&mut self) -> Result<()> {
         self.restore_foreign_keys().await?;
         self.tracker.init_on(self.conn()).await
+    }
+
+    /// Read migration files using the quoting mode of the connection that will run them.
+    pub async fn load_migrations(&mut self, store: &MigrationFileStore) -> Result<Vec<Migration>> {
+        let mode = self.mysql_sql_mode().await?;
+        store
+            .list_migration_names()?
+            .iter()
+            .map(|name| store.load_migration_with_sql_mode(name, mode.as_deref()))
+            .collect()
+    }
+
+    /// Read one migration using the quoting mode of this session.
+    pub async fn load_migration(
+        &mut self,
+        store: &MigrationFileStore,
+        name: &str,
+    ) -> Result<Migration> {
+        let mode = self.mysql_sql_mode().await?;
+        store.load_migration_with_sql_mode(name, mode.as_deref())
+    }
+
+    async fn mysql_sql_mode(&mut self) -> Result<Option<String>> {
+        if self.provider != DatabaseProvider::Mysql {
+            return Ok(None);
+        }
+        let mode = sqlx::query_scalar("SELECT @@SESSION.sql_mode")
+            .fetch_one(self.conn())
+            .await
+            .map_err(|error| {
+                MigrationError::Database(format!("Failed to read MySQL sql_mode: {error}"))
+            })?;
+        Ok(Some(mode))
     }
 
     /// Applied migrations whose files changed since, or no longer exist.

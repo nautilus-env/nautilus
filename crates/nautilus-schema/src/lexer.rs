@@ -78,8 +78,11 @@ impl<'a> Lexer<'a> {
 
         let ch = self.peek().unwrap();
 
-        if ch == '\n' {
+        if matches!(ch, '\r' | '\n') {
             self.advance();
+            if ch == '\r' && self.peek() == Some('\n') {
+                self.advance();
+            }
             return Ok(Token::new(TokenKind::Newline, Span::new(start, self.pos)));
         }
 
@@ -340,7 +343,7 @@ impl<'a> Lexer<'a> {
     /// Skip whitespace characters (but not newlines).
     fn skip_whitespace(&mut self) {
         while let Some(ch) = self.peek() {
-            if ch == ' ' || ch == '\t' || ch == '\r' || ch == '\u{feff}' {
+            if ch == ' ' || ch == '\t' || ch == '\u{feff}' {
                 self.advance();
             } else {
                 break;
@@ -361,7 +364,7 @@ impl<'a> Lexer<'a> {
             Some('/') => {
                 self.advance(); // consume second '/'
                 while let Some(ch) = self.peek() {
-                    if ch == '\n' {
+                    if matches!(ch, '\r' | '\n') {
                         break;
                     }
                     self.advance();

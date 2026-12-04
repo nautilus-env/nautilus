@@ -8,7 +8,13 @@ use nautilus_schema::ir::{ComputedKind, DefaultValue, FieldIr};
 impl DiffApplier<'_> {
     pub(super) fn sql_add_column(&self, table: &TableName, field: &FieldIr) -> Result<Vec<String>> {
         if self.provider == DatabaseProvider::Sqlite
-            && matches!(field.computed, Some((_, ComputedKind::Stored)))
+            && (matches!(field.computed, Some((_, ComputedKind::Stored)))
+                || self.ddl.column_default_sql(field)?.is_some_and(|sql| {
+                    sql.starts_with('(')
+                        || ["CURRENT_DATE", "CURRENT_TIME", "CURRENT_TIMESTAMP"]
+                            .iter()
+                            .any(|keyword| sql.eq_ignore_ascii_case(keyword))
+                }))
         {
             return self.sqlite_rebuild(table);
         }
@@ -69,7 +75,7 @@ impl DiffApplier<'_> {
         now_required: bool,
     ) -> Result<Vec<String>> {
         let field = self.find_field(table, column)?;
-        let default_sql = self.ddl.declared_default_sql(field)?;
+        let default_sql = self.ddl.column_default_sql(field)?;
         let col_def = self.mysql_full_col_def(table, field)?;
 
         self.materialize_provider_plan(
@@ -150,23 +156,45 @@ impl DiffApplier<'_> {
         )])
     }
 
-    /// Generated columns cannot be altered in-place on any provider, so the
-    /// column is dropped and re-added with the new expression.
+    /// MySQL can alter the expression in place while keeping the storage kind.
+    /// PostgreSQL versions without SET EXPRESSION require column replacement.
     pub(super) fn sql_alter_computed_column(
         &self,
         table: &TableName,
         field: &FieldIr,
     ) -> Result<Vec<String>> {
-        match self.provider {
-            DatabaseProvider::Sqlite => self.sqlite_rebuild(table),
-            DatabaseProvider::Postgres | DatabaseProvider::Mysql => {
-                let col_def = self.column_definition(table, field)?;
-                Ok(vec![
-                    self.strategy().drop_column_sql(table, &field.db_name),
-                    format!("ALTER TABLE {} ADD COLUMN {}", self.q_table(table), col_def,),
-                ])
-            }
+        if self.provider == DatabaseProvider::Sqlite {
+            return self.sqlite_rebuild(table);
         }
+        let col_def = self.column_definition(table, field)?;
+        if self.provider == DatabaseProvider::Mysql {
+            let table_sql = self.q_table(table);
+            let current_kind = self
+                .live
+                .tables
+                .get(table)
+                .and_then(|table| {
+                    table
+                        .columns
+                        .iter()
+                        .find(|column| column.name == field.db_name)
+                })
+                .and_then(|column| column.computed_kind);
+            let target_kind = field.computed.as_ref().map(|(_, kind)| *kind);
+            let sql = if target_kind == current_kind {
+                format!("ALTER TABLE {table_sql} MODIFY COLUMN {col_def}")
+            } else {
+                // Keep both pieces in one atomic ALTER so indexes survive and
+                // a failure leaves the original definition in place.
+                let column = self.q(&field.db_name);
+                format!("ALTER TABLE {table_sql} DROP COLUMN {column}, ADD COLUMN {col_def}")
+            };
+            return Ok(vec![sql]);
+        }
+        Ok(vec![
+            self.strategy().drop_column_sql(table, &field.db_name),
+            format!("ALTER TABLE {} ADD COLUMN {col_def}", self.q_table(table)),
+        ])
     }
 
     /// Whether `field` is the table's single-column `autoincrement()` primary

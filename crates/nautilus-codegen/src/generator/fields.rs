@@ -92,7 +92,7 @@ pub(super) struct ScalarFieldContexts {
 fn field_read_hint_expr(field: &FieldIr) -> String {
     let json_list = field.is_array && field.storage_strategy == Some(StorageStrategy::Json);
     if let ResolvedFieldType::Enum {
-        enum_name,
+        db_name,
         variant_mappings,
         ..
     } = &field.field_type
@@ -100,8 +100,7 @@ fn field_read_hint_expr(field: &FieldIr) -> String {
     {
         return format!(
             "Some(crate::ValueHint::MappedEnum {{ type_name: {:?}, mappings: &{:?}, json_list: {json_list} }})",
-            enum_name.to_lowercase(),
-            variant_mappings,
+            db_name, variant_mappings,
         );
     }
     if json_list {

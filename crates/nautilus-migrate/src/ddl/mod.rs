@@ -6,7 +6,7 @@ use nautilus_schema::ir::{DefaultValue, FieldIr, ModelIr, ResolvedFieldType, Sch
 
 mod columns;
 mod defaults;
-mod indexes;
+pub(crate) mod indexes;
 mod reset;
 mod tables;
 mod types;
@@ -81,7 +81,7 @@ impl DdlGenerator {
         let all_models = managed_models(schema);
         for model in crate::diff::topo_sort_models(&all_models) {
             statements.push(self.generate_create_table(model, schema)?);
-            statements.extend(self.generate_create_indexes_for_model(model));
+            statements.extend(self.generate_create_indexes_for_model(model, schema));
         }
 
         Ok(statements)
@@ -102,7 +102,7 @@ impl DdlGenerator {
                 statements.push(strategy.drop_type_sql(&composite_type.db_name));
             }
             for enum_def in schema.enums.values() {
-                statements.push(strategy.drop_type_sql(&enum_def.logical_name.to_lowercase()));
+                statements.push(strategy.drop_type_sql(&enum_def.db_name));
             }
         }
 

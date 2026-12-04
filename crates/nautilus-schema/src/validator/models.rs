@@ -78,32 +78,94 @@ impl SchemaValidator<'_> {
     /// database owns, which need not have a key at all, so `db pull` cannot
     /// produce one either.
     fn validate_primary_key(&mut self, model: &ModelDecl) {
-        if model.is_view {
-            return;
+        let mut has_key = false;
+        for field in &model.fields {
+            for attr in &field.attributes {
+                if matches!(attr, FieldAttribute::Id) {
+                    self.validate_key_declaration(model, field.span, &mut has_key);
+                    self.validate_key_field(field, field.name.span, "Primary key field");
+                }
+            }
+        }
+        for (index, attr) in model.attributes.iter().enumerate() {
+            let ModelAttribute::Id(fields) = attr else {
+                continue;
+            };
+            let span = model
+                .attribute_spans
+                .get(index)
+                .copied()
+                .unwrap_or(model.span);
+            self.validate_key_declaration(model, span, &mut has_key);
+            if fields.is_empty() {
+                self.errors.push_back(SchemaError::Validation(
+                    "@@id must name at least one field".to_string(),
+                    span,
+                ));
+            }
+            let mut seen = HashSet::new();
+            for ident in fields {
+                if !seen.insert(ident.value.as_str()) {
+                    self.errors.push_back(SchemaError::Validation(
+                        format!("@@id lists field '{}' more than once", ident.value),
+                        ident.span,
+                    ));
+                    continue;
+                }
+                if let Some(field) = model.find_field(&ident.value) {
+                    self.validate_key_field(field, ident.span, "Composite primary key field");
+                } else {
+                    self.errors.push_back(SchemaError::Validation(
+                        format!(
+                            "@@id references non-existent field '{}' in model '{}'",
+                            ident.value, model.name.value
+                        ),
+                        ident.span,
+                    ));
+                }
+            }
         }
 
-        let has_composite_id = model
-            .attributes
-            .iter()
-            .any(|attr| matches!(attr, ModelAttribute::Id(fields) if !fields.is_empty()));
-        let has_field_id = model.fields.iter().any(|field| {
-            field
-                .attributes
-                .iter()
-                .any(|attr| matches!(attr, FieldAttribute::Id))
-        });
-
-        if has_composite_id || has_field_id {
-            return;
+        if !has_key && !model.is_view {
+            self.errors.push_back(SchemaError::Validation(
+                format!(
+                    "{} '{}' has no primary key. Mark a field with @id, or declare @@id([...]) for a composite key.",
+                    model.keyword(),
+                    model.name.value
+                ),
+                model.name.span,
+            ));
         }
+    }
 
+    fn validate_key_declaration(&mut self, model: &ModelDecl, span: Span, has_key: &mut bool) {
+        if *has_key {
+            self.errors.push_back(SchemaError::Validation(
+                format!(
+                    "{} '{}' can declare only one primary key using @id or @@id",
+                    model.keyword(),
+                    model.name.value
+                ),
+                span,
+            ));
+        }
+        *has_key = true;
+    }
+
+    fn validate_key_field(&mut self, field: &FieldDecl, span: Span, label: &str) {
+        let reason = if field.is_optional() {
+            "optional"
+        } else if field.is_array() {
+            "an array"
+        } else if matches!(&field.field_type, FieldType::UserType(name) if self.models.contains_key(name))
+        {
+            "a relation"
+        } else {
+            return;
+        };
         self.errors.push_back(SchemaError::Validation(
-            format!(
-                "{} '{}' has no primary key. Mark a field with @id, or declare @@id([...]) for a composite key.",
-                model.keyword(),
-                model.name.value
-            ),
-            model.name.span,
+            format!("{label} '{}' cannot be {reason}", field.name.value),
+            span,
         ));
     }
 
@@ -183,70 +245,22 @@ impl SchemaValidator<'_> {
             }
         }
 
-        if model.has_composite_key() {
-            for attr in &model.attributes {
-                if let ModelAttribute::Id(fields) = attr {
-                    for field_ident in fields {
-                        match model.find_field(&field_ident.value) {
-                            Some(field) => {
-                                if field.is_array() {
-                                    self.errors.push_back(SchemaError::Validation(
-                                        format!(
-                                            "Composite primary key field '{}' cannot be an array",
-                                            field_ident.value
-                                        ),
-                                        field_ident.span,
-                                    ));
-                                }
-                                if matches!(field.field_type, FieldType::UserType(_))
-                                    && field.has_relation_attribute()
-                                {
-                                    self.errors.push_back(SchemaError::Validation(
-                                        format!(
-                                            "Composite primary key field '{}' cannot be a relation",
-                                            field_ident.value
-                                        ),
-                                        field_ident.span,
-                                    ));
-                                }
-                            }
-                            None => {
-                                self.errors.push_back(SchemaError::Validation(
-                                    format!(
-                                        "@@id references non-existent field '{}' in model '{}'",
-                                        field_ident.value, model.name.value
-                                    ),
-                                    field_ident.span,
-                                ));
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        for attr in &model.attributes {
-            if let ModelAttribute::Unique(fields) = attr {
-                for field_ident in fields {
-                    if model.find_field(&field_ident.value).is_none() {
-                        self.errors.push_back(SchemaError::Validation(
-                            format!(
-                                "@@unique references non-existent field '{}' in model '{}'",
-                                field_ident.value, model.name.value
-                            ),
-                            field_ident.span,
-                        ));
-                    }
-                }
-            }
-        }
-
         let provider = self
             .schema
             .datasource()
             .and_then(|ds| ds.provider())
             .and_then(|p| p.parse::<DatabaseProvider>().ok());
+        for field in &model.fields {
+            if field.find_attribute("unique").is_some() {
+                self.validate_indexed_field(model, &field.name, "@unique", provider);
+            }
+        }
         for attr in &model.attributes {
+            if let ModelAttribute::Unique(fields) = attr {
+                for field in fields {
+                    self.validate_indexed_field(model, field, "@@unique", provider);
+                }
+            }
             if let ModelAttribute::Index {
                 fields,
                 index_type,
@@ -260,15 +274,7 @@ impl SchemaValidator<'_> {
             } = attr
             {
                 for field_ident in fields {
-                    if model.find_field(&field_ident.value).is_none() {
-                        self.errors.push_back(SchemaError::Validation(
-                            format!(
-                                "@@index references non-existent field '{}' in model '{}'",
-                                field_ident.value, model.name.value
-                            ),
-                            field_ident.span,
-                        ));
-                    }
+                    self.validate_indexed_field(model, field_ident, "@@index", provider);
                 }
 
                 let indexed_field_type = fields
@@ -310,6 +316,44 @@ impl SchemaValidator<'_> {
                 }
             }
         }
+    }
+
+    fn validate_indexed_field(
+        &mut self,
+        model: &ModelDecl,
+        name: &Ident,
+        attribute: &str,
+        provider: Option<DatabaseProvider>,
+    ) {
+        let message = match model.find_field(&name.value) {
+            None => format!(
+                "{attribute} references non-existent field '{}' in model '{}'",
+                name.value, model.name.value
+            ),
+            Some(field) if matches!(&field.field_type, FieldType::UserType(name) if self.models.contains_key(name)) =>
+            {
+                format!(
+                    "{attribute} cannot index relation '{}.{}'; index its foreign-key columns instead",
+                    model.name.value, name.value
+                )
+            }
+            Some(field)
+                if provider == Some(DatabaseProvider::Mysql)
+                    && (field.is_array()
+                        || matches!(
+                            field.field_type,
+                            FieldType::Bytes | FieldType::Json | FieldType::Jsonb
+                        )) =>
+            {
+                format!(
+                    "MySQL does not support {attribute} directly on field '{}.{}' of this type",
+                    model.name.value, name.value
+                )
+            }
+            Some(_) => return,
+        };
+        self.errors
+            .push_back(SchemaError::Validation(message, name.span));
     }
 
     /// Logical names of every field on `model` that maps to a column, i.e.

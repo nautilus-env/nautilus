@@ -64,8 +64,10 @@ model User {
     let ast = parse(source).unwrap();
     let err = validate_schema(ast).unwrap_err();
     match err {
-        SchemaError::Validation(msg, _) => {
+        SchemaError::DuplicateDeclaration(msg, second, first) => {
             assert!(msg.contains("Duplicate model name 'User'"));
+            assert_eq!(first.slice(source), "User");
+            assert!(first.start < second.start);
         }
         _ => panic!("Expected validation error"),
     }
@@ -98,8 +100,10 @@ enum Role {
     let ast = parse(source).unwrap();
     let err = validate_schema(ast).unwrap_err();
     match err {
-        SchemaError::Validation(msg, _) => {
+        SchemaError::DuplicateDeclaration(msg, second, first) => {
             assert!(msg.contains("Duplicate enum name 'Role'"));
+            assert_eq!(first.slice(source), "Role");
+            assert!(first.start < second.start);
         }
         _ => panic!("Expected validation error"),
     }
@@ -212,7 +216,7 @@ model Product {
 fn test_composite_pk_nonexistent_field() {
     let source = r#"
 model User {
-  id Int @id
+  id Int
   @@id([id, nonexistent])
 }
 "#;
@@ -293,7 +297,7 @@ type Address {
 fn test_composite_pk_array_field() {
     let source = r#"
 model User {
-  id Int @id
+  id Int
   tags String[]
   @@id([id, tags])
 }
@@ -305,6 +309,92 @@ model User {
             assert!(msg.contains("cannot be an array"));
         }
         _ => panic!("Expected validation error"),
+    }
+}
+
+#[test]
+fn primary_keys_must_be_unambiguous_and_required() {
+    for (fields, expected) in [
+        ("a Int @id b Int @id", "only one primary key"),
+        ("a Int @id b Int @@id([a, b])", "only one primary key"),
+        ("a Int @@id([a]) @@id([a])", "only one primary key"),
+        ("a Int? @id", "cannot be optional"),
+        ("a Int? b Int @@id([a, b])", "cannot be optional"),
+        ("a Int @@id([a, a])", "more than once"),
+    ] {
+        let error = nautilus_schema::validate_schema_source(&format!("model Item {{ {fields} }}"))
+            .unwrap_err();
+        assert!(error.to_string().contains(expected), "{error}");
+    }
+}
+
+#[test]
+fn sqlite_auto_increment_must_be_the_entire_primary_key() {
+    let datasource = r#"datasource db { provider = "sqlite" url = "file:test.db" }"#;
+    for fields in [
+        "id Int @id next Int @unique @default(autoincrement())",
+        "a BigInt @default(autoincrement()) b Int @@id([a, b])",
+    ] {
+        let error = nautilus_schema::validate_schema_source(&format!(
+            "{datasource} model Item {{ {fields} }}"
+        ))
+        .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("requires a single-column primary key"),
+            "{error}"
+        );
+    }
+    for fields in [
+        "id Int @id @default(autoincrement())",
+        "id BigInt @default(autoincrement()) @@id([id])",
+    ] {
+        nautilus_schema::validate_schema_source(&format!("{datasource} model Item {{ {fields} }}"))
+            .unwrap();
+    }
+}
+
+#[test]
+fn integer_defaults_must_fit_the_declared_type() {
+    for (kind, literal) in [
+        ("Int", "1.5"),
+        ("Int", "2147483648"),
+        ("BigInt", "9223372036854775808"),
+        ("SmallInt", "-32769"),
+        ("Int[]", "[1, 2.5]"),
+    ] {
+        let source = format!("model Item {{ id Int @id n {kind} @default({literal}) }}");
+        let error = nautilus_schema::validate_schema_source(&source).unwrap_err();
+        assert!(error.to_string().contains("Type mismatch"), "{error}");
+    }
+    nautilus_schema::validate_schema_source(
+        "model Item { id Int @id a Int @default(-2147483648) b BigInt @default(9223372036854775807) }",
+    ).unwrap();
+}
+
+#[test]
+fn only_mysql_rejects_set_default_referential_actions() {
+    for provider in ["mysql", "sqlite", "postgresql"] {
+        for action in ["onDelete", "onUpdate"] {
+            let source = format!(
+                r#"
+                datasource db {{ provider = "{provider}" url = env("DATABASE_URL") }}
+                model Parent {{ id Int @id children Child[] }}
+                model Child {{
+                    id Int @id
+                    parentId Int @default(0)
+                    parent Parent @relation(fields: [parentId], references: [id], {action}: SetDefault)
+                }}
+            "#
+            );
+            let result = nautilus_schema::validate_schema_source(&source);
+            if provider == "mysql" {
+                assert!(result.unwrap_err().to_string().contains("MySQL InnoDB"));
+            } else {
+                result.unwrap();
+            }
+        }
     }
 }
 
@@ -1001,7 +1091,7 @@ model Person {
     let ast = parse(source).unwrap();
     let err = validate_schema(ast).unwrap_err();
     match err {
-        SchemaError::Validation(msg, _) => {
+        SchemaError::DuplicateDeclaration(msg, _, _) => {
             assert!(msg.contains("Physical table name 'people'"));
         }
         _ => panic!("Expected validation error"),
@@ -1086,7 +1176,7 @@ model User {
     let ast = parse(source).unwrap();
     let err = validate_schema(ast).unwrap_err();
     match err {
-        SchemaError::Validation(msg, _) => {
+        SchemaError::DuplicateDeclaration(msg, _, _) => {
             assert!(msg.contains("Physical column name 'name'"));
         }
         _ => panic!("Expected validation error"),
@@ -2132,6 +2222,8 @@ model Task {{
 #[test]
 fn test_sql_style_boolean_literals_round_trip_through_validation() {
     let source = r#"
+datasource db { provider = "postgresql" url = env("DATABASE_URL") }
+
 model Flag {
   id Int     @id
   ok Boolean
@@ -2144,8 +2236,11 @@ model Flag {
     let ir = validate_schema(ast).unwrap();
     let model = ir.models.get("Flag").unwrap();
 
-    assert_eq!(model.check_constraints, vec!["ok = TRUE".to_string()]);
-    assert_eq!(model.indexes[0].predicate.as_deref(), Some("ok = FALSE"));
+    assert_eq!(model.check_constraints, vec![r#""ok" = TRUE"#.to_string()]);
+    assert_eq!(
+        model.indexes[0].predicate.as_deref(),
+        Some(r#""ok" = FALSE"#)
+    );
 }
 
 #[test]

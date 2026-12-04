@@ -8,7 +8,7 @@ use super::DiffAccumulator;
 use super::ordering::topo_sort_models;
 use crate::change::Change;
 use crate::live::{LiveSchema, LiveTable};
-use crate::normalize::predicates::normalize_check_expr;
+use crate::normalize::predicates::normalize_provider_check_expr;
 use nautilus_core::TableName;
 
 impl DiffAccumulator {
@@ -77,7 +77,7 @@ impl DiffAccumulator {
             );
             self.diff_primary_key(table_name, live_table, model);
             self.diff_foreign_keys(table_name, live_table, model, target, &unmanaged_columns);
-            self.diff_indexes(table_name, live_table, model, &unmanaged_columns);
+            self.diff_indexes(table_name, live_table, model, target, &unmanaged_columns);
         }
     }
 
@@ -96,7 +96,7 @@ impl DiffAccumulator {
         let column_check_exprs: std::collections::HashSet<String> = target_scalar_fields
             .iter()
             .filter_map(|f| f.check.as_deref())
-            .map(normalize_check_expr)
+            .map(|expr| normalize_provider_check_expr(expr, self.provider))
             .collect();
 
         // Compared in normalised form, but an added check is written as the
@@ -105,14 +105,14 @@ impl DiffAccumulator {
         let mut target: Vec<(String, &String)> = model
             .check_constraints
             .iter()
-            .map(|s| (normalize_check_expr(s), s))
+            .map(|s| (normalize_provider_check_expr(s, self.provider), s))
             .collect();
         target.sort();
         let target_checks: Vec<String> = target.iter().map(|(norm, _)| norm.clone()).collect();
         let mut live_checks: Vec<String> = live_table
             .check_constraints
             .iter()
-            .map(|s| normalize_check_expr(s))
+            .map(|s| normalize_provider_check_expr(s, self.provider))
             .collect();
         live_checks.sort();
 

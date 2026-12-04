@@ -204,8 +204,19 @@ pub struct EnumDecl {
     pub name: Ident,
     /// Enum variants.
     pub variants: Vec<EnumVariant>,
+    /// Physical PostgreSQL type name and the span of its `@@map` attribute.
+    pub mapped_name: Option<(String, Span)>,
     /// Span covering the entire enum block.
     pub span: Span,
+}
+
+impl EnumDecl {
+    /// Database type name, or the default lowercase spelling.
+    pub fn db_type_name(&self) -> String {
+        self.mapped_name
+            .as_ref()
+            .map_or_else(|| self.name.value.to_lowercase(), |(name, _)| name.clone())
+    }
 }
 
 /// A composite type block declaration.

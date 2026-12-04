@@ -126,6 +126,16 @@ impl<'a> Parser<'a> {
 
     /// Parses an expression.
     pub(super) fn parse_expr(&mut self) -> Result<Expr> {
+        if self.expression_depth == super::MAX_EXPRESSION_NESTING {
+            return Err(super::expression_depth_error(self.current_span()));
+        }
+        self.expression_depth += 1;
+        let expr = self.parse_expr_inner();
+        self.expression_depth -= 1;
+        expr
+    }
+
+    fn parse_expr_inner(&mut self) -> Result<Expr> {
         match self.peek_kind() {
             Some(TokenKind::String(_)) => {
                 let s = self.parse_string()?;

@@ -1,6 +1,6 @@
 use crate::ddl::DatabaseProvider;
 use crate::live::{LiveForeignKey, LiveIndex, LiveSchema, LiveTable};
-use crate::normalize::predicates::normalize_check_expr;
+use crate::normalize::predicates::normalize_provider_check_expr;
 use crate::provider::{
     CreateIndex, ProviderStrategy, column_check_constraint_name, table_check_constraint_name,
 };
@@ -30,21 +30,39 @@ pub(super) fn create_table_sql_from_live(
         let mut definition = if sqlite_inline_pk && is_pk {
             format!("{} INTEGER PRIMARY KEY AUTOINCREMENT", q(&col.name))
         } else {
-            let mut parts = vec![q(&col.name), col.col_type.clone()];
+            let serial = if provider == DatabaseProvider::Postgres && col.auto_increment {
+                match col.col_type.as_str() {
+                    "smallint" => Some("SMALLSERIAL"),
+                    "integer" => Some("SERIAL"),
+                    "bigint" => Some("BIGSERIAL"),
+                    _ => None,
+                }
+            } else {
+                None
+            };
+            let mut parts = vec![q(&col.name), serial.unwrap_or(&col.col_type).to_owned()];
             if !col.nullable {
                 parts.push("NOT NULL".to_string());
             }
-            if let Some(default) = &col.default_value {
+            if provider == DatabaseProvider::Mysql && col.auto_increment {
+                parts.push("AUTO_INCREMENT".to_string());
+            } else if serial.is_none()
+                && let Some(default) = &col.default_value
+            {
                 parts.push(format!("DEFAULT {}", default));
             }
             parts.join(" ")
         };
         if let Some(expr) = &col.check_expr {
-            let expr = schema_bool_expr_to_sql(expr);
+            let expr = schema_bool_expr_to_sql(expr, provider);
             if provider == DatabaseProvider::Sqlite {
                 definition.push_str(&format!(" CHECK ({expr})"));
             } else {
-                let name = q(&column_check_constraint_name(&table.name.name, &col.name));
+                let name = q(&column_check_constraint_name(
+                    provider,
+                    &table.name.name,
+                    &col.name,
+                ));
                 checks.push(format!("  CONSTRAINT {name} CHECK ({expr})"));
             }
         }
@@ -53,14 +71,14 @@ pub(super) fn create_table_sql_from_live(
 
     col_lines.extend(checks);
     for expr in &table.check_constraints {
-        let predicate = schema_bool_expr_to_sql(expr);
+        let predicate = schema_bool_expr_to_sql(expr, provider);
         if provider == DatabaseProvider::Sqlite {
             col_lines.push(format!("  CHECK ({predicate})"));
         } else {
             let name = schema
-                .table_check_name(&table.name, &normalize_check_expr(expr))
+                .table_check_name(&table.name, &normalize_provider_check_expr(expr, provider))
                 .map_or_else(
-                    || table_check_constraint_name(&table.name.name, expr),
+                    || table_check_constraint_name(provider, &table.name.name, expr),
                     str::to_owned,
                 );
             col_lines.push(format!("  CONSTRAINT {} CHECK ({predicate})", q(&name)));
@@ -131,7 +149,7 @@ pub(super) fn create_index_sql_from_live(
     let predicate = index
         .predicate
         .as_deref()
-        .map(crate::utils::schema_bool_expr_to_sql);
+        .map(|expr| schema_bool_expr_to_sql(expr, provider));
     ProviderStrategy::new(provider).create_index_sql(CreateIndex {
         table: table_name,
         name: &index.name,
@@ -148,6 +166,7 @@ mod tests {
     use super::*;
     use crate::change::Change;
     use crate::live::LiveColumn;
+    use crate::normalize::predicates::normalize_check_expr;
     use crate::reverse::ChangeReverser;
 
     fn live_table_with_index(table: &str, column: &str, index: LiveIndex) -> LiveTable {

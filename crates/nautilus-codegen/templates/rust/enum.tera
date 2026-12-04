@@ -41,7 +41,7 @@ impl From<{{ enum_name }}> for nautilus_core::Value {
     fn from(e: {{ enum_name }}) -> Self {
         match e {
 {%- for variant in db_labels %}
-            {{ enum_name }}::{{ variant.0 }} => nautilus_core::Value::mapped_enum("{{ variant.0 }}", {{ variant.1 }}, "{{ db_type }}"),
+            {{ enum_name }}::{{ variant.0 }} => nautilus_core::Value::mapped_enum("{{ variant.0 }}", {{ variant.1 }}, {{ db_type_literal }}),
 {%- endfor %}
         }
     }

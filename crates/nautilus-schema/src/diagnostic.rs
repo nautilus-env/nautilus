@@ -28,6 +28,8 @@ pub struct Diagnostic {
     pub message: String,
     /// Byte-offset span in the source text.
     pub span: Span,
+    /// The first definition when this reports a duplicate.
+    pub first_definition: Option<Span>,
 }
 
 impl Diagnostic {
@@ -37,6 +39,7 @@ impl Diagnostic {
             severity: Severity::Error,
             message: message.into(),
             span,
+            first_definition: None,
         }
     }
 
@@ -46,18 +49,14 @@ impl Diagnostic {
             severity: Severity::Warning,
             message: message.into(),
             span,
+            first_definition: None,
         }
     }
 }
 
 impl From<SchemaError> for Diagnostic {
     fn from(err: SchemaError) -> Self {
-        let span = err.span().unwrap_or(Span::single(0));
-        let message = err.to_string();
-        match err {
-            SchemaError::Warning(_, _) => Diagnostic::warning(message, span),
-            _ => Diagnostic::error(message, span),
-        }
+        Diagnostic::from(&err)
     }
 }
 
@@ -65,10 +64,12 @@ impl From<&SchemaError> for Diagnostic {
     fn from(err: &SchemaError) -> Self {
         let span = err.span().unwrap_or(Span::single(0));
         let message = err.to_string();
-        match err {
+        let mut diagnostic = match err {
             SchemaError::Warning(_, _) => Diagnostic::warning(message, span),
             _ => Diagnostic::error(message, span),
-        }
+        };
+        diagnostic.first_definition = err.first_definition();
+        diagnostic
     }
 }
 

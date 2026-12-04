@@ -7,7 +7,10 @@ use nautilus_schema::ir::ModelIr;
 impl DiffApplier<'_> {
     pub(super) fn sql_create_table(&self, model: &ModelIr) -> Result<Vec<String>> {
         let mut stmts = vec![self.ddl.generate_create_table(model, self.schema)?];
-        stmts.extend(self.ddl.generate_create_indexes_for_model(model));
+        stmts.extend(
+            self.ddl
+                .generate_create_indexes_for_model(model, self.schema),
+        );
         Ok(stmts)
     }
 

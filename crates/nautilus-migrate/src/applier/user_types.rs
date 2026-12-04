@@ -57,12 +57,7 @@ impl DiffApplier<'_> {
     }
 
     pub(super) fn sql_create_enum(&self, name: &str, variants: &[String]) -> String {
-        if let Some(def) = self
-            .schema
-            .enums
-            .values()
-            .find(|e| e.logical_name.eq_ignore_ascii_case(name))
-        {
+        if let Some(def) = self.schema.enums.values().find(|e| e.db_name == name) {
             return self.ddl.generate_enum_type(def);
         }
 
@@ -81,11 +76,7 @@ impl DiffApplier<'_> {
         removed_variants: &[String],
         reordered: bool,
     ) -> Result<Vec<String>> {
-        let enum_def = self
-            .schema
-            .enums
-            .values()
-            .find(|e| e.logical_name.eq_ignore_ascii_case(name));
+        let enum_def = self.schema.enums.values().find(|e| e.db_name == name);
         if removed_variants.is_empty() && !reordered {
             let target_order: Vec<_> = enum_def
                 .into_iter()

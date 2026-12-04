@@ -7,10 +7,8 @@ use nautilus_schema::ir::{CompositeTypeIr, EnumIr, PostgresExtensionIr};
 impl DdlGenerator {
     /// Create the enum under its lowercase physical name, matching introspection.
     pub(crate) fn generate_enum_type(&self, enum_def: &EnumIr) -> String {
-        ProviderStrategy::new(self.provider).create_enum_sql(
-            &enum_def.logical_name.to_lowercase(),
-            enum_def.db_variants(),
-        )
+        ProviderStrategy::new(self.provider)
+            .create_enum_sql(&enum_def.db_name, enum_def.db_variants())
     }
 
     /// Generate CREATE EXTENSION IF NOT EXISTS for a PostgreSQL extension.

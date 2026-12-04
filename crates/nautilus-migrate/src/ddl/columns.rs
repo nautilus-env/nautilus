@@ -45,14 +45,21 @@ impl DdlGenerator {
         }
 
         let is_autoincrement = field_is_autoincrement(field);
-        if is_autoincrement && self.provider == DatabaseProvider::Mysql {
-            if !is_autoincrement_pk {
-                return Err(MigrationError::ValidationError(format!(
-                    "MySQL only supports autoincrement() on a single-column primary key, but column '{}' is not one",
-                    field.db_name
-                )));
-            }
+        if is_autoincrement
+            && matches!(
+                self.provider,
+                DatabaseProvider::Mysql | DatabaseProvider::Sqlite
+            )
+            && !is_autoincrement_pk
+        {
+            return Err(MigrationError::ValidationError(format!(
+                "{} only supports autoincrement() on a single-column primary key, but column '{}' is not one",
+                self.provider.schema_provider_name(),
+                field.db_name
+            )));
+        }
 
+        if is_autoincrement && self.provider == DatabaseProvider::Mysql {
             let int_type = if matches!(
                 &field.field_type,
                 ResolvedFieldType::Scalar(ScalarType::BigInt)

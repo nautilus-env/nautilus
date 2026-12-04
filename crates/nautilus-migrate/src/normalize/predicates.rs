@@ -1,15 +1,15 @@
 //! Boolean SQL expressions: `CHECK` constraints, partial-index predicates and
 //! generated-column expressions.
 
+use nautilus_schema::Span;
 use nautilus_schema::bool_expr::BoolExpr;
-use nautilus_schema::{Lexer, Span, TokenKind};
 
 use crate::provider::DatabaseProvider;
 
 use super::sql_text::{
-    collapse_whitespace, convert_any_array_to_in, convert_in_parens_to_brackets,
-    quoted_sql_prefix_len, strip_all_outer_parens, strip_casts, strip_numeric_paren_literals,
-    unquote_numeric_cast_literals,
+    collapse_whitespace, convert_any_array_to_in, convert_in_parens_to_brackets, lex_catalog_expr,
+    quoted_sql_prefix_len, strip_all_outer_parens, strip_all_sql_outer_parens, strip_casts,
+    strip_numeric_paren_literals, unquote_numeric_cast_literals,
 };
 
 /// Extract and normalise the expression body from a PostgreSQL CHECK constraint definition.
@@ -35,7 +35,7 @@ pub(crate) fn normalize_pg_check_expr(constraint_def: &str) -> String {
 
     let s = collapse_whitespace(&s);
     let s = convert_any_array_to_in(&s);
-    convert_in_parens_to_brackets(&s)
+    convert_in_parens_to_brackets(&s, false)
 }
 
 /// Normalise a MySQL CHECK expression into a form the Nautilus schema parser accepts.
@@ -48,9 +48,9 @@ pub(crate) fn normalize_pg_check_expr(constraint_def: &str) -> String {
 pub(crate) fn normalize_mysql_check_expr(expr: &str) -> String {
     let s = unescape_mysql_expression(expr.trim());
     let s = strip_mysql_backtick_quotes(&s);
-    let s = strip_all_outer_parens(&s);
+    let s = strip_all_sql_outer_parens(&s, true);
     let s = collapse_whitespace(&s);
-    convert_in_parens_to_brackets(&s)
+    convert_in_parens_to_brackets(&s, true)
 }
 
 /// An expression as `information_schema` reports it on MySQL — a
@@ -162,19 +162,22 @@ fn strip_mysql_backtick_quotes(s: &str) -> String {
 pub(crate) fn normalize_sqlite_check_expr(expr: &str) -> String {
     let s = strip_all_outer_parens(expr.trim());
     let s = collapse_whitespace(&s);
-    convert_in_parens_to_brackets(&s)
+    convert_in_parens_to_brackets(&s, false)
 }
 
 pub(crate) fn normalize_check_expr(s: &str) -> String {
-    let s = strip_identifier_quotes(s.trim());
-    let s = unquote_numeric_cast_literals(&s);
+    normalize_provider_check_expr(s, DatabaseProvider::Postgres)
+}
+
+pub(crate) fn normalize_provider_check_expr(s: &str, provider: DatabaseProvider) -> String {
+    let s = unquote_numeric_cast_literals(s.trim());
     let s = strip_casts(&s);
     let s = strip_numeric_paren_literals(&s);
-    let s = strip_all_outer_parens(s.trim());
+    let s = strip_all_sql_outer_parens(s.trim(), provider == DatabaseProvider::Mysql);
     let s = collapse_whitespace(&s);
     let s = convert_any_array_to_in(&s);
-    let s = convert_in_parens_to_brackets(&s);
-    canonicalize_check_bool_expr(&s).unwrap_or(s)
+    let s = convert_in_parens_to_brackets(&s, provider == DatabaseProvider::Mysql);
+    canonicalize_check_bool_expr(&s, provider).unwrap_or_else(|| strip_identifier_quotes(&s))
 }
 
 pub(super) fn strip_identifier_quotes(s: &str) -> String {
@@ -204,19 +207,8 @@ pub(super) fn strip_identifier_quotes(s: &str) -> String {
     out
 }
 
-fn canonicalize_check_bool_expr(s: &str) -> Option<String> {
-    let mut lexer = Lexer::new(s);
-    let mut tokens = Vec::new();
-
-    loop {
-        let token = lexer.next_token().ok()?;
-        match token.kind {
-            TokenKind::Eof => break,
-            TokenKind::Newline => {}
-            _ => tokens.push(token),
-        }
-    }
-
+fn canonicalize_check_bool_expr(s: &str, provider: DatabaseProvider) -> Option<String> {
+    let tokens = lex_catalog_expr(s, provider, false)?;
     if tokens.is_empty() {
         return Some(String::new());
     }
@@ -455,6 +447,23 @@ fn push_canonical_literal(sql: &mut String, value: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn catalog_backslashes_participate_in_predicate_comparison() {
+        for provider in [DatabaseProvider::Postgres, DatabaseProvider::Sqlite] {
+            let normalize = |sql| normalize_provider_check_expr(sql, provider);
+            assert_ne!(normalize(r"label <> 'C:\x'"), normalize("label <> 'C:x'"));
+            assert_ne!(
+                normalize(r"label <> 'two\nchars'"),
+                normalize("label <> 'two\nchars'")
+            );
+            assert_eq!(normalize(r"(label <> 'a\')"), normalize(r"label <> 'a\'"));
+            assert_eq!(
+                normalize(r"label IN ('İn in (x)', 'a\')"),
+                normalize(r"label IN ['İn in (x)', 'a\']"),
+            );
+        }
+    }
 
     #[test]
     fn mysql_check_in_list_preserves_casing() {

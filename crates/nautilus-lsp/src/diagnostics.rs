@@ -16,7 +16,7 @@ use tokio::sync::Mutex;
 use tower_lsp_server::Client;
 use tower_lsp_server::ls_types::{Diagnostic, Uri};
 
-use crate::convert::nautilus_diagnostic_to_lsp_with_index;
+use crate::convert::{nautilus_diagnostic_to_lsp_with_index, span_to_range_with_index};
 use crate::document::DocumentState;
 use crate::documents::Documents;
 
@@ -53,7 +53,21 @@ impl Diagnostics {
                     .diagnostics
                     .iter()
                     .map(|d| {
-                        nautilus_diagnostic_to_lsp_with_index(&state.source, &state.line_index, d)
+                        nautilus_diagnostic_to_lsp_with_index(
+                            &state.source,
+                            &state.line_index,
+                            d,
+                            |span| {
+                                Some((
+                                    uri.clone(),
+                                    span_to_range_with_index(
+                                        &state.source,
+                                        &state.line_index,
+                                        &span,
+                                    ),
+                                ))
+                            },
+                        )
                     })
                     .collect();
                 vec![(uri.clone(), diagnostics)]

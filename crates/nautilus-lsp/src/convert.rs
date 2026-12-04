@@ -10,8 +10,9 @@ use nautilus_schema::{
     diagnostic::{Diagnostic, Severity},
 };
 use tower_lsp_server::ls_types::{
-    self, CompletionItemKind, CompletionTextEdit, DiagnosticSeverity, FoldingRangeKind,
-    InsertTextFormat, Position, Range, SemanticToken as LspSemanticToken, SymbolKind, TextEdit,
+    self, CompletionItemKind, CompletionTextEdit, DiagnosticRelatedInformation, DiagnosticSeverity,
+    FoldingRangeKind, InsertTextFormat, Location, Position, Range,
+    SemanticToken as LspSemanticToken, SymbolKind, TextEdit, Uri,
 };
 
 /// Convert a byte `offset` in `source` to an LSP [`Position`].
@@ -30,13 +31,16 @@ pub fn offset_to_position_with_index(
     line_index: &LineIndex,
     offset: usize,
 ) -> Position {
-    let safe = offset.min(source.len());
+    let safe = source.floor_char_boundary(offset.min(source.len()));
     let line_number = line_index.line_number_at_offset(safe);
     let line_start = line_index.line_start_offset(line_number).unwrap_or(0);
-    let character = source[line_start..safe]
-        .chars()
-        .map(|ch| ch.len_utf16() as u32)
-        .sum();
+    let prefix = source[line_start..safe].trim_end_matches(['\r', '\n']);
+    let prefix = if line_start == 0 {
+        prefix.trim_start_matches('\u{feff}')
+    } else {
+        prefix
+    };
+    let character = prefix.encode_utf16().count() as u32;
     Position {
         line: (line_number.saturating_sub(1)) as u32,
         character,
@@ -58,12 +62,19 @@ pub fn position_to_offset_with_index(source: &str, line_index: &LineIndex, pos: 
     let Some(line_start) = line_index.line_start_offset(pos.line as usize + 1) else {
         return source.len();
     };
+    let line = &source[line_start..];
+    let visible = if line_start == 0 {
+        line.trim_start_matches('\u{feff}')
+    } else {
+        line
+    };
+    let visible_start = line_start + line.len() - visible.len();
 
     let mut utf16_col = 0u32;
-    for (rel_idx, ch) in source[line_start..].char_indices() {
-        let abs_idx = line_start + rel_idx;
+    for (rel_idx, ch) in visible.char_indices() {
+        let abs_idx = visible_start + rel_idx;
 
-        if ch == '\n' {
+        if matches!(ch, '\r' | '\n') {
             return abs_idx;
         }
 
@@ -92,6 +103,7 @@ pub fn nautilus_diagnostic_to_lsp_with_index(
     source: &str,
     line_index: &LineIndex,
     d: &Diagnostic,
+    locate: impl FnOnce(Span) -> Option<(Uri, Range)>,
 ) -> ls_types::Diagnostic {
     let severity = match d.severity {
         Severity::Error => DiagnosticSeverity::ERROR,
@@ -102,6 +114,12 @@ pub fn nautilus_diagnostic_to_lsp_with_index(
         severity: Some(severity),
         message: d.message.clone(),
         source: Some("nautilus-schema".to_string()),
+        related_information: d.first_definition.and_then(locate).map(|(uri, range)| {
+            vec![DiagnosticRelatedInformation {
+                location: Location { uri, range },
+                message: "First defined here".to_string(),
+            }]
+        }),
         ..Default::default()
     }
 }
@@ -330,7 +348,7 @@ pub fn semantic_tokens_to_lsp_with_index(
 
     for token in tokens {
         let pos = offset_to_position_with_index(source, line_index, token.span.start);
-        let length = (token.span.end - token.span.start) as u32;
+        let length = token.span.slice(source).encode_utf16().count() as u32;
 
         let delta_line = pos.line - prev_line;
         let delta_start = if delta_line == 0 {
@@ -364,6 +382,29 @@ pub fn semantic_tokens_to_lsp_with_index(
 mod tests {
     use super::*;
     use nautilus_schema::analyze;
+
+    #[test]
+    fn positions_and_semantic_tokens_use_editor_coordinates() {
+        let source = "\u{feff}Café\r日本語\r\nLast";
+        assert_eq!(offset_to_position(source, 3), Position::new(0, 0));
+        assert_eq!(offset_to_position(source, 9), Position::new(1, 0));
+        assert_eq!(position_to_offset(source, Position::new(0, 0)), 3);
+        assert_eq!(position_to_offset(source, Position::new(1, 3)), 18);
+
+        let tokens = [
+            SemanticToken {
+                kind: SemanticKind::ModelRef,
+                span: Span::new(3, 8),
+            },
+            SemanticToken {
+                kind: SemanticKind::EnumRef,
+                span: Span::new(9, 18),
+            },
+        ];
+        let encoded = semantic_tokens_to_lsp_with_index(source, &LineIndex::new(source), &tokens);
+        assert_eq!((encoded[0].delta_start, encoded[0].length), (0, 4));
+        assert_eq!((encoded[1].delta_line, encoded[1].length), (1, 3));
+    }
 
     #[test]
     fn round_trip_offset_position() {

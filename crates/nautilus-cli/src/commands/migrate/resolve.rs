@@ -17,7 +17,7 @@ pub(super) async fn run(
     tui::print_header("migrate resolve");
 
     let sp = tui::spinner("Loading schema and connecting…");
-    let ctx = MigrateContext::build(schema, database_url, migrations_dir).await?;
+    let ctx = MigrateContext::build(schema, database_url, migrations_dir, false).await?;
     tui::spinner_ok(sp, "Connected");
 
     let names = ctx
@@ -31,12 +31,12 @@ pub(super) async fn run(
                 names.contains(&name),
                 "Migration files for '{name}' not found"
             );
-            let migration = ctx
-                .store
-                .load_migration(&name)
+            let mut session = ctx.lock().await?;
+            let migration = session
+                .load_migration(&ctx.store, &name)
+                .await
                 .with_context(|| format!("Failed to load migration {name}"))?;
-            ctx.lock()
-                .await?
+            session
                 .resolve_applied(&migration)
                 .await
                 .with_context(|| format!("Failed to mark migration {name} as applied"))?;

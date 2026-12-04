@@ -57,8 +57,8 @@ impl ChangeReverser<'_> {
                     column_definition,
                 )];
                 if let Some(expr) = &live_column.check_expr {
-                    let name = column_check_constraint_name(&table.name, column);
-                    let sql_expr = crate::utils::schema_bool_expr_to_sql(expr);
+                    let name = column_check_constraint_name(self.provider, &table.name, column);
+                    let sql_expr = crate::utils::schema_bool_expr_to_sql(expr, self.provider);
                     statements.push(
                         self.strategy
                             .add_check_constraint_sql(table, &name, &sql_expr),

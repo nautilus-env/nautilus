@@ -202,7 +202,7 @@ fn keep_database_name(
                 block_attribute(
                     source,
                     model.span,
-                    &model.fields,
+                    model.fields.first().map(|field| field.name.span.start),
                     &map_attribute("@@", name),
                 )
             })
@@ -214,12 +214,25 @@ fn keep_database_name(
                 block_attribute(
                     source,
                     type_decl.span,
-                    &type_decl.fields,
+                    type_decl.fields.first().map(|field| field.name.span.start),
                     &map_attribute("@@", &db_name),
                 )
             })
         }
-        Symbol::Enum(_) => None,
+        Symbol::Enum(name) => {
+            if ast.datasource().and_then(|ds| ds.provider()) != Some("postgresql") {
+                return None;
+            }
+            let decl = ast.enums().find(|item| &item.name.value == name)?;
+            decl.mapped_name.is_none().then(|| {
+                block_attribute(
+                    source,
+                    decl.span,
+                    decl.variants.first().map(|variant| variant.name.span.start),
+                    &map_attribute("@@", &decl.db_type_name()),
+                )
+            })
+        }
         Symbol::Field { owner, name } => {
             let (fields, block, in_model) = ast
                 .models()
@@ -299,7 +312,12 @@ fn field_end(tokens: &[Token], field: &FieldDecl, limit: usize) -> usize {
 
 /// Insert `attribute` as the last line of the block spanning `block`, indented
 /// like its first field, or before the `}` of a block written on one line.
-fn block_attribute(source: &str, block: Span, fields: &[FieldDecl], attribute: &str) -> RenameEdit {
+fn block_attribute(
+    source: &str,
+    block: Span,
+    first_member: Option<usize>,
+    attribute: &str,
+) -> RenameEdit {
     let close = block.end - 1;
     let line_start = source[..close].rfind('\n').map_or(0, |i| i + 1);
     if !source[line_start..close].trim().is_empty() {
@@ -314,10 +332,8 @@ fn block_attribute(source: &str, block: Span, fields: &[FieldDecl], attribute: &
         };
     }
 
-    let indent = fields
-        .first()
-        .map(|field| {
-            let start = field.name.span.start;
+    let indent = first_member
+        .map(|start| {
             let line = source[..start].rfind('\n').map_or(0, |i| i + 1);
             &source[line..start]
         })
@@ -362,17 +378,19 @@ fn check_outcome(
             .iter()
             .find(|d| !old_errors.iter().any(|old| old.message == d.message))
             .unwrap_or(&new_errors[0]);
-        let (reason, first_definition) = split_first_definition(&diagnostic.message);
         let original_location = |offset| {
             let offset = original_offset(edits, offset);
             Span::new(offset, offset)
         };
         return Err(RenameError {
             message: format!(
-                "Renaming '{old_name}' to '{new_name}' would make the schema invalid: {reason}"
+                "Renaming '{old_name}' to '{new_name}' would make the schema invalid: {}",
+                diagnostic.message
             ),
             span: Some(original_location(diagnostic.span.start)),
-            first_definition: first_definition.map(original_location),
+            first_definition: diagnostic
+                .first_definition
+                .map(|span| original_location(span.start)),
         });
     }
 
@@ -396,19 +414,6 @@ fn check_outcome(
          @relation(\"{}\") first to keep the table",
         table.trim_start_matches('_')
     )))
-}
-
-/// Validation of duplicate names appends the earlier declaration's byte span.
-fn split_first_definition(message: &str) -> (&str, Option<usize>) {
-    if let Some((reason, tail)) = message.rsplit_once(" (first defined at ")
-        && let Some((start, end)) = tail.strip_suffix(')').and_then(|s| s.split_once(".."))
-        && let (Ok(start), Ok(end)) = (start.parse::<usize>(), end.parse::<usize>())
-        && start <= end
-    {
-        (reason, Some(start))
-    } else {
-        (message, None)
-    }
 }
 
 /// Map an offset through sorted edits in reverse. A position in replacement

@@ -12,6 +12,8 @@ pub enum ResolvedFieldType {
     Enum {
         /// The logical name of the enum.
         enum_name: String,
+        /// Physical PostgreSQL type name.
+        db_name: String,
         /// The enum's variants, in declaration order.
         ///
         /// Carried on the type because MySQL renders an enum column as a

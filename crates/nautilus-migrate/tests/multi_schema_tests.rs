@@ -46,6 +46,24 @@ fn column(name: &str, col_type: &str) -> LiveColumn {
     }
 }
 
+#[test]
+fn postgres_drops_an_index_in_the_schema_that_owns_its_table() {
+    let target = common::parse(SCHEMA).unwrap();
+    let live = LiveSchema::default();
+    let provider = DatabaseProvider::Postgres;
+    let ddl = DdlGenerator::new(provider);
+    let applier = DiffApplier::new(provider, &ddl, &target, &live);
+    let sql = applier
+        .sql_for(&Change::IndexDropped {
+            table: TableName::qualified("analytics", "events"),
+            index_name: "event_kind".into(),
+            columns: vec!["kind".into()],
+            unique: false,
+        })
+        .unwrap();
+    assert_eq!(sql, [r#"DROP INDEX IF EXISTS "analytics"."event_kind""#]);
+}
+
 fn table(schema: &str, name: &str, columns: Vec<LiveColumn>) -> LiveTable {
     LiveTable {
         name: TableName::qualified(schema, name),

@@ -90,7 +90,7 @@ pub fn serialize_live_schema_with_options(
     let mut enum_names: Vec<&String> = live.enums.keys().collect();
     enum_names.sort();
     for db_name in enum_names {
-        parts.push(render_enum_block(db_name, &live.enums[db_name]));
+        parts.push(render_enum_block(live, provider, db_name));
     }
 
     let mut table_names: Vec<&TableName> = live.tables.keys().collect();

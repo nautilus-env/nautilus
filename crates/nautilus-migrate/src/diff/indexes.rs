@@ -3,13 +3,15 @@
 
 use std::collections::HashSet;
 
-use nautilus_schema::ir::{BasicIndexType, IndexKind, ModelIr};
+use nautilus_schema::ir::{BasicIndexType, IndexKind, ModelIr, SchemaIr};
 
 use super::DiffAccumulator;
 use crate::change::Change;
 use crate::ddl::DatabaseProvider;
+use crate::ddl::indexes::secondary_index_name;
 use crate::live::{LiveIndex, LiveIndexKind, LiveTable};
 use crate::normalize::predicates::normalize_check_expr;
+use crate::normalize::sql_text::lex_catalog_expr;
 use crate::utils::default_index_name;
 use nautilus_core::TableName;
 
@@ -21,9 +23,23 @@ impl DiffAccumulator {
         table_name: &TableName,
         live_table: &LiveTable,
         model: &ModelIr,
+        schema: &SchemaIr,
         unmanaged_columns: &std::collections::HashSet<&str>,
     ) {
-        let target_indexes = collect_target_indexes(table_name, model);
+        let target_indexes = collect_target_indexes(self.provider, schema, model);
+        let rebuilt_columns: HashSet<_> = if self.provider == DatabaseProvider::Postgres {
+            self.changes
+                .iter()
+                .filter_map(|change| match change {
+                    Change::ComputedExprChanged { table, column, .. } if table == table_name => {
+                        Some(column.clone())
+                    }
+                    _ => None,
+                })
+                .collect()
+        } else {
+            HashSet::new()
+        };
 
         let mut retained: HashSet<&str> = live_table
             .indexes
@@ -38,14 +54,18 @@ impl DiffAccumulator {
             .collect();
 
         for ti in &target_indexes {
-            let found = live_table.indexes.iter().any(|li| indexes_match(ti, li));
-            if !found {
+            let existing = live_table.indexes.iter().find(|li| indexes_match(ti, li));
+            if existing.is_none() || index_uses_rebuilt_column(ti, &rebuilt_columns) {
                 self.changes.push(Change::IndexAdded {
                     table: table_name.clone(),
                     columns: ti.columns.clone(),
                     unique: ti.unique,
                     kind: ti.kind.clone(),
-                    index_name: Some(ti.effective_name.clone()),
+                    index_name: Some(
+                        existing
+                            .map_or(&ti.effective_name, |index| &index.name)
+                            .clone(),
+                    ),
                     predicate: ti.predicate.clone(),
                 });
             }
@@ -65,6 +85,18 @@ impl DiffAccumulator {
             }
         }
     }
+}
+
+fn index_uses_rebuilt_column(index: &TargetIndex, rebuilt_columns: &HashSet<String>) -> bool {
+    !rebuilt_columns.is_empty()
+        && (index.columns.iter().any(|column| rebuilt_columns.contains(column))
+            || index.predicate.as_deref().is_some_and(|sql| {
+                lex_catalog_expr(sql, DatabaseProvider::Postgres, false).is_some_and(|tokens| {
+                    tokens.iter().any(|token| {
+                        matches!(&token.kind, nautilus_schema::TokenKind::Ident(column) if rebuilt_columns.contains(column))
+                    })
+                })
+            }))
 }
 
 /// InnoDB creates an index when a new foreign key has no index with its
@@ -120,7 +152,11 @@ struct TargetIndex {
 
 /// Collect the target indexes of `model`, merging `@@index` declarations and
 /// `@@unique` constraints into a single comparable list.
-fn collect_target_indexes(table_name: &TableName, model: &ModelIr) -> Vec<TargetIndex> {
+fn collect_target_indexes(
+    provider: DatabaseProvider,
+    schema: &SchemaIr,
+    model: &ModelIr,
+) -> Vec<TargetIndex> {
     let resolve_cols = |fields: &[String]| -> Vec<String> {
         fields
             .iter()
@@ -132,8 +168,6 @@ fn collect_target_indexes(table_name: &TableName, model: &ModelIr) -> Vec<Target
             })
             .collect()
     };
-    let table = table_name.to_string();
-
     let mut idxs: Vec<TargetIndex> = Vec::new();
 
     for idx in &model.indexes {
@@ -141,7 +175,7 @@ fn collect_target_indexes(table_name: &TableName, model: &ModelIr) -> Vec<Target
         let ddl_name = idx
             .map
             .clone()
-            .unwrap_or_else(|| default_index_name(&table, &cols));
+            .unwrap_or_else(|| secondary_index_name(provider, schema, model, &cols));
         idxs.push(TargetIndex {
             columns: cols,
             unique: false,
@@ -154,7 +188,7 @@ fn collect_target_indexes(table_name: &TableName, model: &ModelIr) -> Vec<Target
 
     for uc in &model.unique_constraints {
         let cols = resolve_cols(&uc.fields);
-        let ddl_name = default_index_name(&table, &cols);
+        let ddl_name = default_index_name(provider, &model.db_name, &cols);
         idxs.push(TargetIndex {
             columns: cols,
             unique: true,

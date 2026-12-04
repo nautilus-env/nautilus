@@ -30,7 +30,7 @@ pub async fn run(
         (schema, store, provider, LiveSchema::default())
     } else {
         let sp = tui::spinner("Loading schema and connecting…");
-        let ctx = MigrateContext::build(schema, database_url, migrations_dir).await?;
+        let ctx = MigrateContext::build(schema, database_url, migrations_dir, true).await?;
         ctx.executor
             .init()
             .await

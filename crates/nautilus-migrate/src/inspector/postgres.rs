@@ -11,6 +11,7 @@ use crate::live::{
 use crate::normalize::defaults::normalize_pg_default;
 use crate::normalize::predicates::{normalize_check_expr, normalize_pg_check_expr};
 use crate::normalize::types::{normalize_pg_composite_field_type, normalize_pg_type};
+use crate::provider::{DatabaseProvider, column_check_constraint_name};
 use nautilus_core::TableName;
 
 const TABLES_SQL: &str = "SELECT c.relname AS table_name \
@@ -32,6 +33,9 @@ const COLUMNS_SQL: &str = "SELECT c.table_name, \
             pg_catalog.format_type(a.atttypid, a.atttypmod) AS formatted_type, \
             is_nullable, \
             column_default, \
+            COALESCE(column_default LIKE 'nextval(%' AND \
+                pg_get_serial_sequence(format('%I.%I', c.table_schema, c.table_name), column_name) \
+                IS NOT NULL, false) AS owns_sequence_default, \
             character_maximum_length, \
             numeric_precision, \
             numeric_scale, \
@@ -59,6 +63,7 @@ const PRIMARY_KEYS_SQL: &str = "SELECT tc.table_name, kcu.column_name \
 const INDEXES_SQL: &str = "SELECT \
          tbl.relname                                           AS table_name, \
          idx.relname                                           AS index_name, \
+         con.conname                                           AS unique_constraint, \
          attr.attname                                          AS column_name, \
          ix.indisunique                                        AS is_unique, \
          am.amname                                             AS index_method, \
@@ -70,6 +75,8 @@ const INDEXES_SQL: &str = "SELECT \
      JOIN pg_namespace   ns   ON ns.oid            = tbl.relnamespace \
      JOIN pg_index       ix   ON tbl.oid           = ix.indrelid \
      JOIN pg_class       idx  ON idx.oid           = ix.indexrelid \
+     LEFT JOIN pg_constraint con ON con.conrelid   = tbl.oid \
+                                AND con.conindid  = idx.oid AND con.contype = 'u' \
      JOIN pg_am          am   ON am.oid            = idx.relam \
      JOIN unnest(ix.indkey::int[], ix.indclass::oid[]) \
           WITH ORDINALITY AS k(attnum, opclass_oid, ord) ON true \
@@ -162,8 +169,9 @@ impl SchemaInspector {
         // one the connection's `search_path` alone decides where an unqualified
         // name lands, and stamping a schema on it would make the diff propose
         // moving every table.
+        let current_schema = fetch_current_schema(&pool).await?;
         let scanned: Vec<(String, Option<String>)> = if self.schemas.is_empty() {
-            vec![(fetch_current_schema(&pool).await?, None)]
+            vec![(current_schema.clone(), None)]
         } else {
             self.schemas
                 .iter()
@@ -177,7 +185,8 @@ impl SchemaInspector {
             let mut metadata = TableMetadata::fetch(&pool, schema_name).await?;
 
             for table_name in table_names {
-                let (table, check_names) = metadata.build_table(table_name, qualifier.clone())?;
+                let (table, check_names) =
+                    metadata.build_table(table_name, qualifier.clone(), &mut live)?;
                 if !check_names.is_empty() {
                     live.check_constraint_names
                         .insert(table.name.clone(), check_names);
@@ -190,8 +199,27 @@ impl SchemaInspector {
             }
         }
 
+        // Enum declarations use the connection's current schema even when all
+        // managed tables live in other schemas.
+        load_enums(&pool, &current_schema, &mut live).await?;
+        if !self.schemas.is_empty() && !self.schemas.contains(&current_schema) {
+            let used_types: HashSet<&str> = live
+                .tables
+                .values()
+                .chain(live.views.values())
+                .flat_map(|table| &table.columns)
+                .map(|column| {
+                    column
+                        .col_type
+                        .strip_suffix("[]")
+                        .unwrap_or(&column.col_type)
+                })
+                .collect();
+            live.enums.retain(|name, _| {
+                self.target_enums.contains(name) || used_types.contains(name.as_str())
+            });
+        }
         for (schema_name, _) in &scanned {
-            load_enums(&pool, schema_name, &mut live).await?;
             load_composite_types(&pool, schema_name, &mut live).await?;
         }
         load_extensions(&pool, &mut live).await?;
@@ -245,11 +273,30 @@ impl TableMetadata {
         &mut self,
         table_name: String,
         schema: Option<String>,
+        live: &mut LiveSchema,
     ) -> Result<(LiveTable, HashMap<String, String>)> {
         let mut columns = build_columns(&take_rows(&mut self.columns, &table_name), &table_name)?;
         let primary_key =
             build_primary_key(&take_rows(&mut self.primary_keys, &table_name), &table_name)?;
-        let indexes = group_pg_indexes(take_rows(&mut self.indexes, &table_name));
+        let index_rows = take_rows(&mut self.indexes, &table_name);
+        let name = TableName::with_schema(schema.clone(), table_name.as_str());
+        let mut unique_constraints = HashMap::new();
+        for row in &index_rows {
+            let constraint: Option<String> = read_column(row, "unique_constraint", || {
+                format!("unique constraint metadata for table {name}")
+            })?;
+            if let Some(constraint) = constraint {
+                let index: String = read_column(row, "index_name", || {
+                    format!("index metadata for table {name}")
+                })?;
+                unique_constraints.insert(index, constraint);
+            }
+        }
+        if !unique_constraints.is_empty() {
+            live.unique_constraint_names
+                .insert(name.clone(), unique_constraints);
+        }
+        let indexes = group_pg_indexes(index_rows);
         let (check_constraints, check_names) = apply_check_constraints(
             &mut columns,
             &take_rows(&mut self.checks, &table_name),
@@ -261,7 +308,7 @@ impl TableMetadata {
         );
 
         let table = LiveTable {
-            name: TableName::with_schema(schema, table_name),
+            name,
             columns,
             primary_key,
             indexes,
@@ -384,6 +431,8 @@ fn build_columns(rows: &[PgRow], table_name: &str) -> Result<Vec<LiveColumn>> {
             read_column(row, "formatted_type", || describe("formatted_type"))?;
         let column_default: Option<String> =
             read_column(row, "column_default", || describe("default value"))?;
+        let owns_sequence_default: bool =
+            read_column(row, "owns_sequence_default", || describe("owned sequence"))?;
         let character_maximum_length: Option<i32> =
             read_column(row, "character_maximum_length", || {
                 describe("character_maximum_length")
@@ -413,7 +462,7 @@ fn build_columns(rows: &[PgRow], table_name: &str) -> Result<Vec<LiveColumn>> {
             computed_kind: generated_expr.as_ref().map(|_| ComputedKind::Stored),
             generated_expr,
             check_expr: None,
-            auto_increment: false,
+            auto_increment: owns_sequence_default,
             self_updating: false,
         });
     }
@@ -434,16 +483,22 @@ fn build_primary_key(rows: &[PgRow], table_name: &str) -> Result<Vec<String>> {
 /// the per-column ones onto their [`LiveColumn`].
 ///
 /// A constraint is attributed to a column when its name follows the
-/// `chk_{table}_{column}` convention emitted by `db push` and the suffix names
-/// an existing column; everything else stays a table-level constraint, whose
-/// database name is returned keyed on its comparison form.
+/// name emitted by `db push` for an existing column. Everything else stays
+/// a table-level constraint, keyed on its comparison form.
 fn apply_check_constraints(
     columns: &mut [LiveColumn],
     rows: &[PgRow],
     table_name: &str,
 ) -> Result<(Vec<String>, HashMap<String, String>)> {
-    let column_prefix = format!("chk_{}_", table_name);
-    let column_names: HashSet<&str> = columns.iter().map(|c| c.name.as_str()).collect();
+    let column_names: HashMap<String, &str> = columns
+        .iter()
+        .map(|column| {
+            (
+                column_check_constraint_name(DatabaseProvider::Postgres, table_name, &column.name),
+                column.name.as_str(),
+            )
+        })
+        .collect();
 
     let mut table_checks = Vec::new();
     let mut table_check_names = HashMap::new();
@@ -457,10 +512,7 @@ fn apply_check_constraints(
         })?;
 
         let expr = normalize_pg_check_expr(&constraint_def);
-        match con_name
-            .strip_prefix(&column_prefix)
-            .filter(|candidate| column_names.contains(candidate))
-        {
+        match column_names.get(&con_name) {
             Some(column) => {
                 column_checks.insert(column.to_string(), expr);
             }

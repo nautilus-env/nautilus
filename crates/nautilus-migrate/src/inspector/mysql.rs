@@ -4,9 +4,10 @@ use super::{SchemaInspector, group_mysql_foreign_keys};
 use crate::error::{MigrationError, Result};
 use crate::live::{ComputedKind, LiveColumn, LiveIndex, LiveIndexKind, LiveSchema, LiveTable};
 use crate::normalize::predicates::{
-    normalize_check_expr, normalize_mysql_check_expr, unescape_mysql_expression,
+    normalize_mysql_check_expr, normalize_provider_check_expr, unescape_mysql_expression,
 };
 use crate::normalize::types::normalize_mysql_type;
+use crate::provider::DatabaseProvider;
 use crate::utils::is_one_string_literal;
 use nautilus_core::TableName;
 use nautilus_schema::ir::BasicIndexType;
@@ -208,9 +209,19 @@ impl SchemaInspector {
             let mut table_check_constraints = Vec::new();
             let mut table_check_names = HashMap::new();
             let mut column_check_map = std::collections::HashMap::new();
-            let col_prefix = format!("chk_{}_", table_name);
-            let column_names: std::collections::HashSet<&str> =
-                columns.iter().map(|c| c.name.as_str()).collect();
+            let column_names: HashMap<String, &str> = columns
+                .iter()
+                .map(|column| {
+                    (
+                        crate::provider::column_check_constraint_name(
+                            DatabaseProvider::Mysql,
+                            &table_name,
+                            &column.name,
+                        ),
+                        column.name.as_str(),
+                    )
+                })
+                .collect();
 
             for row in &check_rows {
                 let con_name: String = row
@@ -221,15 +232,13 @@ impl SchemaInspector {
                     .map_err(|e| MigrationError::Database(e.to_string()))?;
 
                 let expr = normalize_mysql_check_expr(&check_clause);
-                let col_name = con_name
-                    .strip_prefix(&col_prefix)
-                    .filter(|cand| column_names.contains(cand))
-                    .map(|s| s.to_string());
-
-                if let Some(col) = col_name {
-                    column_check_map.insert(col, expr);
+                if let Some(col) = column_names.get(&con_name) {
+                    column_check_map.insert((*col).to_string(), expr);
                 } else {
-                    table_check_names.insert(normalize_check_expr(&expr), con_name);
+                    table_check_names.insert(
+                        normalize_provider_check_expr(&expr, DatabaseProvider::Mysql),
+                        con_name,
+                    );
                     table_check_constraints.push(expr);
                 }
             }
@@ -396,13 +405,11 @@ fn mysql_default_literal(
             | "time"
     );
 
-    if base_type == "enum" {
+    if quoted {
         Some(crate::utils::quote_enum_label(
-            crate::provider::DatabaseProvider::Mysql,
+            DatabaseProvider::Mysql,
             &default_value,
         ))
-    } else if quoted {
-        Some(format!("'{}'", default_value.replace('\'', "''")))
     } else {
         Some(default_value)
     }

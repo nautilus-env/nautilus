@@ -67,7 +67,7 @@ pub fn format_schema(schema: &Schema, source: &str) -> String {
                 out.push_str(&comments.format_block("generator", &generator.name, span, &items));
             }
             Declaration::Enum(en) => {
-                let items = en
+                let mut items = en
                     .variants
                     .iter()
                     .map(|variant| {
@@ -78,6 +78,13 @@ pub fn format_schema(schema: &Schema, source: &str) -> String {
                         BlockItem::new(text, variant.span)
                     })
                     .collect::<Vec<_>>();
+                if let Some((name, span)) = &en.mapped_name {
+                    items.push(BlockItem::new(
+                        format!("@@map({})", quote_schema_string(name, '"')),
+                        *span,
+                    ));
+                    items.sort_by_key(|item| item.span.start);
+                }
                 out.push_str(&comments.format_block("enum", &en.name, span, &items));
             }
             Declaration::Model(model) => {

@@ -147,33 +147,34 @@ impl ApplyPlan {
         live: &crate::LiveSchema,
         changes: &[Change],
     ) -> crate::error::Result<Self> {
-        let mut ordered = crate::order_changes_for_apply(changes, live);
+        let ordered = crate::order_changes_for_apply(changes, live);
+        let mut plans = ordered
+            .iter()
+            .map(|change| applier.plan_for(change))
+            .collect::<crate::error::Result<Vec<_>>>()?;
         if provider == DatabaseProvider::Sqlite {
             // Explicit indexes share a database-wide namespace. Drop the
             // old definitions before any rebuilt table recreates them.
-            // A STORED addition rebuilds the table, so plain ADD COLUMNs
-            // must run before it installs the complete target definition.
-            ordered.sort_by_key(|change| match change {
+            // Plain ADD COLUMNs must run before a rebuild installs the
+            // complete target definition.
+            plans.sort_by_key(|plan| match &plan.change {
                 Change::IndexDropped { index_name, .. }
                     if !index_name.starts_with("sqlite_autoindex_") =>
                 {
                     0
                 }
                 Change::NewTable(_) => 1,
-                Change::AddedColumn { field, .. } => {
-                    if matches!(field.computed, Some((_, crate::live::ComputedKind::Stored))) {
-                        3
-                    } else {
-                        2
-                    }
+                Change::AddedColumn { .. }
+                    if plan.statements.first().is_some_and(|sql| {
+                        sql.starts_with(crate::applier::SQLITE_REBUILD_MARKER)
+                    }) =>
+                {
+                    3
                 }
+                Change::AddedColumn { .. } => 2,
                 _ => 4,
             });
         }
-        let plans = ordered
-            .iter()
-            .map(|change| applier.plan_for(change))
-            .collect::<crate::error::Result<Vec<_>>>()?;
         Ok(Self::from_changes(provider, plans))
     }
 

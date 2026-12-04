@@ -13,11 +13,14 @@ pub async fn run(
     tui::print_header("migrate rollback");
 
     let sp = tui::spinner("Loading schema and connecting…");
-    let ctx = MigrateContext::build(schema, database_url, migrations_dir).await?;
+    let ctx = MigrateContext::build(schema, database_url, migrations_dir, false).await?;
     tui::spinner_ok(sp, "Connected");
 
-    let migrations = super::load_migrations(&ctx.store)?;
     let mut session = ctx.lock().await?;
+    let migrations = session
+        .load_migrations(&ctx.store)
+        .await
+        .context("Failed to load migration files")?;
     super::ensure_no_drift(&mut session, &migrations).await?;
 
     if migrations.is_empty() {

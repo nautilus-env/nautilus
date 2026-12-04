@@ -55,9 +55,18 @@ pub struct LiveSchema {
     /// created it: earlier releases named every table-level check
     /// `chk_<table>`. Empty for SQLite, whose checks are unnamed.
     pub check_constraint_names: HashMap<TableName, HashMap<String, String>>,
+    /// PostgreSQL UNIQUE constraints by table and backing index name.
+    pub unique_constraint_names: HashMap<TableName, HashMap<String, String>>,
 }
 
 impl LiveSchema {
+    pub(crate) fn unique_constraint_name(&self, table: &TableName, index: &str) -> Option<&str> {
+        self.unique_constraint_names
+            .get(table)?
+            .get(index)
+            .map(String::as_str)
+    }
+
     /// The database name of a table-level CHECK constraint, given the
     /// expression the diff reported for it.
     pub(crate) fn table_check_name(&self, table: &TableName, expr: &str) -> Option<&str> {

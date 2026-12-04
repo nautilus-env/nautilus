@@ -132,6 +132,16 @@ impl fmt::Display for SqlExpr {
 }
 
 impl SqlExpr {
+    pub(crate) fn references(&self, field: &str) -> bool {
+        match self {
+            Self::Ident(name) => name == field,
+            Self::BinaryOp { left, right, .. } => left.references(field) || right.references(field),
+            Self::UnaryOp { operand, .. } | Self::Paren(operand) => operand.references(field),
+            Self::FnCall { args, .. } => args.iter().any(|arg| arg.references(field)),
+            _ => false,
+        }
+    }
+
     /// Render this expression, mapping logical field identifiers to their
     /// physical database column names using the provided function.
     pub fn to_sql_mapped<F>(&self, map_field: &F) -> String
@@ -200,8 +210,9 @@ pub(crate) fn quote_sql_string(value: &str, provider: Option<&str>) -> String {
                 return format!("E'{}'", value.replace('\\', "\\\\").replace('\'', "''"));
             }
             Some("mysql") => {
-                // Hex literals have the same meaning with either MySQL backslash mode.
-                return format!("_utf8mb4 X'{}'", hex_bytes(value));
+                // MySQL stores a bare hex string in a CHECK as a quoted literal
+                // that it reparses using the session's backslash mode.
+                return format!("convert(unhex('{}') using utf8mb4)", hex_bytes(value));
             }
             _ => {}
         }
@@ -421,6 +432,9 @@ impl<'a> SqlExprParser<'a> {
 ///
 /// `fallback_span` is used for error reporting when the slice is empty.
 pub fn parse_sql_expr(tokens: &[Token], fallback_span: Span) -> Result<SqlExpr> {
+    crate::parser::check_expression_depth(tokens, |kind| {
+        SqlExprParser::token_to_binop(kind).is_some()
+    })?;
     if tokens.is_empty() {
         return Err(SchemaError::Parse(
             "@computed expression is empty".to_string(),

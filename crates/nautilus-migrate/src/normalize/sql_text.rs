@@ -3,7 +3,10 @@
 //! Shared by the provider rules, which read an expression out of a database,
 //! and the comparison rules, which reduce two expressions to a common form.
 
-use crate::utils::strip_outer_parens;
+use nautilus_schema::{Lexer, Span, Token, TokenKind};
+
+use super::predicates::decode_escaped_literal;
+use crate::{provider::DatabaseProvider, utils::strip_sql_outer_parens};
 
 /// Remove every `::typename` cast suffix.
 ///
@@ -31,6 +34,15 @@ pub(crate) fn strip_casts(s: &str) -> String {
                         .unwrap_or(after.len())
                 };
                 rest = &after[type_end..];
+                if let Some(args) = rest.strip_prefix('(')
+                    && let Some((modifier, tail)) = args.split_once(')')
+                    && modifier.bytes().any(|byte| byte.is_ascii_digit())
+                    && modifier
+                        .bytes()
+                        .all(|byte| byte.is_ascii_digit() || matches!(byte, b',' | b' ' | b'-'))
+                {
+                    rest = tail;
+                }
                 while let Some(after_array) = rest.strip_prefix("[]") {
                     rest = after_array;
                 }
@@ -65,6 +77,92 @@ pub(crate) fn quoted_sql_prefix_len(sql: &str, backslash_escapes: bool) -> usize
         i += 1;
     }
     bytes.len()
+}
+
+/// Tokenize catalog expressions without applying Nautilus string escapes to
+/// SQL literals. The migration renderer can retain the original spelling of
+/// quoted identifiers so it can emit them again as SQL.
+pub(crate) fn lex_catalog_expr(
+    expr: &str,
+    provider: DatabaseProvider,
+    keep_identifier_quotes: bool,
+) -> Option<Vec<Token>> {
+    let mysql = provider == DatabaseProvider::Mysql;
+    let mut tokens = Vec::new();
+    let mut rest = expr;
+    while let Some(index) = rest.find(['\'', '"', '`']) {
+        let mut prefix = &rest[..index];
+        let start = expr.len() - rest.len() + index;
+        rest = &rest[index..];
+        let quote = char::from(rest.as_bytes()[0]);
+        let pg_escape =
+            provider == DatabaseProvider::Postgres && quote == '\'' && prefix.ends_with(['E', 'e']);
+        if pg_escape {
+            prefix = &prefix[..prefix.len() - 1];
+        }
+        let escape = quote == '\'' && (pg_escape || mysql);
+        let len = quoted_sql_prefix_len(rest, escape);
+        let quoted = &rest[..len];
+        let body = quoted.strip_prefix(quote)?.strip_suffix(quote)?;
+        rest = &rest[len..];
+        let kind = if mysql
+            && quote == '\''
+            && let Some(before) = prefix.strip_suffix("_utf8mb4 X")
+        {
+            prefix = before;
+            TokenKind::String(decode_utf8_hex(body)?)
+        } else if mysql
+            && quote == '\''
+            && let Some(before) = prefix.strip_suffix("convert(unhex(")
+            && let Some(after) = rest.strip_prefix(") using utf8mb4)")
+        {
+            prefix = before;
+            rest = after;
+            TokenKind::String(decode_utf8_hex(body)?)
+        } else if quote == '\'' {
+            TokenKind::String(if escape {
+                decode_escaped_literal(body)
+            } else {
+                body.replace("''", "'")
+            })
+        } else if keep_identifier_quotes {
+            TokenKind::Ident(quoted.to_string())
+        } else {
+            let doubled = format!("{quote}{quote}");
+            TokenKind::Ident(body.replace(&doubled, &quote.to_string()))
+        };
+        push_expression_tokens(prefix, start - index, &mut tokens)?;
+        tokens.push(Token::new(kind, Span::new(start, start + len)));
+    }
+    push_expression_tokens(rest, expr.len() - rest.len(), &mut tokens)?;
+    Some(tokens)
+}
+
+fn push_expression_tokens(expr: &str, offset: usize, tokens: &mut Vec<Token>) -> Option<()> {
+    let mut lexer = Lexer::new(expr);
+    loop {
+        let token = lexer.next_token().ok()?;
+        match token.kind {
+            TokenKind::Eof => return Some(()),
+            TokenKind::Newline => {}
+            kind => tokens.push(Token::new(
+                kind,
+                Span::new(offset + token.span.start, offset + token.span.end),
+            )),
+        }
+    }
+}
+
+pub(crate) fn decode_utf8_hex(hex: &str) -> Option<String> {
+    if !hex.is_ascii() || !hex.len().is_multiple_of(2) {
+        return None;
+    }
+    let bytes = (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16))
+        .collect::<Result<Vec<_>, _>>()
+        .ok()?;
+    String::from_utf8(bytes).ok()
 }
 
 /// Numeric type names a quoted literal may be cast to.
@@ -225,55 +323,75 @@ pub(crate) fn convert_any_array_to_in(s: &str) -> String {
 }
 
 /// Convert all SQL `col IN (...)` occurrences into Nautilus `col IN [...]`.
-pub(crate) fn convert_in_parens_to_brackets(s: &str) -> String {
-    let lower = s.to_lowercase();
-    let marker = " in (";
+pub(crate) fn convert_in_parens_to_brackets(s: &str, mysql_escapes: bool) -> String {
+    rewrite_in_lists(s, true, mysql_escapes)
+}
 
-    if !lower.contains(marker) {
-        return s.to_string();
-    }
+/// Translate introspected lists back to SQL when the predicate stays opaque.
+pub(crate) fn restore_sql_in_lists(s: &str, mysql_escapes: bool) -> String {
+    rewrite_in_lists(s, false, mysql_escapes)
+}
 
+fn rewrite_in_lists(s: &str, to_brackets: bool, mysql_escapes: bool) -> String {
+    let (open, close, new_open, new_close) = if to_brackets {
+        (b'(', b')', '[', ']')
+    } else {
+        (b'[', b']', '(', ')')
+    };
+    let marker = [b' ', b'I', b'N', b' ', open];
     let mut result = String::with_capacity(s.len());
-    let mut pos = 0usize;
+    let mut pos = 0;
+    let mut depth = 0;
 
-    while let Some(rel) = lower[pos..].find(marker) {
-        let abs = pos + rel;
-        result.push_str(&s[pos..abs]);
-        result.push_str(" IN [");
-
-        let after_open = abs + marker.len();
-        let rest = &s[after_open..];
-
-        let mut depth = 1i32;
-        let mut close = rest.len();
-        for (i, c) in rest.char_indices() {
-            match c {
-                '(' => depth += 1,
-                ')' => {
-                    depth -= 1;
-                    if depth == 0 {
-                        close = i;
-                        break;
-                    }
-                }
-                _ => {}
-            }
+    while pos < s.len() {
+        let rest = &s[pos..];
+        let first = rest.as_bytes()[0];
+        if matches!(first, b'\'' | b'"' | b'`') {
+            let escape = first == b'\'' && (mysql_escapes || s[..pos].ends_with(['E', 'e']));
+            let len = quoted_sql_prefix_len(rest, escape);
+            result.push_str(&rest[..len]);
+            pos += len;
+            continue;
         }
 
-        result.push_str(&rest[..close]);
-        result.push(']');
-        pos = after_open + close + 1;
+        if depth == 0
+            && rest
+                .as_bytes()
+                .get(..marker.len())
+                .is_some_and(|head| head.eq_ignore_ascii_case(&marker))
+        {
+            result.push_str(" IN ");
+            result.push(new_open);
+            depth = 1;
+            pos += marker.len();
+            continue;
+        }
+
+        let ch = rest.chars().next().expect("nonempty SQL fragment");
+        if depth != 0 && first == close {
+            depth -= 1;
+            result.push(if depth == 0 { new_close } else { ch });
+        } else {
+            if depth != 0 && first == open {
+                depth += 1;
+            }
+            result.push(ch);
+        }
+        pos += ch.len_utf8();
     }
 
-    result.push_str(&s[pos..]);
-    result
+    if depth == 0 { result } else { s.to_string() }
 }
 
 /// Strip every balanced layer of outer parentheses, not just the outermost one.
 pub(crate) fn strip_all_outer_parens(s: &str) -> String {
+    strip_all_sql_outer_parens(s, false)
+}
+
+pub(super) fn strip_all_sql_outer_parens(s: &str, mysql_escapes: bool) -> String {
     let mut s = s.to_string();
     loop {
-        let stripped = strip_outer_parens(&s);
+        let stripped = strip_sql_outer_parens(&s, mysql_escapes);
         if stripped == s {
             return s;
         }

@@ -19,7 +19,7 @@ pub fn generate_enum(enum_ir: &EnumIr) -> Result<String> {
         .map(|(name, label)| (name, format!("{label:?}")))
         .collect();
     context.insert("db_labels", &labels);
-    context.insert("db_type", &enum_ir.logical_name.to_lowercase());
+    context.insert("db_type_literal", &format!("{:?}", enum_ir.db_name));
 
     crate::template::render(&TEMPLATES, "enum.tera", &context)
 }

@@ -155,6 +155,7 @@ impl MigrateContext {
         schema_arg: Option<String>,
         db_url_arg: Option<String>,
         migrations_dir_arg: Option<String>,
+        create_if_missing: bool,
     ) -> anyhow::Result<Self> {
         let env = CommandEnv::from_process();
         let (schema_ir, store) = Self::load_files(schema_arg, migrations_dir_arg, &env)?;
@@ -163,7 +164,7 @@ impl MigrateContext {
         let provider = detect_provider(&database_url)?;
 
         sqlx::any::install_default_drivers();
-        let options = migration_connect_options(&database_url, provider, false)?;
+        let options = migration_connect_options(&database_url, provider, create_if_missing)?;
         let pool = AnyPool::connect_with(options)
             .await
             .with_context(|| format!("Failed to connect to {}", obfuscate_url(&database_url)))?;

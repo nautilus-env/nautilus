@@ -1,17 +1,17 @@
 //! Column-level diff pass: additions, drops, and the per-column type,
 //! nullability, identity, default, generation-expression and CHECK comparisons.
 
-use nautilus_schema::ir::{FieldIr, ResolvedFieldType, ScalarType};
+use nautilus_schema::ir::{DefaultValue, FieldIr, ResolvedFieldType, ScalarType};
 
 use super::DiffAccumulator;
 use crate::change::Change;
 use crate::ddl::DatabaseProvider;
 use crate::live::LiveTable;
 use crate::normalize::defaults::{
-    normalize_default, normalize_enum_default, normalize_float_default,
-    normalize_mysql_time_default,
+    normalize_decimal_default, normalize_default, normalize_enum_default, normalize_float_default,
+    normalize_mysql_time_default, normalize_pg_default,
 };
-use crate::normalize::predicates::{generated_expressions_match, normalize_check_expr};
+use crate::normalize::predicates::{generated_expressions_match, normalize_provider_check_expr};
 use crate::normalize::types::column_types_match;
 use nautilus_core::TableName;
 
@@ -117,7 +117,20 @@ impl DiffAccumulator {
             if !is_autoincrement {
                 let target_default_sql = self.ddl.column_default_sql(field).unwrap_or(None);
                 let normalize = |sql: &str| {
-                    if matches!(field.field_type, ResolvedFieldType::Enum { .. }) {
+                    if self.provider == DatabaseProvider::Postgres
+                        && field.is_array
+                        && matches!(field.default_value, Some(DefaultValue::Array(_)))
+                    {
+                        let normalized = normalize_pg_default(sql);
+                        if matches!(
+                            field.field_type,
+                            ResolvedFieldType::Scalar(ScalarType::Boolean)
+                        ) {
+                            normalized.to_ascii_lowercase()
+                        } else {
+                            normalized
+                        }
+                    } else if matches!(field.field_type, ResolvedFieldType::Enum { .. }) {
                         normalize_enum_default(sql, self.provider)
                     } else if let ResolvedFieldType::Scalar(
                         scalar @ (ScalarType::Float | ScalarType::Float4),
@@ -132,6 +145,14 @@ impl DiffAccumulator {
                         )
                     {
                         normalize_mysql_time_default(sql)
+                    } else if self.provider == DatabaseProvider::Mysql
+                        && !field.is_array
+                        && matches!(
+                            field.field_type,
+                            ResolvedFieldType::Scalar(ScalarType::Decimal { .. })
+                        )
+                    {
+                        normalize_decimal_default(sql)
                     } else {
                         normalize_default(sql)
                     }
@@ -151,14 +172,15 @@ impl DiffAccumulator {
             // Database engines reformat generated expressions heavily
             // (adding casts, parens, spacing), so canonicalise both sides
             // before comparing.
-            let expression_changed = match (&field.computed, &live_col.generated_expr) {
-                (Some((target, _)), Some(live)) => {
-                    !generated_expressions_match(target, live, self.provider)
+            let computed_changed = match (&field.computed, &live_col.generated_expr) {
+                (Some((target, kind)), Some(live)) => {
+                    live_col.computed_kind != Some(*kind)
+                        || !generated_expressions_match(target, live, self.provider)
                 }
                 (None, None) => false,
                 _ => true,
             };
-            if expression_changed {
+            if computed_changed {
                 self.changes.push(Change::ComputedExprChanged {
                     table: table_name.clone(),
                     column: field.db_name.clone(),
@@ -173,13 +195,14 @@ impl DiffAccumulator {
             // inline (auto-named by PG, e.g. `order_items_quantity_check`)
             // and therefore ended up in live_table.check_constraints rather
             // than live_col.check_expr.
-            let target_check = field.check.as_deref().map(normalize_check_expr);
-            let live_check = live_col.check_expr.as_deref().map(normalize_check_expr);
+            let normalize_check = |expr| normalize_provider_check_expr(expr, self.provider);
+            let target_check = field.check.as_deref().map(normalize_check);
+            let live_check = live_col.check_expr.as_deref().map(normalize_check);
             let check_already_in_table_pool = target_check.as_ref().is_some_and(|tc| {
                 live_table
                     .check_constraints
                     .iter()
-                    .map(|lc| normalize_check_expr(lc))
+                    .map(|lc| normalize_check(lc))
                     .any(|lc| lc == *tc)
             });
             if target_check != live_check && !check_already_in_table_pool {

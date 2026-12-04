@@ -93,6 +93,9 @@ impl DdlGenerator {
         field_type: &ResolvedFieldType,
     ) -> Result<String> {
         match default {
+            DefaultValue::String(s) if self.provider == DatabaseProvider::Mysql => {
+                Ok(quote_enum_label(self.provider, s))
+            }
             DefaultValue::String(s) => Ok(format!("'{}'", s.replace('\'', "''"))),
             DefaultValue::Number(n) => Ok(n.clone()),
             DefaultValue::Boolean(b) => match self.provider {
@@ -171,7 +174,8 @@ impl DdlGenerator {
             }
             DatabaseProvider::Mysql => {
                 let json = self.generate_json_array_literal(values, field_type)?;
-                Ok(format!("({})", quote_enum_label(self.provider, &json)))
+                let literal = json.replace('\\', "\\\\").replace('\'', "''");
+                Ok(format!("('{literal}')"))
             }
         }
     }
@@ -198,9 +202,7 @@ impl DdlGenerator {
     fn postgres_array_cast_type(&self, field_type: &ResolvedFieldType) -> Result<String> {
         match field_type {
             ResolvedFieldType::Scalar(scalar) => self.scalar_to_pg_type(scalar),
-            ResolvedFieldType::Enum { enum_name, .. } => {
-                Ok(self.quote_type_identifier(&enum_name.to_lowercase()))
-            }
+            ResolvedFieldType::Enum { db_name, .. } => Ok(self.quote_type_identifier(db_name)),
             ResolvedFieldType::CompositeType { db_name, .. } => {
                 Ok(self.quote_type_identifier(db_name))
             }

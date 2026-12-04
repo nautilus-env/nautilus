@@ -6,6 +6,7 @@ use super::sql_text::{
 };
 use crate::provider::DatabaseProvider;
 use crate::utils::strip_outer_parens;
+use nautilus_core::Value;
 
 /// Strip Postgres-generated type casts from a default expression.
 pub(crate) fn normalize_pg_default(default: &str) -> String {
@@ -41,6 +42,15 @@ pub(crate) fn normalize_float_default(s: &str, single_precision: bool) -> String
         s.parse::<f64>()
             .map(|number| number.to_string())
             .unwrap_or(s)
+    }
+}
+
+pub(crate) fn normalize_decimal_default(s: &str) -> String {
+    let normalized = normalize_default(s);
+    match nautilus_core::parse_decimal(&normalized) {
+        Some(Value::Decimal(value)) => value.normalize().to_string(),
+        Some(Value::WideDecimal(value)) => value,
+        _ => normalized,
     }
 }
 

@@ -36,11 +36,11 @@ pub struct LineIndex {
 impl LineIndex {
     /// Build a line index for `source`.
     pub fn new(source: &str) -> Self {
-        let mut line_starts =
-            Vec::with_capacity(source.bytes().filter(|b| *b == b'\n').count() + 1);
+        let mut line_starts = Vec::new();
         line_starts.push(0);
-        for (idx, byte) in source.bytes().enumerate() {
-            if byte == b'\n' {
+        let bytes = source.as_bytes();
+        for (idx, &byte) in bytes.iter().enumerate() {
+            if byte == b'\n' || (byte == b'\r' && bytes.get(idx + 1) != Some(&b'\n')) {
                 line_starts.push(idx + 1);
             }
         }

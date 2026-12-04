@@ -17,7 +17,7 @@ use std::path::{Component, Path, PathBuf};
 use crate::analysis::{AnalysisResult, analyze};
 use crate::diagnostic::Diagnostic;
 use crate::error::SchemaError;
-use crate::span::Span;
+use crate::span::{LineIndex, Span};
 use crate::{ValidatedSchema, discover_schema_paths};
 
 /// One `.nautilus` file inside a [`SchemaSet`].
@@ -211,10 +211,22 @@ impl SchemaSet {
             return error.format_with_file(&self.display_path().to_string_lossy(), &self.source);
         };
 
-        error.shifted_back(file.start).format_with_file(
+        let message = error.shifted_back(file.start).format_with_file(
             &file.path.to_string_lossy(),
             &self.source[file.start..file.end],
-        )
+        );
+        if let Some(first) = error.first_definition()
+            && let Some(first_file) = self.file_at(first.start)
+            && first_file.start != file.start
+        {
+            let first = LineIndex::new(first_file.source)
+                .position_at_offset(first_file.source, first.start - first_file.start);
+            return format!(
+                "{message} (first defined at {}:{first})",
+                first_file.path.display()
+            );
+        }
+        message
     }
 
     fn view<'a>(&'a self, file: &'a SchemaFile) -> SchemaSetFile<'a> {
@@ -379,12 +391,33 @@ fn normalize(path: &Path) -> PathBuf {
         match component {
             Component::CurDir => {}
             Component::ParentDir => {
-                if !out.pop() {
+                if matches!(out.components().next_back(), Some(Component::Normal(_))) {
+                    out.pop();
+                } else if !out.has_root() {
                     out.push("..");
                 }
             }
             other => out.push(other.as_os_str()),
         }
     }
-    out
+    if out.as_os_str().is_empty() {
+        PathBuf::from(".")
+    } else {
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalizing_paths_preserves_the_working_directory() {
+        assert_eq!(normalize(Path::new(".")), Path::new("."));
+        assert_eq!(normalize(Path::new("domain/..")), Path::new("."));
+        assert_eq!(
+            normalize(Path::new("../../domain")),
+            Path::new("../../domain")
+        );
+    }
 }

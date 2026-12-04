@@ -1,5 +1,8 @@
 //! Shared low-level utilities for `nautilus-migrate`.
 
+use std::fmt::Write as _;
+
+use crate::normalize::sql_text::decode_utf8_hex;
 use crate::provider::DatabaseProvider;
 
 pub(crate) fn quote_enum_label(provider: DatabaseProvider, label: &str) -> String {
@@ -8,7 +11,17 @@ pub(crate) fn quote_enum_label(provider: DatabaseProvider, label: &str) -> Strin
         DatabaseProvider::Postgres if quoted.contains('\\') => {
             format!("E'{}'", quoted.replace('\\', "\\\\"))
         }
-        DatabaseProvider::Mysql => format!("'{}'", quoted.replace('\\', "\\\\")),
+        // ENUM and literal DEFAULT accept X'…' but do not require a charset
+        // introducer. The bytes are independent of NO_BACKSLASH_ESCAPES.
+        DatabaseProvider::Mysql if label.contains('\\') => {
+            let mut hex = String::with_capacity(label.len() * 2 + 3);
+            hex.push_str("X'");
+            for byte in label.bytes() {
+                write!(hex, "{byte:02x}").expect("writing to a string cannot fail");
+            }
+            hex.push('\'');
+            hex
+        }
         _ => format!("'{quoted}'"),
     }
 }
@@ -22,33 +35,44 @@ pub(crate) fn parse_inline_enum_variants(col_type: &str) -> Option<Vec<String>> 
     let mut rest = col_type[5..].strip_suffix(')')?.trim();
     let mut labels = Vec::new();
     loop {
-        let body = rest.strip_prefix('\'')?;
-        let mut chars = body.char_indices().peekable();
-        let mut label = String::new();
-        let end = loop {
-            let (index, ch) = chars.next()?;
-            match ch {
-                '\'' if chars.next_if(|(_, next)| *next == '\'').is_some() => label.push('\''),
-                '\'' => break index + 1,
-                '\\' => label.push(match chars.next()?.1 {
-                    'n' => '\n',
-                    'r' => '\r',
-                    't' => '\t',
-                    'b' => '\u{8}',
-                    'Z' => '\u{1a}',
-                    '0' => '\0',
-                    other => other,
-                }),
-                ch => label.push(ch),
-            }
-        };
+        let (label, tail) =
+            if let Some(hex) = rest.strip_prefix("X'").or_else(|| rest.strip_prefix("x'")) {
+                let (hex, tail) = hex.split_once('\'')?;
+                (decode_utf8_hex(hex)?, tail)
+            } else {
+                parse_mysql_enum_label(rest)?
+            };
         labels.push(label);
-        rest = body[end..].trim();
+        rest = tail.trim();
         if rest.is_empty() {
             return Some(labels);
         }
         rest = rest.strip_prefix(',')?.trim_start();
     }
+}
+
+fn parse_mysql_enum_label(rest: &str) -> Option<(String, &str)> {
+    let body = rest.strip_prefix('\'')?;
+    let mut chars = body.char_indices().peekable();
+    let mut label = String::new();
+    let end = loop {
+        let (index, ch) = chars.next()?;
+        match ch {
+            '\'' if chars.next_if(|(_, next)| *next == '\'').is_some() => label.push('\''),
+            '\'' => break index + 1,
+            '\\' => label.push(match chars.next()?.1 {
+                'n' => '\n',
+                'r' => '\r',
+                't' => '\t',
+                'b' => '\u{8}',
+                'Z' => '\u{1a}',
+                '0' => '\0',
+                other => other,
+            }),
+            ch => label.push(ch),
+        }
+    };
+    Some((label, &body[end..]))
 }
 
 /// Whether `sql` is exactly one quoted string literal, with its quotes
@@ -87,32 +111,43 @@ pub(crate) fn is_one_string_literal(sql: &str) -> bool {
 /// `a`, while `(a) OR (b)` and `((a)(b))` are left alone. Parentheses inside
 /// single-quoted literals are not counted.
 pub(crate) fn strip_outer_parens(s: &str) -> String {
+    strip_sql_outer_parens(s, false)
+}
+
+pub(crate) fn strip_sql_outer_parens(s: &str, mysql_escapes: bool) -> String {
     if !(s.starts_with('(') && s.ends_with(')')) {
         return s.to_string();
     }
 
     let inner = &s[1..s.len() - 1];
-    let mut depth: i32 = 0;
-    let mut in_quotes = false;
-    let mut chars = inner.chars();
-    while let Some(ch) = chars.next() {
-        match ch {
-            '\\' if in_quotes => {
-                chars.next();
+    let mut depth = 0i32;
+    let mut rest = inner;
+    while let Some(index) = rest.find(['\'', '"', '`', '(', ')']) {
+        let next = &rest[index..];
+        match next.as_bytes()[0] {
+            quote @ (b'\'' | b'"' | b'`') => {
+                let escape =
+                    quote == b'\'' && (mysql_escapes || rest[..index].ends_with(['E', 'e']));
+                let len = crate::normalize::sql_text::quoted_sql_prefix_len(next, escape);
+                if len == next.len() && next.as_bytes().last() != Some(&quote) {
+                    return s.to_string();
+                }
+                rest = &next[len..];
+                continue;
             }
-            '\'' => in_quotes = !in_quotes,
-            '(' if !in_quotes => depth += 1,
-            ')' if !in_quotes => {
+            b'(' => depth += 1,
+            b')' => {
                 depth -= 1;
                 if depth < 0 {
                     return s.to_string();
                 }
             }
-            _ => {}
+            _ => unreachable!(),
         }
+        rest = &next[1..];
     }
 
-    if depth == 0 && !in_quotes {
+    if depth == 0 {
         return inner.to_string();
     }
     s.to_string()
@@ -191,33 +226,31 @@ mod tests {
 /// that snapshot and need real SQL again, which is what
 /// [`nautilus_schema::bool_expr::BoolExpr::to_sql`] produces. Expressions the
 /// parser does not understand are passed through unchanged.
-pub(crate) fn schema_bool_expr_to_sql(expr: &str) -> String {
-    let mut lexer = nautilus_schema::Lexer::new(expr);
-    let mut tokens = Vec::new();
-    loop {
-        match lexer.next_token() {
-            Ok(token) if matches!(token.kind, nautilus_schema::TokenKind::Eof) => break,
-            Ok(mut token) => {
-                let source = &expr[token.span.start..token.span.end];
-                if matches!(token.kind, nautilus_schema::TokenKind::String(_))
-                    && source.starts_with('"')
-                {
-                    token.kind = nautilus_schema::TokenKind::Ident(source.to_owned());
-                }
-                tokens.push(token);
-            }
-            Err(_) => return expr.to_string(),
-        }
-    }
-
-    nautilus_schema::bool_expr::parse_bool_expr(&tokens, nautilus_schema::Span::new(0, expr.len()))
-        .map(|parsed| parsed.to_sql())
-        .unwrap_or_else(|_| expr.to_string())
+pub(crate) fn schema_bool_expr_to_sql(expr: &str, provider: DatabaseProvider) -> String {
+    crate::normalize::sql_text::lex_catalog_expr(expr, provider, true)
+        .and_then(|tokens| {
+            nautilus_schema::bool_expr::parse_bool_expr(
+                &tokens,
+                nautilus_schema::Span::new(0, expr.len()),
+            )
+            .ok()
+        })
+        .map(|parsed| parsed.to_sql_for_provider(Some(provider.schema_provider_name())))
+        .unwrap_or_else(|| {
+            crate::normalize::sql_text::restore_sql_in_lists(
+                expr,
+                provider == DatabaseProvider::Mysql,
+            )
+        })
 }
 
 #[cfg(test)]
 mod bool_expr_tests {
-    use super::schema_bool_expr_to_sql;
+    use super::DatabaseProvider;
+
+    fn schema_bool_expr_to_sql(expr: &str) -> String {
+        super::schema_bool_expr_to_sql(expr, DatabaseProvider::Postgres)
+    }
 
     #[test]
     fn bracket_in_list_becomes_sql_in_list() {
@@ -246,10 +279,58 @@ mod bool_expr_tests {
 /// The name lists the columns sorted, so it does not change when the same
 /// columns are declared in another order; the index key keeps the declared
 /// order.
-pub(crate) fn default_index_name(table: &str, columns: &[String]) -> String {
+pub(crate) fn default_index_name(
+    provider: DatabaseProvider,
+    table: &str,
+    columns: &[String],
+) -> String {
     let mut sorted = columns.to_vec();
     sorted.sort();
-    format!("idx_{}_{}", table, sorted.join("_"))
+    bounded_identifier(provider, format!("idx_{}_{}", table, sorted.join("_")))
+}
+
+/// Keep generated identifiers within the provider's limit without losing the
+/// portion that distinguishes names sharing a long prefix.
+pub(crate) fn bounded_identifier(provider: DatabaseProvider, name: String) -> String {
+    let limit = match provider {
+        DatabaseProvider::Postgres => 63,
+        DatabaseProvider::Mysql => 64,
+        DatabaseProvider::Sqlite => return name,
+    };
+    let length = if provider == DatabaseProvider::Postgres {
+        name.len()
+    } else {
+        name.chars().count()
+    };
+    if length <= limit {
+        return name;
+    }
+    disambiguated_identifier(provider, &name, &name)
+}
+
+pub(crate) fn disambiguated_identifier(
+    provider: DatabaseProvider,
+    name: &str,
+    identity: &str,
+) -> String {
+    use sha2::{Digest, Sha256};
+
+    let digest = Sha256::digest(identity.as_bytes());
+    let suffix = digest[..8]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
+    let limit = match provider {
+        DatabaseProvider::Postgres => {
+            name.floor_char_boundary(63usize.saturating_sub(suffix.len() + 1).min(name.len()))
+        }
+        DatabaseProvider::Mysql => name
+            .char_indices()
+            .nth(64 - suffix.len() - 1)
+            .map_or(name.len(), |(pos, _)| pos),
+        DatabaseProvider::Sqlite => name.len(),
+    };
+    format!("{}_{suffix}", &name[..limit])
 }
 
 pub use crate::plan::requires_own_transaction;

@@ -33,9 +33,9 @@ impl DiffApplier<'_> {
 
                 if let Some(old) = old_expr {
                     let name = match column {
-                        Some(col) => column_check_constraint_name(&table.name, col),
+                        Some(col) => column_check_constraint_name(self.provider, &table.name, col),
                         None => self.live.table_check_name(table, old).map_or_else(
-                            || table_check_constraint_name(&table.name, old),
+                            || table_check_constraint_name(self.provider, &table.name, old),
                             str::to_string,
                         ),
                     };
@@ -51,8 +51,8 @@ impl DiffApplier<'_> {
 
                 if let Some(expr) = new_expr {
                     let name = match column {
-                        Some(col) => column_check_constraint_name(&table.name, col),
-                        None => table_check_constraint_name(&table.name, expr),
+                        Some(col) => column_check_constraint_name(self.provider, &table.name, col),
+                        None => table_check_constraint_name(self.provider, &table.name, expr),
                     };
                     stmts.push(self.strategy().add_check_constraint_sql(table, &name, expr));
                 }

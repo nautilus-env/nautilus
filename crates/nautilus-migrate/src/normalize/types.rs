@@ -16,8 +16,20 @@ pub(crate) fn normalize_pg_type(
     if let Some(formatted) = formatted_type.and_then(normalize_pgvector_formatted_type) {
         return formatted;
     }
+    if let Some(element) = formatted_type.and_then(|sql| sql.strip_suffix("[]")) {
+        let element = element.trim().to_ascii_lowercase();
+        if let Some(modifier) = element.strip_prefix("character varying(") {
+            return format!("varchar({modifier}[]");
+        }
+        if let Some(modifier) = element.strip_prefix("character(") {
+            return format!("char({modifier}[]");
+        }
+        if let Some(modifier) = element.strip_prefix("numeric(") {
+            return format!("decimal({modifier}[]");
+        }
+    }
 
-    match udt_name.to_lowercase().as_str() {
+    match udt_name {
         "int2" => "smallint".to_string(),
         "int4" => "integer".to_string(),
         "int8" => "bigint".to_string(),
@@ -38,7 +50,7 @@ pub(crate) fn normalize_pg_type(
             (Some(p), Some(s)) => format!("decimal({p}, {s})"),
             _ => "decimal".to_string(),
         },
-        udt if udt.starts_with('_') => {
+        udt if udt.starts_with('_') && formatted_type.is_none_or(|sql| sql.ends_with("[]")) => {
             let base = normalize_pg_type(
                 &udt[1..],
                 numeric_precision,
@@ -77,6 +89,9 @@ fn normalize_pgvector_formatted_type(formatted_type: &str) -> Option<String> {
 /// uses for types, but it uses longer forms (`timestamp without time zone`,
 /// `character varying(n)`) that differ from what the DDL generator emits.
 pub(crate) fn normalize_pg_composite_field_type(s: &str) -> String {
+    if s.contains('"') {
+        return s.trim().to_owned();
+    }
     let t = s.trim().to_lowercase();
     match t.as_str() {
         "timestamp without time zone" => return "timestamp".to_string(),
@@ -110,6 +125,13 @@ pub(crate) fn normalize_sqlite_type(type_str: &str) -> String {
 /// Normalise a MySQL `column_type` value to the canonical form used by
 /// `DdlGenerator::column_type_sql` (lower-cased).
 pub(crate) fn normalize_mysql_type(column_type: &str) -> String {
+    if let Some(labels) = crate::utils::parse_inline_enum_variants(column_type) {
+        let labels = labels
+            .iter()
+            .map(|label| crate::utils::quote_enum_label(DatabaseProvider::Mysql, label))
+            .collect::<Vec<_>>();
+        return format!("enum({})", labels.join(","));
+    }
     let s = crate::utils::lowercase_outside_quotes(column_type);
     if s == "tinyint(1)" {
         return "boolean".to_string();
@@ -138,6 +160,22 @@ pub(crate) fn normalize_mysql_type(column_type: &str) -> String {
 pub(crate) fn column_types_match(provider: DatabaseProvider, live: &str, target: &str) -> bool {
     if live == target || types_storage_equivalent(provider, live, target) {
         return true;
+    }
+    if provider == DatabaseProvider::Postgres && target.starts_with('"') {
+        let is_array = target.ends_with("[]");
+        let target = target.strip_suffix("[]").unwrap_or(target);
+        let Some(unquoted) = target
+            .strip_prefix('"')
+            .and_then(|name| name.strip_suffix('"'))
+        else {
+            return false;
+        };
+        let unquoted = unquoted.replace("\"\"", "\"");
+        return if is_array {
+            live.strip_suffix("[]") == Some(unquoted.as_str())
+        } else {
+            live == unquoted
+        };
     }
     if provider == DatabaseProvider::Mysql
         && let (Some(live), Some(target)) = (

@@ -148,6 +148,7 @@ pub fn json_to_value_field(
     }
     if let ResolvedFieldType::Enum {
         enum_name,
+        db_name,
         variants,
         variant_mappings,
     } = field_type
@@ -165,7 +166,7 @@ pub fn json_to_value_field(
                 }
                 return Ok(Value::Enum {
                     value: field_type.enum_db_label(s).to_owned(),
-                    type_name: enum_name.to_lowercase(),
+                    type_name: db_name.clone(),
                 });
             }
             serde_json::Value::Array(_) if variant_mappings.is_empty() => {}

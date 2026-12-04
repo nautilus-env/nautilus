@@ -204,11 +204,19 @@ impl ProviderStrategy {
                         alteration.table, alteration.column
                     ))
                 })?;
-                Ok(ProviderSqlPlan::Statements(vec![format!(
-                    "ALTER TABLE {} MODIFY COLUMN {}",
-                    self.quote_table(alteration.table),
-                    col_def,
-                )]))
+                let table = self.quote_table(alteration.table);
+                let mut statements = Vec::new();
+                if alteration.now_required
+                    && !alteration.is_generated
+                    && let Some(default) = alteration.default_sql
+                {
+                    let column = q(alteration.column);
+                    statements.push(format!(
+                        "UPDATE {table} SET {column} = {default} WHERE {column} IS NULL"
+                    ));
+                }
+                statements.push(format!("ALTER TABLE {table} MODIFY COLUMN {col_def}"));
+                Ok(ProviderSqlPlan::Statements(statements))
             }
             (DatabaseProvider::Sqlite, _) => Ok(ProviderSqlPlan::RequiresTableRebuild),
         }
