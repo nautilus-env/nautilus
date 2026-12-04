@@ -124,13 +124,22 @@ fn decode_model_row_with_hints(
 
         match decode_slots[column_idx] {
             0 => {
-                id = Some(nautilus_core::FromValue::from_value_owned(value)?);
+                id = Some(
+                    nautilus_core::FromValue::from_value_owned(value)
+                        .map_err(|e| e.in_field("Post.id"))?,
+                );
             }
             1 => {
-                title = Some(nautilus_core::FromValue::from_value_owned(value)?);
+                title = Some(
+                    nautilus_core::FromValue::from_value_owned(value)
+                        .map_err(|e| e.in_field("Post.title"))?,
+                );
             }
             2 => {
-                author_id = Some(nautilus_core::FromValue::from_value_owned(value)?);
+                author_id = Some(
+                    nautilus_core::FromValue::from_value_owned(value)
+                        .map_err(|e| e.in_field("Post.author_id"))?,
+                );
             }
             other => {
                 return Err(nautilus_core::Error::TypeError(format!(
@@ -240,21 +249,30 @@ impl crate::FromRow for Post {
             .ok_or_else(|| nautilus_core::Error::TypeError(
                 "missing required column 'id' (id) while decoding full Post".to_string()
             ))
-            .and_then(nautilus_core::FromValue::from_value)?;
+            .and_then(|value| {
+                nautilus_core::FromValue::from_value(value)
+                    .map_err(|e| e.in_field("Post.id"))
+            })?;
         let title = row
             .get("title")
             .or_else(|| row.get("Post__title"))
             .ok_or_else(|| nautilus_core::Error::TypeError(
                 "missing required column 'title' (title) while decoding full Post".to_string()
             ))
-            .and_then(nautilus_core::FromValue::from_value)?;
+            .and_then(|value| {
+                nautilus_core::FromValue::from_value(value)
+                    .map_err(|e| e.in_field("Post.title"))
+            })?;
         let author_id = row
             .get("authorId")
             .or_else(|| row.get("Post__authorId"))
             .ok_or_else(|| nautilus_core::Error::TypeError(
                 "missing required column 'authorId' (author_id) while decoding full Post".to_string()
             ))
-            .and_then(nautilus_core::FromValue::from_value)?;
+            .and_then(|value| {
+                nautilus_core::FromValue::from_value(value)
+                    .map_err(|e| e.in_field("Post.author_id"))
+            })?;
 
         // Decode relation fields from JSON (if included via .include()).
         let author = row.get("author_json")

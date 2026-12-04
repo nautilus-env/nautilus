@@ -3,10 +3,29 @@
 use serde::{Serialize, Serializer};
 
 use super::Value;
-use super::datetime::{IsoDate, IsoTime, utc_wall_time};
-use super::scalar_text::{
-    Base64String, DateTimeString, format_datetime, format_datetime_tz, widen_f32,
-};
+use super::datetime::{IsoDate, IsoTime, date_infinity, datetime_infinity, utc_wall_time};
+use super::scalar_text::{Base64String, DateTimeString, format_datetime, widen_f32};
+
+/// The wire token of a float JSON has no number for.
+fn non_finite_token(value: f64) -> &'static str {
+    if value.is_nan() {
+        "NaN"
+    } else if value > 0.0 {
+        "Infinity"
+    } else {
+        "-Infinity"
+    }
+}
+
+fn float_json(value: f64) -> serde_json::Value {
+    serde_json::Number::from_f64(value)
+        .map(serde_json::Value::Number)
+        .unwrap_or_else(|| serde_json::Value::String(non_finite_token(value).to_owned()))
+}
+
+fn widened_f32(value: f32) -> f64 {
+    widen_f32(value).unwrap_or(f64::from(value))
+}
 
 impl Value {
     /// Convert this value into the plain JSON shape used on transport/wire paths.
@@ -14,24 +33,35 @@ impl Value {
     /// Unlike the serde representation of [`Value`] itself, this helper
     /// intentionally mirrors the historic untagged encoding used by the engine
     /// and generated raw-query helpers.
+    ///
+    /// What JSON has no spelling for travels as text: a float NaN or infinity
+    /// as `"NaN"`, `"Infinity"` or `"-Infinity"`, and a datetime or date that
+    /// stands for PostgreSQL's `infinity` as `"infinity"` or `"-infinity"`.
     pub fn to_json_plain(&self) -> serde_json::Value {
         match self {
             Value::Null | Value::TypedNull(_) => serde_json::Value::Null,
             Value::Bool(v) => serde_json::Value::Bool(*v),
             Value::I32(v) => serde_json::Value::Number((*v).into()),
             Value::I64(v) => serde_json::Value::Number((*v).into()),
-            Value::F64(v) => serde_json::Number::from_f64(*v)
-                .map(serde_json::Value::Number)
-                .unwrap_or(serde_json::Value::Null),
-            Value::F32(v) => widen_f32(*v)
-                .and_then(serde_json::Number::from_f64)
-                .map(serde_json::Value::Number)
-                .unwrap_or(serde_json::Value::Null),
+            Value::F64(v) => float_json(*v),
+            Value::F32(v) => float_json(widened_f32(*v)),
             Value::Decimal(v) => serde_json::Value::String(v.to_string()),
             Value::WideDecimal(v) => serde_json::Value::String(v.clone()),
-            Value::DateTime(v) => serde_json::Value::String(format_datetime(*v)),
-            Value::DateTimeTz(v) => serde_json::Value::String(format_datetime_tz(*v)),
-            Value::Date(v) => serde_json::Value::String(IsoDate(*v).to_string()),
+            Value::DateTime(v) => serde_json::Value::String(match datetime_infinity(*v) {
+                Some(token) => token.to_owned(),
+                None => format_datetime(*v),
+            }),
+            Value::DateTimeTz(v) => {
+                let utc = utc_wall_time(*v);
+                serde_json::Value::String(match datetime_infinity(utc) {
+                    Some(token) => token.to_owned(),
+                    None => format_datetime(utc),
+                })
+            }
+            Value::Date(v) => serde_json::Value::String(match date_infinity(*v) {
+                Some(token) => token.to_owned(),
+                None => IsoDate(*v).to_string(),
+            }),
             Value::Time(v) => serde_json::Value::String(IsoTime(*v).to_string()),
             Value::Interval(v) => serde_json::Value::String(v.to_string()),
             Value::Uuid(v) => serde_json::Value::String(v.to_string()),
@@ -51,13 +81,7 @@ impl Value {
             ),
             Value::Geometry(v) | Value::Geography(v) => serde_json::Value::String(v.clone()),
             Value::Vector(v) => serde_json::Value::Array(
-                v.iter()
-                    .map(|item| {
-                        serde_json::Number::from_f64(*item as f64)
-                            .map(serde_json::Value::Number)
-                            .unwrap_or(serde_json::Value::Null)
-                    })
-                    .collect(),
+                v.iter().map(|item| float_json(f64::from(*item))).collect(),
             ),
             Value::String(v) => serde_json::Value::String(v.clone()),
             Value::Bytes(v) => {
@@ -95,8 +119,7 @@ impl Value {
 /// equivalence tests over every variant.
 pub struct PlainValueRef<'a>(pub &'a Value);
 
-/// Serializes an `f64` as a JSON number, or `null` when not finite —
-/// mirroring `serde_json::Number::from_f64` returning `None` for NaN/±∞.
+/// Serializes an `f64` as a JSON number, or as its token when not finite.
 struct PlainF64(f64);
 
 impl Serialize for PlainF64 {
@@ -107,7 +130,7 @@ impl Serialize for PlainF64 {
         if self.0.is_finite() {
             serializer.serialize_f64(self.0)
         } else {
-            serializer.serialize_unit()
+            serializer.serialize_str(non_finite_token(self.0))
         }
     }
 }
@@ -134,12 +157,24 @@ impl Serialize for PlainValueRef<'_> {
             Value::I32(v) => serializer.serialize_i32(*v),
             Value::I64(v) => serializer.serialize_i64(*v),
             Value::F64(v) => PlainF64(*v).serialize(serializer),
-            Value::F32(v) => PlainF64(widen_f32(*v).unwrap_or(f64::NAN)).serialize(serializer),
+            Value::F32(v) => PlainF64(widened_f32(*v)).serialize(serializer),
             Value::Decimal(v) => serializer.collect_str(v),
             Value::WideDecimal(v) => serializer.serialize_str(v),
-            Value::DateTime(v) => DateTimeString(*v).serialize(serializer),
-            Value::DateTimeTz(v) => DateTimeString(utc_wall_time(*v)).serialize(serializer),
-            Value::Date(v) => serializer.collect_str(&IsoDate(*v)),
+            Value::DateTime(v) => match datetime_infinity(*v) {
+                Some(token) => serializer.serialize_str(token),
+                None => DateTimeString(*v).serialize(serializer),
+            },
+            Value::DateTimeTz(v) => {
+                let utc = utc_wall_time(*v);
+                match datetime_infinity(utc) {
+                    Some(token) => serializer.serialize_str(token),
+                    None => DateTimeString(utc).serialize(serializer),
+                }
+            }
+            Value::Date(v) => match date_infinity(*v) {
+                Some(token) => serializer.serialize_str(token),
+                None => serializer.collect_str(&IsoDate(*v)),
+            },
             Value::Time(v) => serializer.collect_str(&IsoTime(*v)),
             Value::Interval(v) => serializer.collect_str(v),
             Value::Uuid(v) => serializer.collect_str(v),
@@ -281,10 +316,41 @@ mod tests {
             serde_json::to_string(&PlainValueRef(&Value::F32(0.1))).unwrap(),
             "0.1"
         );
-        assert_eq!(
-            Value::F32(f32::NAN).to_json_plain(),
-            serde_json::Value::Null
-        );
+    }
+
+    #[test]
+    fn values_json_has_no_number_for_travel_as_tokens() {
+        let cases = [
+            (Value::F64(<f64>::NAN), "NaN"),
+            (Value::F64(<f64>::INFINITY), "Infinity"),
+            (Value::F64(<f64>::NEG_INFINITY), "-Infinity"),
+            (Value::F32(f32::NAN), "NaN"),
+            (Value::F32(f32::NEG_INFINITY), "-Infinity"),
+            (Value::DateTime(time::PrimitiveDateTime::MAX), "infinity"),
+            (Value::DateTime(time::PrimitiveDateTime::MIN), "-infinity"),
+            (
+                Value::DateTimeTz(time::PrimitiveDateTime::MAX.assume_utc()),
+                "infinity",
+            ),
+            (Value::Date(time::Date::MAX), "infinity"),
+            (Value::Date(time::Date::MIN), "-infinity"),
+            (
+                Value::DateTime(time::macros::datetime!(+10000-01-01 00:00)),
+                "+10000-01-01T00:00:00Z",
+            ),
+            (
+                Value::Date(time::macros::date!(+294276-12-31)),
+                "+294276-12-31",
+            ),
+        ];
+        for (value, token) in cases {
+            assert_eq!(value.to_json_plain(), serde_json::json!(token), "{value:?}");
+            assert_eq!(
+                serde_json::to_value(PlainValueRef(&value)).unwrap(),
+                serde_json::json!(token),
+                "{value:?}"
+            );
+        }
     }
 
     #[test]

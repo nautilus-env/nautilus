@@ -41,6 +41,7 @@ pub(super) fn build_relation_fields(view: &ModelView<'_>) -> Vec<JsFieldContext>
                 base_type,
                 extension_coercer: String::new(),
                 extension_input_serializer: String::new(),
+                is_float: false,
                 is_optional: true,
                 is_array: relation.is_array(),
                 is_enum: false,

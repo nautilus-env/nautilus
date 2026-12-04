@@ -807,3 +807,65 @@ async fn test_creating_an_existing_table_or_index_is_a_duplicate_object() {
         .await
         .expect("drop table");
 }
+
+#[tokio::test]
+#[ignore = "requires a running PostgreSQL instance (run `docker-compose up -d` first)"]
+async fn test_special_values_read_apart_from_null() {
+    use time::macros::{date, datetime};
+    use time::{Date, PrimitiveDateTime};
+
+    let executor = pg_common::setup_executor()
+        .await
+        .expect("Failed to create executor");
+    let select = Sql::new(
+        "SELECT 'NaN'::float8 AS nan, 'Infinity'::float8 AS inf, '-Infinity'::real AS neg, \
+         'NaN'::numeric AS num_nan, 'Infinity'::numeric AS num_inf, '-Infinity'::numeric AS num_neg, \
+         'infinity'::timestamp AS ts_inf, '-infinity'::timestamptz AS tz_neg, 'infinity'::date AS day_inf, \
+         '10000-01-01'::timestamp AS ts_big, '0044-03-15 BC'::date AS day_bc, \
+         ARRAY['infinity', '-infinity', '2026-01-02']::timestamp[] AS ts_list, \
+         ARRAY['NaN', '1.5']::numeric[] AS num_list"
+            .to_string(),
+        vec![],
+    );
+    let rows = execute_all(&executor, &select)
+        .await
+        .expect("Failed to select");
+    let value = |name: &str| rows[0].get(name).cloned().unwrap();
+
+    assert!(matches!(value("nan"), Value::F64(v) if v.is_nan()));
+    assert_eq!(value("inf"), Value::F64(f64::INFINITY));
+    assert_eq!(value("neg"), Value::F32(f32::NEG_INFINITY));
+    for (name, text) in [
+        ("num_nan", "NaN"),
+        ("num_inf", "Infinity"),
+        ("num_neg", "-Infinity"),
+    ] {
+        assert_eq!(value(name), Value::WideDecimal(text.to_string()), "{name}");
+    }
+    assert_eq!(value("ts_inf"), Value::DateTime(PrimitiveDateTime::MAX));
+    assert_eq!(
+        value("tz_neg"),
+        Value::DateTimeTz(PrimitiveDateTime::MIN.assume_utc())
+    );
+    assert_eq!(value("day_inf"), Value::Date(Date::MAX));
+    assert_eq!(
+        value("ts_big"),
+        Value::DateTime(datetime!(+10000-01-01 0:00))
+    );
+    assert_eq!(value("day_bc"), Value::Date(date!(-0043 - 03 - 15)));
+    assert_eq!(
+        value("ts_list"),
+        Value::Array(vec![
+            Value::DateTime(PrimitiveDateTime::MAX),
+            Value::DateTime(PrimitiveDateTime::MIN),
+            Value::DateTime(datetime!(2026-01-02 0:00)),
+        ])
+    );
+    assert_eq!(
+        value("num_list"),
+        Value::Array(vec![
+            Value::WideDecimal("NaN".to_string()),
+            nautilus_core::parse_decimal("1.5").unwrap(),
+        ])
+    );
+}

@@ -6,7 +6,8 @@ impl crate::FromRow for {{ model_name }} {
             .get("{{ field.db_name }}")
             .or_else(|| row.get("{{ table_name }}__{{ field.db_name }}"))
         {
-            Some(value) => nautilus_core::FromValue::from_value(value)?,
+            Some(value) => nautilus_core::FromValue::from_value(value)
+                .map_err(|e| e.in_field("{{ model_name }}.{{ field.snake_name }}"))?,
             None => None,
         };
 {%- else %}
@@ -16,7 +17,10 @@ impl crate::FromRow for {{ model_name }} {
             .ok_or_else(|| nautilus_core::Error::TypeError(
                 "missing required column '{{ field.db_name }}' ({{ field.snake_name }}) while decoding full {{ model_name }}".to_string()
             ))
-            .and_then(nautilus_core::FromValue::from_value)?;
+            .and_then(|value| {
+                nautilus_core::FromValue::from_value(value)
+                    .map_err(|e| e.in_field("{{ model_name }}.{{ field.snake_name }}"))
+            })?;
 {%- endif %}
 
 {%- endfor %}

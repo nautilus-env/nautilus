@@ -167,7 +167,7 @@ pub(super) fn generate_composite_file(
                     wire_name: field.logical_name.clone(),
                 },
                 imports: field_imports,
-                read: generate_composite_field_read(config, field),
+                read: generate_composite_field_read(config, &composite.logical_name, field),
                 ctor_arg: java_ident(&field.logical_name),
             }
         },

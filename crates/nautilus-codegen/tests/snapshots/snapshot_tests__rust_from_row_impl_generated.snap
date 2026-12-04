@@ -113,13 +113,22 @@ fn decode_model_row_with_hints(
 
         match decode_slots[column_idx] {
             0 => {
-                id = Some(nautilus_core::FromValue::from_value_owned(value)?);
+                id = Some(
+                    nautilus_core::FromValue::from_value_owned(value)
+                        .map_err(|e| e.in_field("Product.id"))?,
+                );
             }
             1 => {
-                name = Some(nautilus_core::FromValue::from_value_owned(value)?);
+                name = Some(
+                    nautilus_core::FromValue::from_value_owned(value)
+                        .map_err(|e| e.in_field("Product.name"))?,
+                );
             }
             2 => {
-                price = Some(nautilus_core::FromValue::from_value_owned(value)?);
+                price = Some(
+                    nautilus_core::FromValue::from_value_owned(value)
+                        .map_err(|e| e.in_field("Product.price"))?,
+                );
             }
             other => {
                 return Err(nautilus_core::Error::TypeError(format!(
@@ -224,21 +233,30 @@ impl crate::FromRow for Product {
             .ok_or_else(|| nautilus_core::Error::TypeError(
                 "missing required column 'id' (id) while decoding full Product".to_string()
             ))
-            .and_then(nautilus_core::FromValue::from_value)?;
+            .and_then(|value| {
+                nautilus_core::FromValue::from_value(value)
+                    .map_err(|e| e.in_field("Product.id"))
+            })?;
         let name = row
             .get("name")
             .or_else(|| row.get("Product__name"))
             .ok_or_else(|| nautilus_core::Error::TypeError(
                 "missing required column 'name' (name) while decoding full Product".to_string()
             ))
-            .and_then(nautilus_core::FromValue::from_value)?;
+            .and_then(|value| {
+                nautilus_core::FromValue::from_value(value)
+                    .map_err(|e| e.in_field("Product.name"))
+            })?;
         let price = row
             .get("price")
             .or_else(|| row.get("Product__price"))
             .ok_or_else(|| nautilus_core::Error::TypeError(
                 "missing required column 'price' (price) while decoding full Product".to_string()
             ))
-            .and_then(nautilus_core::FromValue::from_value)?;
+            .and_then(|value| {
+                nautilus_core::FromValue::from_value(value)
+                    .map_err(|e| e.in_field("Product.price"))
+            })?;
 
         // Decode relation fields from JSON (if included via .include()).
 

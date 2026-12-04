@@ -8,7 +8,8 @@ use std::fmt;
 
 use time::{Date, Duration, Month, OffsetDateTime, PrimitiveDateTime, Time, UtcOffset};
 
-/// `YYYY-MM-DD`, with a sign before the year only when it is negative.
+/// `YYYY-MM-DD`, with a sign before the year when it is negative or longer
+/// than four digits, as ISO 8601 writes an expanded year (`+10000-01-01`).
 #[derive(Debug, Clone, Copy)]
 pub struct IsoDate(pub Date);
 
@@ -26,6 +27,8 @@ impl fmt::Display for IsoDate {
         let year = self.0.year();
         if year < 0 {
             write!(f, "-{:04}", -year)?;
+        } else if year > 9999 {
+            write!(f, "+{year}")?;
         } else {
             write!(f, "{year:04}")?;
         }
@@ -55,6 +58,31 @@ impl fmt::Display for IsoDateTime {
     }
 }
 
+/// The wire token of a datetime standing for PostgreSQL's `infinity` or
+/// `-infinity`, which the connector reads as [`PrimitiveDateTime::MAX`] and
+/// [`PrimitiveDateTime::MIN`]: no PostgreSQL column holds either as a finite
+/// value, so neither stands for one that was written.
+pub(super) fn datetime_infinity(value: PrimitiveDateTime) -> Option<&'static str> {
+    if value == PrimitiveDateTime::MAX {
+        Some("infinity")
+    } else if value == PrimitiveDateTime::MIN {
+        Some("-infinity")
+    } else {
+        None
+    }
+}
+
+/// [`datetime_infinity`] for a date, read as [`Date::MAX`] and [`Date::MIN`].
+pub(super) fn date_infinity(value: Date) -> Option<&'static str> {
+    if value == Date::MAX {
+        Some("infinity")
+    } else if value == Date::MIN {
+        Some("-infinity")
+    } else {
+        None
+    }
+}
+
 /// The UTC date and time of an instant.
 pub fn utc_wall_time(value: OffsetDateTime) -> PrimitiveDateTime {
     let utc = value.to_offset(UtcOffset::UTC);
@@ -81,29 +109,39 @@ pub fn parse_datetime(raw: &str) -> Option<PrimitiveDateTime> {
 }
 
 /// Parse a calendar date written `YYYY-MM-DD`, the spelling [`IsoDate`]
-/// writes, including its signed years.
+/// writes, including its signed and expanded years.
 ///
 /// A datetime is not accepted: which day an instant falls on depends on a time
 /// zone the caller never named.
 pub fn parse_date(raw: &str) -> Option<Date> {
-    let (negative, digits) = match raw.strip_prefix('-') {
-        Some(rest) => (true, rest),
-        None => (false, raw),
+    let (sign, digits) = match raw.as_bytes().first() {
+        Some(b'-') => (Some(true), &raw[1..]),
+        Some(b'+') => (Some(false), &raw[1..]),
+        _ => (None, raw),
     };
-    let bytes = digits.as_bytes();
-    if bytes.len() != 10 || bytes[4] != b'-' || bytes[7] != b'-' {
+    let year_len = digits.bytes().take_while(u8::is_ascii_digit).count();
+    let year_fits_sign = match sign {
+        None => year_len == 4,
+        Some(true) => year_len >= 4,
+        Some(false) => year_len > 4,
+    };
+    if !year_fits_sign {
         return None;
     }
-    let number = |range: std::ops::Range<usize>| -> Option<i64> {
-        let part = &digits[range];
+    let (year, rest) = digits.split_at(year_len);
+    let bytes = rest.as_bytes();
+    if bytes.len() != 6 || bytes[0] != b'-' || bytes[3] != b'-' {
+        return None;
+    }
+    let number = |part: &str| -> Option<i64> {
         part.bytes()
             .all(|byte| byte.is_ascii_digit())
             .then(|| part.parse().ok())?
     };
-    let year = number(0..4)?;
-    let month = u8::try_from(number(5..7)?).ok()?;
-    let day = u8::try_from(number(8..10)?).ok()?;
-    calendar_date(if negative { -year } else { year }, month, day)
+    let year = number(year)?;
+    let month = u8::try_from(number(&rest[1..3])?).ok()?;
+    let day = u8::try_from(number(&rest[4..6])?).ok()?;
+    calendar_date(if sign == Some(true) { -year } else { year }, month, day)
 }
 
 /// Parse a time of day written `HH:MM`, `HH:MM:SS` or `HH:MM:SS.fraction`,
@@ -141,9 +179,11 @@ pub fn parse_time(raw: &str) -> Option<Time> {
 }
 
 /// A date and time separated by `T`, `t` or a space, with an optional fraction
-/// and a required offset. Accept the negative years emitted by IsoDateTime.
+/// and a required offset. Accept the signed years emitted by IsoDateTime.
 fn parse_rfc3339(raw: &str) -> Option<PrimitiveDateTime> {
-    let date_end = 10 + usize::from(raw.starts_with('-'));
+    let sign = usize::from(raw.starts_with(['-', '+']));
+    let year_len = raw[sign..].bytes().take_while(u8::is_ascii_digit).count();
+    let date_end = sign + year_len + 6;
     let date = parse_date(raw.get(..date_end)?)?;
     let raw = raw.get(date_end..)?;
     let bytes = raw.as_bytes();
@@ -318,6 +358,17 @@ mod tests {
     }
 
     #[test]
+    fn expanded_years_parse_back_from_their_display() {
+        for text in ["+10000-01-01T00:00:00", "+294276-12-31T23:59:59.999999"] {
+            assert_eq!(IsoDateTime(at(text)).to_string(), text);
+        }
+        assert_eq!(
+            at("+10000-01-01T02:00:00+02:00"),
+            at("+10000-01-01T00:00:00")
+        );
+    }
+
+    #[test]
     fn rfc3339_offsets_are_applied() {
         assert_eq!(at("2026-01-02T03:04:05+02:30"), at("2026-01-02T00:34:05"));
         assert_eq!(at("2026-01-02t03:04:05.5z"), at("2026-01-02T03:04:05.500"));
@@ -343,7 +394,15 @@ mod tests {
 
     #[test]
     fn dates_parse_back_from_their_display() {
-        for text in ["2026-01-02", "0000-01-01", "-0044-03-15", "9999-12-31"] {
+        for text in [
+            "2026-01-02",
+            "0000-01-01",
+            "-0044-03-15",
+            "9999-12-31",
+            "+10000-01-01",
+            "+294276-12-31",
+            "-4713-11-24",
+        ] {
             let date = parse_date(text).unwrap_or_else(|| panic!("{text:?} should parse"));
             assert_eq!(IsoDate(date).to_string(), text);
         }
@@ -354,6 +413,9 @@ mod tests {
             "2026-01-02T00:00:00",
             "2026-01-02 ",
             "+2026-01-02",
+            "10000-01-01",
+            "-044-03-15",
+            "+1000000-01-01",
             "2026/01/02",
         ] {
             assert_eq!(parse_date(text), None, "{text:?}");
@@ -404,7 +466,9 @@ mod tests {
             "2026-01-02T03:04:05 ",
             "2026-01-02t03:04:05",
             "20260-01-02T03:04:05",
-            "+99999-01-01T00:00:00",
+            "+1000000-01-01T00:00:00",
+            "+2026-01-02T03:04:05Z",
+            "10000-01-01T00:00:00Z",
             "2026-01-02T03:04:0\u{2212}01:00",
         ] {
             assert_eq!(parse_datetime(text), None, "{text:?}");

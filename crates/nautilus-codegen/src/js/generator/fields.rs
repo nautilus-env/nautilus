@@ -29,6 +29,8 @@ pub(super) struct JsFieldContext {
     pub(super) raw_base_type: String,
     pub(super) extension_coercer: String,
     pub(super) extension_input_serializer: String,
+    /// `Float` or `Float4`, whose NaN and infinities arrive as text.
+    pub(super) is_float: bool,
     pub(super) is_optional: bool,
     pub(super) is_array: bool,
     pub(super) is_enum: bool,
@@ -140,6 +142,10 @@ pub(super) fn build_scalar_fields(
                 field,
                 extension_type,
                 WireAdapter::ToInput,
+            ),
+            is_float: matches!(
+                field.field_type,
+                ResolvedFieldType::Scalar(ScalarType::Float | ScalarType::Float4)
             ),
             is_optional: !field.is_required,
             is_array: field.is_array,

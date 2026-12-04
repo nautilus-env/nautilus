@@ -10,7 +10,7 @@ use std::collections::BTreeSet;
 use tera::Context;
 
 use super::config::JavaConfig;
-use super::readers::{array_reader_for_scalar, scalar_reader_for_type};
+use super::readers::{array_element_reader, scalar_read_call};
 use super::templates::render;
 
 #[derive(Debug, Serialize)]
@@ -86,6 +86,7 @@ fn projection_field_source_expr(model: &ModelIr, field: &FieldIr) -> String {
 
 fn projection_field_read_expr(config: &JavaConfig, model: &ModelIr, field: &FieldIr) -> String {
     let source = projection_field_source_expr(model, field);
+    let label = format!("{}.{}", model.logical_name, field.logical_name);
     if field.is_array {
         match &field.field_type {
             ResolvedFieldType::Scalar(scalar) => {
@@ -95,12 +96,8 @@ fn projection_field_read_expr(config: &JavaConfig, model: &ModelIr, field: &Fiel
                         ty = ext.type_name
                     );
                 }
-                let reader = array_reader_for_scalar(scalar);
-                format!(
-                    "JsonSupport.asList({source}, {reader})",
-                    source = source,
-                    reader = reader
-                )
+                let reader = array_element_reader(scalar, &label);
+                format!("JsonSupport.asList({source}, {reader})")
             }
             ResolvedFieldType::Enum { enum_name, .. } => {
                 format!(
@@ -122,12 +119,7 @@ fn projection_field_read_expr(config: &JavaConfig, model: &ModelIr, field: &Fiel
                         source = source
                     );
                 }
-                let reader = scalar_reader_for_type(scalar);
-                format!(
-                    "JsonSupport.{reader}({source})",
-                    reader = reader,
-                    source = source
-                )
+                scalar_read_call(scalar, &source, &label)
             }
             ResolvedFieldType::Enum { enum_name, .. } => {
                 format!("JsonSupport.asEnum({source}, {enum_name}.class)")

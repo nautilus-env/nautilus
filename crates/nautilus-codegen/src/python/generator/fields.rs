@@ -125,6 +125,7 @@ pub(super) struct PythonFieldSets {
     /// One entry per element type of the list fields that take the list
     /// filters, in field order.
     pub(super) list_types: Vec<ListTypesContext>,
+    pub(super) has_float: bool,
     pub(super) has_datetime: bool,
     pub(super) has_date: bool,
     pub(super) has_time: bool,
@@ -235,6 +236,7 @@ pub(super) fn build_scalar_fields(
 
         if let ResolvedFieldType::Scalar(scalar_type) = &field.field_type {
             match scalar_type {
+                ScalarType::Float | ScalarType::Float4 => sets.has_float = true,
                 ScalarType::DateTime | ScalarType::DateTimeTz => sets.has_datetime = true,
                 ScalarType::Date => sets.has_date = true,
                 ScalarType::Time => sets.has_time = true,
@@ -261,7 +263,7 @@ pub(super) fn build_scalar_fields(
         let input_python_type = exact_input_python_type(field, input_element_type);
         let base_python_type = get_base_python_type(field, &ir.enums);
 
-        let field_ctx = scalar_field_context(scalar, ir, extensions);
+        let field_ctx = scalar_field_context(view.logical_name(), scalar, ir, extensions);
         sets.create.push(field_ctx.clone());
         sets.scalar.push(field_ctx);
 
@@ -329,6 +331,7 @@ pub(super) fn build_scalar_fields(
 }
 
 fn scalar_field_context(
+    model_name: &str,
     scalar: &FieldView<'_>,
     ir: &SchemaIr,
     extensions: &ExtensionRegistry,
@@ -372,16 +375,18 @@ fn scalar_field_context(
         (false, String::new())
     };
 
+    let name = crate::names::python_ident(&field.logical_name.to_snake_case());
     let extension_coercer = extension_wire_adapter(field, extension_type, "from_wire");
     let wire_coercer = wire_coercer(
         scalar.is_enum(),
         field.is_array,
         &output_base_type,
         &extension_coercer,
+        &format!("{model_name}.{name}"),
     );
 
     PythonFieldContext {
-        name: crate::names::python_ident(&field.logical_name.to_snake_case()),
+        name,
         logical_name: field.logical_name.clone(),
         db_name: field.db_name.clone(),
         input_name: scalar.input_name.to_string(),
@@ -408,11 +413,19 @@ fn scalar_field_context(
 }
 
 /// The Python expression that decodes a field's wire value: the types JSON
-/// cannot carry (enums, dates, decimals, bytes, …) and extension types.
+/// cannot carry (enums, dates, decimals, bytes, …), the float tokens of NaN
+/// and the infinities, and extension types.
 ///
-/// Empty for a value JSON already carries as it is (text, numbers, JSON
-/// documents), which the generated models take without conversion.
-fn wire_coercer(is_enum: bool, is_array: bool, base_type: &str, extension_coercer: &str) -> String {
+/// Empty for a value JSON already carries as it is (text, integers, JSON
+/// documents), which the generated models take without conversion. A date
+/// Python has no value for names `field` in its error.
+fn wire_coercer(
+    is_enum: bool,
+    is_array: bool,
+    base_type: &str,
+    extension_coercer: &str,
+    field: &str,
+) -> String {
     if is_enum {
         return if is_array {
             format!("lambda v: [{base_type}(item) for item in v] if isinstance(v, list) else v")
@@ -424,12 +437,19 @@ fn wire_coercer(is_enum: bool, is_array: bool, base_type: &str, extension_coerce
         return extension_coercer.to_string();
     }
     let coercer = match base_type {
+        "datetime" => "_coerce_datetime_value",
+        "Date" => "_coerce_date_value",
+        _ => "",
+    };
+    if !coercer.is_empty() {
+        return format!("_named_decoder({coercer}, {field:?})");
+    }
+    let coercer = match base_type {
         "bool" => "_coerce_boolean_value",
+        "float" => "_coerce_float_value",
         "bytes" => "_coerce_bytes_value",
         "Decimal" => "_coerce_decimal_value",
         "UUID" => "_coerce_uuid_value",
-        "datetime" => "_coerce_datetime_value",
-        "Date" => "_coerce_date_value",
         "Time" => "_coerce_time_value",
         "Interval" => "_coerce_interval_value",
         "IPvAnyInterface" => "_coerce_inet_value",

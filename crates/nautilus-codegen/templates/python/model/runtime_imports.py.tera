@@ -19,6 +19,9 @@ from .._internal.codec import (
 {%- if has_decimal %}
     coerce_decimal_value as _coerce_decimal_value,
 {%- endif %}
+{%- if has_float %}
+    coerce_float_value as _coerce_float_value,
+{%- endif %}
 {%- if has_inet %}
     coerce_inet_value as _coerce_inet_value,
 {%- endif %}
@@ -37,6 +40,9 @@ from .._internal.codec import (
     list_input_serializer as _list_input_serializer,
     logical_aggregate_args as _logical_aggregate_args,
     models_of as _models_of,
+{%- if has_date or has_datetime %}
+    named_decoder as _named_decoder,
+{%- endif %}
     process_select_fields as _process_select_fields,
     scalar_cells as _scalar_cells,
     serialize_include_args as _serialize_include_args,

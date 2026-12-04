@@ -264,6 +264,14 @@ On PostgreSQL, an enum's `@@map("OrderStatus")` sets its exact database type
 name. Without `@@map`, Nautilus uses the lowercase form of the enum name.
 `db pull` adds this mapping when adopting an existing type with a different spelling.
 
+PostgreSQL also stores values that JSON cannot represent, and the clients read them as follows:
+
+- A `Float` NaN or infinity reads as a NaN or infinite float, separate from `NULL`.
+- A `Decimal` `NaN`, `Infinity` or `-Infinity` reads as a `Decimal` in Python and as text in JavaScript. Java and Rust raise an error that names the field.
+- An infinite `DateTime`, `DateTimeTz` or `Date` reads as the `MAX` or `MIN` of its type in Java, as the PostgreSQL JDBC driver reads it, and in Rust.
+- Years past 9999 and before 1 read as dates in Java, JavaScript and Rust.
+- Python raises an error that names the field for an infinite date and for a year outside 1–9999. JavaScript does the same for an infinite `DateTime`, and keeps a `Date`, which it reads as text, as `infinity`.
+
 A schema may be split across files: point `--schema` at a directory to assemble
 every `.nautilus` file in it, or have one file pull in the others with `import`.
 

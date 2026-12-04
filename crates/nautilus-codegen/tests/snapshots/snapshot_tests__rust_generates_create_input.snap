@@ -104,10 +104,16 @@ fn decode_model_row_with_hints(
 
         match decode_slots[column_idx] {
             0 => {
-                id = Some(nautilus_core::FromValue::from_value_owned(value)?);
+                id = Some(
+                    nautilus_core::FromValue::from_value_owned(value)
+                        .map_err(|e| e.in_field("User.id"))?,
+                );
             }
             1 => {
-                email = Some(nautilus_core::FromValue::from_value_owned(value)?);
+                email = Some(
+                    nautilus_core::FromValue::from_value_owned(value)
+                        .map_err(|e| e.in_field("User.email"))?,
+                );
             }
             other => {
                 return Err(nautilus_core::Error::TypeError(format!(
@@ -204,14 +210,20 @@ impl crate::FromRow for User {
             .ok_or_else(|| nautilus_core::Error::TypeError(
                 "missing required column 'id' (id) while decoding full User".to_string()
             ))
-            .and_then(nautilus_core::FromValue::from_value)?;
+            .and_then(|value| {
+                nautilus_core::FromValue::from_value(value)
+                    .map_err(|e| e.in_field("User.id"))
+            })?;
         let email = row
             .get("email")
             .or_else(|| row.get("User__email"))
             .ok_or_else(|| nautilus_core::Error::TypeError(
                 "missing required column 'email' (email) while decoding full User".to_string()
             ))
-            .and_then(nautilus_core::FromValue::from_value)?;
+            .and_then(|value| {
+                nautilus_core::FromValue::from_value(value)
+                    .map_err(|e| e.in_field("User.email"))
+            })?;
 
         // Decode relation fields from JSON (if included via .include()).
 

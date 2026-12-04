@@ -158,10 +158,11 @@ fn format_pg_bytea_hex(bytes: &[u8]) -> String {
 }
 
 /// Day zero of PostgreSQL's binary date and timestamp encodings.
-const PG_EPOCH: time::Date = match time::Date::from_calendar_date(2000, time::Month::January, 1) {
-    Ok(date) => date,
-    Err(_) => panic!("2000-01-01 is a valid date"),
-};
+pub(super) const PG_EPOCH: time::Date =
+    match time::Date::from_calendar_date(2000, time::Month::January, 1) {
+        Ok(date) => date,
+        Err(_) => panic!("2000-01-01 is a valid date"),
+    };
 
 fn decode_pg_timestamp_text(bytes: &[u8]) -> std::result::Result<String, String> {
     let chunk = expect_pg_len(bytes, 8, "timestamp")?;
@@ -268,8 +269,11 @@ pub(super) fn decode_pg_numeric_text(bytes: &[u8]) -> std::result::Result<String
         ));
     }
 
-    if sign == 0xC000 {
-        return Ok("NaN".to_string());
+    match sign {
+        0xC000 => return Ok("NaN".to_string()),
+        0xD000 => return Ok("Infinity".to_string()),
+        0xF000 => return Ok("-Infinity".to_string()),
+        _ => {}
     }
     let negative = match sign {
         0x0000 => false,

@@ -105,13 +105,19 @@ fn decode_model_row_with_hints(
 
         match decode_slots[column_idx] {
             0 => {
-                id = Some(nautilus_core::FromValue::from_value_owned(value)?);
+                id = Some(
+                    nautilus_core::FromValue::from_value_owned(value)
+                        .map_err(|e| e.in_field("Post.id"))?,
+                );
             }
             1 => {
                 content_seen = true;
                 content = match value {
                     nautilus_core::Value::Null => None,
-                    other => Some(nautilus_core::FromValue::from_value_owned(other)?),
+                    other => Some(
+                        nautilus_core::FromValue::from_value_owned(other)
+                            .map_err(|e| e.in_field("Post.content"))?,
+                    ),
                 };
             }
             other => {
@@ -213,14 +219,20 @@ impl crate::FromRow for Post {
             .ok_or_else(|| nautilus_core::Error::TypeError(
                 "missing required column 'id' (id) while decoding full Post".to_string()
             ))
-            .and_then(nautilus_core::FromValue::from_value)?;
+            .and_then(|value| {
+                nautilus_core::FromValue::from_value(value)
+                    .map_err(|e| e.in_field("Post.id"))
+            })?;
         let content = row
             .get("content")
             .or_else(|| row.get("Post__content"))
             .ok_or_else(|| nautilus_core::Error::TypeError(
                 "missing required column 'content' (content) while decoding full Post".to_string()
             ))
-            .and_then(nautilus_core::FromValue::from_value)?;
+            .and_then(|value| {
+                nautilus_core::FromValue::from_value(value)
+                    .map_err(|e| e.in_field("Post.content"))
+            })?;
 
         // Decode relation fields from JSON (if included via .include()).
 

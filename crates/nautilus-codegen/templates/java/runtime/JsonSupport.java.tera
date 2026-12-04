@@ -420,24 +420,57 @@ public final class JsonSupport {
     }
 
     public static BigDecimal asBigDecimal(JsonNode node) {
+        return asBigDecimal(node, "value");
+    }
+
+    /**
+     * The decimal {@code field} holds. PostgreSQL's {@code NaN}, {@code Infinity} and
+     * {@code -Infinity} have no {@link BigDecimal}: reading one throws a
+     * {@link ProtocolException} that names {@code field}.
+     */
+    public static BigDecimal asBigDecimal(JsonNode node, String field) {
         if (node == null || node.isNull()) {
             return null;
         }
-        return node.isNumber() ? node.decimalValue() : new BigDecimal(node.asText());
+        if (node.isNumber()) {
+            return node.decimalValue();
+        }
+        String text = node.asText();
+        try {
+            return new BigDecimal(text);
+        } catch (NumberFormatException e) {
+            throw new ProtocolException(field + ": \"" + text + "\" has no BigDecimal", e);
+        }
     }
 
+    /**
+     * An instant; PostgreSQL's {@code infinity} and {@code -infinity} read as
+     * {@link OffsetDateTime#MAX} and {@link OffsetDateTime#MIN}, as the PostgreSQL JDBC driver
+     * reads them.
+     */
     public static OffsetDateTime asOffsetDateTime(JsonNode node) {
         if (node == null || node.isNull()) {
             return null;
         }
-        return OffsetDateTime.parse(node.asText());
+        String text = node.asText();
+        return switch (text) {
+            case "infinity" -> OffsetDateTime.MAX;
+            case "-infinity" -> OffsetDateTime.MIN;
+            default -> OffsetDateTime.parse(text);
+        };
     }
 
+    /** A date; {@code infinity} and {@code -infinity} read as {@link LocalDate#MAX} and {@link LocalDate#MIN}. */
     public static LocalDate asLocalDate(JsonNode node) {
         if (node == null || node.isNull()) {
             return null;
         }
-        return LocalDate.parse(node.asText());
+        String text = node.asText();
+        return switch (text) {
+            case "infinity" -> LocalDate.MAX;
+            case "-infinity" -> LocalDate.MIN;
+            default -> LocalDate.parse(text);
+        };
     }
 
     public static LocalTime asLocalTime(JsonNode node) {

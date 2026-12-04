@@ -111,6 +111,7 @@ fn model_context(
 
     let fields = build_scalar_fields(view, ir, extensions);
 
+    context.insert("has_float", &fields.has_float);
     context.insert("has_datetime", &fields.has_datetime);
     context.insert("has_date", &fields.has_date);
     context.insert("has_time", &fields.has_time);

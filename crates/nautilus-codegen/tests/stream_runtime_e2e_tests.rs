@@ -2068,6 +2068,198 @@ model Host {{
     );
 }
 
+/// The model of the rows PostgreSQL writes with values JSON has no number
+/// for: NaN and infinite floats and decimals, infinite timestamps and dates,
+/// and years past 9999 or before 1.
+const SPECIAL_VALUES_MODEL: &str = r#"
+model Reading {
+  id     Int         @id
+  ratio  Float?
+  ratios Float[]
+  weight Float4?
+  amount Decimal(20, 2)?
+  at     DateTime?
+  seen   DateTimeTz?
+  day    Date?
+  @@map("__TABLE__")
+}
+"#;
+
+fn special_values_table(client: &str) -> String {
+    format!(
+        "{client}_special_values_{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    )
+}
+
+/// A generated Python client reads PostgreSQL's NaN and infinite floats and
+/// decimals as such, apart from NULL, and names the field of a date Python
+/// has no value for.
+#[test]
+#[ignore = "requires PostgreSQL and Pydantic; set NAUTILUS_TEST_POSTGRES_URL"]
+fn generated_python_postgres_special_values() {
+    let database = env::var("NAUTILUS_TEST_POSTGRES_URL").expect("PostgreSQL test URL");
+    let table = special_values_table("python");
+    let source = format!(
+        "datasource db {{ provider = \"postgresql\" url = env(\"DATABASE_URL\") }}\n\
+         generator client {{ provider = \"nautilus-client-py\" interface = \"async\" output = \"./pyclient\" }}\n{}",
+        SPECIAL_VALUES_MODEL.replace("__TABLE__", &table)
+    );
+    let runner = include_str!("fixtures/stream_runtime_e2e/run_python_postgres_special_values.py")
+        .replace("__TABLE__", &table);
+    let values = run_generated_python(
+        &source,
+        &database,
+        ("run_python_postgres_special_values.py", &runner),
+        "Python PostgreSQL special values",
+    )
+    .expect("Python prerequisites");
+    assert_eq!(
+        values.get("postgres_special_values").map(String::as_str),
+        Some("ok")
+    );
+}
+
+/// A generated JavaScript client reads PostgreSQL's NaN and infinite floats
+/// as numbers, its expanded and negative years as dates, and names the field
+/// of an infinite timestamp.
+#[test]
+#[ignore = "requires PostgreSQL and Node; set NAUTILUS_TEST_POSTGRES_URL"]
+fn generated_js_postgres_special_values() {
+    let database = env::var("NAUTILUS_TEST_POSTGRES_URL").expect("PostgreSQL test URL");
+    if !commands_available(&["node"]) {
+        return;
+    }
+    let table = special_values_table("js");
+    let dir = tempfile::tempdir_in(workspace_root()).unwrap();
+    let root = dir.path();
+    let schema_source = format!(
+        "datasource db {{ provider = \"postgresql\" url = env(\"DATABASE_URL\") }}\n{}",
+        SPECIAL_VALUES_MODEL.replace("__TABLE__", &table)
+    );
+    let schema_path = root.join("schema.nautilus");
+    fs::write(&schema_path, &schema_source).unwrap();
+    fs::write(root.join(".env"), format!("DATABASE_URL={database}\n")).unwrap();
+    fs::write(root.join("package.json"), JS_PACKAGE_JSON).unwrap();
+    write_js_client(
+        &validate(&schema_source),
+        &root.join("jsclient"),
+        &schema_path.to_string_lossy().replace('\\', "/"),
+    );
+    let runner = root.join("run_js_postgres_special_values.mjs");
+    fs::write(
+        &runner,
+        include_str!("fixtures/stream_runtime_e2e/run_js_postgres_special_values.mjs")
+            .replace("__TABLE__", &table),
+    )
+    .unwrap();
+    let binary = ensure_nautilus_binary();
+    let output = run_checked(
+        Command::new("node")
+            .arg(&runner)
+            .current_dir(root)
+            .env("PATH", prefixed_path(binary.parent().unwrap())),
+        "JavaScript PostgreSQL special values",
+    );
+    assert_eq!(
+        parse_key_values(&output)
+            .get("postgres_special_values")
+            .map(String::as_str),
+        Some("ok")
+    );
+}
+
+/// A generated Java client reads PostgreSQL's infinite timestamps and dates
+/// as the `MAX` and `MIN` of their types, as the PostgreSQL JDBC driver does,
+/// and names the field of a decimal `BigDecimal` has no value for.
+#[test]
+#[ignore = "requires PostgreSQL and a JDK; set NAUTILUS_TEST_POSTGRES_URL"]
+fn generated_java_postgres_special_values() {
+    let database = env::var("NAUTILUS_TEST_POSTGRES_URL").expect("PostgreSQL test URL");
+    if !commands_available(&["javac", "java"]) {
+        return;
+    }
+    let Some(classpath) = java_test_classpath() else {
+        skip_missing_prerequisite(&format!(
+            "set NAUTILUS_JAVA_TEST_CLASSPATH or cache Jackson jars under target/test-jars/jackson-{JAVA_JACKSON_VERSION}"
+        ));
+        return;
+    };
+    let table = special_values_table("java");
+    let dir = tempfile::tempdir_in(workspace_root()).unwrap();
+    let root = dir.path();
+    let schema_source = format!(
+        r#"
+datasource db {{ provider = "postgresql" url = env("DATABASE_URL") }}
+generator client {{
+  provider    = "nautilus-client-java"
+  output      = "./javaclient"
+  package     = "com.acme.db"
+  group_id    = "com.acme"
+  artifact_id = "db-client"
+  interface   = "sync"
+}}
+{}"#,
+        SPECIAL_VALUES_MODEL.replace("__TABLE__", &table)
+    );
+    let schema_path = root.join("schema.nautilus");
+    fs::write(&schema_path, &schema_source).unwrap();
+    fs::write(root.join(".env"), format!("DATABASE_URL={database}\n")).unwrap();
+    let output_dir = root.join("javaclient");
+    let files = generate_java_client(
+        &validate(&schema_source),
+        &schema_path.to_string_lossy().replace('\\', "/"),
+        false,
+    )
+    .expect("failed to generate Java client");
+    write_java_code(output_dir.to_str().unwrap(), &files)
+        .expect("failed to write generated Java client");
+    let runner_path = output_dir.join("src/main/java/com/acme/db/e2e/SpecialValuesE2e.java");
+    fs::create_dir_all(runner_path.parent().unwrap()).unwrap();
+    fs::write(
+        &runner_path,
+        include_str!("fixtures/stream_runtime_e2e/SpecialValuesE2e.java.tpl")
+            .replace("__TABLE__", &table),
+    )
+    .unwrap();
+
+    let classes_dir = root.join("javaclient-classes");
+    fs::create_dir_all(&classes_dir).unwrap();
+    let mut javac = Command::new("javac");
+    javac
+        .args(["--release", "21", "-cp"])
+        .arg(&classpath)
+        .arg("-d")
+        .arg(&classes_dir);
+    for source in collect_java_sources(&output_dir.join("src/main/java")) {
+        javac.arg(source);
+    }
+    run_checked(&mut javac, "javac special values e2e");
+
+    let runtime_classpath =
+        env::join_paths(std::iter::once(classes_dir.clone()).chain(env::split_paths(&classpath)))
+            .unwrap();
+    let binary = ensure_nautilus_binary();
+    let stdout = run_checked(
+        Command::new("java")
+            .arg("-cp")
+            .arg(runtime_classpath)
+            .arg("com.acme.db.e2e.SpecialValuesE2e")
+            .current_dir(root)
+            .env("NAUTILUS_BIN", &binary),
+        "java special values e2e",
+    );
+    assert_eq!(
+        parse_key_values(&stdout)
+            .get("postgres_special_values")
+            .map(String::as_str),
+        Some("ok")
+    );
+}
+
 #[test]
 fn generated_java_stream_many_early_break_cleans_up() {
     if !commands_available(&["javac", "java", "sqlite3"]) {

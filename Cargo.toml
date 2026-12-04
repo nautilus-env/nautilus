@@ -39,7 +39,7 @@ nautilus-lsp       = { path = "crates/nautilus-lsp",       package = "nautilus-o
 # Shared external dependencies. Feature baseline lives here; crates add their
 # extra features additively via `features = [...]` next to `workspace = true`.
 anyhow = "1.0"
-time = { version = "0.3.47", default-features = false, features = ["std"] }
+time = { version = "0.3.47", default-features = false, features = ["std", "large-dates"] }
 clap = { version = "4.5", features = ["derive"] }
 console = "0.16.3"
 futures = "0.3"

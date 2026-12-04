@@ -54,13 +54,21 @@ pub enum Value {
     ///
     /// PostgreSQL `NUMERIC` and MySQL `DECIMAL` columns hold such values.
     /// [`parse_decimal`] builds one only for a value `Decimal` cannot hold,
-    /// and both serialize as the same decimal string.
+    /// and both serialize as the same decimal string. A PostgreSQL `NUMERIC`
+    /// also reads `NaN`, `Infinity` and `-Infinity` as one.
     WideDecimal(String),
     /// Date and time (without timezone).
+    ///
+    /// PostgreSQL's `infinity` and `-infinity` read as
+    /// [`time::PrimitiveDateTime::MAX`] and [`time::PrimitiveDateTime::MIN`],
+    /// which no column holds as a finite value, and travel on the wire as
+    /// `"infinity"` and `"-infinity"`.
     DateTime(time::PrimitiveDateTime),
-    /// An instant with a time zone (PostgreSQL `timestamptz`).
+    /// An instant with a time zone (PostgreSQL `timestamptz`). Its infinities
+    /// are those of [`Value::DateTime`], at UTC.
     DateTimeTz(time::OffsetDateTime),
-    /// Calendar date.
+    /// Calendar date. PostgreSQL's `infinity` and `-infinity` read as
+    /// [`time::Date::MAX`] and [`time::Date::MIN`], as for [`Value::DateTime`].
     Date(time::Date),
     /// Time of day without a time zone.
     Time(time::Time),

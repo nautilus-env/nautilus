@@ -24,6 +24,16 @@ pub enum Error {
     Other(String),
 }
 
+impl Error {
+    /// This error, met while reading `field`: a [`Error::TypeError`] names it.
+    pub fn in_field(self, field: &str) -> Self {
+        match self {
+            Error::TypeError(message) => Error::TypeError(format!("{field}: {message}")),
+            other => other,
+        }
+    }
+}
+
 /// Result type alias.
 pub type Result<T> = std::result::Result<T, Error>;
 

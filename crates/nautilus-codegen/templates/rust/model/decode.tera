@@ -166,15 +166,22 @@ fn decode_model_row_with_hints(
 {%- for field in scalar_fields %}
             {{ loop.index0 }} => {
 {%- if field.is_omitted %}
-                {{ field.name }} = nautilus_core::FromValue::from_value_owned(value)?;
+                {{ field.name }} = nautilus_core::FromValue::from_value_owned(value)
+                    .map_err(|e| e.in_field("{{ model_name }}.{{ field.snake_name }}"))?;
 {%- elif field.is_optional %}
                 {{ field.snake_name }}_seen = true;
                 {{ field.name }} = match value {
                     nautilus_core::Value::Null => None,
-                    other => Some(nautilus_core::FromValue::from_value_owned(other)?),
+                    other => Some(
+                        nautilus_core::FromValue::from_value_owned(other)
+                            .map_err(|e| e.in_field("{{ model_name }}.{{ field.snake_name }}"))?,
+                    ),
                 };
 {%- else %}
-                {{ field.name }} = Some(nautilus_core::FromValue::from_value_owned(value)?);
+                {{ field.name }} = Some(
+                    nautilus_core::FromValue::from_value_owned(value)
+                        .map_err(|e| e.in_field("{{ model_name }}.{{ field.snake_name }}"))?,
+                );
 {%- endif %}
             }
 {%- endfor %}

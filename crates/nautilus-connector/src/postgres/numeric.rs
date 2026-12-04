@@ -20,8 +20,12 @@ pub(super) struct PgNumericText(pub(super) String);
 
 impl PgNumericText {
     /// The value it reads as: a [`Value::Decimal`] when `rust_decimal` holds
-    /// it exactly, a [`Value::WideDecimal`] otherwise.
+    /// it exactly, a [`Value::WideDecimal`] otherwise, including `NaN`,
+    /// `Infinity` and `-Infinity`.
     pub(super) fn into_value(self) -> Result<Value, String> {
+        if matches!(self.0.as_str(), "NaN" | "Infinity" | "-Infinity") {
+            return Ok(Value::WideDecimal(self.0));
+        }
         nautilus_core::parse_decimal(&self.0)
             .ok_or_else(|| format!("'{}' is not a decimal number", self.0))
     }

@@ -269,24 +269,59 @@ def coerce_bytes_value(value: Any) -> Any:
     return value
 
 
+def coerce_float_value(value: Any) -> Any:
+    """Decode Float fields, including elements of array fields: NaN and the
+    infinities, which JSON has no number for, are sent as ``"NaN"``,
+    ``"Infinity"`` and ``"-Infinity"``."""
+    if isinstance(value, str):
+        return float(value)
+    if isinstance(value, list):
+        return [coerce_float_value(item) for item in value]
+    return value
+
+
+def named_decoder(decode: Callable[[Any], Any], field: str) -> Callable[[Any], Any]:
+    """``decode``, naming ``field`` in the error of a value it cannot read."""
+
+    def decode_field(value: Any) -> Any:
+        try:
+            return decode(value)
+        except ValueError as error:
+            raise ValueError(f"{field}: {error}") from None
+
+    return decode_field
+
+
 def coerce_datetime_value(value: Any) -> Any:
     """Decode DateTime and DateTimeTz fields, sent as ISO 8601 text with a
-    ``T`` or a space before the time, including elements of array fields."""
+    ``T`` or a space before the time, including elements of array fields.
+
+    PostgreSQL's ``infinity`` and ``-infinity``, sent as such, and years
+    outside 1 to 9999 have no :class:`datetime`: they raise :class:`ValueError`.
+    """
     if isinstance(value, str):
         text = value.replace(" ", "T")
         # `fromisoformat` reads a trailing `Z` only from Python 3.11.
         if text.endswith(("Z", "z")):
             text = text[:-1] + "+00:00"
-        return datetime.fromisoformat(text)
+        try:
+            return datetime.fromisoformat(text)
+        except ValueError:
+            raise ValueError(f"{value!r} has no Python datetime") from None
     if isinstance(value, list):
         return [coerce_datetime_value(item) for item in value]
     return value
 
 
 def coerce_date_value(value: Any) -> Any:
-    """Decode Date fields, sent as ``YYYY-MM-DD``, including elements of array fields."""
+    """Decode Date fields, sent as ``YYYY-MM-DD``, including elements of array
+    fields. As for :func:`coerce_datetime_value`, ``infinity``, ``-infinity``
+    and years outside 1 to 9999 raise :class:`ValueError`."""
     if isinstance(value, str):
-        return date.fromisoformat(value)
+        try:
+            return date.fromisoformat(value)
+        except ValueError:
+            raise ValueError(f"{value!r} has no Python date") from None
     if isinstance(value, list):
         return [coerce_date_value(item) for item in value]
     return value

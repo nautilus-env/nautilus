@@ -183,6 +183,27 @@ function _hydrate{{ model_name }}Relation(field, value) {
   return value;
 }
 
+function _coerceFloatValue(value) {
+  // NaN and the infinities, which JSON has no number for, arrive as text.
+  return typeof value === 'string' ? Number(value) : value;
+}
+
+function _coerceDateValue(value, field) {
+  if (typeof value !== 'string') return value;
+  let text = value;
+  const sign = value[0];
+  const yearEnd = value.indexOf('-', 1);
+  if ((sign === '+' || sign === '-') && yearEnd > 0) {
+    // A JavaScript date reads a signed year only with six digits.
+    text = sign + value.slice(1, yearEnd).padStart(6, '0') + value.slice(yearEnd);
+  }
+  const date = new Date(text);
+  if (Number.isNaN(date.getTime())) {
+    throw new RangeError(`${field}: ${JSON.stringify(value)} has no JavaScript Date`);
+  }
+  return date;
+}
+
 function _coerceBooleanValue(value) {
   if (typeof value === 'boolean') return value;
   if (typeof value === 'number' && (value === 0 || value === 1)) return value === 1;
@@ -278,9 +299,15 @@ export function _coerce{{ model_name }}(row) {
         if (_{{ table_name }}BooleanFields.has('{{ f.name }}')) coerced = _coerceBooleanValue(value);
 {%- if f.base_type == "Date" %}
 {%- if f.is_array %}
-        if (Array.isArray(value)) coerced = value.map(item => (typeof item === 'string' ? new Date(item) : item));
+        if (Array.isArray(value)) coerced = value.map(item => _coerceDateValue(item, '{{ model_name }}.{{ f.name }}'));
 {%- else %}
-        if (typeof value === 'string') coerced = new Date(value);
+        coerced = _coerceDateValue(value, '{{ model_name }}.{{ f.name }}');
+{%- endif %}
+{%- elif f.is_float and not f.extension_coercer %}
+{%- if f.is_array %}
+        if (Array.isArray(value)) coerced = value.map(_coerceFloatValue);
+{%- else %}
+        coerced = _coerceFloatValue(value);
 {%- endif %}
 {%- elif f.base_type == "Buffer" %}
         if (typeof value === 'string') coerced = Buffer.from(value, 'base64');

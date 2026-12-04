@@ -31,6 +31,7 @@ pub(super) fn generate_model_field_read(
         }
         _ => generate_regular_field_read(
             config,
+            &model.logical_name,
             &field.logical_name,
             &field.db_name,
             Some(&model.db_name),
@@ -42,10 +43,12 @@ pub(super) fn generate_model_field_read(
 
 pub(super) fn generate_composite_field_read(
     config: &JavaConfig,
+    composite_name: &str,
     field: &CompositeFieldIr,
 ) -> String {
     generate_regular_field_read(
         config,
+        composite_name,
         &field.logical_name,
         &field.db_name,
         None,
@@ -56,6 +59,7 @@ pub(super) fn generate_composite_field_read(
 
 fn generate_regular_field_read(
     config: &JavaConfig,
+    owner: &str,
     logical_name: &str,
     db_name: &str,
     table_name: Option<&str>,
@@ -63,6 +67,7 @@ fn generate_regular_field_read(
     is_array: bool,
 ) -> String {
     let name = java_ident(logical_name);
+    let label = format!("{owner}.{logical_name}");
     let source = match table_name {
         Some(table) => format!(
             "JsonSupport.firstPresent(row, \"{}__{}\", \"{}\")",
@@ -90,7 +95,7 @@ fn generate_regular_field_read(
                         as_list = as_list,
                     );
                 }
-                let reader = array_reader_for_scalar(scalar);
+                let reader = array_element_reader(scalar, &label);
                 format!(
                     "        List<{ty}> {name} = {as_list}({source}, {reader});\n",
                     ty = base_java_type_name(field_type, &config.extensions),
@@ -116,10 +121,10 @@ fn generate_regular_field_read(
                         ty = ext.type_name,
                     );
                 }
-                let reader = scalar_reader_for_type(scalar);
                 format!(
-                    "        {ty} {name} = JsonSupport.{reader}({source});\n",
+                    "        {ty} {name} = {read};\n",
                     ty = base_java_type_name(field_type, &config.extensions),
+                    read = scalar_read_call(scalar, &source, &label),
                 )
             }
             ResolvedFieldType::Enum { enum_name, .. } => format!(
@@ -177,7 +182,26 @@ fn base_java_type_name(
     }
 }
 
-pub(super) fn scalar_reader_for_type(scalar: &ScalarType) -> &'static str {
+/// The call that reads `source` as `scalar`. A decimal names `field` in the
+/// error of a value `BigDecimal` has no number for, such as `NaN`.
+pub(super) fn scalar_read_call(scalar: &ScalarType, source: &str, field: &str) -> String {
+    match scalar {
+        ScalarType::Decimal { .. } => format!("JsonSupport.asBigDecimal({source}, {field:?})"),
+        _ => format!("JsonSupport.{}({source})", scalar_reader_for_type(scalar)),
+    }
+}
+
+/// [`scalar_read_call`] for the elements of a list.
+pub(super) fn array_element_reader(scalar: &ScalarType, field: &str) -> String {
+    match scalar {
+        ScalarType::Decimal { .. } => {
+            format!("value -> JsonSupport.asBigDecimal(value, {field:?})")
+        }
+        _ => array_reader_for_scalar(scalar).to_string(),
+    }
+}
+
+fn scalar_reader_for_type(scalar: &ScalarType) -> &'static str {
     match scalar {
         ScalarType::String
         | ScalarType::Citext
@@ -208,7 +232,7 @@ pub(super) fn scalar_reader_for_type(scalar: &ScalarType) -> &'static str {
     }
 }
 
-pub(super) fn array_reader_for_scalar(scalar: &ScalarType) -> &'static str {
+fn array_reader_for_scalar(scalar: &ScalarType) -> &'static str {
     match scalar {
         ScalarType::String
         | ScalarType::Citext

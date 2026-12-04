@@ -15,6 +15,7 @@ use super::decode_plan::{PgArrayElem, PgColumnDecode, PgColumnPlan};
 use super::inet::PgInet;
 use super::ltree::PgLtree;
 use super::numeric::PgNumericText;
+use super::temporal::{PgDate, PgTimestamp};
 
 fn interval_value(value: PgInterval) -> Value {
     Value::Interval(Interval::new(value.months, value.days, value.microseconds))
@@ -142,20 +143,16 @@ fn decode_value(row: &PgRow, idx: usize, kind: &PgColumnDecode) -> Result<Value>
             .map(Value::Uuid)
             .map_err(|e| Error::row_decode(e, "Failed to decode UUID")),
 
-        PgColumnDecode::Timestamp => {
-            sqlx::Row::try_get_unchecked::<time::PrimitiveDateTime, _>(row, idx)
-                .map(Value::DateTime)
-                .map_err(|e| Error::row_decode(e, "Failed to decode TIMESTAMP"))
-        }
+        PgColumnDecode::Timestamp => sqlx::Row::try_get_unchecked::<PgTimestamp, _>(row, idx)
+            .map(|timestamp| Value::DateTime(timestamp.0))
+            .map_err(|e| Error::row_decode(e, "Failed to decode TIMESTAMP")),
 
-        PgColumnDecode::TimestampTz => {
-            sqlx::Row::try_get_unchecked::<time::OffsetDateTime, _>(row, idx)
-                .map(Value::DateTimeTz)
-                .map_err(|e| Error::row_decode(e, "Failed to decode TIMESTAMPTZ"))
-        }
+        PgColumnDecode::TimestampTz => sqlx::Row::try_get_unchecked::<PgTimestamp, _>(row, idx)
+            .map(|timestamp| Value::DateTimeTz(timestamp.0.assume_utc()))
+            .map_err(|e| Error::row_decode(e, "Failed to decode TIMESTAMPTZ")),
 
-        PgColumnDecode::Date => sqlx::Row::try_get_unchecked::<time::Date, _>(row, idx)
-            .map(Value::Date)
+        PgColumnDecode::Date => sqlx::Row::try_get_unchecked::<PgDate, _>(row, idx)
+            .map(|date| Value::Date(date.0))
             .map_err(|e| Error::row_decode(e, "Failed to decode DATE")),
 
         PgColumnDecode::Time => sqlx::Row::try_get_unchecked::<time::Time, _>(row, idx)
@@ -234,17 +231,22 @@ fn decode_value(row: &PgRow, idx: usize, kind: &PgColumnDecode) -> Result<Value>
                     })
             }
             PgArrayElem::Uuid => decode_array(row, idx, "Failed to decode UUID[]", Value::Uuid),
-            PgArrayElem::Timestamp => {
-                decode_array(row, idx, "Failed to decode TIMESTAMP[]", Value::DateTime)
-            }
+            PgArrayElem::Timestamp => decode_array(
+                row,
+                idx,
+                "Failed to decode TIMESTAMP[]",
+                |timestamp: PgTimestamp| Value::DateTime(timestamp.0),
+            ),
             PgArrayElem::TimestampTz => decode_array(
                 row,
                 idx,
                 "Failed to decode TIMESTAMPTZ[]",
-                Value::DateTimeTz,
+                |timestamp: PgTimestamp| Value::DateTimeTz(timestamp.0.assume_utc()),
             ),
             PgArrayElem::Date => {
-                decode_array::<time::Date, _>(row, idx, "Failed to decode DATE[]", Value::Date)
+                decode_array(row, idx, "Failed to decode DATE[]", |date: PgDate| {
+                    Value::Date(date.0)
+                })
             }
             PgArrayElem::Time => {
                 decode_array::<time::Time, _>(row, idx, "Failed to decode TIME[]", Value::Time)
