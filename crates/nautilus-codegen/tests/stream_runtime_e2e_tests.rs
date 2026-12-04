@@ -2481,7 +2481,8 @@ generator client {{
         .arg(runtime_classpath)
         .arg(format!("com.acme.db.e2e.{class_name}"))
         .current_dir(root)
-        .env("NAUTILUS_BIN", &binary);
+        .env("NAUTILUS_BIN", &binary)
+        .env("NAUTILUS_ENGINE_PATH", &binary);
     for (key, value) in run.env {
         java.env(key, value);
     }
@@ -2656,8 +2657,12 @@ generator client {{ provider = "nautilus-client-py" interface = "async" output =
 /// [`generated_python_list_filters_and_push`] through the JavaScript client.
 #[test]
 fn generated_js_list_filters_and_push() {
+    let models = LIST_MODELS.replace(
+        r#"  @@map("players")"#,
+        "  dates DateTime[] @store(json)\n  @@map(\"players\")",
+    );
     let Some(values) = run_generated_js(
-        LIST_MODELS,
+        &models,
         (
             "run_js_list_filters.mjs",
             include_str!("fixtures/stream_runtime_e2e/run_js_list_filters.mjs"),
@@ -3375,7 +3380,9 @@ fn generated_java_postgres_raw_sql() {
     );
     let Some(values) = run_generated_java_on(
         Some(&database),
-        &RAW_SQL_MODELS.replace("__TABLE__", &table),
+        &RAW_SQL_MODELS
+            .replace("__TABLE__", &table)
+            .replace("Decimal(10, 2)", "Decimal(38, 18)"),
         ("RawSqlE2e", &runner),
         "java PostgreSQL raw SQL e2e",
     ) else {

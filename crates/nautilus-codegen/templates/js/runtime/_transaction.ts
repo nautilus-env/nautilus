@@ -33,6 +33,10 @@ export class TransactionClient {
     return this.parent._rpc(method, { ...params, transactionId: this.transactionId });
   }
 
+  _streamRpc(method: string, params: Record<string, unknown>): AsyncIterable<unknown> {
+    return this.parent._streamRpc(method, { ...params, transactionId: this.transactionId });
+  }
+
   /** `NautilusClient.$queryRaw` inside this transaction. */
   async $queryRaw<T = Record<string, unknown>>(query: TemplateStringsArray | Sql, ...values: unknown[]): Promise<T[]> {
     return queryRaw<T>(this, rawRequest('$queryRaw', query, values, false));

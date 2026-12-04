@@ -169,12 +169,16 @@ async def main() -> None:
         totals = await db.product.aggregate(
             min={"unit_price": True, "discount": True},
             max={"sku": True, "supplierId": True},
+            sum={"unit_price": True},
+            avg={"unitPrice": True},
         )
         assert same(
             totals,
             {
                 "_min": {"unit_price": Decimal("7.25"), "discount": Decimal("1.25")},
                 "_max": {"sku": third_sku, "supplierId": supplier},
+                "_sum": {"unit_price": Decimal("32.25")},
+                "_avg": {"unitPrice": Decimal("10.75")},
             },
         ), totals
         print("value_types=ok")

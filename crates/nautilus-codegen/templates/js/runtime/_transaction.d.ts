@@ -11,6 +11,7 @@ export declare class TransactionClient {
     _delegates: Record<string, unknown>;
     constructor(parent: NautilusClient, transactionId: string);
     _rpc(method: string, params: Record<string, unknown>): Promise<unknown>;
+    _streamRpc(method: string, params: Record<string, unknown>): AsyncIterable<unknown>;
     /** `NautilusClient.$queryRaw` inside this transaction. */
     $queryRaw<T = Record<string, unknown>>(query: TemplateStringsArray | Sql, ...values: unknown[]): Promise<T[]>;
     /** `NautilusClient.$executeRaw` inside this transaction. */

@@ -81,7 +81,7 @@ class {{ model_name }}MaxAggregateInput(TypedDict, total=False):
 class {{ model_name }}AggregateOutput(TypedDict, total=False):
     """Result row from an aggregate query on {{ model_name }}."""
     _count: NotRequired[Dict[str, int]]
-    _avg: NotRequired[Dict[str, Optional[float]]]
+    _avg: NotRequired[Dict[str, Optional[{% if has_decimal %}Union[float, Decimal]{% else %}float{% endif %}]]]
     _sum: NotRequired[Dict[str, Any]]
     _min: NotRequired[Dict[str, Any]]
     _max: NotRequired[Dict[str, Any]]
@@ -100,7 +100,7 @@ class {{ model_name }}GroupByOutput(TypedDict, total=False):
     {{ field.name }}: NotRequired[{{ field.python_type }}]
     {% endfor %}
     _count: NotRequired[Dict[str, int]]
-    _avg: NotRequired[Dict[str, float]]
+    _avg: NotRequired[Dict[str, {% if has_decimal %}Optional[Union[float, Decimal]]{% else %}float{% endif %}]]
     _sum: NotRequired[Dict[str, Any]]
     _min: NotRequired[Dict[str, Any]]
     _max: NotRequired[Dict[str, Any]]

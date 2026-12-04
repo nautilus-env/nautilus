@@ -52,10 +52,7 @@ public final class Nautilus extends BaseNautilusClient {
                 T result = callback.apply(tx).join();
                 commitTransaction(transactionId);
                 return result;
-            } catch (CompletionException e) {
-                rollbackTransaction(transactionId);
-                throw e;
-            } catch (RuntimeException e) {
+            } catch (RuntimeException | Error e) {
                 rollbackTransaction(transactionId);
                 throw e;
             }
@@ -84,7 +81,7 @@ public final class Nautilus extends BaseNautilusClient {
             T result = callback.apply(tx);
             commitTransaction(transactionId);
             return result;
-        } catch (RuntimeException e) {
+        } catch (RuntimeException | Error e) {
             rollbackTransaction(transactionId);
             throw e;
         }

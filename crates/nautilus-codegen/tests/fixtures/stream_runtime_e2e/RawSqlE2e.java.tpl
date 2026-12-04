@@ -42,7 +42,7 @@ public final class RawSqlE2e {
     private static String ddl() {
         if (PROVIDER.equals("postgresql")) {
             return "CREATE TABLE " + TABLE + " (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, "
-                + "at TIMESTAMP(3) NOT NULL, day DATE NOT NULL, amount DECIMAL(10, 2) NOT NULL, "
+                + "at TIMESTAMP(3) NOT NULL, day DATE NOT NULL, amount DECIMAL(38, 18) NOT NULL, "
                 + "payload BYTEA NOT NULL, ref UUID NOT NULL, big BIGINT NOT NULL)";
         }
         return "CREATE TABLE " + TABLE + " (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, "
@@ -103,7 +103,7 @@ public final class RawSqlE2e {
             LocalDateTime.of(2027, 5, 6, 7, 8, 0), new BigDecimal("99.95"), -42L, LANDING), 1L, "typed update");
         Event landing = db.event().findUnique(f -> f.where(w -> w.id(2)));
         expect(landing.at().toInstant(), Instant.parse("2027-05-06T07:08:00Z"), "at written raw");
-        expect(landing.amount(), new BigDecimal("99.95"), "amount written raw");
+        expect(landing.amount().compareTo(new BigDecimal("99.95")), 0, "amount written raw");
         expect(landing.big(), -42L, "big written raw");
         expect(db.executeRaw("UPDATE " + TABLE + " SET name = name"), 2L, "matched rows");
 
@@ -144,5 +144,18 @@ public final class RawSqlE2e {
             .data(d -> d.at(OffsetDateTime.of(2026, 1, 2, 3, 4, 0, 0, ZoneOffset.UTC))));
         expect(db.event().findUnique(f -> f.where(w -> w.id(1))).at().toInstant(),
             Instant.parse("2026-01-02T03:04:00Z"), "a time with zero seconds");
+
+        if (PROVIDER.equals("postgresql")) {
+            BigDecimal precise = new BigDecimal("1.234567890123456789");
+            Event created = db.event().create(c -> c.id(3).name("precise").ref(LAUNCH)
+                .at(OffsetDateTime.of(2026, 1, 2, 3, 4, 5, 0, ZoneOffset.UTC))
+                .day(LocalDate.of(2026, 1, 2)).amount(precise).payload(HI).big(7L));
+            expect(created.amount(), precise, "precise amount written with create");
+
+            BigDecimal wide = new BigDecimal("12345678901234567890.123456789012345678");
+            db.event().update(u -> u.where(w -> w.id(3)).data(d -> d.amount(wide)));
+            expect(db.event().findMany(f -> f.where(w -> w.amount(wide))).stream()
+                .map(Event::amount).toList(), List.of(wide), "wide amount written and filtered");
+        }
     }
 }

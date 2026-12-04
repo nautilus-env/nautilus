@@ -551,14 +551,14 @@ def aggregate_row_from_wire(
     their Python names, as the result types declare. A field inside an
     aggregate gets the spelling the request used (``requested``, from
     :func:`logical_aggregate_args`), or its Python name when the request asked
-    for every field with ``True``. Grouped values and the ``_min``/``_max`` of
-    a field are decoded as in a ``select`` projection.
+    for every field with ``True``. Grouped values and aggregate values other
+    than counts use the same field codecs as a ``select`` projection.
     """
     result: Dict[str, Any] = {}
     for key, value in row.items():
         if key in AGGREGATE_KEYS and isinstance(value, dict):
             names = requested.get(key, {})
-            decode = key in ("_min", "_max")
+            decode = key != "_count"
             fields: Dict[str, Any] = {}
             for field, field_value in value.items():
                 py_field = logical_to_py.get(field, field)

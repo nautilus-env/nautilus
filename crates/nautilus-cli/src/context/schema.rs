@@ -68,11 +68,12 @@ pub fn parse_and_validate_schema(path: &std::path::Path) -> anyhow::Result<Schem
 /// The `.env` entries a command given `schema_arg` adds to `env`.
 ///
 /// Search order (first file found wins):
-///   1. Directory containing the schema file (or the schema directory itself).
+///   1. Directory containing the schema file (or the schema directory itself),
+///      then its ancestors, from the closest outwards.
 ///   2. The directory the command was invoked from.
 ///
-/// Without `schema_arg` the schema is auto-detected in the invocation directory,
-/// so only that directory is searched. Variables `env` already has are left out
+/// Without `schema_arg` the search starts in the invocation directory.
+/// Variables `env` already has are left out
 /// (shell exports take priority), and of a key the file repeats the first value
 /// is kept.
 pub(crate) fn dotenv_entries(schema_arg: Option<&str>, env: &CommandEnv) -> Vec<(String, String)> {
@@ -97,20 +98,18 @@ pub(crate) fn dotenv_entries(schema_arg: Option<&str>, env: &CommandEnv) -> Vec<
     entries
 }
 
-/// The `.env` to read: the one beside the schema, else the one where the
-/// command was invoked.
+/// The first `.env` beside the schema, in an ancestor directory, or in the
+/// directory where the command was invoked.
 fn find_dotenv(schema_path: &Path, current_dir: &Path) -> Option<PathBuf> {
     let schema_dir = if schema_path.is_dir() {
-        schema_path.to_path_buf()
-    } else {
         schema_path
-            .parent()
-            .map(Path::to_path_buf)
-            .unwrap_or_else(|| PathBuf::from("."))
+    } else {
+        schema_path.parent().unwrap_or(current_dir)
     };
 
-    [schema_dir, current_dir.to_path_buf()]
-        .into_iter()
+    schema_dir
+        .ancestors()
+        .chain(std::iter::once(current_dir))
         .map(|dir| dir.join(".env"))
         .find(|candidate| candidate.is_file())
 }
@@ -121,6 +120,7 @@ fn find_dotenv(schema_path: &Path, current_dir: &Path) -> Option<PathBuf> {
 /// lines. No variable-expansion is performed.
 fn parse_dotenv(contents: &str) -> Vec<(&str, &str)> {
     contents
+        .trim_start_matches('\u{feff}')
         .lines()
         .map(str::trim)
         .filter(|line| !line.is_empty() && !line.starts_with('#'))

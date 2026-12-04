@@ -15,6 +15,7 @@ const DDL = {
 };
 const table = raw(`"${TABLE}"`);
 const placeholder = (n) => (PROVIDER === 'postgresql' ? `$${n}` : '?');
+const uuid = (value) => (PROVIDER === 'postgresql' ? sql`CAST(${value} AS uuid)` : value);
 
 const db = new Nautilus();
 await db.connect();
@@ -37,11 +38,11 @@ try {
     // Each value is bound as a parameter, a Date, Buffer or bigint as its own type.
     assert.deepEqual(
       await db.$queryRaw`SELECT id, name FROM ${table} WHERE at = ${new Date('2026-01-02T03:04:05Z')}
-        AND payload = ${Buffer.from('hi')} AND ref = ${LAUNCH} AND big = ${7n} AND name = ${'launch'}`,
+        AND payload = ${Buffer.from('hi')} AND ref = ${uuid(LAUNCH)} AND big = ${7n} AND name = ${'launch'}`,
       [{ id: 1, name: 'launch' }],
     );
     assert.deepEqual(
-      await db.$queryRaw`SELECT id FROM ${table} WHERE ref IN (${join([LAUNCH, LANDING])}) ORDER BY id`,
+      await db.$queryRaw`SELECT id FROM ${table} WHERE ref IN (${join([LAUNCH, LANDING].map(uuid))}) ORDER BY id`,
       [{ id: 1 }, { id: 2 }],
     );
     const landing = sql`name = ${'landing'}`;
@@ -50,7 +51,7 @@ try {
 
     assert.equal(
       await db.$executeRaw`UPDATE ${table} SET at = ${new Date('2027-05-06T07:08:09Z')}, big = ${-42n}
-        WHERE ref = ${LANDING}`,
+        WHERE ref = ${uuid(LANDING)}`,
       1,
     );
     const updated = await db.event.findUnique({ where: { id: 2 } });

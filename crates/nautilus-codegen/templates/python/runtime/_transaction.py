@@ -9,7 +9,7 @@ from __future__ import annotations
 import copy
 import types
 from enum import Enum
-from typing import Any, Callable, Dict, List, Optional, TypeVar
+from typing import Any, AsyncIterator, Callable, Dict, List, Optional, TypeVar, cast
 
 T = TypeVar("T")
 
@@ -50,6 +50,13 @@ class TransactionClient:
         """Async RPC call with transaction ID injected."""
         params = {**params, "transactionId": self._transaction_id}
         return await self._parent._rpc(method, params)
+
+    def _stream_rpc(self, method: str, params: Dict[str, Any]) -> AsyncIterator[Any]:
+        """Stream an RPC result on the same transaction connection."""
+        return cast(
+            AsyncIterator[Any],
+            self._parent._stream_rpc(method, {**params, "transactionId": self._transaction_id}),
+        )
 
     def _sync_rpc(self, method: str, params: Dict[str, Any]) -> Any:
         """Sync RPC call with transaction ID injected."""

@@ -29,6 +29,23 @@ async def main() -> None:
     print(f"partial_data={len(db._partial_data)}")
     print(f"stream_queues={len(db._stream_queues)}")
 
+    async def cancel_transaction(tx):
+        created = await tx.user.create({"name": "transaction-row"})
+        names = [
+            row.name
+            async for row in tx.user.stream_many(where={"id": created.id}, chunk_size=1)
+        ]
+        assert names == ["transaction-row"], names
+        raise asyncio.CancelledError
+
+    try:
+        await db.transaction(cancel_transaction)
+    except asyncio.CancelledError:
+        pass
+    else:
+        raise AssertionError("Transaction callback did not propagate cancellation")
+    assert not await db.user.find_many(where={"name": "transaction-row"})
+
     await db.disconnect()
 
 

@@ -751,7 +751,7 @@ class NautilusClient:
         tx = TransactionClient(self, tx_id)
         try:
             result = await callback(tx)
-        except Exception:
+        except BaseException:
             await self._rollback_transaction(tx_id)
             raise
         await self._commit_transaction(tx_id)
@@ -964,7 +964,7 @@ class NautilusClient:
         tx = TransactionClient(self, tx_id)
         try:
             result = callback(tx)
-        except Exception:
+        except BaseException:
             self._sync_rollback_transaction(tx_id)
             raise
         self._sync_commit_transaction(tx_id)

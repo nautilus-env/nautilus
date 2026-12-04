@@ -1,5 +1,6 @@
 package {{ package_name }}.internal;
 
+import com.fasterxml.jackson.core.StreamReadConstraints;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
@@ -33,6 +34,14 @@ public final class JsonSupport {
     private static final ObjectMapper MAPPER = new ObjectMapper()
         .registerModule(new JavaTimeModule())
         .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
+
+    static {
+        // The reader has already buffered the frame, and the length of a value
+        // returned by a database can exceed the engine's request limit.
+        MAPPER.getFactory().setStreamReadConstraints(
+            StreamReadConstraints.builder().maxStringLength(Integer.MAX_VALUE).build()
+        );
+    }
 
     private JsonSupport() {
     }
@@ -314,7 +323,7 @@ public final class JsonSupport {
             return JsonNodeFactory.instance.textNode(uuid.toString());
         }
         if (value instanceof BigDecimal decimal) {
-            return JsonNodeFactory.instance.numberNode(decimal);
+            return JsonNodeFactory.instance.textNode(decimal.toPlainString());
         }
         if (value instanceof byte[] bytes) {
             return JsonNodeFactory.instance.binaryNode(bytes);

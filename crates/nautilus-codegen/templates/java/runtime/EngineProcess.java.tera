@@ -197,7 +197,12 @@ public final class EngineProcess {
         }
 
         try {
+            boolean firstLine = true;
             for (String line : Files.readAllLines(dotenvPath.get(), StandardCharsets.UTF_8)) {
+                if (firstLine && line.startsWith("\uFEFF")) {
+                    line = line.substring(1);
+                }
+                firstLine = false;
                 String trimmed = line.trim();
                 if (trimmed.isEmpty() || trimmed.startsWith("#")) {
                     continue;

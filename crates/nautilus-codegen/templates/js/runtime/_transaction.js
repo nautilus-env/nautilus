@@ -24,6 +24,9 @@ export class TransactionClient {
     async _rpc(method, params) {
         return this.parent._rpc(method, { ...params, transactionId: this.transactionId });
     }
+    _streamRpc(method, params) {
+        return this.parent._streamRpc(method, { ...params, transactionId: this.transactionId });
+    }
     /** `NautilusClient.$queryRaw` inside this transaction. */
     async $queryRaw(query, ...values) {
         return queryRaw(this, rawRequest('$queryRaw', query, values, false));

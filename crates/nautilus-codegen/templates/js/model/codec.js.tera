@@ -277,7 +277,11 @@ export function _coerce{{ model_name }}(row) {
         let coerced = value;
         if (_{{ table_name }}BooleanFields.has('{{ f.name }}')) coerced = _coerceBooleanValue(value);
 {%- if f.base_type == "Date" %}
+{%- if f.is_array %}
+        if (Array.isArray(value)) coerced = value.map(item => (typeof item === 'string' ? new Date(item) : item));
+{%- else %}
         if (typeof value === 'string') coerced = new Date(value);
+{%- endif %}
 {%- elif f.base_type == "Buffer" %}
         if (typeof value === 'string') coerced = Buffer.from(value, 'base64');
 {%- elif f.base_type == "Interval" %}

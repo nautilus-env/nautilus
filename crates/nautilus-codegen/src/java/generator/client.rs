@@ -119,9 +119,6 @@ pub(super) fn generate_nautilus_client(
         config.root_package
     ));
     insert_raw_sql_imports(&mut imports, config);
-    if config.is_async {
-        imports.insert("java.util.concurrent.CompletionException".to_string());
-    }
     imports.insert("java.util.function.Function".to_string());
     for model in models {
         imports.insert(format!(

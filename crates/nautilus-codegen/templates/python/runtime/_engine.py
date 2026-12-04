@@ -286,7 +286,7 @@ class EngineProcess:
             return
 
         try:
-            with dotenv_path.open(encoding="utf-8") as fh:
+            with dotenv_path.open(encoding="utf-8-sig") as fh:
                 for line in fh:
                     line = line.strip()
                     if not line or line.startswith("#"):

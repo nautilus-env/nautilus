@@ -8,7 +8,7 @@ try {
   await db.$executeRawUnsafe('CREATE TABLE teams (id INTEGER PRIMARY KEY, name TEXT NOT NULL)');
   await db.$executeRawUnsafe(
     'CREATE TABLE players (id INTEGER PRIMARY KEY, team_id INTEGER REFERENCES teams(id), '
-      + 'tags TEXT, roles TEXT, scores TEXT)',
+      + 'tags TEXT, roles TEXT, scores TEXT, dates TEXT)',
   );
   await db.team.createMany({ data: [{ id: 1, name: 'red' }, { id: 2, name: 'blue' }] });
   await db.player.create({ data: { id: 1, teamId: 1, tags: ['rust', 'go'], roles: [Role.ADMIN], scores: [1, 2] } });
@@ -45,6 +45,11 @@ try {
   assert.deepEqual(row.tags, ['rust', 'go', 'c']);
   assert.deepEqual(row.roles, [Role.ADMIN, Role.MEMBER]);
   assert.deepEqual(row.scores, [1, 2, 7, 8]);
+  const date = new Date('2026-01-02T03:04:05.123Z');
+  row = await update(1, { dates: { push: date } });
+  assert.deepEqual(row.dates, [date]);
+  const projected = await db.player.findUnique({ where: { id: 1 }, select: { dates: true } });
+  assert.deepEqual(projected.dates, [date]);
   row = await update(4, { tags: { push: 'x' } });
   assert.deepEqual(row.tags, ['x']);
   row = await update(3, { tags: { set: ['s'] } });

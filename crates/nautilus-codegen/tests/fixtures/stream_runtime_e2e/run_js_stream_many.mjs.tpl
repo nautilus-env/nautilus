@@ -25,6 +25,17 @@ try {
   console.log(`tail=${tail[0].name}`);
   console.log(`partialData=${db.partialData.size}`);
   console.log(`streams=${db.streams.size}`);
+
+  await db.$transaction(async (tx) => {
+    const created = await tx.user.create({ data: { name: 'transaction-row' } });
+    const names = [];
+    for await (const row of tx.user.streamMany({ where: { id: created.id }, chunkSize: 1 })) {
+      names.push(row.name);
+    }
+    if (names.length !== 1 || names[0] !== 'transaction-row') {
+      throw new Error(`Transaction stream returned ${JSON.stringify(names)}`);
+    }
+  });
 } finally {
   await db.disconnect();
 }

@@ -67,6 +67,27 @@ public final class StreamManyE2e {
             System.out.println("tail=" + tail.get(0).name());
             System.out.println("partialData=" + partialData.size());
             System.out.println("streams=" + streams.size());
+
+            String longName = "a".repeat(20_000_001);
+            User large = db.user().create(data -> data.name(longName));
+            if (!longName.equals(large.name()) ||
+                !longName.equals(db.user().findUnique(find -> find.where(where -> where.id(large.id()))).name())) {
+                throw new AssertionError("Long text did not round-trip");
+            }
+
+            try {
+                db.transaction(tx -> {
+                    tx.user().create(data -> data.name("rollback-marker"));
+                    throw new AssertionError("cancel transaction");
+                });
+            } catch (AssertionError expected) {
+                if (!"cancel transaction".equals(expected.getMessage())) {
+                    throw expected;
+                }
+            }
+            if (!db.user().findMany(find -> find.where(where -> where.name("rollback-marker"))).isEmpty()) {
+                throw new AssertionError("Transaction callback Error was not rolled back");
+            }
         }
     }
 }
