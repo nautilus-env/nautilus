@@ -4,6 +4,7 @@ use crate::GeneratedFile;
 use crate::extension_types::{ExtensionRegistry, generate_java_extension_files};
 use crate::model_view::ModelView;
 use anyhow::{Context as _, Result, anyhow};
+use heck::ToUpperCamelCase;
 use nautilus_schema::ir::{EnumIr, SchemaIr};
 use std::collections::BTreeMap;
 
@@ -74,6 +75,27 @@ pub(crate) fn generate_java_client_with_registry(
     };
 
     let models = sorted_model_meta(ir.models.values());
+    for model in ir.models.values() {
+        crate::names::check_model_name(
+            model,
+            "Java",
+            &[
+                "Filters",
+                "JsonNode",
+                "List",
+                "Long",
+                "Map",
+                "Nautilus",
+                "NautilusModel",
+                "NautilusOptions",
+                "Object",
+                "UUID",
+                "WireSerializable",
+            ],
+        )?;
+        crate::names::check_field_names(model, "Java", str::to_upper_camel_case)?;
+        crate::names::check_field_names(model, "Java", crate::names::java_ident)?;
+    }
     let enums_map: BTreeMap<String, EnumIr> = ir
         .enums
         .iter()

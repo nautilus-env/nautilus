@@ -37,6 +37,22 @@ fn generate_js_model_with_registry(
     ir: &SchemaIr,
     extensions: &ExtensionRegistry,
 ) -> Result<(GeneratedFile, GeneratedFile)> {
+    crate::names::check_model_name(
+        model,
+        "JavaScript",
+        &[
+            "Array",
+            "Buffer",
+            "EventPhase",
+            "Map",
+            "Nautilus",
+            "NotFoundError",
+            "Object",
+            "Promise",
+            "Set",
+            "Symbol",
+        ],
+    )?;
     let view = ModelView::new(model, ir, extensions);
     let mut context = Context::new();
     crate::template::insert_protocol_version(&mut context);

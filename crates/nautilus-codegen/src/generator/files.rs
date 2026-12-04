@@ -25,7 +25,7 @@ pub(crate) fn generate_model_files(
     let modules = crate::names::snake_model_names(ir.models.keys().map(String::as_str));
 
     for (name, model) in &ir.models {
-        let mut context = model_context(model, ir, is_async, extensions);
+        let mut context = model_context(model, ir, is_async, extensions)?;
         let directory = &modules[name.as_str()];
         let mut files = Vec::new();
 

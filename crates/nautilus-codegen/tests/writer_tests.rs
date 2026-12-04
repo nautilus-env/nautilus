@@ -22,6 +22,32 @@ fn validate(source: &str) -> nautilus_schema::ir::SchemaIr {
         .ir
 }
 
+#[test]
+fn client_generation_rejects_ambiguous_field_names() {
+    let schema = validate(&format!(
+        r#"{JAVA_SCHEMA}
+        model Doc {{ id Int @id  _id Int @unique  title String }}"#,
+    ));
+    for (language, error) in [
+        ("Rust", generate_all_models(&schema, true).unwrap_err()),
+        (
+            "Python",
+            generate_all_python_models(&schema, true, 3).unwrap_err(),
+        ),
+        (
+            "Java",
+            generate_java_client(&schema, "schema.nautilus", false).unwrap_err(),
+        ),
+    ] {
+        let message = error.to_string();
+        assert!(
+            message.contains(language) && message.contains("Doc.id") && message.contains("Doc._id"),
+            "{message}"
+        );
+    }
+    assert!(nautilus_codegen::js::generate_all_js_models(&schema).is_ok());
+}
+
 const USER_POST_SCHEMA: &str = include_str!("fixtures/schemas/user_post.nautilus");
 const USER_SCHEMA: &str = include_str!("fixtures/schemas/user.nautilus");
 

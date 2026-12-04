@@ -23,7 +23,7 @@ pub(crate) fn generate_python_model_files(
     };
     for model in ir.models.values() {
         let view = ModelView::new(model, ir, extensions);
-        let mut context = model_context(&view, ir, is_async, recursive_type_depth, extensions);
+        let mut context = model_context(&view, ir, is_async, recursive_type_depth, extensions)?;
         let snake_name = view.snake_name();
         let base = if model.is_view { "Read" } else { "Write" };
         context.insert(

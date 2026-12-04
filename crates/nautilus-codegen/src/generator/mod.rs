@@ -42,7 +42,7 @@ fn generate_model_with_registry(
     is_async: bool,
     extensions: &ExtensionRegistry,
 ) -> Result<String> {
-    let context = model_context(model, ir, is_async, extensions);
+    let context = model_context(model, ir, is_async, extensions)?;
     render("model_file.tera", &context)
         .with_context(|| format!("Failed to generate Rust model '{}'", model.logical_name))
 }
@@ -52,7 +52,22 @@ fn model_context(
     ir: &SchemaIr,
     is_async: bool,
     extensions: &ExtensionRegistry,
-) -> Context {
+) -> Result<Context> {
+    use heck::{ToPascalCase, ToSnakeCase};
+
+    crate::names::check_model_name(
+        model,
+        "Rust",
+        &[
+            "Arc", "Box", "Client", "Default", "Option", "Result", "Row", "Value", "Vec",
+        ],
+    )?;
+    crate::names::check_field_names(model, "Rust", |name| {
+        crate::names::rust_ident(&name.to_snake_case())
+    })?;
+    crate::names::check_field_names(model, "Rust", |name| {
+        crate::names::rust_ident(&name.to_pascal_case())
+    })?;
     let view = ModelView::new(model, ir, extensions);
     let mut context = Context::new();
     insert_derived_names(&mut context, &view);
@@ -117,7 +132,7 @@ fn model_context(
     context.insert("has_min_max_fields", &!fields.min_max.is_empty());
     context.insert("is_async", &is_async);
 
-    context
+    Ok(context)
 }
 
 /// Insert the `{Model}Delegate` / `{Model}FindMany` / … type names the

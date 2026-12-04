@@ -4,6 +4,7 @@ use crate::GeneratedFile;
 use crate::extension_types::ExtensionRegistry;
 use crate::model_view::ModelView;
 use anyhow::{Context as _, Result};
+use heck::ToSnakeCase;
 use nautilus_schema::ir::{ModelIr, SchemaIr};
 use serde::Serialize;
 use tera::Context;
@@ -56,7 +57,7 @@ fn generate_python_model_with_registry(
     extensions: &ExtensionRegistry,
 ) -> Result<GeneratedFile> {
     let view = ModelView::new(model, ir, extensions);
-    let context = model_context(&view, ir, is_async, recursive_type_depth, extensions);
+    let context = model_context(&view, ir, is_async, recursive_type_depth, extensions)?;
     let model_code = render("model_file.py.tera", &context)
         .with_context(|| format!("Failed to generate Python model '{}'", model.logical_name))?;
     Ok((format!("{}.py", view.snake_name()), model_code))
@@ -68,7 +69,28 @@ fn model_context(
     is_async: bool,
     recursive_type_depth: usize,
     extensions: &ExtensionRegistry,
-) -> Context {
+) -> Result<Context> {
+    crate::names::check_model_name(
+        view.model,
+        "Python",
+        &[
+            "Any",
+            "BaseModel",
+            "Dict",
+            "EventPhase",
+            "Field",
+            "List",
+            "Nautilus",
+            "Optional",
+            "Tuple",
+            "TypedDict",
+            "UUID",
+            "Union",
+        ],
+    )?;
+    crate::names::check_field_names(view.model, "Python", |name| {
+        crate::names::python_ident(&name.to_snake_case())
+    })?;
     let mut context = Context::new();
     crate::template::insert_protocol_version(&mut context);
     insert_derived_names(&mut context, view);
@@ -172,7 +194,7 @@ fn model_context(
     context.insert("is_async", &is_async);
     context.insert("recursive_type_depth", &recursive_type_depth);
 
-    context
+    Ok(context)
 }
 
 /// Whether a key of the model's input `TypedDict`s, which spell fields and
