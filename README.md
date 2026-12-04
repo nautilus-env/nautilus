@@ -256,9 +256,13 @@ nautilus db push --schema schema.nautilus
 nautilus generate --schema schema.nautilus
 ```
 
-`nautilus db push` regenerates the client automatically unless you pass `--no-generate`.
+`nautilus db push` regenerates the client when the schema declares a `generator` block. Pass `--no-generate` to skip generation.
 If `--schema` is omitted, schema-based commands auto-detect the first
 `.nautilus` file in the current directory.
+
+On PostgreSQL, an enum's `@@map("OrderStatus")` sets its exact database type
+name. Without `@@map`, Nautilus uses the lowercase form of the enum name.
+`db pull` adds this mapping when adopting an existing type with a different spelling.
 
 A schema may be split across files: point `--schema` at a directory to assemble
 every `.nautilus` file in it, or have one file pull in the others with `import`.
@@ -964,6 +968,13 @@ method beside each string operator (`emailEqualsIgnoreCase`,
 SQLite's `LOWER` folds ASCII letters only, so `É` and `é` still differ there. A
 plain index on the column does not serve a folded comparison; an index on the
 expression `lower(column)` does.
+
+In a `where` filter, `AND` and `OR` accept a filter object or an array of
+filter objects. `NOT: [a, b]` negates the conjunction of the listed filters,
+so a row matches when it fails at least one of them. Use
+`NOT: { OR: [a, b] }` to match rows that satisfy neither filter.
+In a raw `like` pattern, backslash escapes the next character. The
+`contains`, `startsWith` and `endsWith` operators take literal text.
 
 ### List filters and `push`
 
