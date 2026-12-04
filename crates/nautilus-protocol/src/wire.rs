@@ -39,9 +39,14 @@ pub enum RpcId {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RpcRequest {
     pub jsonrpc: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "present_rpc_id",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub id: Option<RpcId>,
     pub method: String,
+    #[serde(default = "empty_params")]
     pub params: Box<RawValue>,
     /// The caller's trace context, as an OpenTelemetry propagator writes it
     /// into a carrier (`traceparent`, `tracestate`, ...), so the spans the
@@ -52,6 +57,14 @@ pub struct RpcRequest {
         skip_serializing_if = "Option::is_none"
     )]
     pub trace_context: Option<HashMap<String, String>>,
+}
+
+fn present_rpc_id<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<RpcId>, D::Error> {
+    RpcId::deserialize(deserializer).map(Some)
+}
+
+fn empty_params() -> Box<RawValue> {
+    RawValue::from_string("{}".to_string()).expect("empty params is valid JSON")
 }
 
 /// The JSON text of a successful `result`.

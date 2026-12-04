@@ -37,6 +37,15 @@ pub type TransactionClient = Client<TransactionExecutor>;
 
 tokio::task_local! {
     static ATOMIC_TRANSACTION: Arc<Mutex<()>>;
+    static IMPLICIT_TRANSACTION_ID: String;
+}
+
+pub(super) fn query_event_transaction_id(id: Option<&str>) -> Option<&str> {
+    id.filter(|id| {
+        IMPLICIT_TRANSACTION_ID
+            .try_with(|implicit| implicit.as_str() != *id)
+            .unwrap_or(true)
+    })
 }
 
 pub(super) struct TransactionAccess {
@@ -146,8 +155,10 @@ impl EngineState {
             return operation(id.to_string()).await;
         }
 
-        self.in_new_transaction(IMPLICIT_TRANSACTION_TIMEOUT, None, operation)
-            .await
+        self.in_new_transaction(IMPLICIT_TRANSACTION_TIMEOUT, None, |id| {
+            IMPLICIT_TRANSACTION_ID.scope(id.clone(), operation(id))
+        })
+        .await
     }
 
     /// Run an operation in an engine-owned transaction with its own deadline.

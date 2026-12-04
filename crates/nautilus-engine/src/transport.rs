@@ -5,9 +5,8 @@
 //! dedicated writer task. Handler panics are caught via `catch_unwind` and
 //! converted into JSON-RPC internal-error responses so the client never hangs.
 //!
-//! Admission is bounded on both axes: an oversized request line is discarded
-//! instead of buffered, and at most
-//! [`EngineState::max_concurrent_requests`] handlers run at once.
+//! Request lines and the waiting queue are bounded. Transaction completion and
+//! cancellation can proceed while ordinary queries are waiting on capacity.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -20,7 +19,8 @@ use tokio::time::MissedTickBehavior;
 use nautilus_protocol::wire::{err, ok};
 use nautilus_protocol::{
     ENGINE_QUERY_EVENTS, QueryEventsParams, QueryEventsResult, REQUEST_CANCEL, RequestCancelParams,
-    RequestCancelResult, RpcId, RpcRequest, RpcResponse, check_protocol_version,
+    RequestCancelResult, RpcId, RpcRequest, RpcResponse, TRANSACTION_COMMIT, TRANSACTION_ROLLBACK,
+    check_protocol_version,
 };
 
 use crate::EngineError;
@@ -343,10 +343,13 @@ pub async fn run_request_loop(mut state: EngineState) -> Result<(), EngineError>
         }
     });
 
-    // Acquired before spawning, so a client that pipelines faster than the
-    // engine drains cannot grow the task set without bound. `request.cancel` is
-    // answered before the permit is taken and stays responsive under saturation.
-    let permits = Arc::new(Semaphore::new(state.max_concurrent_requests()));
+    let concurrency = state.max_concurrent_requests();
+    let permits = Arc::new(Semaphore::new(concurrency));
+    let admission = Arc::new(Semaphore::new(
+        concurrency
+            .saturating_add(concurrency.max(64))
+            .min(Semaphore::MAX_PERMITS),
+    ));
     let mut line: Vec<u8> = Vec::new();
     let mut read_error = None;
 
@@ -378,8 +381,16 @@ pub async fn run_request_loop(mut state: EngineState) -> Result<(), EngineError>
                 match serde_json::from_slice::<RpcRequest>(line_trimmed) {
                     Ok(request) => request,
                     Err(e) => {
-                        tracing::warn!(error = %e, "JSON parse error");
-                        let response = err(None, -32700, "Parse error".to_string(), None);
+                        tracing::warn!(error = %e, "invalid JSON-RPC request");
+                        let (code, message) = if e.is_data()
+                            && serde_json::from_slice::<&serde_json::value::RawValue>(line_trimmed)
+                                .is_ok()
+                        {
+                            (-32600, "Invalid Request")
+                        } else {
+                            (-32700, "Parse error")
+                        };
+                        let response = err(None, code, message.to_string(), None);
                         let _ = tx.send(response.into()).await;
                         continue;
                     }
@@ -430,11 +441,31 @@ pub async fn run_request_loop(mut state: EngineState) -> Result<(), EngineError>
             continue;
         }
 
-        let Ok(permit) = Arc::clone(&permits).acquire_owned().await else {
-            break;
+        // These requests can release the database locks ordinary queries are
+        // waiting for. They must be able to run even when every query slot is busy.
+        let is_transaction_finish = matches!(
+            request.method.as_str(),
+            TRANSACTION_COMMIT | TRANSACTION_ROLLBACK
+        );
+        let admitted = if is_transaction_finish {
+            None
+        } else if let Ok(permit) = Arc::clone(&admission).try_acquire_owned() {
+            Some(permit)
+        } else {
+            if request.id.is_some() {
+                let response = err(
+                    request.id,
+                    -32000,
+                    "Engine request queue is full".to_string(),
+                    None,
+                );
+                let _ = tx.send(response.into()).await;
+            }
+            continue;
         };
 
         let state_ref = Arc::clone(&state);
+        let permits = Arc::clone(&permits);
         let tx_clone = tx.clone();
         let active_requests_ref = Arc::clone(&active_requests);
         let tracked_request_id = request.id.clone();
@@ -442,10 +473,20 @@ pub async fn run_request_loop(mut state: EngineState) -> Result<(), EngineError>
         let (start_tx, start_rx) = tokio::sync::oneshot::channel();
 
         let request_task = tokio::spawn(async move {
-            let _permit = permit;
+            let _admitted = admitted;
             if start_rx.await.is_err() {
                 return;
             }
+            let _permit = if is_transaction_finish {
+                None
+            } else {
+                Some(
+                    permits
+                        .acquire_owned()
+                        .await
+                        .expect("request semaphore stays open"),
+                )
+            };
 
             let request_id = request.id.clone();
             let response = AssertUnwindSafe(handlers::handle_request(
@@ -464,9 +505,11 @@ pub async fn run_request_loop(mut state: EngineState) -> Result<(), EngineError>
                     "Internal engine panic (unknown)".to_string()
                 };
                 tracing::error!(panic = %msg, "handler panicked");
-                err(request_id, -32603, msg, None)
+                err(request_id.clone(), -32603, msg, None)
             });
-            let _ = tx_clone.send(response.into()).await;
+            if request_id.is_some() {
+                let _ = tx_clone.send(response.into()).await;
+            }
 
             if let Some(request_id) = cleanup_request_id {
                 active_requests_ref.lock().await.remove(&request_id);

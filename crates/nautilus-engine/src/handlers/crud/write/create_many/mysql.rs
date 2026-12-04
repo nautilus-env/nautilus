@@ -201,7 +201,7 @@ async fn read_auto_increment_block(
         "SELECT LAST_INSERT_ID(), @@auto_increment_increment",
         Vec::new(),
     );
-    let block = state.execute_query_on(&sql, "Insert", Some(tx)).await?;
+    let block = state.execute_query_on(&sql, "Query", Some(tx)).await?;
     let (first, step) = block
         .first()
         .and_then(|row| Some((integer(row.get_by_pos(0)?)?, integer(row.get_by_pos(1)?)?)))
@@ -239,7 +239,7 @@ async fn read_auto_increment_block(
 /// skipping duplicates can leave out and still have each one checked.
 async fn max_error_count(state: &EngineState, tx: &str) -> Result<usize, ProtocolError> {
     let sql = Sql::new("SELECT @@max_error_count", Vec::new());
-    let rows = state.execute_query_on(&sql, "Insert", Some(tx)).await?;
+    let rows = state.execute_query_on(&sql, "Query", Some(tx)).await?;
     Ok(rows
         .first()
         .and_then(|row| row.get_by_pos(0))

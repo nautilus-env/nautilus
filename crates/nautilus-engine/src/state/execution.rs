@@ -138,7 +138,7 @@ impl EngineState {
             return;
         };
         match observability::query_event_line(
-            tx_id,
+            super::transactions::query_event_transaction_id(tx_id),
             context,
             &sql.text,
             &sql.params,
