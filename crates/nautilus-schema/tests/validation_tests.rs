@@ -399,6 +399,43 @@ fn only_mysql_rejects_set_default_referential_actions() {
 }
 
 #[test]
+fn composite_storage_errors_name_an_attribute_the_parser_accepts() {
+    let schema = |provider: &str, field: &str| {
+        format!(
+            r#"
+            datasource db {{ provider = "{provider}" url = env("DATABASE_URL") }}
+            type Address {{ city String }}
+            model User {{ id Int @id {field} }}
+        "#
+        )
+    };
+    for kind in ["Address", "Address[]"] {
+        for (provider, before, after) in [
+            ("sqlite", "", "@store(json)"),
+            ("mysql", "", "@store(json)"),
+            ("mysql", "@store(native)", "@store(json)"),
+            ("postgresql", "@store(json)", ""),
+        ] {
+            let error = nautilus_schema::validate_schema_source(&schema(
+                provider,
+                &format!("home {kind} {before}"),
+            ))
+            .unwrap_err()
+            .to_string();
+            let start = error.find("@store(").unwrap_or_else(|| panic!("{error}"));
+            let named = &error[start..=start + error[start..].find(')').unwrap()];
+            assert_eq!(named, "@store(json)", "{error}");
+            parse(&schema(provider, &format!("home {kind} {named}"))).unwrap();
+            nautilus_schema::validate_schema_source(&schema(
+                provider,
+                &format!("home {kind} {after}"),
+            ))
+            .unwrap();
+        }
+    }
+}
+
+#[test]
 fn test_relation_field_count_mismatch() {
     let source = r#"
 model User {

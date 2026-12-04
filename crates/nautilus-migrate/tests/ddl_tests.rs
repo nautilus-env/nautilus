@@ -531,6 +531,38 @@ model User {
 }
 
 #[test]
+fn composite_ddl_errors_name_the_json_storage_attribute() {
+    for kind in ["Address", "Address[]"] {
+        let source = format!(
+            r#"
+datasource db {{
+  provider = "postgresql"
+  url      = "postgres://localhost/test"
+}}
+
+type Address {{
+  city String
+}}
+
+model User {{
+  id   Int @id
+  home {kind}
+}}
+"#
+        );
+        let ir = common::parse(&source).unwrap();
+        let error = DdlGenerator::new(DatabaseProvider::Sqlite)
+            .generate_create_tables(&ir)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("Add @store(json) to the field using type 'Address'"),
+            "{error}"
+        );
+    }
+}
+
+#[test]
 fn test_postgres_drop_tables_drops_composites_before_enums() {
     let source = r#"
 datasource db {

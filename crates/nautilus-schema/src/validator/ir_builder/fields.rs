@@ -114,7 +114,7 @@ impl SchemaValidator<'_> {
             Ok(DatabaseProvider::Postgres) => {
                 if storage_strategy == Some(StorageStrategy::Json) {
                     return Err(SchemaError::Validation(
-                        "PostgreSQL supports native composite types. Remove @store(Json) from this field.".to_string(),
+                        "PostgreSQL supports native composite types. Remove @store(json) from this field.".to_string(),
                         field.span,
                     ));
                 }
@@ -123,7 +123,7 @@ impl SchemaValidator<'_> {
                 if storage_strategy.is_none() {
                     return Err(SchemaError::Validation(
                         format!(
-                            "{} does not support native composite types. Add @store(Json) to store as JSON.",
+                            "{} does not support native composite types. Add @store(json) to store as JSON.",
                             db_provider.display_name()
                         ),
                         field.span,
@@ -132,7 +132,7 @@ impl SchemaValidator<'_> {
                 if storage_strategy == Some(StorageStrategy::Native) {
                     return Err(SchemaError::Validation(
                         format!(
-                            "{} does not support native composite types. Use @store(Json) instead.",
+                            "{} does not support native composite types. Use @store(json) instead.",
                             db_provider.display_name()
                         ),
                         field.span,
@@ -142,7 +142,7 @@ impl SchemaValidator<'_> {
             Err(_) => {
                 if storage_strategy.is_none() {
                     return Err(SchemaError::Validation(
-                        "Composite type fields require explicit storage strategy via @store(Json) or are only natively supported on PostgreSQL.".to_string(),
+                        "Composite type fields require explicit storage strategy via @store(json) or are only natively supported on PostgreSQL.".to_string(),
                         field.span,
                     ));
                 }

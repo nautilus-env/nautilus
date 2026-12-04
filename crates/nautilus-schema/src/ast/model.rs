@@ -223,7 +223,7 @@ impl EnumDecl {
 ///
 /// Composite types define named struct-like types that can be embedded in models.
 /// On PostgreSQL they map to native composite types; on MySQL/SQLite they are
-/// serialised to JSON (`@store(Json)` is required on the model field).
+/// serialised to JSON (`@store(json)` is required on the model field).
 ///
 /// # Example
 ///

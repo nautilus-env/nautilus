@@ -931,6 +931,9 @@ has `orders_enums_by_declaration`.
   on every provider and `uuid(7)` is an alias for `uuidv7()` on PostgreSQL.
   `autoincrement()`, `now()`, and `uuidv7()` take no arguments.
 
+- The errors for a composite field stored the wrong way on a provider name
+  `@store(json)`. They named `@store(Json)`, which the parser rejects.
+
 - Generated Rust clients re-export `nautilus_core`, so consumers can import
   shared arguments such as `FindManyArgs` through the generated crate.
 

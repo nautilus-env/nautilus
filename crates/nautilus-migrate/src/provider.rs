@@ -109,7 +109,7 @@ impl ProviderStrategy {
             "native composite types"
         };
         format!(
-            "{} does not support {}. Add @store(Json) to the field using type '{}'.",
+            "{} does not support {}. Add @store(json) to the field using type '{}'.",
             self.provider_name(),
             subject,
             type_name,
