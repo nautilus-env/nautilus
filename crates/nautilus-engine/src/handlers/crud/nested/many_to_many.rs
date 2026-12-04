@@ -16,7 +16,7 @@ use serde_json::Value as JsonValue;
 use super::binding::{RelationBinding, row_key_values};
 use super::execute::{
     create_related, delete_related, find_all_related, find_related, first_row, not_found,
-    pin_related_filter, update_related,
+    related_primary_key, select_one_related, update_related,
 };
 use super::payload::{
     child_filters, create_many_rows, payload_items, require_member, require_object, scoped_filter,
@@ -82,11 +82,13 @@ pub(super) async fn apply(
                 }
             }
             "disconnect" => {
-                let scope = member_filter(join, &linked_keys(state, join, &parent_key, tx).await?);
-                for filter in child_filters(payload, &scope)? {
-                    let matched =
-                        find_all_related(state, &binding.target_model, &filter, tx).await?;
-                    unlink_children(state, binding, join, &parent_key, &matched, tx).await?;
+                let keys = linked_keys(state, join, &parent_key, tx).await?;
+                for scope in member_scopes(state, join, &keys) {
+                    for filter in child_filters(payload, &scope)? {
+                        let matched =
+                            find_all_related(state, &binding.target_model, &filter, tx).await?;
+                        unlink_children(state, binding, join, &parent_key, &matched, tx).await?;
+                    }
                 }
             }
             "set" => {
@@ -98,31 +100,43 @@ pub(super) async fn apply(
                 }
             }
             "update" | "updateMany" => {
-                let scope = member_filter(join, &linked_keys(state, join, &parent_key, tx).await?);
+                let keys = linked_keys(state, join, &parent_key, tx).await?;
                 for item in payload_items(payload) {
                     let object = require_object(item, operation)?;
                     let data = require_member(object, "data", operation)?;
-                    let mut filter = scoped_filter(scope.clone(), object.get("where"))?;
+                    let filters = member_scopes(state, join, &keys)
+                        .map(|scope| scoped_filter(scope, object.get("where")));
                     if operation == "update" {
-                        filter = pin_related_filter(state, write, operation, filter, tx).await?;
-                    }
-                    let affected =
-                        update_related(state, &binding.target_model, filter, data.clone(), tx)
-                            .await?;
-                    if operation == "update" && affected == 0 {
-                        return Err(not_found("update", write.field_name, binding));
+                        let filter = pin_member(state, write, operation, filters, tx).await?;
+                        if update_related(state, &binding.target_model, filter, data.clone(), tx)
+                            .await?
+                            == 0
+                        {
+                            return Err(not_found(operation, write.field_name, binding));
+                        }
+                    } else {
+                        for filter in filters {
+                            update_related(state, &binding.target_model, filter?, data.clone(), tx)
+                                .await?;
+                        }
                     }
                 }
             }
             "delete" | "deleteMany" => {
-                let scope = member_filter(join, &linked_keys(state, join, &parent_key, tx).await?);
-                for mut filter in child_filters(payload, &scope)? {
+                let keys = linked_keys(state, join, &parent_key, tx).await?;
+                for item in payload_items(payload) {
+                    let extra = (item.as_bool() != Some(true)).then_some(item);
+                    let filters =
+                        member_scopes(state, join, &keys).map(|scope| scoped_filter(scope, extra));
                     if operation == "delete" {
-                        filter = pin_related_filter(state, write, operation, filter, tx).await?;
-                    }
-                    let affected = delete_related(state, &binding.target_model, filter, tx).await?;
-                    if operation == "delete" && affected == 0 {
-                        return Err(not_found("delete", write.field_name, binding));
+                        let filter = pin_member(state, write, operation, filters, tx).await?;
+                        if delete_related(state, &binding.target_model, filter, tx).await? == 0 {
+                            return Err(not_found(operation, write.field_name, binding));
+                        }
+                    } else {
+                        for filter in filters {
+                            delete_related(state, &binding.target_model, filter?, tx).await?;
+                        }
                     }
                 }
             }
@@ -230,10 +244,50 @@ async fn linked_keys(
 /// An empty member list stays expressible on purpose: narrowing to nothing is
 /// the right answer for an operation aimed at an empty relation, and it is what
 /// makes a `where` supplied by the caller unable to widen the reach.
-fn member_filter(join: &ManyToManyJoinIr, members: &[JsonValue]) -> JsonValue {
-    serde_json::json!({
-        &join.target_reference: { "in": JsonValue::Array(members.to_vec()) }
-    })
+fn member_scopes<'a>(
+    state: &EngineState,
+    join: &'a ManyToManyJoinIr,
+    members: &'a [JsonValue],
+) -> impl Iterator<Item = JsonValue> + 'a {
+    let batch_size = (state.max_bind_parameters() / 2).max(1);
+    std::iter::once(members)
+        .filter(|members| members.is_empty())
+        .chain(members.chunks(batch_size))
+        .map(|batch| {
+            serde_json::json!({
+                &join.target_reference: { "in": batch }
+            })
+        })
+}
+
+/// Check cardinality across every batch before applying a singular mutation.
+async fn pin_member(
+    state: &EngineState,
+    write: &NestedWrite<'_>,
+    operation: &str,
+    filters: impl Iterator<Item = Result<JsonValue, ProtocolError>>,
+    tx: &str,
+) -> Result<JsonValue, ProtocolError> {
+    let binding = &write.binding;
+    let target = state
+        .models()
+        .get(&binding.target_model)
+        .ok_or_else(|| ProtocolError::InvalidModel(binding.target_model.clone()))?;
+    let mut matched = None;
+    for filter in filters {
+        let filter = filter?;
+        if let Some(row) = select_one_related(state, target, &filter, tx).await? {
+            if matched.is_some() {
+                return Err(ProtocolError::InvalidFilter(format!(
+                    "Nested selector for '{}' matched more than one record",
+                    target.logical_name
+                )));
+            }
+            let key = related_primary_key(state, &target.logical_name, &row)?;
+            matched = Some(serde_json::json!({"AND": [filter, key]}));
+        }
+    }
+    matched.ok_or_else(|| not_found(operation, write.field_name, binding))
 }
 
 /// Link `child` to the parent, unless the two are linked already.
@@ -280,11 +334,14 @@ async fn unlink_children(
         .map(|child| child_key_value(state, binding, join, child).map(|key| key.to_json_plain()))
         .collect::<Result<_, _>>()?;
 
-    let filter = serde_json::json!({
-        &join.self_column: parent_key.to_json_plain(),
-        &join.target_column: { "in": JsonValue::Array(keys) },
-    });
-    delete_related(state, &join.table, filter, tx).await?;
+    let batch_size = state.max_bind_parameters().saturating_sub(1).max(1);
+    for batch in keys.chunks(batch_size) {
+        let filter = serde_json::json!({
+            &join.self_column: parent_key.to_json_plain(),
+            &join.target_column: { "in": batch },
+        });
+        delete_related(state, &join.table, filter, tx).await?;
+    }
     Ok(())
 }
 

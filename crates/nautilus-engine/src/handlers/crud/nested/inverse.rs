@@ -52,6 +52,10 @@ async fn apply_write(
     tx: &str,
 ) -> Result<(), ProtocolError> {
     let binding = &write.binding;
+    let child_model = state
+        .models()
+        .get(&binding.target_model)
+        .ok_or_else(|| ProtocolError::InvalidModel(binding.target_model.clone()))?;
     let parent_key = row_key_values(state, model, parent, &binding.referenced)?;
     let link = linked_key(&binding.foreign_keys, &parent_key).map(JsonValue::Object);
     let required_link = || {
@@ -63,13 +67,13 @@ async fn apply_write(
         match operation {
             "create" => {
                 for item in payload_items(payload) {
-                    let data = merge_link(item, required_link()?, write.field_name)?;
+                    let data = merge_link(child_model, item, required_link()?, write.field_name)?;
                     create_related(state, &binding.target_model, data, tx).await?;
                 }
             }
             "createMany" => {
                 for item in create_many_rows(payload)? {
-                    let data = merge_link(item, required_link()?, write.field_name)?;
+                    let data = merge_link(child_model, item, required_link()?, write.field_name)?;
                     create_related(state, &binding.target_model, data, tx).await?;
                 }
             }
@@ -95,7 +99,7 @@ async fn apply_write(
                         connect_child(state, binding, write.field_name, key, link, tx).await?;
                     } else {
                         let create = require_member(object, "create", "connectOrCreate")?;
-                        let data = merge_link(create, link, write.field_name)?;
+                        let data = merge_link(child_model, create, link, write.field_name)?;
                         create_related(state, &binding.target_model, data, tx).await?;
                     }
                 }

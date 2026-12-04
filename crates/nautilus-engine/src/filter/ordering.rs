@@ -205,9 +205,7 @@ pub(crate) fn parse_group_by_order_by(
                         ))
                     })?;
                     for (field, dir_val) in inner {
-                        if agg_fn != "COUNT" {
-                            super::validate::ensure_xml_comparable(field, &field_types, key)?;
-                        }
+                        validate_aggregate_field(model, &field_types, field, agg_fn, key)?;
                         let dir_str = dir_val.as_str().ok_or_else(|| {
                             ProtocolError::InvalidFilter(
                                 "orderBy direction must be a string".to_string(),
@@ -276,6 +274,41 @@ fn having_aggregate_fn(key: &str) -> Option<&'static str> {
         "_max" => Some("MAX"),
         _ => None,
     }
+}
+
+fn validate_aggregate_field(
+    model: &ModelIr,
+    field_types: &FieldTypeMap,
+    field: &str,
+    function: &str,
+    context: &str,
+) -> Result<(), ProtocolError> {
+    if function == "COUNT" && field == "_all" {
+        return Ok(());
+    }
+    let column = crate::metadata::resolve_scalar_field(model, field).ok_or_else(|| {
+        ProtocolError::InvalidFilter(format!(
+            "{context}: model '{}' has no field '{field}'",
+            model.logical_name
+        ))
+    })?;
+    if function != "COUNT" {
+        super::validate::ensure_xml_comparable(field, field_types, context)?;
+    }
+    let invalid = match function {
+        "SUM" | "AVG" => {
+            column.is_array
+                || !matches!(column.field_type, ResolvedFieldType::Scalar(kind) if kind.is_numeric())
+        }
+        "MIN" | "MAX" => !column.has_min_and_max(),
+        _ => false,
+    };
+    if invalid {
+        return Err(ProtocolError::InvalidFilter(format!(
+            "{context}: {function} does not accept field '{field}'"
+        )));
+    }
+    Ok(())
 }
 
 /// A case-insensitive `having` aggregate needs one whose result is text: the
@@ -387,6 +420,7 @@ pub(crate) fn parse_having(
     having_value: &JsonValue,
     model: &ModelIr,
     logical_to_db: &HashMap<String, String>,
+    by_fields: &[String],
 ) -> Result<Expr, ProtocolError> {
     let table = model.db_name.as_str();
     let field_types = crate::metadata::build_field_type_map(model);
@@ -402,13 +436,7 @@ pub(crate) fn parse_having(
                 ProtocolError::InvalidFilter(format!("having.{} must be an object", key))
             })?;
             for (field, filter_val) in fields_obj {
-                if agg_fn != "COUNT" {
-                    super::validate::ensure_xml_comparable(
-                        field,
-                        &field_types,
-                        "having aggregate",
-                    )?;
-                }
+                validate_aggregate_field(model, &field_types, field, agg_fn, "having aggregate")?;
                 let agg_expr = aggregate_call(
                     agg_fn,
                     model,
@@ -437,13 +465,7 @@ pub(crate) fn parse_having(
         for (inner_key, filter_val) in inner {
             match having_aggregate_fn(inner_key) {
                 Some(agg_fn) => {
-                    if agg_fn != "COUNT" {
-                        super::validate::ensure_xml_comparable(
-                            key,
-                            &field_types,
-                            "having aggregate",
-                        )?;
-                    }
+                    validate_aggregate_field(model, &field_types, key, agg_fn, "having aggregate")?;
                     let agg_expr = aggregate_call(agg_fn, model, key, column.clone());
                     let operators =
                         having_operators(filter_val, &format!("{}.{}", key, inner_key))?;
@@ -457,11 +479,21 @@ pub(crate) fn parse_having(
                     )?);
                 }
                 None => {
-                    nested.push(parse_field_operators(
+                    let condition = parse_field_operators(
                         column.clone(),
                         inner,
                         field_types.get(key).map(|field| &field.field_type),
-                    )?);
+                    )?;
+                    let db_col = logical_to_db.get(key).unwrap_or(key);
+                    if !by_fields
+                        .iter()
+                        .any(|field| logical_to_db.get(field).unwrap_or(field) == db_col)
+                    {
+                        return Err(ProtocolError::InvalidParams(format!(
+                            "groupBy having field '{key}' must appear in by"
+                        )));
+                    }
+                    nested.push(condition);
                     break;
                 }
             }

@@ -140,12 +140,18 @@ pub fn parse_time(raw: &str) -> Option<Time> {
     Time::from_hms_nano(hour, minute, second, nanos).ok()
 }
 
-/// RFC-3339 as chrono read it: a fixed `YYYY-MM-DD?HH:MM:SS` whose separator is
-/// `T`, `t` or a space, an optional fraction of any length (digits past the
-/// ninth are dropped), then `Z`, `z` or a `±HH:MM` offset below a day.
+/// A date and time separated by `T`, `t` or a space, with an optional fraction
+/// and a required offset. Accept the negative years emitted by IsoDateTime.
 fn parse_rfc3339(raw: &str) -> Option<PrimitiveDateTime> {
+    let date_end = 10 + usize::from(raw.starts_with('-'));
+    let date = parse_date(raw.get(..date_end)?)?;
+    let raw = raw.get(date_end..)?;
     let bytes = raw.as_bytes();
-    if bytes.len() < 19 {
+    if bytes.len() < 9
+        || !matches!(bytes[0], b'T' | b't' | b' ')
+        || bytes[3] != b':'
+        || bytes[6] != b':'
+    {
         return None;
     }
     let digit = |index: usize| {
@@ -153,19 +159,11 @@ fn parse_rfc3339(raw: &str) -> Option<PrimitiveDateTime> {
         byte.is_ascii_digit().then(|| byte - b'0')
     };
     let pair = |index: usize| Some(digit(index)? * 10 + digit(index + 1)?);
-    let year = i32::from(pair(0)?) * 100 + i32::from(pair(2)?);
-    let separators = [(4, b'-'), (7, b'-'), (13, b':'), (16, b':')];
-    if separators.iter().any(|&(index, byte)| bytes[index] != byte)
-        || !matches!(bytes[10], b'T' | b't' | b' ')
-    {
-        return None;
-    }
-    let date = calendar_date(i64::from(year), pair(5)?, pair(8)?)?;
-    let (hour, minute, second) = (pair(11)?, pair(14)?, pair(17)?);
+    let (hour, minute, second) = (pair(1)?, pair(4)?, pair(7)?);
 
-    // The first 19 bytes are ASCII once their digits are checked, so the
+    // The first nine bytes are ASCII once their digits are checked, so the
     // slice cannot split a character.
-    let mut rest = &raw[19..];
+    let mut rest = &raw[9..];
     let mut nanos = 0;
     if let Some(fraction) = rest.strip_prefix('.') {
         (nanos, rest) = parse_fraction(fraction)?;

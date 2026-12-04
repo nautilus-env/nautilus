@@ -259,6 +259,23 @@ fn render_expr_owned(ctx: &mut RenderContext, expr: &mut Expr) {
         }
         Expr::FunctionCall { name, args } => {
             match (name.as_str(), args.as_mut_slice()) {
+                (nautilus_core::expr::JSON_EQUAL_FUNCTION, [left, right]) => {
+                    // JSON tree paths keep array order while EXCEPT ignores
+                    // the order in which an object lists its keys.
+                    const NODE: &str = "fullkey, CASE WHEN type IN ('integer', 'real') THEN 'number' ELSE type END, atom";
+                    ctx.sql.push_str("(SELECT CASE WHEN lhs IS NULL OR rhs IS NULL THEN NULL ELSE ");
+                    ctx.sql.push_str(&format!(
+                        "NOT EXISTS (SELECT {NODE} FROM json_tree(lhs) EXCEPT SELECT {NODE} FROM json_tree(rhs))"
+                    ));
+                    ctx.sql.push_str(&format!(
+                        " AND NOT EXISTS (SELECT {NODE} FROM json_tree(rhs) EXCEPT SELECT {NODE} FROM json_tree(lhs)) END FROM (SELECT "
+                    ));
+                    render_expr_owned(ctx, left);
+                    ctx.sql.push_str(" AS lhs, ");
+                    render_expr_owned(ctx, right);
+                    ctx.sql.push_str(" AS rhs))");
+                    return;
+                }
                 (nautilus_core::expr::LIST_LENGTH_FUNCTION, [list]) => {
                     ctx.sql.push_str("COALESCE(json_array_length(");
                     render_expr_owned(ctx, list);

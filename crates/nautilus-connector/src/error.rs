@@ -66,7 +66,9 @@ impl SqlxErrorKind {
             sqlx::Error::Database(db_err) => {
                 if db_err.is_unique_violation() {
                     SqlxErrorKind::UniqueConstraint
-                } else if db_err.is_foreign_key_violation() {
+                } else if db_err.is_foreign_key_violation()
+                    || is_sqlite_foreign_key_restrict(db_err.as_ref())
+                {
                     SqlxErrorKind::ForeignKeyConstraint
                 } else if db_err.is_check_violation() {
                     SqlxErrorKind::CheckConstraint
@@ -122,6 +124,18 @@ impl SqlxErrorKind {
 /// or 1205 (lock wait timeout), both under the generic SQLSTATE `HY000`, so
 /// only the error number tells them apart. PostgreSQL uses SQLSTATE `55P03`
 /// for both cases.
+fn is_sqlite_foreign_key_restrict(db_err: &dyn sqlx::error::DatabaseError) -> bool {
+    use sqlx::error::DatabaseError as _;
+
+    // SQLite enforces RESTRICT using a trigger, which reports SQLITE_CONSTRAINT_TRIGGER.
+    db_err
+        .try_downcast_ref::<sqlx::sqlite::SqliteError>()
+        .is_some_and(|error| {
+            error.code().as_deref() == Some("1811")
+                && error.message() == "FOREIGN KEY constraint failed"
+        })
+}
+
 fn is_mysql_lock_not_available(db_err: &dyn sqlx::error::DatabaseError) -> bool {
     db_err
         .try_downcast_ref::<sqlx::mysql::MySqlDatabaseError>()

@@ -200,16 +200,23 @@ fn uuid_spellings_bind_as_text_without_a_uuid_field() {
         let value = json!(input);
         let text = Value::String(input.to_string());
         assert_eq!(json_to_value(&value).unwrap(), text);
-        for scalar in [
-            ScalarType::String,
-            ScalarType::Char { length: 64 },
-            ScalarType::VarChar { length: 64 },
-        ] {
+        for scalar in [ScalarType::String, ScalarType::VarChar { length: 64 }] {
             assert_eq!(
                 json_to_value_field(&value, &ResolvedFieldType::Scalar(scalar)).unwrap(),
                 text
             );
         }
+        assert_eq!(
+            json_to_value_field(
+                &value,
+                &ResolvedFieldType::Scalar(ScalarType::Char { length: 64 })
+            )
+            .unwrap(),
+            Value::Extension {
+                value: input.to_string(),
+                type_name: "bpchar".to_string()
+            }
+        );
         assert_eq!(
             json_to_value_field(&value, &ResolvedFieldType::Scalar(ScalarType::Uuid)).unwrap(),
             Value::Uuid(uuid::Uuid::parse_str(input).unwrap())
@@ -604,6 +611,7 @@ fn data_result_uses_plain_json_for_enum_values() {
 fn normalize_row_with_hints_parses_schema_aware_values() {
     let row = Row::new(vec![
         ("price".to_string(), Value::F64(12.34)),
+        ("sum".to_string(), Value::F32(0.3)),
         (
             "profile".to_string(),
             Value::String(r#"{"name":"Alice","active":true}"#.to_string()),
@@ -622,6 +630,7 @@ fn normalize_row_with_hints_parses_schema_aware_values() {
         row,
         &[
             Some(ValueHint::Decimal),
+            Some(ValueHint::Float),
             Some(ValueHint::Json),
             Some(ValueHint::Uuid),
             Some(ValueHint::DateTime),
@@ -633,6 +642,7 @@ fn normalize_row_with_hints_parses_schema_aware_values() {
         normalized.get("price"),
         Some(&Value::Decimal(rust_decimal::Decimal::new(1234, 2)))
     );
+    assert_eq!(normalized.get("sum"), Some(&Value::F64(f64::from(0.3_f32))));
     assert_eq!(
         normalized.get("profile"),
         Some(&Value::Json(json!({"name":"Alice","active":true})))

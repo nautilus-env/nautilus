@@ -350,7 +350,7 @@ pub(crate) fn bind_value(
     value: &Value,
 ) -> Result<SqlxQuery<sqlx::MySql>> {
     match value {
-        Value::Null => Ok(query.bind(None::<String>)),
+        Value::Null | Value::TypedNull(_) => Ok(query.bind(None::<String>)),
         Value::Bool(b) => Ok(query.bind(b)),
         Value::I32(i) => Ok(query.bind(i)),
         Value::I64(i) => Ok(query.bind(i)),

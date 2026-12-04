@@ -411,6 +411,7 @@ model Delivery {{
 
     let addresses = json!([
         { "streetName": "Main, \"North\" \\ 東京", "unit": null, "verified": false },
+        null,
         { "streetName": "", "unit": 42, "verified": true }
     ]);
     let column = format!("{table}__addresses");
@@ -434,20 +435,18 @@ model Delivery {{
     .await;
     assert_eq!(updated["data"][0][&column], addresses);
 
-    for bad in [json!([null]), json!(["invalid"])] {
-        let result = call_rpc_response(
-            &state,
-            QUERY_UPDATE,
-            json!({ "protocolVersion": PROTOCOL_VERSION,
-                "model": "Delivery", "filter": { "id": 2 }, "data": { "addresses": bad }
-            }),
-        )
-        .await;
-        assert_eq!(
-            result.error.expect("invalid element should fail").code,
-            9003
-        );
-    }
+    let result = call_rpc_response(
+        &state,
+        QUERY_UPDATE,
+        json!({ "protocolVersion": PROTOCOL_VERSION,
+            "model": "Delivery", "filter": { "id": 2 }, "data": { "addresses": ["invalid"] }
+        }),
+    )
+    .await;
+    assert_eq!(
+        result.error.expect("invalid element should fail").code,
+        9003
+    );
     let found = call_rpc_json(
         &state,
         QUERY_FIND_UNIQUE,

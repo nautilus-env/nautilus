@@ -3,9 +3,8 @@
 //!
 //! `updateMany` is the same operation with `return_data` pinned off, so the
 //! `RETURNING` projection is never emitted and the answer is the affected-row
-//! count alone. An update carrying nested writes runs in a transaction and
-//! needs a filter matching exactly one row, since the children are linked to
-//! one parent key.
+//! count alone. An update carrying nested writes runs in a transaction, and
+//! applies the related operations to each selected parent key.
 
 use nautilus_connector::Row;
 use nautilus_core::{Assignment, ColumnMarker, Expr, Update, UpdateCapacity};
@@ -184,6 +183,14 @@ pub(in crate::handlers::crud) async fn execute_update(
     state: &EngineState,
     params: UpdateParams,
 ) -> Result<MutationResultData, ProtocolError> {
+    execute_update_with_scope(state, params, false).await
+}
+
+async fn execute_update_with_scope(
+    state: &EngineState,
+    params: UpdateParams,
+    bulk: bool,
+) -> Result<MutationResultData, ProtocolError> {
     check_protocol_version(params.protocol_version)?;
     let model = get_writable_model_or_error(state, &params.model)?;
     let plan = nested::split(state, model, &params.data, true)?;
@@ -202,34 +209,52 @@ pub(in crate::handlers::crud) async fn execute_update(
     }
 
     let return_data = params.return_data;
-    let filter =
-        filter.ok_or_else(|| ProtocolError::InvalidFilter("where cannot be empty".to_string()))?;
-
     state
         .atomically(params.transaction_id.as_deref(), |tx| async move {
-            let current = single_nested_target(state, model, filter, &tx).await?;
-            let (data, deferred) =
-                nested::prepare_parent_data(state, model, &plan, Some(&current), &tx).await?;
-
-            let writes_columns = data.as_object().is_some_and(|obj| !obj.is_empty());
-            let updated = if writes_columns {
-                let key = current_rows_filter(state, model, std::slice::from_ref(&current))?;
-                Some(update_rows(state, model, key, &data, true, Some(&tx)).await?)
+            let targets = if bulk {
+                if state.provider() == DatabaseProvider::Sqlite {
+                    find_rows_by_expr(state, model, filter, None, Some(&tx)).await?
+                } else {
+                    find_rows_for_update(state, model, filter, None, &tx).await?
+                }
             } else {
-                None
+                let filter = filter.ok_or_else(|| {
+                    ProtocolError::InvalidFilter("where cannot be empty".to_string())
+                })?;
+                vec![single_nested_target(state, model, filter, &tx).await?]
             };
+            let count = targets.len();
+            let mut rows = Vec::new();
 
-            let parent = updated
-                .as_ref()
-                .and_then(MutationResultData::first_row)
-                .unwrap_or(&current);
-            nested::apply_children(state, model, &plan, parent, &tx).await?;
-            deferred.run(state, &tx).await?;
-
-            if !return_data {
-                return Ok(MutationResultData::Count(1));
+            for current in targets {
+                let (data, deferred) =
+                    nested::prepare_parent_data(state, model, &plan, Some(&current), &tx).await?;
+                let result = if data.as_object().is_some_and(|obj| !obj.is_empty()) {
+                    let key = current_rows_filter(state, model, std::slice::from_ref(&current))?;
+                    Some(update_rows(state, model, key, &data, true, Some(&tx)).await?)
+                } else {
+                    None
+                };
+                let parent = result
+                    .as_ref()
+                    .and_then(MutationResultData::first_row)
+                    .unwrap_or(&current);
+                nested::apply_children(state, model, &plan, parent, &tx).await?;
+                deferred.run(state, &tx).await?;
+                if return_data {
+                    if let Some(result) = result {
+                        rows.extend(result.into_rows("nested update")?);
+                    } else {
+                        rows.push(current);
+                    }
+                }
             }
-            Ok(updated.unwrap_or_else(|| MutationResultData::Rows(vec![current])))
+
+            Ok(if return_data {
+                MutationResultData::Rows(rows)
+            } else {
+                MutationResultData::Count(count)
+            })
         })
         .await
 }
@@ -303,7 +328,7 @@ async fn execute_update_many(
     state: &EngineState,
     params: UpdateManyParams,
 ) -> Result<usize, ProtocolError> {
-    Ok(execute_update(
+    Ok(execute_update_with_scope(
         state,
         UpdateParams {
             protocol_version: params.protocol_version,
@@ -314,6 +339,7 @@ async fn execute_update_many(
             return_data: false,
             omit: None,
         },
+        true,
     )
     .await?
     .into_count())

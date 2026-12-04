@@ -25,12 +25,6 @@ pub(crate) fn parse_where_filter(
         .as_object()
         .ok_or_else(|| ProtocolError::InvalidFilter("where must be an object".to_string()))?;
 
-    if where_obj.is_empty() {
-        return Err(ProtocolError::InvalidFilter(
-            "where cannot be empty".to_string(),
-        ));
-    }
-
     parse_filter_object(where_obj, relations, field_types, schema_context)
 }
 
@@ -40,6 +34,9 @@ pub(super) fn parse_filter_object(
     field_types: &FieldTypeMap,
     schema_context: SchemaContext<'_>,
 ) -> Result<Expr, ProtocolError> {
+    if obj.is_empty() {
+        return Ok(constant_predicate(true));
+    }
     let mut conditions = Vec::new();
 
     if let Some(and_value) = obj.get("AND") {
@@ -81,12 +78,6 @@ pub(super) fn parse_filter_object(
             parse_field_condition(field, value, field_types)?
         };
         conditions.push(condition);
-    }
-
-    if conditions.is_empty() {
-        return Err(ProtocolError::InvalidFilter(
-            "No valid conditions found".to_string(),
-        ));
     }
 
     combine_conditions(conditions, BinaryOp::And)
@@ -223,6 +214,8 @@ pub(super) fn parse_field_condition(
         parse_field_operators(field_expr, operator_obj, field_type)
     } else if value.is_null() {
         Ok(field_expr.is_null())
+    } else if is_json_field(field_type) {
+        Ok(json_equals(field_expr, value))
     } else {
         if matches!(field_type, Some(ResolvedFieldType::Scalar(ScalarType::Xml))) {
             return Err(ProtocolError::InvalidFilter(format!(
@@ -240,6 +233,22 @@ pub(super) fn parse_field_condition(
 }
 
 const LIST_OPERATORS: &str = "has, hasEvery, hasSome, isEmpty";
+
+fn json_equals(column: Expr, value: &JsonValue) -> Expr {
+    Expr::function_call(
+        nautilus_core::expr::JSON_EQUAL_FUNCTION,
+        vec![column, Expr::Param(Value::Json(value.clone()))],
+    )
+}
+
+fn is_json_field(field_type: Option<&ResolvedFieldType>) -> bool {
+    matches!(
+        field_type,
+        Some(ResolvedFieldType::Scalar(
+            ScalarType::Json | ScalarType::Jsonb
+        ))
+    )
+}
 
 /// The filter of a list field: an object of the list operators `has`,
 /// `hasEvery`, `hasSome` and `isEmpty`, all of which have to hold.
@@ -409,26 +418,26 @@ pub(super) fn parse_operators(
         if insensitive { Expr::lower(expr) } else { expr }
     };
     let compared = fold(field_expr.clone());
-    let pattern_column = || {
-        if matches!(
-            field_type,
-            Some(ResolvedFieldType::Scalar(ScalarType::Ltree))
-        ) {
+    let pattern_column = || match field_type {
+        Some(ResolvedFieldType::Scalar(ScalarType::Ltree)) => {
             Expr::function_call("ltree2text", vec![compared.clone()])
-        } else {
-            compared.clone()
         }
+        Some(ResolvedFieldType::Scalar(ScalarType::Char { .. })) => {
+            Expr::function_call("RTRIM", vec![compared.clone()])
+        }
+        _ => compared.clone(),
     };
     let operand = |v: &JsonValue| convert(v).map(|value| fold(Expr::Param(value)));
     let pattern = |pattern: String| fold(Expr::Param(Value::String(pattern)));
 
     for (op, value) in operators {
+        let op = if op == "equals" { "eq" } else { op.as_str() };
         if op == "mode" {
             continue;
         }
         if matches!(field_type, Some(ResolvedFieldType::Scalar(ScalarType::Xml)))
-            && !matches!(op.as_str(), "isNull" | "isNotNull")
-            && !(value.is_null() && matches!(op.as_str(), "eq" | "ne" | "not"))
+            && !matches!(op, "isNull" | "isNotNull")
+            && !(value.is_null() && matches!(op, "eq" | "ne" | "not"))
         {
             return Err(ProtocolError::InvalidFilter(format!(
                 "Operator '{}' is not supported for Xml fields; use null checks",
@@ -436,7 +445,7 @@ pub(super) fn parse_operators(
             )));
         }
         if is_opaque_postgres_scalar_field(field_type)
-            && !matches!(op.as_str(), "eq" | "ne" | "not" | "isNull" | "isNotNull")
+            && !matches!(op, "eq" | "ne" | "not" | "isNull" | "isNotNull")
         {
             let message = if is_vector_field(field_type) {
                 format!(
@@ -451,7 +460,7 @@ pub(super) fn parse_operators(
             };
             return Err(ProtocolError::InvalidFilter(message.to_string()));
         }
-        if matches!(op.as_str(), "contains" | "startsWith" | "endsWith" | "like")
+        if matches!(op, "contains" | "startsWith" | "endsWith" | "like")
             && field_type.is_some_and(|field_type| !matches_patterns(field_type))
         {
             return Err(ProtocolError::InvalidFilter(format!(
@@ -459,11 +468,13 @@ pub(super) fn parse_operators(
             )));
         }
 
-        let condition = match op.as_str() {
+        let condition = match op {
             // SQL equality against NULL is never true, so the null operand of
             // `eq` / `ne` / `not` has to become an IS [NOT] NULL test instead.
             "eq" if value.is_null() => field_expr.clone().is_null(),
             "ne" | "not" if value.is_null() => field_expr.clone().is_not_null(),
+            "eq" if is_json_field(field_type) => json_equals(field_expr.clone(), value),
+            "ne" | "not" if is_json_field(field_type) => !json_equals(field_expr.clone(), value),
             "eq" => compared.clone().eq(operand(value)?),
             "ne" | "not" => compared.clone().ne(operand(value)?),
             "gt" => compared.clone().gt(operand(value)?),
@@ -492,7 +503,7 @@ pub(super) fn parse_operators(
                 let s = value.as_str().ok_or_else(|| {
                     ProtocolError::InvalidFilter("like value must be a string".to_string())
                 })?;
-                pattern_column().like(pattern(s.to_string()))
+                pattern_column().like_escape(pattern(s.to_string()))
             }
             "isNull" => {
                 let is_null = value.as_bool().ok_or_else(|| {
@@ -595,30 +606,14 @@ pub(super) fn parse_and_operator(
     field_types: &FieldTypeMap,
     schema_context: SchemaContext<'_>,
 ) -> Result<Expr, ProtocolError> {
-    let arr = value
-        .as_array()
-        .ok_or_else(|| ProtocolError::InvalidFilter("AND must be an array".to_string()))?;
-
-    if arr.is_empty() {
-        return Err(ProtocolError::InvalidFilter(
-            "AND array cannot be empty".to_string(),
-        ));
-    }
-
-    let mut conditions = Vec::new();
-    for item in arr {
-        let obj = item.as_object().ok_or_else(|| {
-            ProtocolError::InvalidFilter("AND array items must be objects".to_string())
-        })?;
-        conditions.push(parse_filter_object(
-            obj,
-            relations,
-            field_types,
-            schema_context,
-        )?);
-    }
-
-    combine_conditions(conditions, BinaryOp::And)
+    parse_boolean_operator(
+        "AND",
+        BinaryOp::And,
+        value,
+        relations,
+        field_types,
+        schema_context,
+    )
 }
 
 pub(super) fn parse_or_operator(
@@ -627,20 +622,41 @@ pub(super) fn parse_or_operator(
     field_types: &FieldTypeMap,
     schema_context: SchemaContext<'_>,
 ) -> Result<Expr, ProtocolError> {
-    let arr = value
-        .as_array()
-        .ok_or_else(|| ProtocolError::InvalidFilter("OR must be an array".to_string()))?;
+    parse_boolean_operator(
+        "OR",
+        BinaryOp::Or,
+        value,
+        relations,
+        field_types,
+        schema_context,
+    )
+}
+
+fn parse_boolean_operator(
+    name: &str,
+    operator: BinaryOp,
+    value: &JsonValue,
+    relations: &RelationMap,
+    field_types: &FieldTypeMap,
+    schema_context: SchemaContext<'_>,
+) -> Result<Expr, ProtocolError> {
+    if let Some(obj) = value.as_object() {
+        return parse_filter_object(obj, relations, field_types, schema_context);
+    }
+    let arr = value.as_array().ok_or_else(|| {
+        ProtocolError::InvalidFilter(format!("{name} must be an object or array"))
+    })?;
 
     if arr.is_empty() {
-        return Err(ProtocolError::InvalidFilter(
-            "OR array cannot be empty".to_string(),
-        ));
+        return Err(ProtocolError::InvalidFilter(format!(
+            "{name} array cannot be empty"
+        )));
     }
 
-    let mut conditions = Vec::new();
+    let mut conditions = Vec::with_capacity(arr.len());
     for item in arr {
         let obj = item.as_object().ok_or_else(|| {
-            ProtocolError::InvalidFilter("OR array items must be objects".to_string())
+            ProtocolError::InvalidFilter(format!("{name} array items must be objects"))
         })?;
         conditions.push(parse_filter_object(
             obj,
@@ -650,7 +666,7 @@ pub(super) fn parse_or_operator(
         )?);
     }
 
-    combine_conditions(conditions, BinaryOp::Or)
+    combine_conditions(conditions, operator)
 }
 
 pub(super) fn parse_not_operator(

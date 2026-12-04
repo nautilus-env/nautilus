@@ -170,6 +170,12 @@ pub(super) async fn execute_group_by_rows(
 
     let by_fields = parse_by_fields(args)?;
     for field in &by_fields {
+        if !logical_to_db.contains_key(field) {
+            return Err(ProtocolError::InvalidParams(format!(
+                "groupBy: model '{}' has no field '{field}'",
+                model.logical_name
+            )));
+        }
         crate::filter::ensure_xml_comparable(field, metadata.field_types(), "groupBy")?;
     }
 
@@ -188,7 +194,7 @@ pub(super) async fn execute_group_by_rows(
 
     let having_expr = args
         .and_then(|value| value.get("having"))
-        .map(|value| parse_having(value, model, logical_to_db))
+        .map(|value| parse_having(value, model, logical_to_db, &by_fields))
         .transpose()?;
 
     let group_orders = args
@@ -233,23 +239,21 @@ pub(super) async fn execute_group_by_rows(
 }
 
 fn parse_by_fields(args: Option<&serde_json::Value>) -> Result<Vec<String>, ProtocolError> {
-    let by_fields: Vec<String> = args
+    let columns = args
         .and_then(|value| value.get("by"))
         .and_then(|value| value.as_array())
-        .map(|array| {
-            array
-                .iter()
-                .filter_map(|value| value.as_str().map(str::to_string))
-                .collect()
+        .filter(|columns| !columns.is_empty())
+        .ok_or_else(|| {
+            ProtocolError::InvalidParams("groupBy requires at least one field in `by`".to_string())
+        })?;
+    columns
+        .iter()
+        .map(|value| {
+            value.as_str().map(str::to_owned).ok_or_else(|| {
+                ProtocolError::InvalidParams("groupBy `by` items must be field names".to_string())
+            })
         })
-        .unwrap_or_default();
-
-    if by_fields.is_empty() {
-        return Err(ProtocolError::InvalidParams(
-            "groupBy requires at least one field in `by`".to_string(),
-        ));
-    }
-    Ok(by_fields)
+        .collect()
 }
 
 /// The shape an aggregate column should decode to, regardless of what the
@@ -303,6 +307,12 @@ fn build_aggregate_items(
                 if field == "_all" {
                     items.push(count_all_item());
                 } else {
+                    if !logical_to_db.contains_key(field) {
+                        return Err(ProtocolError::InvalidParams(format!(
+                            "count: model '{}' has no field '{field}'",
+                            model.logical_name
+                        )));
+                    }
                     items.push((
                         format!("_count__{}", field),
                         Expr::function_call(

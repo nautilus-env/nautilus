@@ -31,6 +31,9 @@ pub const LIST_LENGTH_FUNCTION: &str = "__nautilus_list_length";
 /// appended elements.
 pub const LIST_APPEND_FUNCTION: &str = "__nautilus_list_append";
 
+/// Compare two JSON documents using the dialect's structural equality.
+pub const JSON_EQUAL_FUNCTION: &str = "__nautilus_json_equal";
+
 /// Internal aggregate marker for `MIN` over a UUID column.
 ///
 /// PostgreSQL orders `uuid` values but has no `min` or `max` for them, so its

@@ -109,6 +109,13 @@ fn decode_value(row: &PgRow, idx: usize, kind: &PgColumnDecode) -> Result<Value>
             .map(Value::String)
             .map_err(|e| Error::row_decode(e, "Failed to decode string")),
 
+        PgColumnDecode::Bpchar => sqlx::Row::try_get_unchecked::<String, _>(row, idx)
+            .map(|mut value| {
+                value.truncate(value.trim_end_matches(' ').len());
+                Value::String(value)
+            })
+            .map_err(|e| Error::row_decode(e, "Failed to decode BPCHAR")),
+
         PgColumnDecode::Ltree => sqlx::Row::try_get_unchecked::<PgLtree, _>(row, idx)
             .map(|path| Value::String(path.0))
             .map_err(|e| Error::row_decode(e, "Failed to decode LTREE")),
@@ -181,79 +188,61 @@ fn decode_value(row: &PgRow, idx: usize, kind: &PgColumnDecode) -> Result<Value>
         }
 
         PgColumnDecode::Array(element) => match element {
-            PgArrayElem::Ltree => sqlx::Row::try_get_unchecked::<Vec<Option<PgLtree>>, _>(row, idx)
-                .map(|paths| {
-                    Value::Array(
-                        paths
+            PgArrayElem::Ltree => {
+                decode_array(row, idx, "Failed to decode LTREE[]", |path: PgLtree| {
+                    Value::String(path.0)
+                })
+            }
+            PgArrayElem::Text => decode_array(row, idx, "Failed to decode TEXT[]", Value::String),
+            PgArrayElem::Geometry => {
+                decode_array(row, idx, "Failed to decode GEOMETRY[]", Value::Geometry)
+            }
+            PgArrayElem::Geography => {
+                decode_array(row, idx, "Failed to decode GEOGRAPHY[]", Value::Geography)
+            }
+            PgArrayElem::Hstore => {
+                decode_array(row, idx, "Failed to decode HSTORE[]", |item: PgHstore| {
+                    Value::Hstore(item.0)
+                })
+            }
+            PgArrayElem::Int2 => {
+                decode_array(row, idx, "Failed to decode SMALLINT[]", |item: i16| {
+                    Value::I32(i32::from(item))
+                })
+            }
+            PgArrayElem::Int4 => decode_array(row, idx, "Failed to decode INT[]", Value::I32),
+            PgArrayElem::Int8 => decode_array(row, idx, "Failed to decode BIGINT[]", Value::I64),
+            PgArrayElem::Float4 => decode_array(row, idx, "Failed to decode REAL[]", Value::F32),
+            PgArrayElem::Float8 => decode_array(row, idx, "Failed to decode FLOAT[]", Value::F64),
+            PgArrayElem::Bool => decode_array(row, idx, "Failed to decode BOOL[]", Value::Bool),
+            PgArrayElem::Bytes => decode_array(row, idx, "Failed to decode BYTEA[]", Value::Bytes),
+            PgArrayElem::Json => decode_array(row, idx, "Failed to decode JSON[]", Value::Json),
+            PgArrayElem::Numeric => {
+                sqlx::Row::try_get_unchecked::<Vec<Option<PgNumericText>>, _>(row, idx)
+                    .map_err(|e| Error::row_decode(e, "Failed to decode NUMERIC[]"))
+                    .and_then(|numbers| {
+                        numbers
                             .into_iter()
-                            .map(|path| path.map_or(Value::Null, |path| Value::String(path.0)))
-                            .collect(),
-                    )
-                })
-                .map_err(|e| Error::row_decode(e, "Failed to decode LTREE[]")),
-            PgArrayElem::Text => sqlx::Row::try_get_unchecked::<Vec<String>, _>(row, idx)
-                .map(|vec| Value::Array(vec.into_iter().map(Value::String).collect()))
-                .map_err(|e| Error::row_decode(e, "Failed to decode TEXT[]")),
-            PgArrayElem::Geometry => sqlx::Row::try_get_unchecked::<Vec<String>, _>(row, idx)
-                .map(|vec| Value::Array(vec.into_iter().map(Value::Geometry).collect()))
-                .map_err(|e| Error::row_decode(e, "Failed to decode GEOMETRY[]")),
-            PgArrayElem::Geography => sqlx::Row::try_get_unchecked::<Vec<String>, _>(row, idx)
-                .map(|vec| Value::Array(vec.into_iter().map(Value::Geography).collect()))
-                .map_err(|e| Error::row_decode(e, "Failed to decode GEOGRAPHY[]")),
-            PgArrayElem::Hstore => sqlx::Row::try_get_unchecked::<Vec<PgHstore>, _>(row, idx)
-                .map(|vec| {
-                    Value::Array(vec.into_iter().map(|item| Value::Hstore(item.0)).collect())
-                })
-                .map_err(|e| Error::row_decode(e, "Failed to decode HSTORE[]")),
-            PgArrayElem::Int2 => sqlx::Row::try_get_unchecked::<Vec<i16>, _>(row, idx)
-                .map(|vec| {
-                    Value::Array(
-                        vec.into_iter()
-                            .map(|item| Value::I32(item as i32))
-                            .collect(),
-                    )
-                })
-                .map_err(|e| Error::row_decode(e, "Failed to decode SMALLINT[]")),
-            PgArrayElem::Int4 => sqlx::Row::try_get_unchecked::<Vec<i32>, _>(row, idx)
-                .map(|vec| Value::Array(vec.into_iter().map(Value::I32).collect()))
-                .map_err(|e| Error::row_decode(e, "Failed to decode INT[]")),
-            PgArrayElem::Int8 => sqlx::Row::try_get_unchecked::<Vec<i64>, _>(row, idx)
-                .map(|vec| Value::Array(vec.into_iter().map(Value::I64).collect()))
-                .map_err(|e| Error::row_decode(e, "Failed to decode BIGINT[]")),
-            PgArrayElem::Float4 => sqlx::Row::try_get_unchecked::<Vec<f32>, _>(row, idx)
-                .map(|vec| Value::Array(vec.into_iter().map(Value::F32).collect()))
-                .map_err(|e| Error::row_decode(e, "Failed to decode REAL[]")),
-            PgArrayElem::Float8 => sqlx::Row::try_get_unchecked::<Vec<f64>, _>(row, idx)
-                .map(|vec| Value::Array(vec.into_iter().map(Value::F64).collect()))
-                .map_err(|e| Error::row_decode(e, "Failed to decode FLOAT[]")),
-            PgArrayElem::Bool => sqlx::Row::try_get_unchecked::<Vec<bool>, _>(row, idx)
-                .map(|vec| Value::Array(vec.into_iter().map(Value::Bool).collect()))
-                .map_err(|e| Error::row_decode(e, "Failed to decode BOOL[]")),
-            PgArrayElem::Numeric => sqlx::Row::try_get_unchecked::<Vec<PgNumericText>, _>(row, idx)
-                .map_err(|e| Error::row_decode(e, "Failed to decode NUMERIC[]"))
-                .and_then(|numbers| {
-                    numbers
-                        .into_iter()
-                        .map(PgNumericText::into_value)
-                        .collect::<std::result::Result<_, _>>()
-                        .map(Value::Array)
-                        .map_err(|message| {
-                            Error::row_decode_msg(format!("Failed to decode NUMERIC[]: {message}"))
-                        })
-                }),
-            PgArrayElem::Uuid => sqlx::Row::try_get_unchecked::<Vec<Uuid>, _>(row, idx)
-                .map(|vec| Value::Array(vec.into_iter().map(Value::Uuid).collect()))
-                .map_err(|e| Error::row_decode(e, "Failed to decode UUID[]")),
+                            .map(|number| number.map_or(Ok(Value::Null), PgNumericText::into_value))
+                            .collect::<std::result::Result<_, _>>()
+                            .map(Value::Array)
+                            .map_err(|message| {
+                                Error::row_decode_msg(format!(
+                                    "Failed to decode NUMERIC[]: {message}"
+                                ))
+                            })
+                    })
+            }
+            PgArrayElem::Uuid => decode_array(row, idx, "Failed to decode UUID[]", Value::Uuid),
             PgArrayElem::Timestamp => {
-                sqlx::Row::try_get_unchecked::<Vec<time::PrimitiveDateTime>, _>(row, idx)
-                    .map(|vec| Value::Array(vec.into_iter().map(Value::DateTime).collect()))
-                    .map_err(|e| Error::row_decode(e, "Failed to decode TIMESTAMP[]"))
+                decode_array(row, idx, "Failed to decode TIMESTAMP[]", Value::DateTime)
             }
-            PgArrayElem::TimestampTz => {
-                sqlx::Row::try_get_unchecked::<Vec<time::OffsetDateTime>, _>(row, idx)
-                    .map(|vec| Value::Array(vec.into_iter().map(Value::DateTimeTz).collect()))
-                    .map_err(|e| Error::row_decode(e, "Failed to decode TIMESTAMPTZ[]"))
-            }
+            PgArrayElem::TimestampTz => decode_array(
+                row,
+                idx,
+                "Failed to decode TIMESTAMPTZ[]",
+                Value::DateTimeTz,
+            ),
             PgArrayElem::Date => {
                 decode_array::<time::Date, _>(row, idx, "Failed to decode DATE[]", Value::Date)
             }

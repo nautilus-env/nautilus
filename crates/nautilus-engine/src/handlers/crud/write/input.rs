@@ -151,6 +151,12 @@ fn list_push_assignment(field: &FieldIr, operand: &JsonValue) -> Result<Assignme
             field.logical_name
         )));
     }
+    if operand.is_null() {
+        return Err(ProtocolError::InvalidParams(format!(
+            "'push' on list field '{}' takes elements of the list, got null",
+            field.logical_name
+        )));
+    }
     let elements = match operand {
         JsonValue::Array(elements) => elements.as_slice(),
         single => std::slice::from_ref(single),
@@ -462,16 +468,7 @@ pub(super) fn convert_field_input(
         {
             return items
                 .iter()
-                .enumerate()
-                .map(|(index, item)| {
-                    if item.is_null() {
-                        return Err(ProtocolError::InvalidParams(format!(
-                            "List field '{}' does not accept NULL at index {}",
-                            field.logical_name, index
-                        )));
-                    }
-                    crate::conversion::json_to_value_composite(item, composite)
-                })
+                .map(|item| crate::conversion::json_to_value_composite(item, composite))
                 .collect::<Result<_, _>>()
                 .map(Value::Array);
         }
@@ -507,7 +504,18 @@ pub(super) fn convert_field_input(
     {
         return items
             .iter()
-            .map(|item| json_to_value_field(item, &field.field_type))
+            .map(|item| {
+                if !item.is_null()
+                    && matches!(
+                        field.field_type,
+                        ResolvedFieldType::Scalar(ScalarType::Json | ScalarType::Jsonb)
+                    )
+                {
+                    Ok(Value::Json(item.clone()))
+                } else {
+                    json_to_value_field(item, &field.field_type)
+                }
+            })
             .collect::<Result<_, _>>()
             .map(Value::Array);
     }

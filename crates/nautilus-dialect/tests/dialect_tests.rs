@@ -179,7 +179,7 @@ fn check_case_insensitive_where(h: &Harness) {
         .and(Expr::lower(Expr::qualified_column("users", "name")).in_list(names));
     let select = Select::from_table("users").filter(filter).build().unwrap();
     let sql = h.dialect.render_select(&select).unwrap();
-    let escape = if h.name == "mysql" { r"'\\'" } else { r"'\'" };
+    let escape = if h.name == "mysql" { "X'5C'" } else { r"'\'" };
     let list: Vec<String> = (2..12).map(|n| format!("LOWER({})", (h.p)(n))).collect();
     assert_eq!(
         sql.text,

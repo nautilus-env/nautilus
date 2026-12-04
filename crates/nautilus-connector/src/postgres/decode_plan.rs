@@ -31,6 +31,7 @@ pub(super) enum PgColumnDecode {
     Float4,
     Float8,
     Text,
+    Bpchar,
     Ltree,
     Geometry,
     Geography,
@@ -56,6 +57,8 @@ pub(super) enum PgColumnDecode {
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum PgArrayElem {
     Text,
+    Bytes,
+    Json,
     Ltree,
     Geometry,
     Geography,
@@ -113,6 +116,9 @@ pub(super) fn plan_column(type_info: &PgTypeInfo) -> PgColumnDecode {
 }
 
 fn plan_column_by_name(type_name: &str) -> PgColumnDecode {
+    if matches_pg_type(type_name, &["BPCHAR", "CHAR"]) {
+        return PgColumnDecode::Bpchar;
+    }
     match classify_pg_type(type_name) {
         PgTypeKind::Bool => PgColumnDecode::Bool,
         PgTypeKind::Int2 => PgColumnDecode::Int2,
@@ -156,6 +162,10 @@ fn plan_array_elem(element_type: &str) -> PgArrayElem {
         PgArrayElem::Geography
     } else if pg_type_is(element_type, "HSTORE") {
         PgArrayElem::Hstore
+    } else if pg_type_is(element_type, "BYTEA") {
+        PgArrayElem::Bytes
+    } else if matches_pg_type(element_type, &["JSON", "JSONB"]) {
+        PgArrayElem::Json
     } else if pg_type_is(element_type, "INT2") {
         PgArrayElem::Int2
     } else if matches_pg_type(element_type, &["INT4", "SERIAL"]) {

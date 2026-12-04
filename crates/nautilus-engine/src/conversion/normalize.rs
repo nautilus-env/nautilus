@@ -206,6 +206,7 @@ fn normalize_int_value(column: &str, index: usize, value: Value) -> Result<Value
 fn normalize_float_value(column: &str, index: usize, value: Value) -> Result<Value, ProtocolError> {
     match value {
         Value::F64(_) => Ok(value),
+        Value::F32(n) => Ok(Value::F64(f64::from(n))),
         Value::I32(n) => Ok(Value::F64(f64::from(n))),
         Value::I64(n) => Ok(Value::F64(n as f64)),
         Value::Decimal(d) => d

@@ -16,7 +16,7 @@ impl Value {
     /// and generated raw-query helpers.
     pub fn to_json_plain(&self) -> serde_json::Value {
         match self {
-            Value::Null => serde_json::Value::Null,
+            Value::Null | Value::TypedNull(_) => serde_json::Value::Null,
             Value::Bool(v) => serde_json::Value::Bool(*v),
             Value::I32(v) => serde_json::Value::Number((*v).into()),
             Value::I64(v) => serde_json::Value::Number((*v).into()),
@@ -129,7 +129,7 @@ impl Serialize for PlainValueRef<'_> {
         S: Serializer,
     {
         match self.0 {
-            Value::Null => serializer.serialize_unit(),
+            Value::Null | Value::TypedNull(_) => serializer.serialize_unit(),
             Value::Bool(v) => serializer.serialize_bool(*v),
             Value::I32(v) => serializer.serialize_i32(*v),
             Value::I64(v) => serializer.serialize_i64(*v),

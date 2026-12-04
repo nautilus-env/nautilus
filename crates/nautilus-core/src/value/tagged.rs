@@ -9,13 +9,15 @@ use super::scalar_text::{
     Base64String, DateTimeString, DisplayString, format_datetime, format_datetime_tz,
 };
 use super::{
-    Interval, Value, parse_date, parse_datetime, parse_datetime_tz, parse_decimal, parse_time,
+    Interval, NullType, Value, parse_date, parse_datetime, parse_datetime_tz, parse_decimal,
+    parse_time,
 };
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "value", rename_all = "snake_case")]
 enum SerdeValue {
     Null,
+    TypedNull(NullType),
     Bool(bool),
     I32(i32),
     I64(i64),
@@ -64,6 +66,7 @@ impl From<&Value> for SerdeValue {
     fn from(value: &Value) -> Self {
         match value {
             Value::Null => SerdeValue::Null,
+            Value::TypedNull(kind) => SerdeValue::TypedNull(*kind),
             Value::Bool(v) => SerdeValue::Bool(*v),
             Value::I32(v) => SerdeValue::I32(*v),
             Value::I64(v) => SerdeValue::I64(*v),
@@ -116,6 +119,7 @@ impl TryFrom<SerdeValue> for Value {
     fn try_from(value: SerdeValue) -> std::result::Result<Self, Self::Error> {
         match value {
             SerdeValue::Null => Ok(Value::Null),
+            SerdeValue::TypedNull(kind) => Ok(Value::TypedNull(kind)),
             SerdeValue::Bool(v) => Ok(Value::Bool(v)),
             SerdeValue::I32(v) => Ok(Value::I32(v)),
             SerdeValue::I64(v) => Ok(Value::I64(v)),
@@ -183,6 +187,7 @@ impl TryFrom<SerdeValue> for Value {
 #[serde(tag = "type", content = "value", rename_all = "snake_case")]
 enum SerdeValueRef<'a> {
     Null,
+    TypedNull(NullType),
     Bool(bool),
     I32(i32),
     I64(i64),
@@ -229,6 +234,7 @@ impl<'a> From<&'a Value> for SerdeValueRef<'a> {
     fn from(value: &'a Value) -> Self {
         match value {
             Value::Null => SerdeValueRef::Null,
+            Value::TypedNull(kind) => SerdeValueRef::TypedNull(*kind),
             Value::Bool(v) => SerdeValueRef::Bool(*v),
             Value::I32(v) => SerdeValueRef::I32(*v),
             Value::I64(v) => SerdeValueRef::I64(*v),

@@ -417,15 +417,22 @@ fn render_expr_owned(ctx: &mut RenderContext, expr: &mut Expr) {
                 ctx.sql.push(' ');
                 render_expr_owned(ctx, right.as_mut());
                 if matches!(*op, BinaryOp::LikeEscape) {
-                    // MySQL parses backslash escapes inside string literals, so
-                    // the escape character itself has to be doubled here.
-                    ctx.sql.push_str(" ESCAPE '\\\\'");
+                    // A hex literal keeps the escape character in either SQL mode.
+                    ctx.sql.push_str(" ESCAPE X'5C'");
                 }
                 ctx.sql.push(')');
             }
         }
         Expr::FunctionCall { name, args } => {
             match (name.as_str(), args.as_mut_slice()) {
+                (nautilus_core::expr::JSON_EQUAL_FUNCTION, [left, right]) => {
+                    ctx.sql.push('(');
+                    render_expr_owned(ctx, left);
+                    ctx.sql.push_str(" = JSON_EXTRACT(");
+                    render_expr_owned(ctx, right);
+                    ctx.sql.push_str(", '$'))");
+                    return;
+                }
                 (nautilus_core::expr::LIST_LENGTH_FUNCTION, [list]) => {
                     ctx.sql.push_str("COALESCE(JSON_LENGTH(");
                     render_expr_owned(ctx, list);

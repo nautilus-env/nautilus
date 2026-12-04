@@ -9,7 +9,8 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use uuid::Uuid;
 
 use nautilus_core::{
-    Interval, Value, parse_date, parse_datetime, parse_datetime_tz, parse_decimal, parse_time,
+    Interval, NullType, Value, parse_date, parse_datetime, parse_datetime_tz, parse_decimal,
+    parse_time,
 };
 use nautilus_protocol::{ProtocolError, RawParamType};
 use nautilus_schema::ir::{ResolvedFieldType, ScalarType};
@@ -62,10 +63,26 @@ pub(crate) fn raw_param_value(
         return json_to_value(json);
     };
     match json {
-        serde_json::Value::Null => Ok(Value::Null),
+        serde_json::Value::Null => Ok(Value::TypedNull(match param_type {
+            RawParamType::BigInt => NullType::BigInt,
+            RawParamType::Bytes => NullType::Bytes,
+            RawParamType::Date => NullType::Date,
+            RawParamType::DateTime => NullType::DateTime,
+            RawParamType::DateTimeTz => NullType::DateTimeTz,
+            RawParamType::Decimal => NullType::Decimal,
+            RawParamType::Interval => NullType::Interval,
+            RawParamType::Time => NullType::Time,
+            RawParamType::Uuid => NullType::Uuid,
+        })),
         serde_json::Value::Array(items) => items
             .iter()
-            .map(|item| raw_param_value(item, Some(param_type)))
+            .map(|item| {
+                if item.is_null() {
+                    Ok(Value::Null)
+                } else {
+                    raw_param_value(item, Some(param_type))
+                }
+            })
             .collect::<Result<_, _>>()
             .map(Value::Array),
         _ => raw_param_scalar(json, param_type),
@@ -262,7 +279,8 @@ fn text_value(
     let type_name = match scalar {
         ScalarType::Citext => Some("citext"),
         ScalarType::Ltree => Some("ltree"),
-        ScalarType::String | ScalarType::Char { .. } | ScalarType::VarChar { .. } => None,
+        ScalarType::Char { .. } => Some("bpchar"),
+        ScalarType::String | ScalarType::VarChar { .. } => None,
         _ => return None,
     };
     Some(match json {
@@ -606,10 +624,9 @@ pub(crate) fn list_element_values(
     operator: &str,
     field_name: &str,
 ) -> Result<Vec<Value>, ProtocolError> {
-    if let Some(element) = elements
-        .iter()
-        .find(|element| element.is_null() || element.is_array() || element.is_object())
-    {
+    if let Some(element) = elements.iter().find(|element| {
+        (element.is_null() && operator != "push") || element.is_array() || element.is_object()
+    }) {
         return Err(ProtocolError::InvalidParams(format!(
             "'{operator}' on list field '{field_name}' takes elements of the list, got {element}"
         )));

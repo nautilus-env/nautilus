@@ -36,7 +36,7 @@ pub(in crate::handlers::crud) async fn prepare_parent_data(
     }
 
     Ok((
-        plan.scalar_data_with(patch.assignments),
+        plan.scalar_data_with(model, patch.assignments)?,
         DeferredDeletes(patch.deferred),
     ))
 }

@@ -505,6 +505,6 @@ fn test_empty_where_object() {
         "where": {}
     });
 
-    let result = QueryArgs::parse(Some(args));
-    assert!(result.is_err());
+    let query_args = QueryArgs::parse(Some(args)).unwrap();
+    assert!(query_args.filter.is_some());
 }

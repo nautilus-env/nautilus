@@ -1012,7 +1012,7 @@ fn insensitive_mode_folds_both_sides_of_every_text_operator() {
             json!({ "endsWith": ".IO" }),
             email().like_escape(folded("%.IO")),
         ),
-        (json!({ "like": "A_%" }), email().like(folded("A_%"))),
+        (json!({ "like": "A_%" }), email().like_escape(folded("A_%"))),
         (
             json!({ "in": ["A", "b"] }),
             email().in_list(vec![folded("A"), folded("b")]),
@@ -1127,8 +1127,9 @@ fn insensitive_mode_reaches_relation_filters_and_having() {
     let ir = parse_ir(CASE_SCHEMA);
     let user = &ir.models["User"];
     let logical_to_db = crate::metadata::build_logical_to_db_map(user);
-    let having =
-        |having: serde_json::Value| super::ordering::parse_having(&having, user, &logical_to_db);
+    let having = |having: serde_json::Value| {
+        super::ordering::parse_having(&having, user, &logical_to_db, &["email".to_string()])
+    };
     having(json!({ "_max": { "email": { "startsWith": "a", "mode": "insensitive" } } }))
         .expect("the _max of a String field is text");
     having(json!({ "email": { "_min": { "gt": "a", "mode": "insensitive" } } }))

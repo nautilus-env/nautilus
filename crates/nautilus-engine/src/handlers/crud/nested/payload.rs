@@ -6,6 +6,7 @@
 //! operations themselves work with the filters and `data` objects these
 //! functions hand back.
 use nautilus_protocol::ProtocolError;
+use nautilus_schema::ir::ModelIr;
 use serde_json::{Map as JsonMap, Value as JsonValue};
 
 /// The rows of a nested `createMany`, `{ "data": [...] }`.
@@ -91,6 +92,7 @@ pub(super) fn child_filters(
 
 /// The `data` of a created child, with the columns pointing it at the parent.
 pub(super) fn merge_link(
+    model: &ModelIr,
     item: &JsonValue,
     link: &JsonValue,
     field_name: &str,
@@ -106,11 +108,33 @@ pub(super) fn merge_link(
         .clone();
 
     if let Some(link) = link.as_object() {
-        for (key, value) in link {
-            data.insert(key.clone(), value.clone());
-        }
+        insert_foreign_keys(model, &mut data, link.clone())?;
     }
     Ok(JsonValue::Object(data))
+}
+
+pub(super) fn insert_foreign_keys(
+    model: &ModelIr,
+    data: &mut JsonMap<String, JsonValue>,
+    keys: JsonMap<String, JsonValue>,
+) -> Result<(), ProtocolError> {
+    for (key, value) in keys {
+        let explicit = data.iter().find(|(input, _)| {
+            crate::metadata::resolve_scalar_field(model, input)
+                .is_some_and(|field| field.logical_name == key)
+        });
+        if let Some((_, explicit)) = explicit {
+            if explicit != &value {
+                return Err(ProtocolError::InvalidParams(format!(
+                    "Field '{}.{}' conflicts with a nested relation write",
+                    model.logical_name, key
+                )));
+            }
+        } else {
+            data.insert(key, value);
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

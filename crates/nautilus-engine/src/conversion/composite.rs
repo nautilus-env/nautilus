@@ -126,6 +126,25 @@ fn composite_field_to_json(raw: Option<&str>, field: &CompositeFieldIr) -> serde
             "f" | "false" | "FALSE" | "0" => serde_json::Value::Bool(false),
             other => serde_json::Value::String(other.to_string()),
         },
+        ResolvedFieldType::Scalar(ScalarType::DateTime) => nautilus_core::parse_datetime(raw)
+            .map(|value| Value::DateTime(value).to_json_plain())
+            .unwrap_or_else(|| serde_json::Value::String(raw.to_string())),
+        ResolvedFieldType::Scalar(ScalarType::DateTimeTz) => {
+            let has_hour_only_offset = raw.len() >= 3 && {
+                let offset = &raw.as_bytes()[raw.len() - 3..];
+                matches!(offset[0], b'+' | b'-') && offset[1..].iter().all(u8::is_ascii_digit)
+            };
+            let expanded;
+            let raw = if has_hour_only_offset {
+                expanded = format!("{raw}:00");
+                &expanded
+            } else {
+                raw
+            };
+            nautilus_core::parse_datetime_tz(raw)
+                .map(|value| Value::DateTimeTz(value).to_json_plain())
+                .unwrap_or_else(|| serde_json::Value::String(raw.to_string()))
+        }
         _ => serde_json::Value::String(raw.to_string()),
     }
 }

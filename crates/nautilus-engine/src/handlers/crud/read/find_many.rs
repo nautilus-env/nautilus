@@ -155,6 +155,7 @@ pub(in crate::handlers) async fn handle_find_many(
 ) -> Result<ResultJson, ProtocolError> {
     let params: FindManyParams = parse_params(&request, "findMany")?;
     let request_id = request.id;
+    let sender = sender.filter(|_| request_id.is_some());
 
     if params.chunk_size == Some(0) {
         return Err(ProtocolError::InvalidParams(

@@ -288,8 +288,17 @@ impl RenderContext {
         // An empty array has no element to take a type from, and bound as
         // `text[]` PostgreSQL assigns it to no other array column. The untyped
         // literal takes the type of the column or operand it meets instead.
-        if matches!(value, Value::Array(items) if items.is_empty()) {
-            self.sql.push_str("'{}'");
+        if let Value::Array(items) = value
+            && items.iter().all(|item| matches!(item, Value::Null))
+        {
+            self.sql.push_str("'{");
+            for (index, _) in items.iter().enumerate() {
+                if index > 0 {
+                    self.sql.push(',');
+                }
+                self.sql.push_str("NULL");
+            }
+            self.sql.push_str("}'");
             return;
         }
         self.push_param(std::mem::replace(value, Value::Null));
@@ -396,6 +405,14 @@ fn render_expr_owned(ctx: &mut RenderContext, expr: &mut Expr) {
         }
         Expr::FunctionCall { name, args } => {
             match (name.as_str(), args.as_mut_slice()) {
+                (nautilus_core::expr::JSON_EQUAL_FUNCTION, [left, right]) => {
+                    ctx.sql.push_str("((");
+                    render_expr_owned(ctx, left);
+                    ctx.sql.push_str(")::jsonb = (");
+                    render_expr_owned(ctx, right);
+                    ctx.sql.push_str(")::jsonb)");
+                    return;
+                }
                 (nautilus_core::expr::LIST_LENGTH_FUNCTION, [list]) => {
                     // `cardinality`, not `array_length(list, 1)`, which is
                     // NULL for an empty array.
@@ -538,10 +555,10 @@ fn postgres_param_cast(value: &Value) -> Option<ParamCast> {
 /// Enum labels, extension values and composite literals bind as `text[]`.
 /// A homogeneous list needs a cast to the array of its named type.
 fn homogeneous_text_array_type(items: &[Value]) -> Option<String> {
-    let first = items.first()?;
+    let mut non_null = items.iter().filter(|item| !matches!(item, Value::Null));
+    let first = non_null.next()?;
     if let Some((_, type_name)) = first.enum_binding() {
-        return items
-            .iter()
+        return non_null
             .all(|item| {
                 item.enum_binding()
                     .is_some_and(|(_, other)| other == type_name)
@@ -552,8 +569,7 @@ fn homogeneous_text_array_type(items: &[Value]) -> Option<String> {
         Value::Extension { type_name, .. } | Value::Composite { type_name, .. } => type_name,
         _ => return None,
     };
-    items
-        .iter()
+    non_null
         .all(|item| match (first, item) {
             (
                 Value::Extension { .. },
@@ -645,14 +661,16 @@ fn same_element_type(first: &Value, item: &Value) -> bool {
 fn is_homogeneous_geometry_array(value: &Value) -> bool {
     matches!(
         value,
-        Value::Array(items) if !items.is_empty() && items.iter().all(|item| matches!(item, Value::Geometry(_)))
+        Value::Array(items) if items.iter().any(|item| matches!(item, Value::Geometry(_)))
+            && items.iter().all(|item| matches!(item, Value::Geometry(_) | Value::Null))
     )
 }
 
 fn is_homogeneous_geography_array(value: &Value) -> bool {
     matches!(
         value,
-        Value::Array(items) if !items.is_empty() && items.iter().all(|item| matches!(item, Value::Geography(_)))
+        Value::Array(items) if items.iter().any(|item| matches!(item, Value::Geography(_)))
+            && items.iter().all(|item| matches!(item, Value::Geography(_) | Value::Null))
     )
 }
 
@@ -1425,12 +1443,14 @@ mod tests {
                     type_name: type_name.into(),
                 },
                 Value::String("top.d".into()),
-                Value::Null,
             ] {
                 assert!(
                     postgres_param_cast(&Value::Array(vec![extension("top.c"), other])).is_none()
                 );
             }
+            assert!(
+                postgres_param_cast(&Value::Array(vec![Value::Null, extension("top.c")])).is_some()
+            );
         }
         assert!(postgres_param_cast(&Value::Array(vec![])).is_none());
     }

@@ -9,6 +9,7 @@ use nautilus_schema::ir::{FieldIr, ModelIr};
 use serde_json::{Map as JsonMap, Value as JsonValue};
 
 use super::binding::{RelationBinding, RelationSide, binding_for, relation_field};
+use super::payload::insert_foreign_keys;
 use crate::state::EngineState;
 
 /// The operations that create or attach a related row, legal on any write.
@@ -59,12 +60,14 @@ impl NestedPlan<'_> {
     }
 
     /// The column entries plus the foreign keys the owning-side writes resolved.
-    pub(super) fn scalar_data_with(&self, assignments: JsonMap<String, JsonValue>) -> JsonValue {
+    pub(super) fn scalar_data_with(
+        &self,
+        model: &ModelIr,
+        assignments: JsonMap<String, JsonValue>,
+    ) -> Result<JsonValue, ProtocolError> {
         let mut data = self.scalar_data.clone();
-        for (key, value) in assignments {
-            data.insert(key, value);
-        }
-        JsonValue::Object(data)
+        insert_foreign_keys(model, &mut data, assignments)?;
+        Ok(JsonValue::Object(data))
     }
 }
 

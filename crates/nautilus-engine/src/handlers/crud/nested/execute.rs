@@ -90,7 +90,7 @@ pub(super) async fn find_related(
     select_one_related(state, target, &filter, tx).await
 }
 
-async fn select_one_related(
+pub(super) async fn select_one_related(
     state: &EngineState,
     target: &ModelIr,
     filter: &JsonValue,

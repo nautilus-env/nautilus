@@ -8,7 +8,7 @@ use nautilus_core::Value;
 /// The function is recursive so nested arrays are handled correctly.
 pub(crate) fn value_to_json(v: &Value) -> serde_json::Value {
     match v {
-        Value::Null => serde_json::Value::Null,
+        Value::Null | Value::TypedNull(_) => serde_json::Value::Null,
         Value::Bool(b) => serde_json::Value::Bool(*b),
         Value::I32(i) => serde_json::Value::Number((*i).into()),
         Value::I64(i) => serde_json::Value::Number((*i).into()),

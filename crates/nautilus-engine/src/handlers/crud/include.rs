@@ -59,31 +59,43 @@ fn child_join_column(rel_info: &RelationInfo) -> ColumnMarker {
     }
 }
 
-/// Whether the parent keys bind as `I32` against the child column they are
-/// compared with, as a filter on that `Int` or `SmallInt` field binds them.
-///
-/// PostgreSQL decodes every integer column as `I64`, and sqlx prepares a
-/// statement once per SQL text with the parameter types of its first
-/// execution: a child query and a `findMany` that filters the same column
-/// with the same text must bind the same type, or the later one is refused.
-/// Keys matched through a join table stay as decoded, since only include
-/// queries filter on its columns.
-fn binds_keys_as_i32(target_model: &ModelIr, rel_info: &RelationInfo, child_column: &str) -> bool {
-    rel_info.via.is_none()
-        && target_model.fields.iter().any(|field| {
-            field.db_name == child_column
-                && matches!(
-                    field.field_type,
-                    ResolvedFieldType::Scalar(ScalarType::Int | ScalarType::SmallInt)
-                )
-        })
+/// Resolve the child-side type, including the column of an implicit join table.
+fn key_scalar_type<'a>(
+    state: &'a EngineState,
+    target_model: &'a ModelIr,
+    rel_info: &RelationInfo,
+    child_column: &str,
+) -> Option<&'a ScalarType> {
+    let (model, column) = if let Some(via) = &rel_info.via {
+        let join = state.models().values().find(|model| {
+            model.is_join_table && crate::metadata::model_table(model) == via.table
+        })?;
+        (join, via.parent_column.as_str())
+    } else {
+        (target_model, child_column)
+    };
+    match &model
+        .scalar_fields()
+        .find(|field| field.db_name == column)?
+        .field_type
+    {
+        ResolvedFieldType::Scalar(scalar) => Some(scalar),
+        _ => None,
+    }
 }
 
-/// A parent key as the child query binds it; see [`binds_keys_as_i32`].
-fn bound_key(key: &Value, as_i32: bool) -> Value {
-    match key {
-        Value::I64(key) if as_i32 => i32::try_from(*key).map_or(Value::I64(*key), Value::I32),
-        key => key.clone(),
+/// Match the parameter type of a filter on the child column. PostgreSQL
+/// decodes all integers as I64, and CHAR arrays need their own element type.
+fn bound_key(key: &Value, scalar: Option<&ScalarType>) -> Value {
+    match (key, scalar) {
+        (Value::I64(key), Some(ScalarType::Int | ScalarType::SmallInt)) => {
+            i32::try_from(*key).map_or(Value::I64(*key), Value::I32)
+        }
+        (Value::String(value), Some(ScalarType::Char { .. })) => Value::Extension {
+            value: value.clone(),
+            type_name: "bpchar".to_string(),
+        },
+        (key, _) => key.clone(),
     }
 }
 
@@ -296,7 +308,7 @@ async fn load_relation_include_value(
             Some(Value::Null) | None => return Ok(None),
             Some(value) => bound_key(
                 value,
-                binds_keys_as_i32(target_model, rel_info, child_column),
+                key_scalar_type(state, target_model, rel_info, child_column),
             ),
         };
         let child_key = if rel_info.via.is_some() {
@@ -371,7 +383,7 @@ async fn batch_load_relation_include(
     };
 
     let target_model = relation_target(state, rel_info)?;
-    let keys_as_i32 = binds_keys_as_i32(target_model, rel_info, &rel_info.fk_db);
+    let key_type = key_scalar_type(state, target_model, rel_info, &rel_info.fk_db);
     let parent_join = parent_join_column(rel_info, &rel_info.pk_db);
     let parent_position = column_position(parent_rows.first(), &parent_join);
 
@@ -385,7 +397,7 @@ async fn batch_load_relation_include(
             Some(value) => {
                 let key = group_key(value);
                 if seen.insert(key.clone()) {
-                    unique_values.push(bound_key(value, keys_as_i32));
+                    unique_values.push(bound_key(value, key_type));
                 }
                 row_keys.push(Some(key));
             }

@@ -4,7 +4,7 @@
 //! values PostgreSQL has no sqlx type for — vectors and composites — are bound
 //! as the literal text the server parses back.
 
-use nautilus_core::Value;
+use nautilus_core::{NullType, Value};
 use sqlx::postgres::types::{PgHstore, PgInterval};
 
 use super::numeric::PgNumericText;
@@ -13,42 +13,39 @@ use crate::error::{ConnectorError as Error, Result};
 
 #[derive(Debug, Clone, PartialEq)]
 enum PgArrayBinding {
-    Strings(Vec<String>),
-    Hstores(Vec<PgHstore>),
-    Geometries(Vec<String>),
-    Geographies(Vec<String>),
-    I32s(Vec<i32>),
-    I64s(Vec<i64>),
-    F64s(Vec<f64>),
-    F32s(Vec<f32>),
-    Bools(Vec<bool>),
-    Decimals(Vec<rust_decimal::Decimal>),
-    Numerics(Vec<PgNumericText>),
-    Uuids(Vec<uuid::Uuid>),
-    DateTimes(Vec<time::PrimitiveDateTime>),
-    DateTimeTzs(Vec<time::OffsetDateTime>),
-    Dates(Vec<time::Date>),
-    Times(Vec<time::Time>),
-    Intervals(Vec<PgInterval>),
+    Strings(Vec<Option<String>>),
+    Bytes(Vec<Option<Vec<u8>>>),
+    Json(Vec<Option<serde_json::Value>>),
+    Hstores(Vec<Option<PgHstore>>),
+    Geometries(Vec<Option<String>>),
+    Geographies(Vec<Option<String>>),
+    I32s(Vec<Option<i32>>),
+    I64s(Vec<Option<i64>>),
+    F64s(Vec<Option<f64>>),
+    F32s(Vec<Option<f32>>),
+    Bools(Vec<Option<bool>>),
+    Decimals(Vec<Option<rust_decimal::Decimal>>),
+    Numerics(Vec<Option<PgNumericText>>),
+    Uuids(Vec<Option<uuid::Uuid>>),
+    DateTimes(Vec<Option<time::PrimitiveDateTime>>),
+    DateTimeTzs(Vec<Option<time::OffsetDateTime>>),
+    Dates(Vec<Option<time::Date>>),
+    Times(Vec<Option<time::Time>>),
+    Intervals(Vec<Option<PgInterval>>),
 }
 
 /// Collect a homogeneous slice of [`Value`]s into a typed vector for array binding.
 ///
 /// Matches every element against `Value::$variant`, applying `$elem => $map` to
-/// extract the bound element. A `Value::Null` element, or any element of a
-/// different variant, produces a descriptive `expected $expected` error.
+/// extract the bound element. Nulls keep their position, and any element of
+/// a different type produces a descriptive `expected $expected` error.
 macro_rules! collect_pg_array {
     ($items:expr, $variant:ident, $elem:pat => $map:expr, $expected:literal) => {{
         let mut values = Vec::with_capacity($items.len());
         for (idx, item) in $items.iter().enumerate() {
             match item {
-                Value::$variant($elem) => values.push($map),
-                Value::Null => {
-                    return Err(Error::database_msg(format!(
-                        "PostgreSQL typed array binding does not support NULL element at index {}",
-                        idx
-                    )));
-                }
+                Value::$variant($elem) => values.push(Some($map)),
+                Value::Null => values.push(None),
                 other => {
                     return Err(Error::database_msg(format!(
                         "PostgreSQL array element at index {} has type {:?}; expected {}",
@@ -62,13 +59,19 @@ macro_rules! collect_pg_array {
 }
 
 fn bindable_pg_array(items: &[Value]) -> Result<Option<PgArrayBinding>> {
-    let Some(first) = items.first() else {
-        return Ok(Some(PgArrayBinding::Strings(Vec::new())));
+    let Some(first) = items.iter().find(|item| !matches!(item, Value::Null)) else {
+        return Ok(Some(PgArrayBinding::Strings(vec![None; items.len()])));
     };
 
     let binding = match first {
         Value::String(_) => {
             PgArrayBinding::Strings(collect_pg_array!(items, String, v => v.clone(), "String"))
+        }
+        Value::Bytes(_) => {
+            PgArrayBinding::Bytes(collect_pg_array!(items, Bytes, v => v.clone(), "Bytes"))
+        }
+        Value::Json(_) => {
+            PgArrayBinding::Json(collect_pg_array!(items, Json, v => v.clone(), "Json"))
         }
         // Extension values and enum labels bind as text; the dialect casts a
         // homogeneous array to its named element type's array.
@@ -81,7 +84,10 @@ fn bindable_pg_array(items: &[Value]) -> Result<Option<PgArrayBinding>> {
                 .iter()
                 .enumerate()
                 .map(|(index, item)| match item {
-                    Value::Composite { fields, .. } => encode_pg_composite_literal(fields),
+                    Value::Composite { fields, .. } => {
+                        encode_pg_composite_literal(fields).map(Some)
+                    }
+                    Value::Null => Ok(None),
                     _ => Err(Error::database_msg(format!(
                         "PostgreSQL array element at index {index} must be a composite"
                     ))),
@@ -124,7 +130,10 @@ fn bindable_pg_array(items: &[Value]) -> Result<Option<PgArrayBinding>> {
 /// Decimals bind as `numeric[]`: natively while every element is a
 /// [`Value::Decimal`], and as exact text once one is a [`Value::WideDecimal`].
 fn collect_pg_decimal_array(items: &[Value]) -> Result<PgArrayBinding> {
-    if items.iter().all(|item| matches!(item, Value::Decimal(_))) {
+    if items
+        .iter()
+        .all(|item| matches!(item, Value::Decimal(_) | Value::Null))
+    {
         return Ok(PgArrayBinding::Decimals(
             collect_pg_array!(items, Decimal, v => *v, "Decimal"),
         ));
@@ -132,14 +141,9 @@ fn collect_pg_decimal_array(items: &[Value]) -> Result<PgArrayBinding> {
     let mut values = Vec::with_capacity(items.len());
     for (idx, item) in items.iter().enumerate() {
         match item {
-            Value::Decimal(decimal) => values.push(PgNumericText(decimal.to_string())),
-            Value::WideDecimal(text) => values.push(PgNumericText(text.clone())),
-            Value::Null => {
-                return Err(Error::database_msg(format!(
-                    "PostgreSQL typed array binding does not support NULL element at index {}",
-                    idx
-                )));
-            }
+            Value::Decimal(decimal) => values.push(Some(PgNumericText(decimal.to_string()))),
+            Value::WideDecimal(text) => values.push(Some(PgNumericText(text.clone()))),
+            Value::Null => values.push(None),
             other => {
                 return Err(Error::database_msg(format!(
                     "PostgreSQL array element at index {} has type {:?}; expected Decimal",
@@ -151,17 +155,14 @@ fn collect_pg_decimal_array(items: &[Value]) -> Result<PgArrayBinding> {
     Ok(PgArrayBinding::Numerics(values))
 }
 
-fn collect_pg_extension_array(items: &[Value]) -> Result<Vec<String>> {
+fn collect_pg_extension_array(items: &[Value]) -> Result<Vec<Option<String>>> {
     let mut values = Vec::with_capacity(items.len());
     for (idx, item) in items.iter().enumerate() {
         match item {
-            Value::Extension { value, .. } | Value::String(value) => values.push(value.clone()),
-            Value::Null => {
-                return Err(Error::database_msg(format!(
-                    "PostgreSQL typed array binding does not support NULL element at index {}",
-                    idx
-                )));
+            Value::Extension { value, .. } | Value::String(value) => {
+                values.push(Some(value.clone()))
             }
+            Value::Null => values.push(None),
             other => {
                 return Err(Error::database_msg(format!(
                     "PostgreSQL array element at index {} has type {:?}; expected an extension scalar",
@@ -173,18 +174,13 @@ fn collect_pg_extension_array(items: &[Value]) -> Result<Vec<String>> {
     Ok(values)
 }
 
-fn collect_pg_enum_array(items: &[Value]) -> Result<Vec<String>> {
+fn collect_pg_enum_array(items: &[Value]) -> Result<Vec<Option<String>>> {
     let mut values = Vec::with_capacity(items.len());
     for (idx, item) in items.iter().enumerate() {
         match item {
-            Value::Enum { value, .. } => values.push(value.clone()),
-            Value::MappedEnum(value) => values.push(value.db_label.clone()),
-            Value::Null => {
-                return Err(Error::database_msg(format!(
-                    "PostgreSQL typed array binding does not support NULL element at index {}",
-                    idx
-                )));
-            }
+            Value::Enum { value, .. } => values.push(Some(value.clone())),
+            Value::MappedEnum(value) => values.push(Some(value.db_label.clone())),
+            Value::Null => values.push(None),
             other => {
                 return Err(Error::database_msg(format!(
                     "PostgreSQL array element at index {} has type {:?}; expected Enum",
@@ -208,6 +204,17 @@ pub(crate) fn bind_value(
 ) -> Result<SqlxQuery<sqlx::Postgres>> {
     match value {
         Value::Null => Ok(query.bind(None::<String>)),
+        Value::TypedNull(kind) => Ok(match kind {
+            NullType::BigInt => query.bind(None::<i64>),
+            NullType::Bytes => query.bind(None::<Vec<u8>>),
+            NullType::Date => query.bind(None::<time::Date>),
+            NullType::DateTime => query.bind(None::<time::PrimitiveDateTime>),
+            NullType::DateTimeTz => query.bind(None::<time::OffsetDateTime>),
+            NullType::Decimal => query.bind(None::<rust_decimal::Decimal>),
+            NullType::Interval => query.bind(None::<PgInterval>),
+            NullType::Time => query.bind(None::<time::Time>),
+            NullType::Uuid => query.bind(None::<uuid::Uuid>),
+        }),
         Value::Bool(b) => Ok(query.bind(b)),
         Value::I32(i) => Ok(query.bind(i)),
         Value::I64(i) => Ok(query.bind(i)),
@@ -229,6 +236,8 @@ pub(crate) fn bind_value(
         Value::Json(j) => Ok(query.bind(j.to_string())),
         Value::Array(items) => match bindable_pg_array(items)? {
             Some(PgArrayBinding::Strings(values)) => Ok(query.bind(values)),
+            Some(PgArrayBinding::Bytes(values)) => Ok(query.bind(values)),
+            Some(PgArrayBinding::Json(values)) => Ok(query.bind(values)),
             Some(PgArrayBinding::Hstores(values)) => Ok(query.bind(values)),
             Some(PgArrayBinding::Geometries(values)) => Ok(query.bind(values)),
             Some(PgArrayBinding::Geographies(values)) => Ok(query.bind(values)),
@@ -304,7 +313,7 @@ fn encode_pg_composite_literal(fields: &[Value]) -> Result<String> {
 /// record literal. Returns `None` for NULL fields.
 fn composite_field_text(value: &Value) -> Result<Option<String>> {
     let text = match value {
-        Value::Null => return Ok(None),
+        Value::Null | Value::TypedNull(_) => return Ok(None),
         Value::Bool(b) => if *b { "t" } else { "f" }.to_string(),
         Value::I32(i) => i.to_string(),
         Value::I64(i) => i.to_string(),
@@ -388,16 +397,19 @@ mod tests {
         assert_eq!(
             binding,
             Some(PgArrayBinding::Strings(vec![
-                "a".to_string(),
-                "b".to_string()
+                Some("a".to_string()),
+                Some("b".to_string())
             ]))
         );
     }
 
     #[test]
-    fn bindable_pg_array_rejects_nulls_in_typed_arrays() {
-        let err = bindable_pg_array(&[Value::I32(1), Value::Null]).unwrap_err();
-        assert!(err.to_string().contains("NULL element"));
+    fn bindable_pg_array_keeps_nulls_in_typed_arrays() {
+        let binding = bindable_pg_array(&[Value::Null, Value::I32(1), Value::Null]).unwrap();
+        assert_eq!(
+            binding,
+            Some(PgArrayBinding::I32s(vec![None, Some(1), None]))
+        );
     }
 
     #[test]
@@ -447,14 +459,14 @@ mod tests {
         assert_eq!(
             binding,
             Some(PgArrayBinding::Hstores(vec![
-                PgHstore(std::collections::BTreeMap::from([(
+                Some(PgHstore(std::collections::BTreeMap::from([(
                     "display_name".to_string(),
                     Some("Bob".to_string()),
-                )])),
-                PgHstore(std::collections::BTreeMap::from([(
+                )]))),
+                Some(PgHstore(std::collections::BTreeMap::from([(
                     "nickname".to_string(),
                     None,
-                )])),
+                )]))),
             ]))
         );
     }
@@ -468,7 +480,7 @@ mod tests {
 
     #[test]
     fn bindable_pg_array_falls_back_for_unsupported_types() {
-        let binding = bindable_pg_array(&[Value::Bytes(vec![1, 2])])
+        let binding = bindable_pg_array(&[Value::Array(vec![Value::I32(1)])])
             .expect("unsupported arrays should fall back");
         assert_eq!(binding, None);
     }
@@ -481,15 +493,15 @@ mod tests {
 
         assert_eq!(
             bindable_pg_array(&[Value::Decimal(price)]).unwrap(),
-            Some(PgArrayBinding::Decimals(vec![price]))
+            Some(PgArrayBinding::Decimals(vec![Some(price)]))
         );
         assert_eq!(
             bindable_pg_array(&[Value::Uuid(id)]).unwrap(),
-            Some(PgArrayBinding::Uuids(vec![id]))
+            Some(PgArrayBinding::Uuids(vec![Some(id)]))
         );
         assert_eq!(
             bindable_pg_array(&[Value::DateTime(at)]).unwrap(),
-            Some(PgArrayBinding::DateTimes(vec![at]))
+            Some(PgArrayBinding::DateTimes(vec![Some(at)]))
         );
         let err =
             bindable_pg_array(&[Value::Uuid(id), Value::String("text".to_string())]).unwrap_err();
@@ -508,11 +520,21 @@ mod tests {
             let Some(PgArrayBinding::Numerics(values)) = bindable_pg_array(&items).unwrap() else {
                 panic!("{items:?} should bind as numeric text");
             };
-            let texts: Vec<&str> = values.iter().map(|value| value.0.as_str()).collect();
+            let texts: Vec<&str> = values
+                .iter()
+                .flatten()
+                .map(|value| value.0.as_str())
+                .collect();
             assert!(texts.contains(&"1.50") && texts.contains(&wide.as_str()));
         }
-        let err = bindable_pg_array(&[Value::WideDecimal(wide), Value::Null]).unwrap_err();
-        assert!(err.to_string().contains("NULL element at index 1"));
+        let values = bindable_pg_array(&[Value::WideDecimal(wide.clone()), Value::Null]).unwrap();
+        assert_eq!(
+            values,
+            Some(PgArrayBinding::Numerics(vec![
+                Some(PgNumericText(wide)),
+                None
+            ]))
+        );
     }
 
     #[test]
@@ -524,27 +546,27 @@ mod tests {
 
         assert_eq!(
             bindable_pg_array(&[Value::F32(0.5)]).unwrap(),
-            Some(PgArrayBinding::F32s(vec![0.5]))
+            Some(PgArrayBinding::F32s(vec![Some(0.5)]))
         );
         assert_eq!(
             bindable_pg_array(&[Value::DateTimeTz(at)]).unwrap(),
-            Some(PgArrayBinding::DateTimeTzs(vec![at]))
+            Some(PgArrayBinding::DateTimeTzs(vec![Some(at)]))
         );
         assert_eq!(
             bindable_pg_array(&[Value::Date(day)]).unwrap(),
-            Some(PgArrayBinding::Dates(vec![day]))
+            Some(PgArrayBinding::Dates(vec![Some(day)]))
         );
         assert_eq!(
             bindable_pg_array(&[Value::Time(clock)]).unwrap(),
-            Some(PgArrayBinding::Times(vec![clock]))
+            Some(PgArrayBinding::Times(vec![Some(clock)]))
         );
         assert_eq!(
             bindable_pg_array(&[Value::Interval(span)]).unwrap(),
-            Some(PgArrayBinding::Intervals(vec![PgInterval {
+            Some(PgArrayBinding::Intervals(vec![Some(PgInterval {
                 months: 1,
                 days: 2,
                 microseconds: 3
-            }]))
+            })]))
         );
     }
 
@@ -575,8 +597,8 @@ mod tests {
         assert_eq!(
             bindable_pg_array(&[label("PENDING"), label("SHIPPED")]).unwrap(),
             Some(PgArrayBinding::Strings(vec![
-                "PENDING".to_string(),
-                "SHIPPED".to_string()
+                Some("PENDING".to_string()),
+                Some("SHIPPED".to_string())
             ])),
             "a JSON-text fallback would bind each label in quotes"
         );

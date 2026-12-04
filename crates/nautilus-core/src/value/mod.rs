@@ -33,6 +33,8 @@ pub use wrappers::{Cidr, Geography, Geometry, Inet};
 pub enum Value {
     /// NULL value.
     Null,
+    /// NULL bound as the named parameter type.
+    TypedNull(NullType),
     /// Boolean.
     Bool(bool),
     /// 32-bit integer.
@@ -125,6 +127,29 @@ pub enum Value {
         /// Field values in the composite type's declared order.
         fields: Vec<Value>,
     },
+}
+
+/// Types a raw SQL caller can specify for a NULL parameter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum NullType {
+    /// 64-bit integer.
+    BigInt,
+    /// Binary bytes.
+    Bytes,
+    /// Calendar date.
+    Date,
+    /// Timestamp without a time zone.
+    DateTime,
+    /// Timestamp with a time zone.
+    DateTimeTz,
+    /// Exact numeric value.
+    Decimal,
+    /// Time interval.
+    Interval,
+    /// Time of day.
+    Time,
+    /// UUID.
+    Uuid,
 }
 
 /// A modeled enum value with its logical variant and physical SQL label.
