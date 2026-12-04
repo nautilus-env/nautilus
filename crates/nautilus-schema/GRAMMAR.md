@@ -163,7 +163,7 @@ GeneratorDecl ::= 'generator' Ident '{' Newline*
 | Field | Required | Values | Default | Description |
 |-------|----------|--------|---------|-------------|
 | `provider` | ✓ | `"nautilus-client-rs"` \| `"nautilus-client-py"` \| `"nautilus-client-js"` | — | Code-generation target language |
-| `output` | — | string path | — | Output directory for generated files |
+| `output` | — | string path | — | Output directory for generated files, relative to the file that declares the generator block |
 | `interface` | — | `"sync"` \| `"async"` | `"sync"` | Whether to generate a synchronous or asynchronous client API |
 | `recursive_type_depth` | — | positive integer | `5` | Depth of recursive include TypedDicts (Python client only) |
 

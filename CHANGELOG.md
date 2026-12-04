@@ -568,6 +568,21 @@ that depend on Nautilus directly, `Expr` has `Case` and `Integer` variants,
 built by `Expr::label_rank` and `Expr::label_at` among others, and `Dialect`
 has `orders_enums_by_declaration`.
 
+### ⚠️ Breaking — the generator's `output` directory
+
+A relative `output` is now read from the directory of the schema file that
+declares the generator block, as an `import` is, instead of from the working
+directory; so is the Rust crate's default `generated`. With
+`--schema db/schema.nautilus` and `output = "../src"`, the client used to land
+in a `src` beside the working directory, outside the project.
+
+`nautilus generate` replaces the output directory whole, and it used to do so
+whatever the directory held: with `output = "src"`, a hand-written `src/app.js`
+was deleted without a warning. Every generation now leaves a
+`.nautilus-generated` file in the directory, and a directory that is not empty
+and has no such file is refused. **Delete the directory of a client generated
+before 2.0 once** before generating it again.
+
 ### Added
 
 - **Find references, rename, outline and folding in the editor.** The

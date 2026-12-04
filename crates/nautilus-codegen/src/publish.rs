@@ -1,8 +1,11 @@
 //! Publishing a generated package: build it aside, then swap it into place.
 //!
 //! The generator owns its output directory outright and replaces it wholesale,
-//! so the previous run's files never linger next to the new ones. Replacing it
-//! is only safe if the new tree already exists, which is why every file is
+//! so the previous run's files never linger next to the new ones. It takes over
+//! only a directory it wrote itself, recognised by the [`MARKER`] file every
+//! generation leaves in it, or one that is empty: anything else may hold the
+//! user's own files, which the swap would delete. Replacing the directory is
+//! only safe if the new tree already exists, which is why every file is
 //! written into a staging directory beside the target first: a template that
 //! fails to render, or a write that fails half-way, leaves the client that was
 //! already published untouched.
@@ -12,6 +15,12 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static NEXT_STAGE_ID: AtomicU64 = AtomicU64::new(0);
+
+/// The file that marks a directory as written by `nautilus generate`.
+const MARKER: &str = ".nautilus-generated";
+
+const MARKER_TEXT: &str = "This directory is written by `nautilus generate`, which replaces it whole \
+on every run. Keep hand-written files outside it.\n";
 
 /// A name no two generations share, even when they run at the same time.
 fn unique_suffix() -> String {
@@ -36,8 +45,8 @@ pub(crate) fn unique_dir(parent: &Path, prefix: &str) -> Result<PathBuf> {
 /// `write` receives the staging directory and must produce the complete tree;
 /// only once it returns does anything under `output_path` change. Every file
 /// under `output_path` belongs to the generator: whatever was there before is
-/// removed by the swap, so hand-written files do not survive a generation and
-/// belong outside the output directory.
+/// removed by the swap, so an existing directory is replaced only when it is
+/// empty or carries the [`MARKER`] an earlier generation left.
 pub(crate) fn publish_into(
     output_path: &str,
     write: impl FnOnce(&Path) -> Result<()>,
@@ -57,6 +66,8 @@ pub(crate) fn publish_into(
 
     let staging = Staging::beside(&target)?;
     write(staging.path())?;
+    std::fs::write(staging.path().join(MARKER), MARKER_TEXT)
+        .with_context(|| format!("Failed to write {MARKER} into the generated files"))?;
     staging.swap_into(&target)
 }
 
@@ -92,7 +103,24 @@ fn validated_target(output_path: &str) -> Result<PathBuf> {
             target.display()
         );
     }
+    if target.is_dir() && !target.join(MARKER).is_file() && !is_empty_dir(&target)? {
+        bail!(
+            "generator output path {} is a directory `nautilus generate` did not write: \
+             it is not empty and has no {MARKER} file. Generating replaces the output \
+             directory whole, which would delete its files. Point `output` at a new or \
+             empty directory, or delete {} first if it only holds a client generated \
+             before Nautilus 2.0",
+            target.display(),
+            target.display()
+        );
+    }
     Ok(target)
+}
+
+fn is_empty_dir(path: &Path) -> Result<bool> {
+    let mut entries = std::fs::read_dir(path)
+        .with_context(|| format!("Failed to read output directory: {}", path.display()))?;
+    Ok(entries.next().is_none())
 }
 
 /// A directory being filled in beside the location it will take over.
@@ -192,11 +220,16 @@ mod tests {
         std::fs::read_to_string(path).expect("generated file")
     }
 
+    fn previously_generated(path: &Path) {
+        std::fs::create_dir_all(path).unwrap();
+        std::fs::write(path.join(MARKER), MARKER_TEXT).unwrap();
+    }
+
     #[test]
     fn a_failed_write_leaves_the_previous_output_in_place() {
         let dir = tempfile::tempdir().unwrap();
         let out = dir.path().join("client");
-        std::fs::create_dir_all(&out).unwrap();
+        previously_generated(&out);
         std::fs::write(out.join("model.rs"), "previous").unwrap();
 
         let err = publish_into(&out.to_string_lossy(), |staging| {
@@ -213,6 +246,7 @@ mod tests {
     fn publishing_replaces_the_whole_directory() {
         let dir = tempfile::tempdir().unwrap();
         let out = dir.path().join("client");
+        previously_generated(&out);
         std::fs::create_dir_all(out.join("src")).unwrap();
         std::fs::write(out.join("src").join("stale.rs"), "stale").unwrap();
 
@@ -234,7 +268,7 @@ mod tests {
     fn a_file_dropped_into_the_output_does_not_survive_a_generation() {
         let dir = tempfile::tempdir().unwrap();
         let out = dir.path().join("client");
-        std::fs::create_dir_all(&out).unwrap();
+        previously_generated(&out);
         std::fs::write(out.join("notes.md"), "mine").unwrap();
 
         publish_into(&out.to_string_lossy(), |staging| {
@@ -245,6 +279,47 @@ mod tests {
 
         assert!(!out.join("notes.md").exists());
         assert_eq!(read(&out.join("model.rs")), "new");
+    }
+
+    #[test]
+    fn a_directory_the_generator_did_not_write_is_refused_and_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("src");
+        std::fs::create_dir_all(&out).unwrap();
+        std::fs::write(out.join("app.js"), "mine").unwrap();
+
+        let err = publish_into(&out.to_string_lossy(), |staging| {
+            std::fs::write(staging.join("index.js"), "generated")?;
+            Ok(())
+        })
+        .unwrap_err();
+
+        assert!(err.to_string().contains("did not write"), "{err}");
+        assert_eq!(read(&out.join("app.js")), "mine");
+        assert!(!out.join("index.js").exists());
+        let leftovers: Vec<_> = std::fs::read_dir(dir.path()).unwrap().collect();
+        assert_eq!(leftovers.len(), 1, "no staging directory is left behind");
+    }
+
+    #[test]
+    fn an_empty_directory_is_taken_over_and_marked() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("client");
+        std::fs::create_dir_all(&out).unwrap();
+
+        publish_into(&out.to_string_lossy(), |staging| {
+            std::fs::write(staging.join("model.rs"), "first")?;
+            Ok(())
+        })
+        .unwrap();
+        assert!(out.join(MARKER).is_file());
+
+        publish_into(&out.to_string_lossy(), |staging| {
+            std::fs::write(staging.join("model.rs"), "second")?;
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(read(&out.join("model.rs")), "second");
     }
 
     #[test]
@@ -297,7 +372,7 @@ mod tests {
     fn a_persistently_blocked_stage_rename_restores_the_previous_output() {
         let dir = tempfile::tempdir().unwrap();
         let out = dir.path().join("client");
-        std::fs::create_dir(&out).unwrap();
+        previously_generated(&out);
         std::fs::write(out.join("model.rs"), "previous").unwrap();
         let mut handle = None;
         let error = publish_into(&out.to_string_lossy(), |staging| {

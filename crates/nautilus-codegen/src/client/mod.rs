@@ -11,7 +11,7 @@ mod python;
 mod rust;
 
 use anyhow::Result;
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
 
 use nautilus_schema::ir::SchemaIr;
 
@@ -39,14 +39,19 @@ pub(crate) struct GenerationContext<'a> {
     pub(super) options: &'a GenerateOptions,
     pub(super) is_async: bool,
     pub(super) recursive_type_depth: usize,
+    /// The generator's `output`, already resolved against `output_base`.
     pub(super) output_path: Option<String>,
+    output_base: &'a Path,
     pub(super) registry: ExtensionRegistry,
 }
 
 impl<'a> GenerationContext<'a> {
+    /// `output_base` is the directory a relative `output` is read from: the
+    /// one holding the schema file that declares the generator block.
     pub(crate) fn new(
         ir: &'a SchemaIr,
         schema_path: &'a Path,
+        output_base: &'a Path,
         source: &'a str,
         options: &'a GenerateOptions,
     ) -> Self {
@@ -60,9 +65,19 @@ impl<'a> GenerationContext<'a> {
                 .map(|g| g.interface == nautilus_schema::ir::InterfaceKind::Async)
                 .unwrap_or(false),
             recursive_type_depth: generator.map(|g| g.recursive_type_depth).unwrap_or(5),
-            output_path: generator.and_then(|g| g.output.clone()),
+            output_path: generator
+                .and_then(|g| g.output.as_deref())
+                .map(|output| resolve_output(output_base, output)),
+            output_base,
             registry: ExtensionRegistry::from_schema(ir),
         }
+    }
+
+    /// The configured output directory, or `default` beside the schema.
+    pub(super) fn output_path_or(&self, default: &str) -> String {
+        self.output_path
+            .clone()
+            .unwrap_or_else(|| resolve_output(self.output_base, default))
     }
 
     /// Generate the client the schema's generator block asks for.
@@ -97,5 +112,75 @@ impl<'a> GenerationContext<'a> {
             .to_string_lossy()
             .trim_start_matches(r"\\?\")
             .replace('\\', "/")
+    }
+}
+
+/// `output` read from `base` and cleaned up lexically, as an `import` is read
+/// from its file's directory. A blank `output` stays blank, so publishing
+/// refuses it instead of taking `base` itself over.
+fn resolve_output(base: &Path, output: &str) -> String {
+    if output.trim().is_empty() {
+        return output.to_string();
+    }
+    let mut resolved = PathBuf::new();
+    for component in base.join(output).components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir
+                if matches!(
+                    resolved.components().next_back(),
+                    Some(Component::Normal(_))
+                ) =>
+            {
+                resolved.pop();
+            }
+            Component::ParentDir if resolved.has_root() => {}
+            other => resolved.push(other.as_os_str()),
+        }
+    }
+    if resolved.as_os_str().is_empty() {
+        resolved.push(".");
+    }
+    resolved.to_string_lossy().into_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::resolve_output;
+    use std::path::{Path, PathBuf};
+
+    #[test]
+    fn a_relative_output_is_read_from_the_base_and_cleaned_up() {
+        let expected = |parts: &[&str]| {
+            let path: PathBuf = parts.iter().collect();
+            path.to_string_lossy().into_owned()
+        };
+        assert_eq!(
+            resolve_output(Path::new("db"), "../src"),
+            expected(&["src"])
+        );
+        assert_eq!(
+            resolve_output(Path::new("db"), "./client"),
+            expected(&["db", "client"])
+        );
+        assert_eq!(
+            resolve_output(Path::new(""), "client"),
+            expected(&["client"])
+        );
+        assert_eq!(
+            resolve_output(Path::new(""), "../out"),
+            expected(&["..", "out"])
+        );
+        assert_eq!(resolve_output(Path::new("db"), ".."), ".");
+        assert_eq!(resolve_output(Path::new("db"), " "), " ");
+    }
+
+    #[test]
+    fn an_absolute_output_ignores_the_base() {
+        let absolute = std::env::temp_dir().join("client");
+        assert_eq!(
+            resolve_output(Path::new("db"), &absolute.to_string_lossy()),
+            absolute.to_string_lossy()
+        );
     }
 }

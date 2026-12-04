@@ -48,9 +48,10 @@ pub type GeneratedFile = (String, String);
 pub type GeneratedJsFiles = (Vec<GeneratedFile>, Vec<GeneratedFile>);
 
 use anyhow::{Context, Result};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use nautilus_schema::SchemaSet;
+use nautilus_schema::ir::SchemaIr;
 
 pub use load::{parse_schema, resolve_schema_path, resolve_schema_path_in};
 
@@ -107,8 +108,10 @@ pub fn generate_command(schema_path: &Path, options: GenerateOptions) -> Result<
     let ir = load::generation_ir(&schema, options.verbose)?;
     report::loaded_schema(schema_path, &ir);
 
+    let output_base = output_base(&schema, &ir, schema_path);
     let client =
-        client::GenerationContext::new(&ir, schema_path, schema.source(), &options).generate()?;
+        client::GenerationContext::new(&ir, schema_path, &output_base, schema.source(), &options)
+            .generate()?;
     for warning in &client.warnings {
         report::warning(warning);
     }
@@ -124,6 +127,22 @@ pub fn generate_command(schema_path: &Path, options: GenerateOptions) -> Result<
     }
 
     Ok(())
+}
+
+/// The directory a relative generator `output` is read from: the one holding
+/// the schema file that declares the generator block, whatever the working
+/// directory. Without a generator block, the schema's own directory.
+fn output_base(schema: &SchemaSet, ir: &SchemaIr, schema_path: &Path) -> PathBuf {
+    let declaring_file = ir
+        .generator
+        .as_ref()
+        .and_then(|generator| schema.file_at(generator.span.start))
+        .map(|file| file.path);
+    match declaring_file {
+        Some(file) => file.parent().unwrap_or(Path::new("")).to_path_buf(),
+        None if schema_path.is_dir() => schema_path.to_path_buf(),
+        None => schema_path.parent().unwrap_or(Path::new("")).to_path_buf(),
+    }
 }
 
 /// Parse and validate the schema, printing a summary. Does not generate code.

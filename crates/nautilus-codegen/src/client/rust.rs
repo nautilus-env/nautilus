@@ -20,11 +20,7 @@ pub(super) fn generate(ctx: &GenerationContext<'_>) -> Result<GeneratedClient> {
     let extension_files = generate_rust_extension_files(&ctx.registry)?;
 
     // A crate is built where it lies, so there is always an output path.
-    let output_path = ctx
-        .output_path
-        .as_deref()
-        .unwrap_or("./generated")
-        .to_string();
+    let output_path = ctx.output_path_or("generated");
 
     let mut package = writer::rust::package(
         &models.facades,

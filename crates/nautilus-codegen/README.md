@@ -61,9 +61,13 @@ In Java, create a new client after closing it.
 
 ## The output directory
 
+A relative `output` is read from the directory of the schema file that declares
+the generator block, not from the working directory; without an `output`, the
+Rust crate goes to `generated` beside that file.
+
 The generator owns the configured `output` path outright. Every generation
-writes the complete tree into a staging directory beside it and then swaps the
-two, so:
+writes the complete tree into a staging directory beside it, adds a
+`.nautilus-generated` marker file, and then swaps the two, so:
 
 - a template that fails to render, or a write that fails part-way, leaves the
   previously generated client exactly as it was;
@@ -75,7 +79,11 @@ two, so:
   built to be installed.
 
 An `output` path that is empty, names a filesystem root, or names an existing
-file is refused rather than replaced.
+file is refused rather than replaced. So is an existing directory that is not
+empty and has no `.nautilus-generated` marker: it was not written by a
+generation, and replacing it would delete files the generator does not own.
+That includes a client generated before 2.0, whose directory has to be deleted
+once.
 
 ## The Rust crate
 

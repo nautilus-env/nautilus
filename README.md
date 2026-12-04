@@ -1644,6 +1644,15 @@ async fn main() -> anyhow::Result<()> {
 provider names that select the generator. They are not necessarily the module
 or package names you import at runtime.
 
+A relative `output` is read from the directory of the schema file that declares
+the generator block, as an `import` is, whatever directory `nautilus generate`
+runs in. The output directory belongs to the generator: every run replaces it
+whole, so keep hand-written code outside it. Each run leaves a
+`.nautilus-generated` file in it, and `generate` refuses to replace a directory
+that is not empty and lacks that file, so pointing `output` at `src` stops with
+an error instead of deleting your sources. A client generated before 2.0 has no
+such file: delete its directory once and generate again.
+
 ## CLI surface
 
 | Command group | What it covers |
