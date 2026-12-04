@@ -304,6 +304,71 @@ async fn rejected_inputs(state: &EngineState) {
     );
 }
 
+/// Digits past the microsecond are dropped before they reach the server, so
+/// they are never rounded: not out of range on 9999-12-31, not to a `TIME` of
+/// `24:00:00`, and not forward into 2000.
+async fn sub_microsecond_fractions(state: &EngineState) {
+    for (day, starts, starts_at, seen_at, expected) in [
+        (
+            "9999-12-31",
+            "23:59:59.999999999",
+            "9999-12-31T23:59:59.999999999Z",
+            "9999-12-31T23:59:59.999999999Z",
+            (
+                "23:59:59.999999",
+                "9999-12-31T23:59:59.999999Z",
+                "9999-12-31T23:59:59.999999Z",
+            ),
+        ),
+        (
+            "1999-12-31",
+            "12:00:00.0000005",
+            "2000-01-01T01:59:59.9999995+02:00",
+            "1999-12-31T23:59:59.9999995Z",
+            (
+                "12:00:00",
+                "1999-12-31T23:59:59.999999Z",
+                "1999-12-31T23:59:59.999999Z",
+            ),
+        ),
+    ] {
+        let created = call(
+            state,
+            QUERY_CREATE,
+            "Shift",
+            json!({ "data": {
+                "day": day, "starts": starts, "startsAt": starts_at, "seenAt": seen_at,
+                "seats": 1, "ratio": 1.0
+            } }),
+        )
+        .await;
+        let row = &rows(&created)[0];
+        assert_eq!(
+            (
+                &row["Shift__starts"],
+                &row["Shift__startsAt"],
+                &row["Shift__seenAt"]
+            ),
+            (&json!(expected.0), &json!(expected.1), &json!(expected.2)),
+            "{seen_at} keeps its whole microseconds"
+        );
+        let found = call(
+            state,
+            QUERY_FIND_MANY,
+            "Shift",
+            json!({ "args": { "where": {
+                "id": row["Shift__id"], "starts": starts, "startsAt": starts_at, "seenAt": seen_at
+            } } }),
+        )
+        .await;
+        assert_eq!(
+            rows(&found).len(),
+            1,
+            "the value written finds its row: {seen_at}"
+        );
+    }
+}
+
 async fn hosts(state: &EngineState) {
     for (address, network, uptime) in [
         ("192.168.1.5/24", Some("10.0.0.0/8"), "P1M2DT3H"),
@@ -524,6 +589,7 @@ async fn on_server(provider: DatabaseProvider, schema_provider: &str, url: Strin
     state.execute_ddl_sql(ddl).await.unwrap();
     shifts(&state).await;
     rejected_inputs(&state).await;
+    sub_microsecond_fractions(&state).await;
     if provider == DatabaseProvider::Postgres {
         hosts(&state).await;
     } else {

@@ -934,6 +934,15 @@ has `orders_enums_by_declaration`.
 - The errors for a composite field stored the wrong way on a provider name
   `@store(json)`. They named `@store(Json)`, which the parser rejects.
 
+- `DateTime`, `DateTimeTz` and `Time` values sent to PostgreSQL or MySQL are
+  cut to whole microseconds, the finest fraction their columns keep. MySQL
+  rounded the digits past the microsecond half up, so
+  `9999-12-31T23:59:59.999999999` failed with `datetime field overflow` and
+  `23:59:59.999999999` was stored as a `TIME` of `24:00:00` that could not be
+  read back. On PostgreSQL such a value before 2000 moved forward,
+  `1999-12-31T23:59:59.9999995Z` to `2000-01-01T00:00:00Z`, while later values
+  were cut.
+
 - Generated Rust clients re-export `nautilus_core`, so consumers can import
   shared arguments such as `FindManyArgs` through the generated crate.
 

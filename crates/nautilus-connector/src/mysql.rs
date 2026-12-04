@@ -5,6 +5,7 @@ use std::time::Duration;
 use crate::address::first_reachable_address;
 use crate::error::{ConnectorError as Error, Result};
 use crate::single_row::{SingleRowExpectation, fetch_single_row};
+use crate::utils::WholeMicroseconds;
 use crate::{ConnectorPoolOptions, Executor, MysqlRowStream, Row, SqlxQuery};
 use futures::future::BoxFuture;
 use nautilus_core::Value;
@@ -358,13 +359,17 @@ pub(crate) fn bind_value(
         Value::F32(f) => Ok(query.bind(f)),
         Value::Decimal(d) => Ok(query.bind(d.to_string())),
         Value::WideDecimal(text) => Ok(query.bind(text.as_str())),
-        Value::DateTime(dt) => Ok(query.bind(nautilus_core::IsoDateTime(*dt).to_string())),
-        Value::DateTimeTz(dt) => {
-            Ok(query
-                .bind(nautilus_core::IsoDateTime(nautilus_core::utc_wall_time(*dt)).to_string()))
+        Value::DateTime(dt) => {
+            Ok(query.bind(nautilus_core::IsoDateTime(dt.whole_microseconds()).to_string()))
         }
+        Value::DateTimeTz(dt) => Ok(query.bind(
+            nautilus_core::IsoDateTime(nautilus_core::utc_wall_time(dt.whole_microseconds()))
+                .to_string(),
+        )),
         Value::Date(d) => Ok(query.bind(nautilus_core::IsoDate(*d).to_string())),
-        Value::Time(t) => Ok(query.bind(nautilus_core::IsoTime(*t).to_string())),
+        Value::Time(t) => {
+            Ok(query.bind(nautilus_core::IsoTime(t.whole_microseconds()).to_string()))
+        }
         Value::Interval(i) => Ok(query.bind(i.to_string())),
         Value::Uuid(u) => Ok(query.bind(u.to_string())),
         Value::String(s) => Ok(query.bind(s.as_str())),

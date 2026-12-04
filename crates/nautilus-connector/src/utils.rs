@@ -68,6 +68,36 @@ pub(crate) fn value_to_json(v: &Value) -> serde_json::Value {
     }
 }
 
+/// Cuts a temporal value to whole microseconds, the finest fraction a
+/// PostgreSQL or MySQL column keeps. Bound as written, the digits past the
+/// microsecond were rounded instead: half up by MySQL, which can carry a
+/// `TIME` to `24:00:00` and a datetime late on 9999-12-31 out of range, and
+/// toward 2000-01-01 by sqlx's PostgreSQL encoding, which moved earlier
+/// values forward.
+pub(crate) trait WholeMicroseconds {
+    fn whole_microseconds(self) -> Self;
+}
+
+impl WholeMicroseconds for time::Time {
+    fn whole_microseconds(self) -> Self {
+        let nanos = self.nanosecond();
+        self.replace_nanosecond(nanos - nanos % 1_000)
+            .unwrap_or(self)
+    }
+}
+
+impl WholeMicroseconds for time::PrimitiveDateTime {
+    fn whole_microseconds(self) -> Self {
+        self.replace_time(self.time().whole_microseconds())
+    }
+}
+
+impl WholeMicroseconds for time::OffsetDateTime {
+    fn whole_microseconds(self) -> Self {
+        self.replace_time(self.time().whole_microseconds())
+    }
+}
+
 /// A `DateTime` inside a JSON-stored list: date and time joined by a space, the
 /// text these lists held before the move from chrono to `time`. The newer
 /// temporal scalars are stored in their wire spelling.

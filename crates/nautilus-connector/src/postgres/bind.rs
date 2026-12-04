@@ -10,6 +10,7 @@ use sqlx::postgres::types::{PgHstore, PgInterval};
 use super::numeric::PgNumericText;
 use crate::SqlxQuery;
 use crate::error::{ConnectorError as Error, Result};
+use crate::utils::WholeMicroseconds;
 
 #[derive(Debug, Clone, PartialEq)]
 enum PgArrayBinding {
@@ -110,14 +111,16 @@ fn bindable_pg_array(items: &[Value]) -> Result<Option<PgArrayBinding>> {
         Value::Bool(_) => PgArrayBinding::Bools(collect_pg_array!(items, Bool, v => *v, "Bool")),
         Value::Decimal(_) | Value::WideDecimal(_) => collect_pg_decimal_array(items)?,
         Value::Uuid(_) => PgArrayBinding::Uuids(collect_pg_array!(items, Uuid, v => *v, "Uuid")),
-        Value::DateTime(_) => {
-            PgArrayBinding::DateTimes(collect_pg_array!(items, DateTime, v => *v, "DateTime"))
-        }
-        Value::DateTimeTz(_) => {
-            PgArrayBinding::DateTimeTzs(collect_pg_array!(items, DateTimeTz, v => *v, "DateTimeTz"))
-        }
+        Value::DateTime(_) => PgArrayBinding::DateTimes(
+            collect_pg_array!(items, DateTime, v => v.whole_microseconds(), "DateTime"),
+        ),
+        Value::DateTimeTz(_) => PgArrayBinding::DateTimeTzs(
+            collect_pg_array!(items, DateTimeTz, v => v.whole_microseconds(), "DateTimeTz"),
+        ),
         Value::Date(_) => PgArrayBinding::Dates(collect_pg_array!(items, Date, v => *v, "Date")),
-        Value::Time(_) => PgArrayBinding::Times(collect_pg_array!(items, Time, v => *v, "Time")),
+        Value::Time(_) => PgArrayBinding::Times(
+            collect_pg_array!(items, Time, v => v.whole_microseconds(), "Time"),
+        ),
         Value::Interval(_) => PgArrayBinding::Intervals(
             collect_pg_array!(items, Interval, v => pg_interval(*v), "Interval"),
         ),
@@ -222,10 +225,10 @@ pub(crate) fn bind_value(
         Value::F32(f) => Ok(query.bind(f)),
         Value::Decimal(d) => Ok(query.bind(d)),
         Value::WideDecimal(text) => Ok(query.bind(PgNumericText(text.clone()))),
-        Value::DateTime(dt) => Ok(query.bind(*dt)),
-        Value::DateTimeTz(dt) => Ok(query.bind(*dt)),
+        Value::DateTime(dt) => Ok(query.bind(dt.whole_microseconds())),
+        Value::DateTimeTz(dt) => Ok(query.bind(dt.whole_microseconds())),
         Value::Date(d) => Ok(query.bind(*d)),
-        Value::Time(t) => Ok(query.bind(*t)),
+        Value::Time(t) => Ok(query.bind(t.whole_microseconds())),
         Value::Interval(i) => Ok(query.bind(pg_interval(*i))),
         Value::Uuid(u) => Ok(query.bind(*u)),
         Value::String(s) => Ok(query.bind(s.as_str())),
@@ -321,13 +324,16 @@ fn composite_field_text(value: &Value) -> Result<Option<String>> {
         Value::F32(f) => f.to_string(),
         Value::Decimal(d) => d.to_string(),
         Value::WideDecimal(text) => text.clone(),
-        Value::DateTime(dt) => format!(
-            "{} {}",
-            nautilus_core::IsoDate(dt.date()),
-            nautilus_core::IsoTime(dt.time())
-        ),
+        Value::DateTime(dt) => {
+            let dt = dt.whole_microseconds();
+            format!(
+                "{} {}",
+                nautilus_core::IsoDate(dt.date()),
+                nautilus_core::IsoTime(dt.time())
+            )
+        }
         Value::DateTimeTz(dt) => {
-            let utc = nautilus_core::utc_wall_time(*dt);
+            let utc = nautilus_core::utc_wall_time(dt.whole_microseconds());
             format!(
                 "{} {}+00",
                 nautilus_core::IsoDate(utc.date()),
@@ -335,7 +341,7 @@ fn composite_field_text(value: &Value) -> Result<Option<String>> {
             )
         }
         Value::Date(d) => nautilus_core::IsoDate(*d).to_string(),
-        Value::Time(t) => nautilus_core::IsoTime(*t).to_string(),
+        Value::Time(t) => nautilus_core::IsoTime(t.whole_microseconds()).to_string(),
         Value::Interval(i) => i.to_string(),
         Value::Uuid(u) => u.to_string(),
         Value::String(s) => s.clone(),
@@ -584,6 +590,37 @@ mod tests {
         assert_eq!(
             literal,
             "(\"2026-01-02 03:04:05.500+00\",\"2026-01-02\",\"03:04:05\",\"P1M\",\"0.1\")"
+        );
+    }
+
+    #[test]
+    fn temporal_values_are_cut_to_whole_microseconds_in_arrays_and_composites() {
+        let late = time::macros::datetime!(1999-12-31 23:59:59.999_999_500);
+        let cut = time::macros::datetime!(1999-12-31 23:59:59.999_999);
+        let clock = time::macros::time!(23:59:59.999_999_999);
+
+        assert_eq!(
+            bindable_pg_array(&[Value::DateTime(late)]).unwrap(),
+            Some(PgArrayBinding::DateTimes(vec![Some(cut)]))
+        );
+        assert_eq!(
+            bindable_pg_array(&[Value::DateTimeTz(late.assume_utc())]).unwrap(),
+            Some(PgArrayBinding::DateTimeTzs(vec![Some(cut.assume_utc())]))
+        );
+        assert_eq!(
+            bindable_pg_array(&[Value::Time(clock)]).unwrap(),
+            Some(PgArrayBinding::Times(vec![Some(
+                time::macros::time!(23:59:59.999_999)
+            )]))
+        );
+        assert_eq!(
+            encode_pg_composite_literal(&[
+                Value::DateTime(late),
+                Value::DateTimeTz(late.assume_utc()),
+                Value::Time(clock),
+            ])
+            .unwrap(),
+            "(\"1999-12-31 23:59:59.999999\",\"1999-12-31 23:59:59.999999+00\",\"23:59:59.999999\")"
         );
     }
 
