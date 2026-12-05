@@ -344,11 +344,12 @@ fn composite_scalar_to_json(raw: &str, field_type: &ResolvedFieldType) -> JsonVa
 
 fn decode_composite_bytes(raw: &str) -> Option<Vec<u8>> {
     let hex = raw.strip_prefix("\\x")?.as_bytes();
-    let pairs = hex.chunks_exact(2);
-    if !pairs.remainder().is_empty() {
+    let (pairs, remainder) = hex.as_chunks::<2>();
+    if !remainder.is_empty() {
         return None;
     }
     pairs
+        .iter()
         .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok())
         .collect()
 }
