@@ -1935,6 +1935,57 @@ fn unmodellable_column(name: &str, col_type: &str, nullable: bool) -> LiveColumn
 }
 
 #[test]
+fn pull_preserves_keyless_tables_and_their_foreign_keys() {
+    let live = common::make_live_schema(vec![
+        LiveTable {
+            name: TableName::new("legacy"),
+            columns: vec![unmodellable_column("code", "integer", false)],
+            primary_key: vec![],
+            indexes: vec![LiveIndex {
+                name: "legacy_code_key".to_string(),
+                columns: vec!["code".to_string()],
+                unique: true,
+                kind: LiveIndexKind::Basic(BasicIndexType::BTree),
+                predicate: None,
+            }],
+            check_constraints: vec![],
+            foreign_keys: vec![],
+        },
+        LiveTable {
+            name: TableName::new("entry"),
+            columns: vec![
+                unmodellable_column("id", "integer", false),
+                unmodellable_column("legacy_code", "integer", false),
+                unmodellable_column("note", "varchar(10)", true),
+            ],
+            primary_key: vec!["id".to_string()],
+            indexes: vec![],
+            check_constraints: vec![],
+            foreign_keys: vec![LiveForeignKey {
+                constraint_name: "entry_legacy_code_fkey".to_string(),
+                columns: vec!["legacy_code".to_string()],
+                referenced_table: TableName::new("legacy"),
+                referenced_columns: vec!["code".to_string()],
+                on_delete: Some("RESTRICT".to_string()),
+                on_update: Some("CASCADE".to_string()),
+            }],
+        },
+    ]);
+
+    for (provider, url) in [
+        (DatabaseProvider::Postgres, "postgresql://localhost/db"),
+        (DatabaseProvider::Sqlite, "sqlite:test.db"),
+    ] {
+        let schema = serialize_live_schema(&live, provider, url);
+        let ir = common::parse(&schema).unwrap_or_else(|e| panic!("{e}\n{schema}"));
+        assert!(ir.models["Legacy"].is_ignored, "{schema}");
+        assert!(!ir.models["Entry"].is_ignored, "{schema}");
+        let changes = nautilus_migrate::SchemaDiff::compute(&live, &ir, provider);
+        assert!(changes.is_empty(), "{changes:?}\n{schema}");
+    }
+}
+
+#[test]
 fn pull_marks_an_unmodellable_nullable_column_ignored() {
     let live = common::make_live_schema(vec![LiveTable {
         name: TableName::new("device".to_string()),

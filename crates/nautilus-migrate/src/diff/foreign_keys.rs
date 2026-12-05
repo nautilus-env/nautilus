@@ -24,7 +24,7 @@ impl DiffAccumulator {
     ) {
         let target_fks = collect_target_foreign_keys(model, target);
 
-        for tfk in &target_fks {
+        for tfk in target_fks.iter().filter(|fk| !fk.ignored) {
             let live_match = live_table.foreign_keys.iter().find(|lk| {
                 lk.columns == tfk.columns
                     && lk.referenced_table == tfk.referenced_table
@@ -113,6 +113,7 @@ fn collect_target_foreign_keys(model: &ModelIr, target: &SchemaIr) -> Vec<Target
                 referenced_columns: ref_cols,
                 on_delete: rel.on_delete.as_ref().map(fk_action_to_str),
                 on_update: rel.on_update.as_ref().map(fk_action_to_str),
+                ignored: field.is_ignored,
             })
         })
         .collect()
@@ -125,6 +126,7 @@ struct TargetFkDescriptor {
     referenced_columns: Vec<String>,
     on_delete: Option<String>,
     on_update: Option<String>,
+    ignored: bool,
 }
 
 impl TargetFkDescriptor {

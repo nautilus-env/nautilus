@@ -115,12 +115,17 @@ pub(super) fn render_model_block(
     let mut lines = vec![format!("model {} {{", naming.model_name)];
     lines.extend(render_column_lines(live, provider, table, naming));
     lines.extend(render_forward_relation_lines(
+        live,
         table,
         naming,
         table_naming,
         forward_relations,
     ));
-    lines.extend(render_back_relation_lines(table_naming, back_relations));
+    lines.extend(render_back_relation_lines(
+        live,
+        table_naming,
+        back_relations,
+    ));
     lines.extend(render_many_to_many_lines(table_naming, many_to_many));
 
     if table.primary_key.len() > 1 {
@@ -213,7 +218,7 @@ fn render_column_lines(
         .columns
         .iter()
         .map(|column| {
-            let rendered = render_column_type(live, column);
+            let rendered = render_column_type(live, provider, column);
             rendered.len()
         })
         .max()
@@ -222,7 +227,7 @@ fn render_column_lines(
     let mut lines = Vec::with_capacity(table.columns.len());
     for (index, col) in table.columns.iter().enumerate() {
         let logical_field_name = &naming.logical_field_order[index];
-        let type_with_mod = render_column_type(live, col);
+        let type_with_mod = render_column_type(live, provider, col);
 
         let mut attrs: Vec<String> = Vec::new();
         if table.primary_key.contains(&col.name) && !is_composite_pk {
@@ -293,6 +298,7 @@ fn render_column_lines(
 }
 
 fn render_forward_relation_lines(
+    live: &LiveSchema,
     table: &LiveTable,
     naming: &TableNamingContext,
     table_naming: &HashMap<TableName, TableNamingContext>,
@@ -332,8 +338,13 @@ fn render_forward_relation_lines(
         if let Some(action) = &fk.on_update {
             rel_args.push(format!("onUpdate: {}", render_referential_action(action)));
         }
+        let ignore = if table_is_unmodellable(live, &live.tables[&fk.referenced_table]) {
+            "  @ignore"
+        } else {
+            ""
+        };
         lines.push(format!(
-            "  {}  {}  @relation({})",
+            "  {}  {}  @relation({}){ignore}",
             relation.field_name,
             type_str,
             rel_args.join(", ")
@@ -343,6 +354,7 @@ fn render_forward_relation_lines(
 }
 
 fn render_back_relation_lines(
+    live: &LiveSchema,
     table_naming: &HashMap<TableName, TableNamingContext>,
     back_relations: &[BackRelation],
 ) -> Vec<String> {
@@ -355,14 +367,19 @@ fn render_back_relation_lines(
             } else {
                 format!("{}[]", owning_model)
             };
+            let ignore = if table_is_unmodellable(live, &live.tables[&relation.owning_table]) {
+                "  @ignore"
+            } else {
+                ""
+            };
             match &relation.relation_name {
                 Some(relation_name) => format!(
-                    "  {}  {}  @relation(name: \"{}\")",
+                    "  {}  {}  @relation(name: \"{}\"){ignore}",
                     relation.field_name,
                     relation_type,
                     escape_schema_string(relation_name)
                 ),
-                None => format!("  {}  {}", relation.field_name, relation_type),
+                None => format!("  {}  {}{ignore}", relation.field_name, relation_type),
             }
         })
         .collect()
@@ -462,12 +479,15 @@ fn unmodellable_columns<'a>(live: &LiveSchema, table: &'a LiveTable) -> HashSet<
 /// Whether a pulled table is unusable rather than merely incomplete, and so has
 /// to carry `@@ignore`.
 ///
-/// Two cases qualify. A `NOT NULL` column with no default that Nautilus cannot
-/// model makes every generated `create` fail at the database, and a primary key
-/// it cannot model leaves the model with no way to address a row. Both are also
+/// A table without a primary key, or with a key Nautilus cannot model, has no
+/// way to address a row. A `NOT NULL` column with no default that Nautilus
+/// cannot model makes every generated `create` fail at the database. Both are
 /// what the validator demands: an `@ignore`d required field without a default,
 /// or an `@ignore`d key field, is an error unless the model itself is ignored.
-fn table_is_unmodellable(live: &LiveSchema, table: &LiveTable) -> bool {
+pub(super) fn table_is_unmodellable(live: &LiveSchema, table: &LiveTable) -> bool {
+    if table.primary_key.is_empty() {
+        return true;
+    }
     let unmodellable = unmodellable_columns(live, table);
     if unmodellable.is_empty() {
         return false;

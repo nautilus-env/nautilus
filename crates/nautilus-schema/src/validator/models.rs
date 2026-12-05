@@ -70,13 +70,13 @@ impl SchemaValidator<'_> {
         }
     }
 
-    /// Every model must name its primary key.
+    /// Every managed model must name its primary key.
     ///
     /// Inventing one from the first declared field gives the user a uniqueness
     /// constraint they never asked for, discovered only when a second row
     /// collides with it at runtime. A view is exempt: it names a relation the
-    /// database owns, which need not have a key at all, so `db pull` cannot
-    /// produce one either.
+    /// database owns, which need not have a key at all. An ignored model can
+    /// also represent a table that exists without a key.
     fn validate_primary_key(&mut self, model: &ModelDecl) {
         let mut has_key = false;
         for field in &model.fields {
@@ -126,7 +126,7 @@ impl SchemaValidator<'_> {
             }
         }
 
-        if !has_key && !model.is_view {
+        if !has_key && !model.is_view && !model.is_ignored() {
             self.errors.push_back(SchemaError::Validation(
                 format!(
                     "{} '{}' has no primary key. Mark a field with @id, or declare @@id([...]) for a composite key.",
@@ -450,15 +450,14 @@ impl SchemaValidator<'_> {
     /// part of the table's shape may reference it.
     fn reject_ignored_key_fields(&mut self, model: &ModelDecl) {
         for field in model.fields.iter().filter(|f| f.is_ignored()) {
-            if field.attributes.iter().any(|attr| {
-                matches!(
-                    attr,
-                    FieldAttribute::Id | FieldAttribute::Unique | FieldAttribute::Relation { .. }
-                )
-            }) {
+            if field
+                .attributes
+                .iter()
+                .any(|attr| matches!(attr, FieldAttribute::Id | FieldAttribute::Unique))
+            {
                 self.errors.push_back(SchemaError::Validation(
                     format!(
-                        "Field '{}' in model '{}' cannot combine @ignore with @id, @unique or @relation",
+                        "Field '{}' in model '{}' cannot combine @ignore with @id or @unique",
                         field.name.value, model.name.value
                     ),
                     field.span,
@@ -503,13 +502,16 @@ impl SchemaValidator<'_> {
     /// too, which is exactly what `db pull` emits for such a table.
     fn require_ignored_model_for_unwritable_fields(&mut self, model: &ModelDecl) {
         for field in model.fields.iter().filter(|f| f.is_ignored()) {
+            if field.is_optional()
+                || field.is_array()
+                || matches!(&field.field_type, FieldType::UserType(name) if self.models.contains_key(name))
+            {
+                continue;
+            }
             let default = field.attributes.iter().find_map(|attr| match attr {
                 FieldAttribute::Default(expr, _) => Some(expr),
                 _ => None,
             });
-            if field.is_optional() || field.is_array() {
-                continue;
-            }
             // The engine generates these, and it never sees an ignored field.
             if let Some(Expr::FunctionCall { name, .. }) = default
                 && matches!(name.value.as_str(), "cuid" | "nanoid" | "ulid")

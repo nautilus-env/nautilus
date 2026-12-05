@@ -26,6 +26,7 @@ use nautilus_core::TableName;
 use datasource::render_datasource_block;
 use models::{
     render_composite_type_block, render_enum_block, render_model_block, render_view_block,
+    table_is_unmodellable,
 };
 use naming::build_table_naming_contexts;
 use relations::{
@@ -100,7 +101,11 @@ pub fn serialize_live_schema_with_options(
 
     // A join table is the storage of a relation, not a model: it comes back as
     // an array field on each of the two models it links.
-    let joins = find_join_tables(live, &table_names);
+    let mut joins = find_join_tables(live, &table_names);
+    joins.retain(|join| {
+        !table_is_unmodellable(live, &live.tables[&join.a_table])
+            && !table_is_unmodellable(live, &live.tables[&join.b_table])
+    });
     table_names.retain(|name| !joins.iter().any(|join| join.name == **name));
 
     let table_naming = build_table_naming_contexts(live, &table_names, &view_names, options);

@@ -145,7 +145,7 @@ pub(in crate::analysis) const FIELD_ATTRIBUTES: &[AttributeDoc] = &[
         documentation: &[
             "**@ignore**  \n",
             "Marks a database column as unmanaged by Nautilus. The field is omitted from generated clients and every migration; the column is never created, altered, or dropped.  \n\n",
-            "An ignored field cannot use `@id`, `@unique`, or `@relation`, and cannot be referenced by `@@id`, `@@unique`, or `@@index`. A required ignored field without `@default` requires the whole model to be `@@ignore`.  \n\n",
+            "An ignored field cannot use `@id` or `@unique`, and cannot be referenced by `@@id`, `@@unique`, or `@@index`. A required ignored column without `@default` requires the whole model to be `@@ignore`. An ignored relation can describe an existing foreign key that Nautilus leaves alone.  \n\n",
             "`db pull` adds `@ignore` when a database column type has no Nautilus representation, preserving that column without mapping it to an incorrect type.  \n\n",
             "**Example:**  \n",
             "```  \n",

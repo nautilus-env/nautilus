@@ -926,6 +926,9 @@ before 2.0 once** before generating it again.
 
 ### Fixed
 
+- `db pull` keeps tables without a primary key as ignored models and renders
+  SQLite character declarations as supported schema types.
+
 - Array fields inside native PostgreSQL composites round-trip as arrays,
   including quoted strings, SQL null elements, and mapped enums.
 

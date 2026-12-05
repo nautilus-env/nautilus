@@ -95,6 +95,7 @@ impl DdlGenerator {
 
         for field in &model.fields {
             if let ResolvedFieldType::Relation(rel) = &field.field_type
+                && !field.is_ignored
                 && !rel.fields.is_empty()
             {
                 let fk_columns = rel

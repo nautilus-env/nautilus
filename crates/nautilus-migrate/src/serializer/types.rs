@@ -4,6 +4,7 @@
 use std::collections::{HashMap, HashSet};
 
 use super::naming::{enum_source_name, to_pascal_case};
+use crate::ddl::DatabaseProvider;
 use crate::live::{LiveCompositeType, LiveSchema};
 pub(super) use crate::utils::parse_inline_enum_variants;
 use nautilus_core::TableName;
@@ -218,8 +219,17 @@ pub(super) fn matching_named_type<'a, T>(
         })
 }
 
-pub(super) fn render_column_type(live: &LiveSchema, column: &crate::live::LiveColumn) -> String {
-    let type_str = infer_nautilus_type(&column.col_type, &live.enums, &live.composite_types);
+pub(super) fn render_column_type(
+    live: &LiveSchema,
+    provider: DatabaseProvider,
+    column: &crate::live::LiveColumn,
+) -> String {
+    let mut type_str = infer_nautilus_type(&column.col_type, &live.enums, &live.composite_types);
+    if provider == DatabaseProvider::Sqlite
+        && (type_str.starts_with("VarChar(") || type_str.starts_with("Char("))
+    {
+        type_str = "String".to_string();
+    }
     if column.nullable && type_supports_optional_modifier(&type_str) {
         format!("{}?", type_str)
     } else {
