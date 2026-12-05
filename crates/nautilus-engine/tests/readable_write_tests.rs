@@ -213,6 +213,194 @@ async fn sqlite_composite_stored_as_json_takes_only_objects() {
     );
 }
 
+fn shipment_schema(provider: &str) -> String {
+    let storage = if provider == "postgresql" {
+        ""
+    } else {
+        "@store(json)"
+    };
+    format!(
+        r#"
+datasource db {{
+  provider = "{provider}"
+  url      = env("DATABASE_URL")
+}}
+
+enum ShipmentKind {{
+  BOX
+  BAG @map("bag")
+}}
+
+type ShipmentParcel {{
+  city    String
+  zipCode Int?          @map("zip_code")
+  kind    ShipmentKind?
+  sentAt  DateTime?
+}}
+
+model Shipment {{
+  id     Int              @id
+  parcel ShipmentParcel?  {storage}
+  past   ShipmentParcel[] {storage}
+}}
+"#
+    )
+}
+
+/// A composite value is checked against its type before anything is written,
+/// whether the column stores it as JSON or as a PostgreSQL composite.
+async fn composite_writes(state: &EngineState, stored_as_json: bool) {
+    for (id, parcel) in [
+        json!({}),
+        json!({ "zipCode": 1 }),
+        json!({ "city": null }),
+        json!({ "city": 5 }),
+        json!({ "city": "R", "zipCode": "notint" }),
+        json!({ "city": "R", "bogus": 1 }),
+        json!({ "city": "R", "kind": "NOPE" }),
+        json!({ "city": "R", "kind": "bag" }),
+        json!({ "city": "R", "sentAt": "not a date" }),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let message = refusal(
+            state,
+            "Shipment",
+            QUERY_CREATE,
+            json!({ "data": { "id": id, "parcel": parcel } }),
+        )
+        .await;
+        assert!(message.contains("'parcel"), "{parcel}: {message}");
+        let message = refusal(
+            state,
+            "Shipment",
+            QUERY_CREATE,
+            json!({ "data": { "id": id, "past": [{ "city": "R" }, parcel] } }),
+        )
+        .await;
+        assert!(message.contains("'past[1]"), "{parcel}: {message}");
+    }
+    refusal(
+        state,
+        "Shipment",
+        QUERY_CREATE_MANY,
+        json!({ "data": [
+            { "id": 1, "parcel": { "city": "Rome" } },
+            { "id": 2, "parcel": { "city": "Rome", "bogus": 1 } }
+        ] }),
+    )
+    .await;
+    assert_eq!(
+        column(state, "Shipment", "parcel").await,
+        [] as [JsonValue; 0]
+    );
+
+    let created = call(
+        state,
+        "Shipment",
+        QUERY_CREATE,
+        json!({ "data": {
+            "id": 1,
+            "parcel": { "zip_code": 100, "kind": "BAG", "city": "Rome" },
+            "past": [{ "city": "Turin" }, null]
+        } }),
+    )
+    .await;
+    let message = refusal(
+        state,
+        "Shipment",
+        QUERY_UPDATE,
+        json!({ "filter": { "id": 1 }, "data": { "parcel": { "zipCode": 5 } } }),
+    )
+    .await;
+    assert!(message.contains("'parcel.city'"), "{message}");
+    call(
+        state,
+        "Shipment",
+        QUERY_UPDATE_MANY,
+        json!({ "filter": { "id": 1 }, "data": { "past": { "set": [{ "city": "Milan", "kind": "BOX" }] } } }),
+    )
+    .await;
+
+    let created = &created["data"][0]["Shipment__parcel"];
+    if stored_as_json {
+        assert_eq!(
+            created,
+            &json!({ "city": "Rome", "zipCode": 100, "kind": "BAG" })
+        );
+        assert_eq!(
+            column(state, "Shipment", "past").await,
+            [json!([{ "city": "Milan", "kind": "BOX" }])]
+        );
+    } else {
+        assert_eq!(
+            created,
+            &json!({ "city": "Rome", "zipCode": 100, "kind": "BAG", "sentAt": null })
+        );
+        assert_eq!(
+            column(state, "Shipment", "past").await,
+            [json!([{ "city": "Milan", "zipCode": null, "kind": "BOX", "sentAt": null }])]
+        );
+    }
+    assert_eq!(
+        column(state, "Shipment", "parcel").await,
+        std::slice::from_ref(created)
+    );
+}
+
+#[tokio::test]
+async fn sqlite_composite_values_are_checked_against_their_type() {
+    let (state, _dir) = sqlite_state("composite-checked", &shipment_schema("sqlite")).await;
+    composite_writes(&state, true).await;
+}
+
+async fn composite_writes_on_server(
+    provider: DatabaseProvider,
+    schema_provider: &str,
+    url: String,
+) {
+    let cleanup: Vec<String> = if schema_provider == "mysql" {
+        vec!["DROP TABLE IF EXISTS `Shipment`".to_string()]
+    } else {
+        [
+            "DROP TABLE IF EXISTS \"Shipment\"",
+            "DROP TYPE IF EXISTS \"shipmentparcel\"",
+            "DROP TYPE IF EXISTS \"shipmentkind\"",
+        ]
+        .map(String::from)
+        .to_vec()
+    };
+    let ir = parse_ir(&shipment_schema(schema_provider));
+    let one_connection = EnginePoolOptions::new().max_connections(1);
+    let state = EngineState::new_with_engine_pool_options(ir.clone(), url, None, one_connection)
+        .await
+        .unwrap();
+    state.execute_ddl_sql(cleanup.clone()).await.unwrap();
+    let ddl = DdlGenerator::new(provider)
+        .generate_create_tables(&ir)
+        .unwrap();
+    state.execute_ddl_sql(ddl).await.unwrap();
+    composite_writes(&state, schema_provider == "mysql").await;
+    state.execute_ddl_sql(cleanup).await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL; set NAUTILUS_TEST_POSTGRES_URL"]
+async fn postgres_composite_values_are_checked_against_their_type() {
+    let url = std::env::var("NAUTILUS_TEST_POSTGRES_URL")
+        .expect("set NAUTILUS_TEST_POSTGRES_URL for the PostgreSQL tests");
+    composite_writes_on_server(DatabaseProvider::Postgres, "postgresql", url).await;
+}
+
+#[tokio::test]
+#[ignore = "requires MySQL; set NAUTILUS_TEST_MYSQL_URL"]
+async fn mysql_composite_values_are_checked_against_their_type() {
+    let url = std::env::var("NAUTILUS_TEST_MYSQL_URL")
+        .expect("set NAUTILUS_TEST_MYSQL_URL for the MySQL tests");
+    composite_writes_on_server(DatabaseProvider::Mysql, "mysql", url).await;
+}
+
 #[tokio::test]
 async fn sqlite_refuses_decimals_it_would_store_past_what_it_reads_back() {
     let (state, _dir) = sqlite_state("decimal-range", LEDGER_SCHEMA).await;

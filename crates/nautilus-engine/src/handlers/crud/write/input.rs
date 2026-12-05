@@ -19,7 +19,9 @@ use nautilus_schema::ir::{
 use rust_decimal::{Decimal, RoundingStrategy};
 use serde_json::{Map as JsonMap, Value as JsonValue};
 
-use crate::conversion::json_to_value_field;
+use crate::conversion::{
+    CompositeSite, composite_document, json_to_value_composite, json_to_value_field,
+};
 use crate::handlers::field_marker;
 use crate::state::EngineState;
 
@@ -440,9 +442,11 @@ pub(super) fn field_input_value(
 }
 
 /// Convert a single field's JSON input into a [`Value`], routing PostgreSQL
-/// native composite-type fields through [`json_to_value_composite`](crate::conversion::json_to_value_composite) so they bind
-/// as a record literal instead of an untyped text/JSON value. On backends that
-/// store composites as JSON, the regular [`json_to_value_field`] path is used.
+/// native composite-type fields through [`json_to_value_composite`] so they
+/// bind as a record literal instead of an untyped text/JSON value. On backends
+/// that store composites as JSON, each value is checked and rewritten by
+/// [`composite_document`] first, then takes the regular
+/// [`json_to_value_field`] path.
 pub(super) fn convert_field_input(
     state: &EngineState,
     json_val: &JsonValue,
@@ -458,21 +462,44 @@ pub(super) fn convert_field_input(
         &field.logical_name,
     )?;
     if let ResolvedFieldType::CompositeType { type_name, .. } = &field.field_type
-        && state.uses_native_composite_types()
-        && field.storage_strategy != Some(StorageStrategy::Json)
         && !json_val.is_null()
-        && let Some(composite) = state.schema().get_composite_type(type_name)
     {
-        if field.is_array
-            && let JsonValue::Array(items) = json_val
-        {
-            return items
+        let composite = state
+            .schema()
+            .get_composite_type(type_name)
+            .ok_or_else(|| {
+                ProtocolError::Internal(format!(
+                    "Composite type '{type_name}' of field '{}' is missing from the schema",
+                    field.logical_name
+                ))
+            })?;
+        let site = |index| CompositeSite {
+            field: &field.logical_name,
+            index,
+        };
+        let native = state.uses_native_composite_types()
+            && field.storage_strategy != Some(StorageStrategy::Json);
+        return match (json_val, field.is_array) {
+            (JsonValue::Array(items), true) if native => items
                 .iter()
-                .map(|item| crate::conversion::json_to_value_composite(item, composite))
+                .enumerate()
+                .map(|(index, item)| json_to_value_composite(item, composite, site(Some(index))))
                 .collect::<Result<_, _>>()
-                .map(Value::Array);
-        }
-        return crate::conversion::json_to_value_composite(json_val, composite);
+                .map(Value::Array),
+            (JsonValue::Array(items), true) => {
+                let documents = items
+                    .iter()
+                    .enumerate()
+                    .map(|(index, item)| composite_document(item, composite, site(Some(index))))
+                    .collect::<Result<_, _>>()?;
+                json_to_value_field(&JsonValue::Array(documents), &field.field_type)
+            }
+            _ if native => json_to_value_composite(json_val, composite, site(None)),
+            _ => json_to_value_field(
+                &composite_document(json_val, composite, site(None))?,
+                &field.field_type,
+            ),
+        };
     }
     // Any JSON value is a document, a string or a number included. Converted on
     // its own, an array became a native array, which a `json` column rejects,
@@ -486,9 +513,6 @@ pub(super) fn convert_field_input(
         )
     {
         return Ok(Value::Json(json_val.clone()));
-    }
-    if let ResolvedFieldType::CompositeType { type_name, .. } = &field.field_type {
-        ensure_composite_documents(json_val, field, type_name)?;
     }
     // A native array binds as an array of its element type, so each element is
     // converted as a value of the field. Converted as a whole, the list kept
@@ -647,33 +671,6 @@ fn round_decimal_text(text: &str, scale: usize) -> Option<Value> {
         rounded.extend(digits[split..].iter().map(|digit| char::from(*digit)));
     }
     parse_decimal(&rounded)
-}
-
-/// Refuse a value of a composite field stored as JSON that is not an object of
-/// the type, or a list of them.
-///
-/// Converted untyped, a string was bound as raw text, which SQLite stored
-/// unquoted and then failed to read back on every query of the table.
-fn ensure_composite_documents(
-    json_val: &JsonValue,
-    field: &FieldIr,
-    type_name: &str,
-) -> Result<(), ProtocolError> {
-    let documents = match json_val {
-        JsonValue::Null => return Ok(()),
-        JsonValue::Array(items) if field.is_array => items.as_slice(),
-        single => std::slice::from_ref(single),
-    };
-    match documents
-        .iter()
-        .find(|document| !document.is_object() && !document.is_null())
-    {
-        None => Ok(()),
-        Some(document) => Err(ProtocolError::InvalidParams(format!(
-            "Composite type '{type_name}' of field '{}' expects a JSON object, got {document}",
-            field.logical_name
-        ))),
-    }
 }
 
 /// The generator of a field whose `@default` is one the engine fills in.

@@ -982,6 +982,20 @@ before 2.0 once** before generating it again.
   because the default was set before the type was recreated. The recreated
   type now gets the schema's default.
 
+- A composite value is checked against its type before it is written. A
+  composite stored as JSON (SQLite, MySQL, `@store(json)`) was stored as sent:
+  a required field could be missing or `null`, a field could hold a value of
+  another type, an enum field a name that is no variant or the variant's
+  `@map` label, a `DateTime` field any text, and keys the type does not
+  declare stayed in the document, so typed clients read values that did not
+  match their types. On PostgreSQL a missing or `null` required field became
+  `NULL` and an undeclared key was dropped. Each is now refused with the
+  field named, as in `Field 'address.city' of composite type 'Address' is
+  required`. A field may still be written under its `@map` name; a document
+  stored as JSON keeps it under the schema name, the one reads and `orderBy`
+  use. `nautilus_engine::conversion::json_to_value_composite` is no longer
+  public.
+
 - Generated Rust clients re-export `nautilus_core`, so consumers can import
   shared arguments such as `FindManyArgs` through the generated crate.
 
