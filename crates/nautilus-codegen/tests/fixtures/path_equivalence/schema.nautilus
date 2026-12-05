@@ -72,3 +72,14 @@ model Shipment {
 
   @@map("shipments")
 }
+
+type Address {
+  zipCode Int
+  deliveryNote String?
+  self Int?
+}
+
+model Parcel {
+  id Int @id
+  address Address @store(json)
+}

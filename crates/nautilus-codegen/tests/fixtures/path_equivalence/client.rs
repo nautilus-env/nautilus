@@ -11,6 +11,56 @@ use serde_json::json;
 use std::sync::{Arc, Mutex};
 
 #[tokio::test]
+async fn json_composites_write_schema_keys_and_read_legacy_keys_in_every_mode() {
+    use nautilus_client::{Address, Parcel, ParcelCreateInput};
+    use nautilus_core::Value;
+
+    for mode in [EngineMode::Auto, EngineMode::Always, EngineMode::Never] {
+        let (_state, client, _dir) = fixture().await;
+        let client = client.with_engine_mode(mode);
+        let parcels = Parcel::nautilus(&client);
+        let address = Address {
+            zip_code: 50123,
+            delivery_note: Some("door".into()),
+            self_: Some(7),
+        };
+        parcels
+            .create(ParcelCreateInput {
+                id: Some(1),
+                address: Some(address.clone()),
+            })
+            .await
+            .unwrap();
+        let rows = client.query_raw(
+            "SELECT json_extract(address, '$.zipCode') AS zip, json_extract(address, '$.deliveryNote') AS note, json_extract(address, '$.self') AS keyword FROM Parcel WHERE id = 1",
+            vec![],
+        ).await.unwrap();
+        assert_eq!(rows[0]["zip"], json!(50123), "{mode:?}");
+        assert_eq!(rows[0]["note"], json!("door"), "{mode:?}");
+        assert_eq!(rows[0]["keyword"], json!(7), "{mode:?}");
+
+        for (id, object) in [
+            (2, r#"{"zipCode":50123,"deliveryNote":"door","self":7}"#),
+            (3, r#"{"zip_code":50123,"delivery_note":"door","self_":7}"#),
+        ] {
+            client
+                .execute_raw(
+                    "INSERT INTO Parcel (id, address) VALUES (?, ?)",
+                    vec![Value::I32(id), Value::String(object.into())],
+                )
+                .await
+                .unwrap();
+            let row = parcels
+                .find_unique(FindUniqueArgs::new(Parcel::id().eq(id)))
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(row.address, address, "{mode:?} id={id}");
+        }
+    }
+}
+
+#[tokio::test]
 async fn mapped_enum_values_agree_in_direct_and_embedded_modes() {
     use nautilus_client::{Delivery, ListUpdate, Shipment, ShipmentCreateInput, ShipmentUpdateArgs, ShipmentUpdateInput};
 

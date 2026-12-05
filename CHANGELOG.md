@@ -926,6 +926,9 @@ before 2.0 once** before generating it again.
 
 ### Fixed
 
+- Generated Rust clients serialize JSON composite fields with the names from
+  the schema and still read documents written with the old Rust field names.
+
 - Commands that auto-detect a schema prefer an entry point with a datasource
   and skip imported fragments. `format` without `--schema` also formats the
   selected schema's imports.
