@@ -204,7 +204,14 @@ pub fn format_error_chain(err: &Error) -> String {
     let mut lines = Vec::new();
 
     let explain = |cause: &(dyn std::error::Error + 'static)| {
-        nautilus_connector::error::explain_mysql_rsa(&cause.to_string()).into_owned()
+        let message = if let Some(error) = cause.downcast_ref::<sqlx::Error>() {
+            nautilus_connector::error::sqlx_error_message(error)
+        } else if let Some(error) = cause.downcast_ref::<sqlx::postgres::PgDatabaseError>() {
+            error.message().to_string()
+        } else {
+            cause.to_string()
+        };
+        nautilus_connector::error::explain_mysql_rsa(&message).into_owned()
     };
     if let Some(top) = chain.next() {
         lines.push(explain(top));

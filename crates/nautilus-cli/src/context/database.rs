@@ -153,7 +153,7 @@ impl Connection {
                     .persistent(false)
                     .execute(pool)
                     .await
-                    .context("statement error")?;
+                    .map_err(|error| anyhow::anyhow!("statement error: {}", nautilus_connector::error::sqlx_error_message(&error)))?;
             }
         });
         Ok(())
@@ -169,7 +169,7 @@ impl Connection {
             let mut tx = pool.begin().await.map_err(|e| PhaseFailure {
                 attempted: 0,
                 statement: stmts.first().cloned().unwrap_or_default(),
-                message: format!("begin transaction: {e}"),
+                message: format!("begin transaction: {}", nautilus_connector::error::sqlx_error_message(&e)),
             })?;
             for (index, sql) in stmts.iter().enumerate() {
                 sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
@@ -179,13 +179,13 @@ impl Connection {
                     .map_err(|e| PhaseFailure {
                         attempted: index,
                         statement: sql.clone(),
-                        message: e.to_string(),
+                        message: nautilus_connector::error::sqlx_error_message(&e),
                     })?;
             }
             tx.commit().await.map_err(|e| PhaseFailure {
                 attempted: stmts.len(),
                 statement: stmts.last().cloned().unwrap_or_default(),
-                message: format!("commit transaction: {e}"),
+                message: format!("commit transaction: {}", nautilus_connector::error::sqlx_error_message(&e)),
             })?;
         });
         Ok(())

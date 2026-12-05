@@ -3,7 +3,7 @@ use crate::apply::{ApplyFailure, ApplyOutcome};
 use crate::ddl::{DatabaseProvider, DdlGenerator};
 use crate::diff::Change;
 use crate::enum_labels::StrayEnumLabels;
-use crate::error::{MigrationError, Result};
+use crate::error::{MigrationError, Result, sqlx_error_message};
 use crate::file_store::MigrationFileStore;
 use crate::live::LiveSchema;
 use crate::lock::Lock;
@@ -403,7 +403,7 @@ impl MigrationSession<'_> {
                             0,
                             ApplyFailure {
                                 statement: sql.clone(),
-                                message: e.to_string(),
+                                message: sqlx_error_message(&e),
                             },
                         );
                     }
@@ -450,10 +450,12 @@ impl MigrationSession<'_> {
     }
 
     async fn begin(&mut self) -> Result<sqlx::Transaction<'_, Any>> {
-        self.conn()
-            .begin()
-            .await
-            .map_err(|e| MigrationError::Database(format!("Failed to begin transaction: {}", e)))
+        self.conn().begin().await.map_err(|e| {
+            MigrationError::Database(format!(
+                "Failed to begin transaction: {}",
+                sqlx_error_message(&e)
+            ))
+        })
     }
 }
 
@@ -509,7 +511,7 @@ async fn execute_transaction(
             0,
             ApplyFailure {
                 statement: stmts[0].clone(),
-                message: format!("begin transaction: {e}"),
+                message: format!("begin transaction: {}", sqlx_error_message(&e)),
             },
         )
     })?;
@@ -531,7 +533,7 @@ async fn execute_transaction(
                 attempted,
                 ApplyFailure {
                     statement: sql.clone(),
-                    message: e.to_string(),
+                    message: sqlx_error_message(&e),
                 },
             ));
         }
@@ -551,7 +553,7 @@ async fn execute_transaction(
             stmts.len(),
             ApplyFailure {
                 statement: stmts[stmts.len() - 1].clone(),
-                message: format!("commit transaction: {e}"),
+                message: format!("commit transaction: {}", sqlx_error_message(&e)),
             },
         )
     })
@@ -646,9 +648,12 @@ fn stopped_run_error(name: &str, total: usize, outcome: ApplyOutcome) -> Result<
 
 /// Commit `tx`, turning a driver failure into a [`MigrationError`].
 async fn commit(tx: sqlx::Transaction<'_, sqlx::Any>) -> Result<()> {
-    tx.commit()
-        .await
-        .map_err(|e| MigrationError::Database(format!("Failed to commit transaction: {}", e)))
+    tx.commit().await.map_err(|e| {
+        MigrationError::Database(format!(
+            "Failed to commit transaction: {}",
+            sqlx_error_message(&e)
+        ))
+    })
 }
 
 /// Whether a statement is nothing but SQL comments or whitespace.

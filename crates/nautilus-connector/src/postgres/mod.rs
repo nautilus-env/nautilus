@@ -116,7 +116,9 @@ impl PgExecutor {
             let pool = match pool {
                 Ok(pool) => pool,
                 Err(error) => {
-                    return Err(Self::connect_error(error, &connect_options, acquire_timeout).await);
+                    return Err(
+                        Self::connect_error(error, &connect_options, acquire_timeout).await,
+                    );
                 }
             };
 

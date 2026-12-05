@@ -2,7 +2,7 @@
 //! `BEGIN ATOMIC` bodies hold semicolons, loaded the way `migrate apply` loads
 //! them, then applied, exercised and rolled back.
 
-use nautilus_migrate::{DatabaseProvider, MigrationExecutor, MigrationFileStore};
+use nautilus_migrate::{DatabaseProvider, Migration, MigrationExecutor, MigrationFileStore};
 use sqlx::{AnyPool, Row};
 
 fn postgres_url() -> String {
@@ -37,6 +37,31 @@ fn unique_suffix() -> String {
 async fn connect(url: &str) -> Option<AnyPool> {
     sqlx::any::install_default_drivers();
     AnyPool::connect(url).await.ok()
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn postgres_migration_errors_omit_the_server_source_line()
+-> Result<(), Box<dyn std::error::Error>> {
+    let Some(pool) = connect(&postgres_url()).await else {
+        return skip_missing_prerequisite("PostgreSQL connection failed");
+    };
+    let executor = MigrationExecutor::new(pool, DatabaseProvider::Postgres);
+    let mut session = executor.lock().await?;
+    session.init().await?;
+    let migration = Migration::new(
+        format!("invalid_sql_{}", unique_suffix()),
+        vec!["SELECT 1 FROM".to_string()],
+        vec![],
+    );
+    let error = session
+        .apply_migration(&migration)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("syntax error at end of input"), "{error}");
+    assert!(!error.contains(" at line "), "{error}");
+    Ok(())
 }
 
 async fn count(pool: &AnyPool, sql: &str) -> i64 {

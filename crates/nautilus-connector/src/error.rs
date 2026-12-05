@@ -204,15 +204,29 @@ pub fn explain_mysql_rsa(message: &str) -> std::borrow::Cow<'_, str> {
     }
 }
 
+/// Format an SQLx error for users, omitting PostgreSQL's server source line.
+pub fn sqlx_error_message(error: &sqlx::Error) -> String {
+    match error
+        .as_database_error()
+        .and_then(|error| error.try_downcast_ref::<sqlx::postgres::PgDatabaseError>())
+    {
+        Some(error) => format!("error returned from database: {}", error.message()),
+        None => error.to_string(),
+    }
+}
+
 impl ConnectorError {
     /// Create a `Database` error from a sqlx error with a context message.
     pub fn database(e: sqlx::Error, context: &str) -> Self {
-        ConnectorError::Database(SqlxErrorKind::from_sqlx(&e), format!("{}: {}", context, e))
+        ConnectorError::Database(
+            SqlxErrorKind::from_sqlx(&e),
+            format!("{context}: {}", sqlx_error_message(&e)),
+        )
     }
 
     /// Create a `Connection` error from a sqlx error with a context message.
     pub fn connection(e: sqlx::Error, context: &str) -> Self {
-        let message = format!("{}: {}", context, e);
+        let message = format!("{context}: {}", sqlx_error_message(&e));
         ConnectorError::Connection(
             SqlxErrorKind::from_sqlx(&e),
             explain_mysql_rsa(&message).into_owned(),
@@ -221,7 +235,10 @@ impl ConnectorError {
 
     /// Create a `RowDecode` error from a sqlx error with a context message.
     pub fn row_decode(e: sqlx::Error, context: &str) -> Self {
-        ConnectorError::RowDecode(SqlxErrorKind::from_sqlx(&e), format!("{}: {}", context, e))
+        ConnectorError::RowDecode(
+            SqlxErrorKind::from_sqlx(&e),
+            format!("{context}: {}", sqlx_error_message(&e)),
+        )
     }
 
     /// Create a `Database` error from a plain message (no sqlx source).

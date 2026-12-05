@@ -926,6 +926,9 @@ before 2.0 once** before generating it again.
 
 ### Fixed
 
+- PostgreSQL errors display the server's diagnostic message without the line
+  number from PostgreSQL's own source code.
+
 - Invalid pool connection limits return a configuration error. PostgreSQL
   connection errors report the configured acquire timeout.
 

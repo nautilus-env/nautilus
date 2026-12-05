@@ -56,6 +56,16 @@ pub enum MigrationError {
 
 impl From<sqlx::Error> for MigrationError {
     fn from(err: sqlx::Error) -> Self {
-        MigrationError::Database(err.to_string())
+        MigrationError::Database(sqlx_error_message(&err))
+    }
+}
+
+pub(crate) fn sqlx_error_message(error: &sqlx::Error) -> String {
+    match error
+        .as_database_error()
+        .and_then(|error| error.try_downcast_ref::<sqlx::postgres::PgDatabaseError>())
+    {
+        Some(error) => format!("error returned from database: {}", error.message()),
+        None => error.to_string(),
     }
 }
