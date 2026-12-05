@@ -105,7 +105,7 @@ pub(super) async fn handle_transaction_batch(
     let timeout = std::time::Duration::from_millis(params.timeout_ms.unwrap_or(5000));
 
     let results = state
-        .in_new_transaction(timeout, params.isolation_level, |tx_id| {
+        .in_new_transaction(Some(timeout), params.isolation_level, |tx_id| {
             run_batch_operations(state, params.operations, tx_id)
         })
         .await?;

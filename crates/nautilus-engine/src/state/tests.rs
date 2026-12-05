@@ -213,6 +213,36 @@ async fn cancelled_implicit_transaction_leaves_the_registry_and_rolls_back() {
 }
 
 #[tokio::test]
+async fn implicit_transaction_outlives_any_deadline() {
+    let (state, _dir) = sqlite_state(schema_source()).await;
+    let state = &state;
+    state
+        .in_transaction(None, |tx| async move {
+            state
+                .execute_affected_on(&insert_user_sql("Alice"), "insert user", Some(&tx))
+                .await?;
+            let started_long_ago = std::time::Instant::now()
+                .checked_sub(Duration::from_secs(60))
+                .expect("the clock should be past one minute");
+            state
+                .transactions
+                .lock()
+                .await
+                .get_mut(&tx)
+                .expect("the implicit transaction should be registered")
+                .created_at = started_long_ago;
+            state.reap_expired_transactions().await;
+            state
+                .execute_affected_on(&insert_user_sql("Bob"), "insert user", Some(&tx))
+                .await?;
+            Ok(())
+        })
+        .await
+        .expect("a long implicit transaction should commit");
+    assert_eq!(count_users(state).await, 2);
+}
+
+#[tokio::test]
 async fn commit_after_timeout_returns_timeout_and_rolls_back() {
     let (state, temp_dir) = sqlite_state(schema_source()).await;
     let tx_id = "commit-timeout".to_string();

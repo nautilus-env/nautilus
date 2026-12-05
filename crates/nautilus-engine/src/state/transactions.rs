@@ -14,13 +14,6 @@ use crate::state::{DatabaseClient, EngineState};
 
 const EXPIRED_TRANSACTION_RETENTION: Duration = Duration::from_secs(60);
 
-/// Lifetime granted to a transaction the engine opens on the caller's behalf.
-///
-/// Long enough that a nested write or a read-back cannot be reaped mid-flight,
-/// short enough that a handler which somehow never finishes still releases its
-/// connection back to the pool.
-const IMPLICIT_TRANSACTION_TIMEOUT: Duration = Duration::from_secs(30);
-
 /// An active interactive transaction managed by the engine.
 #[derive(Clone)]
 pub struct ActiveTransaction {
@@ -28,8 +21,16 @@ pub struct ActiveTransaction {
     pub client: TransactionClient,
     /// When this transaction was started.
     pub created_at: Instant,
-    /// Maximum lifetime before auto-rollback.
-    pub timeout: Duration,
+    /// Maximum lifetime before auto-rollback, or `None` for a transaction the
+    /// engine opened around one request, which ends with that request.
+    pub timeout: Option<Duration>,
+}
+
+impl ActiveTransaction {
+    fn has_expired(&self) -> bool {
+        self.timeout
+            .is_some_and(|timeout| self.created_at.elapsed() > timeout)
+    }
 }
 
 /// A transaction-scoped database client shared across all backends.
@@ -142,6 +143,10 @@ impl EngineState {
     /// each other — an insert and the read-back of the key it generated, a
     /// parent row and the children hung from it — must share a connection, and
     /// the pool hands out a different one per statement.
+    ///
+    /// An implicit transaction has no deadline: like a single statement, it
+    /// lasts as long as the request that opened it, and cancelling the request
+    /// rolls it back.
     pub async fn in_transaction<T, F, Fut>(
         &self,
         transaction_id: Option<&str>,
@@ -155,16 +160,17 @@ impl EngineState {
             return operation(id.to_string()).await;
         }
 
-        self.in_new_transaction(IMPLICIT_TRANSACTION_TIMEOUT, None, |id| {
+        self.in_new_transaction(None, None, |id| {
             IMPLICIT_TRANSACTION_ID.scope(id.clone(), operation(id))
         })
         .await
     }
 
-    /// Run an operation in an engine-owned transaction with its own deadline.
+    /// Run an operation in an engine-owned transaction, rolled back after
+    /// `timeout` if one is given.
     pub(crate) async fn in_new_transaction<T, F, Fut>(
         &self,
-        timeout: Duration,
+        timeout: Option<Duration>,
         isolation: Option<nautilus_protocol::IsolationLevel>,
         operation: F,
     ) -> Result<T, ProtocolError>
@@ -173,7 +179,7 @@ impl EngineState {
         Fut: std::future::Future<Output = Result<T, ProtocolError>>,
     {
         let id = uuid::Uuid::new_v4().to_string();
-        self.begin_transaction(id.clone(), timeout, isolation)
+        self.open_transaction(id.clone(), timeout, isolation)
             .await?;
         let guard = ImplicitTransactionGuard {
             state: self,
@@ -239,6 +245,16 @@ impl EngineState {
         timeout: Duration,
         isolation_level: Option<nautilus_protocol::IsolationLevel>,
     ) -> Result<(), ProtocolError> {
+        self.open_transaction(id, Some(timeout), isolation_level)
+            .await
+    }
+
+    async fn open_transaction(
+        &self,
+        id: String,
+        timeout: Option<Duration>,
+        isolation_level: Option<nautilus_protocol::IsolationLevel>,
+    ) -> Result<(), ProtocolError> {
         let isolation = isolation_level.map(connector_isolation_level);
         let tx_client = match self.client() {
             DatabaseClient::Postgres(c) => {
@@ -287,7 +303,7 @@ impl EngineState {
         let active = ActiveTransaction {
             client,
             created_at: Instant::now(),
-            timeout,
+            timeout: Some(timeout),
         };
 
         self.expired_transactions.lock().await.remove(&id);
@@ -307,7 +323,7 @@ impl EngineState {
     pub async fn commit_transaction(&self, id: &str) -> Result<(), ProtocolError> {
         let _access = self.transaction_client_for_request(id).await?;
         let active = self.take_transaction(id).await?;
-        if active.created_at.elapsed() > active.timeout {
+        if active.has_expired() {
             self.expire_active_transaction(id, active).await;
             return Err(Self::transaction_timeout_error(id));
         }
@@ -323,7 +339,7 @@ impl EngineState {
     pub async fn rollback_transaction(&self, id: &str) -> Result<(), ProtocolError> {
         let _access = self.transaction_client_for_request(id).await?;
         let active = self.take_transaction(id).await?;
-        if active.created_at.elapsed() > active.timeout {
+        if active.has_expired() {
             self.expire_active_transaction(id, active).await;
             return Err(Self::transaction_timeout_error(id));
         }
@@ -350,7 +366,7 @@ impl EngineState {
             let mut txs = self.transactions.lock().await;
             let expired_ids: Vec<String> = txs
                 .iter()
-                .filter(|(_, tx)| tx.created_at.elapsed() > tx.timeout)
+                .filter(|(_, tx)| tx.has_expired())
                 .map(|(id, _)| id.clone())
                 .collect();
             expired_ids
@@ -421,9 +437,7 @@ impl EngineState {
         let lookup = {
             let txs = self.transactions.lock().await;
             match txs.get(id) {
-                Some(active) if active.created_at.elapsed() > active.timeout => {
-                    TransactionLookup::TimedOut
-                }
+                Some(active) if active.has_expired() => TransactionLookup::TimedOut,
                 Some(active) => TransactionLookup::Ready(active.client.clone()),
                 None => TransactionLookup::Missing,
             }

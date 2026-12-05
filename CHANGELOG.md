@@ -1007,6 +1007,17 @@ before 2.0 once** before generating it again.
   ends, even when it has only read, for up to the busy timeout of 5 seconds;
   reads outside a transaction are not held.
 
+- A write the engine wraps in a transaction of its own no longer fails after
+  30 seconds. Nested writes, `createMany` split into several statements,
+  `upsert` with `include` and, on MySQL, every `upsert` and the read-back of
+  `create`, `update` and `delete` ran in a transaction that expired after 30
+  seconds: one that took longer did all its work, then answered
+  `Transaction '…' timed out` and was rolled back, and the caller had no
+  setting to raise the limit. That transaction now lasts as long as its
+  request, like a single statement, so the client's request timeout is the
+  only limit. `nautilus_engine::state::ActiveTransaction::timeout` is now an
+  `Option<Duration>`, `None` for such a transaction.
+
 - Generated Rust clients re-export `nautilus_core`, so consumers can import
   shared arguments such as `FindManyArgs` through the generated crate.
 
