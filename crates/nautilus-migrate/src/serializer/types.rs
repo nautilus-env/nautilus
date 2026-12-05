@@ -69,15 +69,28 @@ pub(super) fn enum_variant_names(labels: &[String]) -> Vec<String> {
 /// propose rewriting the column. Columns that hit the fallback are marked
 /// `@ignore` instead, so Nautilus leaves them alone.
 pub(super) fn is_representable_type(
+    provider: DatabaseProvider,
     sql_type: &str,
     enums: &HashMap<String, Vec<String>>,
     composite_types: &HashMap<String, LiveCompositeType>,
 ) -> bool {
     let t = sql_type.trim();
     if let Some(inner) = t.strip_suffix("[]") {
-        return is_representable_type(inner, enums, composite_types);
+        return is_representable_type(provider, inner, enums, composite_types);
     }
     if t.is_empty() {
+        return false;
+    }
+    if provider == DatabaseProvider::Mysql
+        && (matches!(
+            t,
+            "text" | "tinyint" | "mediumint" | "datetime" | "time" | "binary" | "varbinary"
+        ) || t.starts_with("timestamp")
+            || (t.starts_with("datetime(") && t != "datetime(6)")
+            || (t.starts_with("time(") && t != "time(6)"))
+    {
+        // A different length, precision or timestamp type would change the
+        // live column on the next push. The schema cannot spell these types.
         return false;
     }
     infer_nautilus_type(sql_type, enums, composite_types) != "String"
@@ -407,7 +420,12 @@ mod tests {
                 "{live}"
             );
         }
-        assert!(!is_representable_type("timetz", &no_enums, &no_composites));
+        assert!(!is_representable_type(
+            DatabaseProvider::Postgres,
+            "timetz",
+            &no_enums,
+            &no_composites
+        ));
 
         let mut with_enums = HashMap::new();
         with_enums.insert(

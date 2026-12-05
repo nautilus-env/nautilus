@@ -116,6 +116,7 @@ pub(super) fn render_model_block(
     lines.extend(render_column_lines(live, provider, table, naming));
     lines.extend(render_forward_relation_lines(
         live,
+        provider,
         table,
         naming,
         table_naming,
@@ -123,6 +124,7 @@ pub(super) fn render_model_block(
     ));
     lines.extend(render_back_relation_lines(
         live,
+        provider,
         table_naming,
         back_relations,
     ));
@@ -143,10 +145,10 @@ pub(super) fn render_model_block(
     if let Some(schema) = table_name.schema() {
         lines.push(format!("  @@schema(\"{}\")", escape_schema_string(schema)));
     }
-    if table_is_unmodellable(live, table) {
+    if table_is_unmodellable(live, provider, table) {
         lines.push("  @@ignore".to_string());
     }
-    let unmodellable = unmodellable_columns(live, table);
+    let unmodellable = unmodellable_columns(live, provider, table);
     lines.extend(render_index_lines(
         table_name,
         table,
@@ -191,7 +193,7 @@ pub(super) fn render_view_block(
     if let Some(schema) = view_name.schema() {
         lines.push(format!("  @@schema(\"{}\")", escape_schema_string(schema)));
     }
-    if !unmodellable_columns(live, view).is_empty() {
+    if !unmodellable_columns(live, provider, view).is_empty() {
         lines.push("  @@ignore".to_string());
     }
     lines.push("}".to_string());
@@ -261,7 +263,7 @@ fn render_column_lines(
             attrs.push(attr);
         }
         let is_unmodellable =
-            !is_representable_type(&col.col_type, &live.enums, &live.composite_types);
+            !is_representable_type(provider, &col.col_type, &live.enums, &live.composite_types);
         if let Some(check) = &col.check_expr {
             // A constraint on an `@ignore`d column is not Nautilus's to model:
             // the schema would name a column the client does not have, and the
@@ -299,6 +301,7 @@ fn render_column_lines(
 
 fn render_forward_relation_lines(
     live: &LiveSchema,
+    provider: DatabaseProvider,
     table: &LiveTable,
     naming: &TableNamingContext,
     table_naming: &HashMap<TableName, TableNamingContext>,
@@ -338,7 +341,7 @@ fn render_forward_relation_lines(
         if let Some(action) = &fk.on_update {
             rel_args.push(format!("onUpdate: {}", render_referential_action(action)));
         }
-        let ignore = if table_is_unmodellable(live, &live.tables[&fk.referenced_table]) {
+        let ignore = if table_is_unmodellable(live, provider, &live.tables[&fk.referenced_table]) {
             "  @ignore"
         } else {
             ""
@@ -355,6 +358,7 @@ fn render_forward_relation_lines(
 
 fn render_back_relation_lines(
     live: &LiveSchema,
+    provider: DatabaseProvider,
     table_naming: &HashMap<TableName, TableNamingContext>,
     back_relations: &[BackRelation],
 ) -> Vec<String> {
@@ -367,11 +371,12 @@ fn render_back_relation_lines(
             } else {
                 format!("{}[]", owning_model)
             };
-            let ignore = if table_is_unmodellable(live, &live.tables[&relation.owning_table]) {
-                "  @ignore"
-            } else {
-                ""
-            };
+            let ignore =
+                if table_is_unmodellable(live, provider, &live.tables[&relation.owning_table]) {
+                    "  @ignore"
+                } else {
+                    ""
+                };
             match &relation.relation_name {
                 Some(relation_name) => format!(
                     "  {}  {}  @relation(name: \"{}\"){ignore}",
@@ -465,12 +470,21 @@ fn render_index_lines(
 
 /// The DB names of the columns of `table` that Nautilus cannot model, and so
 /// marks `@ignore`.
-fn unmodellable_columns<'a>(live: &LiveSchema, table: &'a LiveTable) -> HashSet<&'a str> {
+fn unmodellable_columns<'a>(
+    live: &LiveSchema,
+    provider: DatabaseProvider,
+    table: &'a LiveTable,
+) -> HashSet<&'a str> {
     table
         .columns
         .iter()
         .filter(|column| {
-            !is_representable_type(&column.col_type, &live.enums, &live.composite_types)
+            !is_representable_type(
+                provider,
+                &column.col_type,
+                &live.enums,
+                &live.composite_types,
+            )
         })
         .map(|column| column.name.as_str())
         .collect()
@@ -484,11 +498,15 @@ fn unmodellable_columns<'a>(live: &LiveSchema, table: &'a LiveTable) -> HashSet<
 /// cannot model makes every generated `create` fail at the database. Both are
 /// what the validator demands: an `@ignore`d required field without a default,
 /// or an `@ignore`d key field, is an error unless the model itself is ignored.
-pub(super) fn table_is_unmodellable(live: &LiveSchema, table: &LiveTable) -> bool {
+pub(super) fn table_is_unmodellable(
+    live: &LiveSchema,
+    provider: DatabaseProvider,
+    table: &LiveTable,
+) -> bool {
     if table.primary_key.is_empty() {
         return true;
     }
-    let unmodellable = unmodellable_columns(live, table);
+    let unmodellable = unmodellable_columns(live, provider, table);
     if unmodellable.is_empty() {
         return false;
     }

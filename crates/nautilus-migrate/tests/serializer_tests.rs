@@ -1986,6 +1986,82 @@ fn pull_preserves_keyless_tables_and_their_foreign_keys() {
 }
 
 #[test]
+fn pull_does_not_schedule_type_changes_for_legacy_columns() {
+    for (provider, url, cases) in [
+        (
+            DatabaseProvider::Mysql,
+            "mysql://localhost/db",
+            &[
+                ("body", "text", None),
+                ("count", "tinyint", None),
+                ("legacy_date", "datetime", None),
+                ("short_date", "datetime(3)", None),
+                ("moment", "timestamp", None),
+                ("clock", "time", None),
+                ("bits", "varbinary(10)", None),
+                ("picture", "longblob", None),
+                ("small_body", "tinytext", None),
+                ("medium_body", "mediumtext", None),
+                ("long_body", "longtext", None),
+                ("new_date", "datetime(6)", None),
+                ("new_clock", "time(6)", None),
+            ][..],
+        ),
+        (
+            DatabaseProvider::Sqlite,
+            "sqlite:legacy.db",
+            &[
+                ("enabled", "boolean", None),
+                ("total", "bigint", None),
+                ("amount", "numeric(10,2)", None),
+            ][..],
+        ),
+        (
+            DatabaseProvider::Postgres,
+            "postgresql://localhost/db",
+            &[("started_at", "timestamptz", Some("now()"))][..],
+        ),
+    ] {
+        let id_type = if provider == DatabaseProvider::Mysql {
+            "int"
+        } else {
+            "integer"
+        };
+        let mut columns = vec![unmodellable_column("id", id_type, false)];
+        columns.extend(cases.iter().map(|(name, sql_type, default)| LiveColumn {
+            default_value: default.map(str::to_string),
+            ..unmodellable_column(name, sql_type, true)
+        }));
+        let live = common::make_live_schema(vec![LiveTable {
+            name: TableName::new("legacy"),
+            columns,
+            primary_key: vec!["id".to_string()],
+            indexes: vec![],
+            check_constraints: vec![],
+            foreign_keys: vec![],
+        }]);
+
+        let schema = serialize_live_schema(&live, provider, url);
+        let ir = common::parse(&schema).unwrap_or_else(|e| panic!("{e}\n{schema}"));
+        let changes = nautilus_migrate::SchemaDiff::compute(&live, &ir, provider);
+        assert!(changes.is_empty(), "{provider:?}: {changes:?}\n{schema}");
+        assert!(!ir.models["Legacy"].is_ignored, "{schema}");
+        if provider == DatabaseProvider::Mysql {
+            let legacy = &ir.models["Legacy"];
+            assert!(legacy.find_field("body").unwrap().is_ignored, "{schema}");
+            assert!(
+                !legacy.find_field("new_date").unwrap().is_ignored,
+                "{schema}"
+            );
+            assert!(
+                !legacy.find_field("new_clock").unwrap().is_ignored,
+                "{schema}"
+            );
+        }
+    }
+}
+
+#[test]
 fn pull_marks_an_unmodellable_nullable_column_ignored() {
     let live = common::make_live_schema(vec![LiveTable {
         name: TableName::new("device".to_string()),

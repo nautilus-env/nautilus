@@ -926,6 +926,10 @@ before 2.0 once** before generating it again.
 
 ### Fixed
 
+- `db pull` keeps MySQL columns with unrepresentable types unmanaged instead
+  of proposing a type conversion on the next push. Schema comparison also
+  recognises legacy SQLite declarations and PostgreSQL `now()` defaults.
+
 - `db pull` keeps tables without a primary key as ignored models and renders
   SQLite character declarations as supported schema types.
 

@@ -207,6 +207,26 @@ fn types_storage_equivalent(provider: DatabaseProvider, a: &str, b: &str) -> boo
     if provider != DatabaseProvider::Sqlite {
         return false;
     }
+    fn sqlite_integer_group(t: &str) -> bool {
+        matches!(
+            t,
+            "integer" | "int" | "int8" | "bigint" | "boolean" | "bool"
+        )
+    }
+    if sqlite_integer_group(a) && sqlite_integer_group(b) {
+        return true;
+    }
+    fn sqlite_decimal_arguments(t: &str) -> Option<String> {
+        t.strip_prefix("decimal(")
+            .or_else(|| t.strip_prefix("numeric("))?
+            .strip_suffix(')')
+            .map(normalize_column_type)
+    }
+    if let Some(a) = sqlite_decimal_arguments(a)
+        && Some(a) == sqlite_decimal_arguments(b)
+    {
+        return true;
+    }
     // Canonical set of SQLite text-storage types Nautilus may produce.
     // `text` is the old spelling; the others are the new descriptive names.
     fn sqlite_text_group(t: &str) -> bool {

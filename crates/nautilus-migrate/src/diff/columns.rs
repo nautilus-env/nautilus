@@ -132,6 +132,21 @@ impl DiffAccumulator {
                         }
                     } else if matches!(field.field_type, ResolvedFieldType::Enum { .. }) {
                         normalize_enum_default(sql, self.provider)
+                    } else if self.provider == DatabaseProvider::Postgres
+                        && !field.is_array
+                        && matches!(
+                            field.field_type,
+                            ResolvedFieldType::Scalar(
+                                ScalarType::DateTime | ScalarType::DateTimeTz
+                            )
+                        )
+                    {
+                        let sql = normalize_default(sql);
+                        if sql == "now()" {
+                            "current_timestamp".to_string()
+                        } else {
+                            sql
+                        }
                     } else if let ResolvedFieldType::Scalar(
                         scalar @ (ScalarType::Float | ScalarType::Float4),
                     ) = field.field_type

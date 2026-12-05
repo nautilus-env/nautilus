@@ -103,8 +103,8 @@ pub fn serialize_live_schema_with_options(
     // an array field on each of the two models it links.
     let mut joins = find_join_tables(live, &table_names);
     joins.retain(|join| {
-        !table_is_unmodellable(live, &live.tables[&join.a_table])
-            && !table_is_unmodellable(live, &live.tables[&join.b_table])
+        !table_is_unmodellable(live, provider, &live.tables[&join.a_table])
+            && !table_is_unmodellable(live, provider, &live.tables[&join.b_table])
     });
     table_names.retain(|name| !joins.iter().any(|join| join.name == **name));
 
