@@ -98,7 +98,7 @@ impl Command {
     /// `None` for one that reads no `.env`.
     fn dotenv_schema(&self) -> Option<Option<&str>> {
         match self {
-            Command::Db { subcommand } => subcommand.dotenv_schema(),
+            Command::Db { subcommand } => Some(subcommand.schema()),
             Command::Migrate(args) => Some(args.command.schema()),
             Command::Generate { .. }
             | Command::Validate { .. }
@@ -232,6 +232,7 @@ mod tests {
             &["db", "pull"],
             &["db", "drop"],
             &["db", "reset"],
+            &["db", "seed", "seed.sql"],
             &["migrate", "generate"],
             &["migrate", "apply"],
             &["migrate", "rollback"],
@@ -248,8 +249,7 @@ mod tests {
         }
 
         for command in [
-            &["db", "seed", "seed.sql"][..],
-            &["generate"],
+            &["generate"][..],
             &["validate"],
             &["format"],
             &["engine", "serve"],

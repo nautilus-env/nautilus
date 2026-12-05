@@ -144,23 +144,26 @@ pub enum DbCommand {
         /// Path to the SQL seed file
         file: String,
 
-        /// Database URL (overrides DATABASE_URL)
+        /// Path to the schema file (auto-detect the .nautilus schema root if not specified)
+        #[arg(short, long)]
+        schema: Option<String>,
+
+        /// Database URL (overrides the schema datasource and DATABASE_URL)
         #[arg(long)]
         database_url: Option<String>,
     },
 }
 
 impl DbCommand {
-    /// The `--schema` of a subcommand that reads the `.env` beside its schema,
-    /// or `None` for `seed`, which reads no `.env`.
-    pub fn dotenv_schema(&self) -> Option<Option<&str>> {
+    /// The `--schema` override used to find the `.env` file.
+    pub fn schema(&self) -> Option<&str> {
         match self {
             DbCommand::Push { schema, .. }
             | DbCommand::Status { schema, .. }
             | DbCommand::Pull { schema, .. }
             | DbCommand::Drop { schema, .. }
-            | DbCommand::Reset { schema, .. } => Some(schema.as_deref()),
-            DbCommand::Seed { .. } => None,
+            | DbCommand::Reset { schema, .. }
+            | DbCommand::Seed { schema, .. } => schema.as_deref(),
         }
     }
 }
@@ -216,6 +219,10 @@ pub async fn run(cmd: DbCommand) -> anyhow::Result<()> {
             allow_remote,
             only_data,
         } => reset::run(schema, database_url, force, allow_remote, only_data).await,
-        DbCommand::Seed { file, database_url } => seed::run(file, database_url).await,
+        DbCommand::Seed {
+            file,
+            schema,
+            database_url,
+        } => seed::run(file, schema, database_url).await,
     }
 }

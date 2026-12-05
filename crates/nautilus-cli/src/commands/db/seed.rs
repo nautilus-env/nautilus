@@ -4,6 +4,7 @@ use anyhow::Context;
 
 use crate::context::database::{Connection, detect_provider, obfuscate_url, resolve_url};
 use crate::context::environment::CommandEnv;
+use crate::context::schema::{maybe_resolve_schema_path, parse_and_validate_schema};
 use crate::tui;
 
 /// Execute `nautilus db seed <file>` — run a SQL seed script against the database.
@@ -12,16 +13,18 @@ use crate::tui;
 /// statement boundaries are determined by the database parser rather than by
 /// client-side string splitting. That makes a seed of pure DML all-or-nothing;
 /// DDL in a MySQL seed still commits implicitly and survives a later failure.
-pub async fn run(file: String, db_url_arg: Option<String>) -> anyhow::Result<()> {
+pub async fn run(
+    file: String,
+    schema_arg: Option<String>,
+    db_url_arg: Option<String>,
+) -> anyhow::Result<()> {
     tui::print_header("db seed");
 
-    let env = CommandEnv::from_process();
-    let raw_url = db_url_arg.or_else(|| env.var("DATABASE_URL")).context(
-        "No database URL found. \
-            Use --database-url or set the DATABASE_URL environment variable.",
+    let database_url = resolve_seed_url(
+        schema_arg.as_deref(),
+        db_url_arg.as_deref(),
+        &CommandEnv::from_process(),
     )?;
-
-    let database_url = resolve_url(&raw_url, &env)?;
 
     let sp = tui::spinner("Connecting to database…");
     let provider = detect_provider(&database_url)?;
@@ -66,12 +69,66 @@ pub async fn run(file: String, db_url_arg: Option<String>) -> anyhow::Result<()>
     Ok(())
 }
 
+fn resolve_seed_url(
+    schema_arg: Option<&str>,
+    db_url_arg: Option<&str>,
+    env: &CommandEnv,
+) -> anyhow::Result<String> {
+    if let Some(url) = db_url_arg {
+        return resolve_url(url, env);
+    }
+    if let Some(path) = maybe_resolve_schema_path(schema_arg, env)?
+        && let Some(datasource) = parse_and_validate_schema(&path)?.datasource
+    {
+        if let Some(url) = datasource.direct_url.as_deref()
+            && let Ok(url) = resolve_url(url, env)
+        {
+            return Ok(url);
+        }
+        if !datasource.url.is_empty() {
+            return resolve_url(&datasource.url, env);
+        }
+    }
+
+    let url = env.var("DATABASE_URL").context(
+        "No database URL found. Use --database-url, configure a schema datasource, or set DATABASE_URL.",
+    )?;
+    resolve_url(&url, env)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::run;
+    use super::{resolve_seed_url, run};
+    use crate::context::environment::CommandEnv;
     use crate::test_support::sqlite_url;
     use sqlx::Row;
     use tempfile::TempDir;
+
+    #[test]
+    fn seed_uses_the_schema_datasource_and_its_dotenv() {
+        let project = TempDir::new().unwrap();
+        let schema = project.path().join("schema.nautilus");
+        let env = CommandEnv::fixed(project.path()).with_var("DATABASE_URL", "sqlite:ambient.db");
+        assert_eq!(
+            resolve_seed_url(None, None, &env).unwrap(),
+            "sqlite:ambient.db"
+        );
+        std::fs::write(
+            &schema,
+            r#"datasource db { provider = "sqlite" url = env("APP_DB") }"#,
+        )
+        .unwrap();
+        std::fs::write(project.path().join(".env"), "APP_DB=sqlite:project.db\n").unwrap();
+        let env = env.with_dotenv(None);
+        assert_eq!(
+            resolve_seed_url(None, None, &env).unwrap(),
+            "sqlite:project.db"
+        );
+        assert_eq!(
+            resolve_seed_url(None, Some("sqlite:explicit.db"), &env).unwrap(),
+            "sqlite:explicit.db"
+        );
+    }
 
     #[tokio::test]
     async fn run_executes_seed_script_without_client_side_semicolon_splitting() {
@@ -102,6 +159,7 @@ INSERT INTO notes(body) VALUES('hello; world');
 
         run(
             seed_path.to_string_lossy().to_string(),
+            None,
             Some(database_url.clone()),
         )
         .await

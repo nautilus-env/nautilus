@@ -926,6 +926,9 @@ before 2.0 once** before generating it again.
 
 ### Fixed
 
+- `db seed` loads the project's `.env` and uses the schema datasource when
+  available. `--schema` selects a project and `--database-url` overrides its URL.
+
 - Generated Rust clients serialize JSON composite fields with the names from
   the schema and still read documents written with the old Rust field names.
 
