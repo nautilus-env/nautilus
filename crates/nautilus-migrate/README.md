@@ -330,8 +330,20 @@ ALTER TABLE "users" DROP COLUMN "role";
 
 Statements are terminated with `;`; blank lines are optional and may appear
 inside a statement. The reader accepts LF and CRLF, and ignores terminators
-inside quoted strings, identifiers, comments and PostgreSQL dollar-quoted
-bodies. The down file may contain `-- Cannot auto-reverse` comments for changes
+inside quoted strings, identifiers, comments, parentheses, PostgreSQL
+dollar-quoted bodies and the `BEGIN … END` body of a trigger, procedure,
+function or event, PostgreSQL's `BEGIN ATOMIC` included. Write such a body as
+the database reads it, without the `mysql` client's `DELIMITER` command:
+
+```sql
+CREATE TRIGGER note_audit AFTER INSERT ON `Note` FOR EACH ROW
+BEGIN
+  INSERT INTO audit (body) VALUES (NEW.body);
+  IF NEW.body = '' THEN SET @empty_notes = @empty_notes + 1; END IF;
+END;
+```
+
+The down file may contain `-- Cannot auto-reverse` comments for changes
 that cannot be safely reversed (e.g., type changes on MySQL, column drops on SQLite).
 
 Adding a required column without a default generates `ADD COLUMN ... NOT NULL`

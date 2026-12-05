@@ -982,6 +982,21 @@ before 2.0 once** before generating it again.
   because the default was set before the type was recreated. The recreated
   type now gets the schema's default.
 
+- Hand-written migration files can create triggers, stored procedures,
+  functions and events. The reader ended a statement at every `;` outside
+  quotes, comments and dollar-quoted bodies, so a `BEGIN … END` body was cut
+  at its first inner statement: a SQLite trigger failed with `incomplete
+  input`, a MySQL trigger with 1064 after the statements before it had
+  committed, and a PostgreSQL `BEGIN ATOMIC` function with a syntax error. A
+  statement now runs to the `;` after the `END` of its body, with MySQL's
+  `END IF`, `END LOOP`, `END WHILE`, `END REPEAT` and `END CASE` inside it,
+  and a `;` inside parentheses no longer ends one either, as in a PostgreSQL
+  `CREATE RULE … DO ALSO (…; …)`. On MySQL, migration statements are sent
+  through the text protocol, since the server refuses to prepare
+  `CREATE TRIGGER`, `CREATE PROCEDURE`, `CREATE FUNCTION` and `CREATE EVENT`.
+  An applied migration whose `down.sql` holds such a body is now read with a
+  different checksum; `migrate resolve --applied` records the new one.
+
 - A composite value is checked against its type before it is written. A
   composite stored as JSON (SQLite, MySQL, `@store(json)`) was stored as sent:
   a required field could be missing or `null`, a field could hold a value of

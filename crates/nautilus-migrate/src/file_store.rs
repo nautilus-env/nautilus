@@ -176,8 +176,8 @@ fn format_sql_file(stmts: &[String]) -> String {
 
 /// Parse a SQL file back into individual statement strings.
 ///
-/// Normalize line endings, then split on unquoted statement terminators.
-/// Blank lines inside a statement do not split it. Standalone comment blocks
+/// Normalize line endings, then split on statement terminators outside quotes,
+/// parentheses and routine bodies. Blank lines inside a statement do not split it. Standalone comment blocks
 /// retain their own entries so generated migrations keep their checksums.
 fn parse_sql_file(path: &Path, mysql_sql_mode: Option<&str>) -> Result<Vec<String>> {
     let content = fs::read_to_string(path)

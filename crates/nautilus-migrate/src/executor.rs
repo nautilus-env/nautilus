@@ -601,7 +601,15 @@ fn sqlite_foreign_key_failure(error: sqlx::Error) -> ApplyFailure {
 }
 
 async fn execute_sql(conn: &mut AnyConnection, sql: &str) -> sqlx::Result<()> {
-    if !is_comment_only(sql) {
+    if is_comment_only(sql) {
+        return Ok(());
+    }
+    // MySQL cannot prepare CREATE TRIGGER, PROCEDURE, FUNCTION or EVENT.
+    if conn.backend_name() == "MySQL" {
+        sqlx::raw_sql(sqlx::AssertSqlSafe(sql))
+            .execute(conn)
+            .await?;
+    } else {
         sqlx::query(sqlx::AssertSqlSafe(sql))
             .persistent(false)
             .execute(conn)
