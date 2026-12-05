@@ -8,6 +8,36 @@ use nautilus_core::TableName;
 use nautilus_schema::ir::{ModelIr, SchemaIr};
 
 impl DdlGenerator {
+    /// Drop the inspected schema and the history of the migrations that built it.
+    pub fn generate_database_drop(&self, live: &crate::live::LiveSchema) -> Vec<String> {
+        let drop_history = match self.provider {
+            // Match CREATE TABLE's namespace, without falling through to a
+            // history table owned by another schema on search_path.
+            DatabaseProvider::Postgres => {
+                "DO $$ BEGIN EXECUTE format(\
+                'DROP TABLE IF EXISTS %I._nautilus_migrations', current_schema()); END $$"
+            }
+            DatabaseProvider::Sqlite => "DROP TABLE IF EXISTS main._nautilus_migrations",
+            DatabaseProvider::Mysql => {
+                let mut names: Vec<_> = live
+                    .tables
+                    .keys()
+                    .map(|name| self.quote_table(name))
+                    .collect();
+                names.sort_unstable();
+                names.push("`_nautilus_migrations`".to_string());
+                return vec![
+                    "SET FOREIGN_KEY_CHECKS=0".to_string(),
+                    format!("DROP TABLE IF EXISTS {}", names.join(", ")),
+                    "SET FOREIGN_KEY_CHECKS=1".to_string(),
+                ];
+            }
+        };
+        let mut statements = self.generate_drop_live_tables(live);
+        statements.push(drop_history.to_string());
+        statements
+    }
+
     /// Drop the inspected tables, including ones removed from the target schema.
     ///
     /// PostgreSQL uses CASCADE; MySQL disables foreign-key checks around the

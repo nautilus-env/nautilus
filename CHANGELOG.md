@@ -926,6 +926,9 @@ before 2.0 once** before generating it again.
 
 ### Fixed
 
+- `db drop` clears migration history alongside the tables, so `migrate apply`
+  can rebuild the database from its migration files.
+
 - Generated JavaScript clients preserve 64-bit integer keys across reads,
   filters, and writes. `BigInt` fields accept `number` or `bigint`. Integers
   outside JavaScript's safe range are returned as `bigint`.

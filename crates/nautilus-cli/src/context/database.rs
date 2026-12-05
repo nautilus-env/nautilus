@@ -100,14 +100,6 @@ impl Connection {
     ///
     /// For SQLite the database file is created if it does not exist.
     pub async fn connect(url: &str, provider: DatabaseProvider) -> anyhow::Result<Self> {
-        Self::connect_with_remote_access(url, provider, true).await
-    }
-
-    pub(super) async fn connect_with_remote_access(
-        url: &str,
-        provider: DatabaseProvider,
-        allow_remote: bool,
-    ) -> anyhow::Result<Self> {
         match provider {
             DatabaseProvider::Sqlite => {
                 let opts = sqlx::sqlite::SqliteConnectOptions::from_str(url)
@@ -118,7 +110,6 @@ impl Connection {
             DatabaseProvider::Postgres => {
                 let url = Url::parse(url).context("Invalid PostgreSQL URL")?;
                 let opts = postgres_connect_options(&url)?;
-                ensure_remote_access(allow_remote || postgres_targets_local(&url, &opts))?;
                 Ok(Connection::Postgres(
                     connect_pool(opts, "PostgreSQL").await?,
                 ))
@@ -126,11 +117,6 @@ impl Connection {
             DatabaseProvider::Mysql => {
                 let opts =
                     sqlx::mysql::MySqlConnectOptions::from_str(url).context("Invalid MySQL URL")?;
-                ensure_remote_access(
-                    allow_remote
-                        || opts.get_socket().is_some()
-                        || is_loopback_host(opts.get_host()),
-                )?;
                 Ok(Connection::Mysql(connect_pool(opts, "MySQL").await?))
             }
         }
@@ -258,9 +244,28 @@ impl Connection {
     }
 }
 
-fn ensure_remote_access(permitted: bool) -> anyhow::Result<()> {
+pub(super) fn ensure_destructive_target(
+    url: &str,
+    provider: DatabaseProvider,
+    allow_remote: bool,
+) -> anyhow::Result<()> {
+    if allow_remote {
+        return Ok(());
+    }
+    let local = match provider {
+        DatabaseProvider::Sqlite => true,
+        DatabaseProvider::Postgres => {
+            let url = Url::parse(url).context("Invalid PostgreSQL URL")?;
+            postgres_targets_local(&url, &postgres_connect_options(&url)?)
+        }
+        DatabaseProvider::Mysql => {
+            let opts =
+                sqlx::mysql::MySqlConnectOptions::from_str(url).context("Invalid MySQL URL")?;
+            opts.get_socket().is_some() || is_loopback_host(opts.get_host())
+        }
+    };
     ensure!(
-        permitted,
+        local,
         "Destructive commands require --allow-remote for a non-local database endpoint"
     );
     Ok(())

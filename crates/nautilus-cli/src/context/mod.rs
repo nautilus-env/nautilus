@@ -22,8 +22,8 @@ use std::path::PathBuf;
 
 use crate::tui;
 use database::{
-    Connection, connect_migration_executor, detect_provider, inspector_for,
-    migration_connect_options, obfuscate_url, resolve_db_url,
+    Connection, connect_migration_executor, detect_provider, ensure_destructive_target,
+    inspector_for, migration_connect_options, obfuscate_url, resolve_db_url,
 };
 use environment::CommandEnv;
 use schema::{parse_and_validate_schema, resolve_schema_path};
@@ -51,13 +51,26 @@ impl DbContext {
         allow_remote: bool,
     ) -> anyhow::Result<Self> {
         Self::build_with(schema_arg, db_url_arg, async move |url, provider| {
-            Connection::connect_with_remote_access(url, provider, allow_remote).await
+            ensure_destructive_target(url, provider, allow_remote)?;
+            Connection::connect(url, provider).await
         })
         .await
     }
 }
 
 impl DbContext<MigrationExecutor> {
+    pub async fn build_for_drop(
+        schema_arg: Option<String>,
+        db_url_arg: Option<String>,
+        allow_remote: bool,
+    ) -> anyhow::Result<Self> {
+        Self::build_with(schema_arg, db_url_arg, async move |url, provider| {
+            ensure_destructive_target(url, provider, allow_remote)?;
+            connect_migration_executor(url, provider).await
+        })
+        .await
+    }
+
     pub async fn build_for_push(
         schema_arg: Option<String>,
         db_url_arg: Option<String>,

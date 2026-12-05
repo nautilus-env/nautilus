@@ -1,5 +1,5 @@
 use anyhow::{Context, bail};
-use nautilus_migrate::DdlGenerator;
+use nautilus_migrate::{ApplyPlan, DdlGenerator};
 
 use crate::context::DbContext;
 use crate::tui;
@@ -13,7 +13,7 @@ pub async fn run(
 ) -> anyhow::Result<()> {
     tui::print_header("db drop");
 
-    let ctx = DbContext::build_for_destructive(schema_arg, db_url_arg, allow_remote).await?;
+    let ctx = DbContext::build_for_drop(schema_arg, db_url_arg, allow_remote).await?;
 
     if !force {
         tui::print_warning_box("This will DROP ALL TABLES permanently. ALL DATA WILL BE LOST.");
@@ -30,35 +30,32 @@ pub async fn run(
 
     tui::print_section("Dropping tables");
 
+    let mut session = ctx
+        .conn
+        .lock()
+        .await
+        .context("Failed to acquire migration lock")?;
     let live = ctx
         .inspector()
         .inspect()
         .await
         .context("Failed to inspect live schema")?;
 
-    let drop_stmts = generator.generate_drop_live_tables(&live);
+    let drop_stmts = generator.generate_database_drop(&live);
+    let plan = ApplyPlan::from_sql(ctx.provider, &drop_stmts);
     let table_count = live.tables.len();
 
-    if table_count == 0 {
-        tui::print_summary_ok("Nothing to drop", "No tables found in the database");
-        return Ok(());
-    }
-
     let sp = tui::spinner("Dropping all tables…");
-    ctx.conn
-        .execute_in_transaction(&drop_stmts)
-        .await
-        .context("Failed to drop tables")?;
-    tui::spinner_ok(
-        sp,
-        &format!(
-            "{} table{} dropped",
-            table_count,
-            if table_count == 1 { "" } else { "s" },
-        ),
-    );
+    if let Some(failure) = session.apply_plan(&plan).await.failure {
+        bail!("Failed to drop tables: {}", failure.message);
+    }
+    tui::spinner_ok(sp, "Migration history cleared");
 
-    tui::print_summary_ok("Drop complete", &format!("{table_count} tables removed"));
+    let noun = if table_count == 1 { "table" } else { "tables" };
+    tui::print_summary_ok(
+        "Drop complete",
+        &format!("{table_count} application {noun} removed"),
+    );
 
     Ok(())
 }

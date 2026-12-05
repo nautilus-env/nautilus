@@ -99,7 +99,7 @@ pub enum DbCommand {
         #[arg(long, value_enum, default_value_t = PullNameCaseArg::Auto)]
         field_case: PullNameCaseArg,
     },
-    /// Drop all tables permanently without recreating them
+    /// Drop all tables and clear migration history without recreating them
     Drop {
         /// Path to the schema file (auto-detect the first .nautilus file if not specified)
         #[arg(short, long)]
