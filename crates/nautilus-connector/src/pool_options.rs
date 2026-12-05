@@ -10,6 +10,8 @@ use sqlx::{
     sqlite::SqliteConnectOptions,
 };
 
+use crate::error::{ConnectorError, Result};
+
 /// Optional overrides for the sqlx connection pool and statement cache used by
 /// Nautilus executors.
 ///
@@ -135,7 +137,28 @@ impl ConnectorPoolOptions {
     pub(crate) fn apply_to<DB: Database>(
         &self,
         mut options: SqlxPoolOptions<DB>,
-    ) -> SqlxPoolOptions<DB> {
+    ) -> Result<SqlxPoolOptions<DB>> {
+        let max = self
+            .max_connections
+            .unwrap_or(options.get_max_connections());
+        let min = self
+            .min_connections
+            .unwrap_or(options.get_min_connections());
+        let problem = if max == 0 {
+            Some("max_connections must be at least 1".to_string())
+        } else if min > max {
+            Some(format!(
+                "min_connections ({min}) exceeds max_connections ({max})"
+            ))
+        } else {
+            None
+        };
+        if let Some(problem) = problem {
+            return Err(ConnectorError::connection(
+                sqlx::Error::Configuration(problem.into()),
+                "Invalid connection pool options",
+            ));
+        }
         if let Some(max_connections) = self.max_connections {
             options = options.max_connections(max_connections);
         }
@@ -151,7 +174,7 @@ impl ConnectorPoolOptions {
         if let Some(test_before_acquire) = self.test_before_acquire {
             options = options.test_before_acquire(test_before_acquire);
         }
-        options
+        Ok(options)
     }
 
     pub(crate) fn apply_to_postgres_connect_options(
@@ -172,23 +195,26 @@ impl ConnectorPoolOptions {
     /// PostgreSQL carries `statement_timeout` in the startup packet, but MySQL
     /// has no connect option for `max_execution_time`, so it has to be set once
     /// per connection as it enters the pool.
-    pub(crate) fn apply_to_mysql_pool(&self, options: MySqlPoolOptions) -> MySqlPoolOptions {
-        let options = self.apply_to(options);
+    pub(crate) fn apply_to_mysql_pool(
+        &self,
+        options: MySqlPoolOptions,
+    ) -> Result<MySqlPoolOptions> {
+        let options = self.apply_to(options)?;
         let Some(statement_timeout) = self.statement_timeout else {
-            return options;
+            return Ok(options);
         };
 
         let set_timeout = format!(
             "SET SESSION max_execution_time = {}",
             statement_timeout.as_millis()
         );
-        options.after_connect(move |connection, _metadata| {
+        Ok(options.after_connect(move |connection, _metadata| {
             let set_timeout = set_timeout.clone();
             Box::pin(async move {
                 connection.execute(sqlx::AssertSqlSafe(set_timeout)).await?;
                 Ok(())
             })
-        })
+        }))
     }
 
     pub(crate) fn apply_to_mysql_connect_options(
@@ -236,7 +262,8 @@ mod tests {
 
         let applied = ConnectorPoolOptions::new()
             .max_connections(24)
-            .apply_to(base);
+            .apply_to(base)
+            .unwrap();
 
         assert_eq!(applied.get_max_connections(), 24);
         assert_eq!(applied.get_min_connections(), 1);
@@ -246,12 +273,48 @@ mod tests {
     }
 
     #[test]
+    fn apply_to_rejects_invalid_effective_connection_limits() {
+        let defaults = PgPoolOptions::new().max_connections(5).min_connections(1);
+        for (options, expected) in [
+            (
+                ConnectorPoolOptions::new().max_connections(0),
+                "max_connections must be at least 1",
+            ),
+            (
+                ConnectorPoolOptions::new().min_connections(6),
+                "min_connections (6) exceeds max_connections (5)",
+            ),
+            (
+                ConnectorPoolOptions::new()
+                    .max_connections(2)
+                    .min_connections(5),
+                "min_connections (5) exceeds max_connections (2)",
+            ),
+        ] {
+            assert!(
+                options
+                    .apply_to(defaults.clone())
+                    .unwrap_err()
+                    .to_string()
+                    .contains(expected)
+            );
+        }
+        let options = ConnectorPoolOptions::new()
+            .max_connections(1)
+            .min_connections(1)
+            .apply_to(defaults)
+            .unwrap();
+        assert_eq!(options.get_min_connections(), options.get_max_connections());
+    }
+
+    #[test]
     fn apply_to_can_disable_idle_timeout() {
         let base = PgPoolOptions::new().idle_timeout(Duration::from_secs(300));
 
         let applied = ConnectorPoolOptions::new()
             .idle_timeout(None)
-            .apply_to(base);
+            .apply_to(base)
+            .unwrap();
 
         assert_eq!(applied.get_idle_timeout(), None);
     }

@@ -926,6 +926,9 @@ before 2.0 once** before generating it again.
 
 ### Fixed
 
+- Invalid pool connection limits return a configuration error. PostgreSQL
+  connection errors report the configured acquire timeout.
+
 - `db seed` loads the project's `.env` and uses the schema datasource when
   available. `--schema` selects a project and `--database-url` overrides its URL.
 

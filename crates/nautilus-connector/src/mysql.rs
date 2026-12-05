@@ -75,6 +75,8 @@ impl MysqlExecutor {
         pool_options: ConnectorPoolOptions,
     ) -> BoxFuture<'_, Result<Self>> {
         Box::pin(async move {
+            let options =
+                pool_options.apply_to_mysql_pool(MySqlPoolOptions::new().max_connections(5))?;
             let connect_options = with_reachable_host(
                 pool_options.apply_to_mysql_connect_options(
                     url.parse::<MySqlConnectOptions>()
@@ -82,10 +84,7 @@ impl MysqlExecutor {
                 ),
             )
             .await;
-            let pool = pool_options
-                .apply_to_mysql_pool(MySqlPoolOptions::new().max_connections(5))
-                .connect_with(connect_options.clone())
-                .await;
+            let pool = options.connect_with(connect_options.clone()).await;
 
             let pool = match pool {
                 Ok(pool) => pool,

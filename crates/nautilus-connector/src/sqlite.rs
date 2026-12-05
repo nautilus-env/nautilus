@@ -59,7 +59,7 @@ impl SqliteExecutor {
                     .map_err(|e| Error::connection(e, "Invalid SQLite connection options"))?,
             );
             let pool = pool_options
-                .apply_to(SqlitePoolOptions::new().max_connections(5))
+                .apply_to(SqlitePoolOptions::new().max_connections(5))?
                 .connect_with(connect_options)
                 .await
                 .map_err(|e| Error::connection(e, "Failed to connect to SQLite"))?;

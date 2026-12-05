@@ -95,6 +95,15 @@ impl PgExecutor {
         pool_options: ConnectorPoolOptions,
     ) -> BoxFuture<'_, Result<Self>> {
         Box::pin(async move {
+            let options = pool_options.apply_to(
+                PgPoolOptions::new()
+                    .max_connections(10)
+                    .min_connections(1)
+                    .acquire_timeout(Duration::from_secs(10))
+                    .idle_timeout(Duration::from_secs(300))
+                    .test_before_acquire(true),
+            )?;
+            let acquire_timeout = options.get_acquire_timeout();
             let connect_options =
                 with_reachable_host(pool_options.apply_to_postgres_connect_options(
                     url.parse::<PgConnectOptions>().map_err(|e| {
@@ -102,21 +111,13 @@ impl PgExecutor {
                     })?,
                 ))
                 .await;
-            let pool = pool_options
-                .apply_to(
-                    PgPoolOptions::new()
-                        .max_connections(10)
-                        .min_connections(1)
-                        .acquire_timeout(Duration::from_secs(10))
-                        .idle_timeout(Duration::from_secs(300))
-                        .test_before_acquire(true),
-                )
-                .connect_with(connect_options.clone())
-                .await;
+            let pool = options.connect_with(connect_options.clone()).await;
 
             let pool = match pool {
                 Ok(pool) => pool,
-                Err(error) => return Err(Self::connect_error(error, &connect_options).await),
+                Err(error) => {
+                    return Err(Self::connect_error(error, &connect_options, acquire_timeout).await);
+                }
             };
 
             Ok(Self { pool })
@@ -131,7 +132,11 @@ impl PgExecutor {
     /// that only says the acquire timeout elapsed. Opening one connection
     /// directly recovers the underlying error, within a bound of its own so a
     /// host that never answers cannot hold the caller indefinitely.
-    async fn connect_error(error: sqlx::Error, options: &PgConnectOptions) -> Error {
+    async fn connect_error(
+        error: sqlx::Error,
+        options: &PgConnectOptions,
+        acquire_timeout: Duration,
+    ) -> Error {
         if !matches!(error, sqlx::Error::PoolTimedOut) {
             return Error::connection(error, "Failed to connect to database");
         }
@@ -150,7 +155,9 @@ impl PgExecutor {
             Ok(Err(cause)) => Error::connection(cause, "Failed to connect to database"),
             Ok(Ok(_)) => Error::connection(
                 error,
-                "Failed to connect to database within the 10s acquire timeout",
+                &format!(
+                    "Failed to connect to database within the {acquire_timeout:?} acquire timeout"
+                ),
             ),
         }
     }
