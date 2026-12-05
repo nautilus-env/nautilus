@@ -2,7 +2,10 @@ use std::collections::HashMap;
 
 use super::{SchemaInspector, group_mysql_foreign_keys};
 use crate::error::{MigrationError, Result};
-use crate::live::{ComputedKind, LiveColumn, LiveIndex, LiveIndexKind, LiveSchema, LiveTable};
+use crate::live::{
+    ComputedKind, LiveColumn, LiveIndex, LiveIndexKind, LiveSchema, LiveTable, MysqlKeyLimits,
+    MysqlTableKeyLimits,
+};
 use crate::normalize::predicates::{
     normalize_mysql_check_expr, normalize_provider_check_expr, unescape_mysql_expression,
 };
@@ -68,8 +71,10 @@ impl SchemaInspector {
                         CAST(is_nullable           AS CHAR) AS is_nullable, \
                         CAST(column_default        AS CHAR) AS column_default, \
                         CAST(generation_expression AS CHAR) AS generation_expression, \
-                        CAST(extra                 AS CHAR) AS extra \
+                        CAST(extra                 AS CHAR) AS extra, \
+                        CAST(charsets.maxlen     AS SIGNED) AS character_width \
                  FROM information_schema.columns \
+                 LEFT JOIN information_schema.character_sets AS charsets USING (character_set_name) \
                  WHERE table_schema = DATABASE() \
                  ORDER BY table_name, ordinal_position",
             )
@@ -140,11 +145,25 @@ impl SchemaInspector {
             "CHECK constraints",
         )?;
 
-        let mut live = LiveSchema::default();
+        let mut live = LiveSchema {
+            mysql_key_limits: read_key_limits(&pool).await?,
+            ..LiveSchema::default()
+        };
 
         for table_name in table_names {
             let col_rows = columns_by_table.remove(&table_name).unwrap_or_default();
             let mut columns = build_mysql_columns(&col_rows)?;
+            if let Some(limits) = &mut live.mysql_key_limits
+                && let Some(table) = limits.tables.get_mut(&TableName::new(table_name.clone()))
+            {
+                for row in &col_rows {
+                    if let Some(width) = row.try_get::<Option<i64>, _>("character_width")? {
+                        table
+                            .column_widths
+                            .insert(row.try_get("column_name")?, width as u32);
+                    }
+                }
+            }
 
             let stat_rows = indexes_by_table.remove(&table_name).unwrap_or_default();
 
@@ -290,6 +309,69 @@ impl SchemaInspector {
         }
 
         Ok(live)
+    }
+}
+
+async fn read_key_limits(pool: &sqlx::MySqlPool) -> Result<Option<MysqlKeyLimits>> {
+    let defaults: Option<(i64, i64, String, String)> = sqlx::query_as(
+        "SELECT CAST(c.maxlen AS SIGNED), CAST(@@innodb_page_size AS SIGNED), \
+                CAST(@@default_storage_engine AS CHAR), CAST(@@innodb_default_row_format AS CHAR) \
+         FROM information_schema.schemata s \
+         JOIN information_schema.character_sets c ON c.character_set_name = s.default_character_set_name \
+         WHERE s.schema_name = DATABASE()",
+    )
+    .fetch_optional(pool)
+    .await?;
+    let Some((default_width, page_size, default_engine, default_row_format)) = defaults else {
+        return Ok(None);
+    };
+    let tables: Vec<(String, i64, String, String)> = sqlx::query_as(
+        "SELECT CAST(t.table_name AS CHAR), CAST(c.maxlen AS SIGNED), \
+                CAST(t.engine AS CHAR), CAST(t.row_format AS CHAR) \
+         FROM information_schema.tables t \
+         JOIN information_schema.collations coll ON coll.collation_name = t.table_collation \
+         JOIN information_schema.character_sets c ON c.character_set_name = coll.character_set_name \
+         WHERE t.table_schema = DATABASE() AND t.table_type = 'BASE TABLE'",
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(Some(MysqlKeyLimits {
+        default_character_width: default_width as u32,
+        default_key_bytes: mysql_key_bytes(&default_engine, &default_row_format, page_size),
+        tables: tables
+            .into_iter()
+            .map(|(name, width, engine, row_format)| {
+                (
+                    TableName::new(name),
+                    MysqlTableKeyLimits {
+                        character_width: width as u32,
+                        column_widths: HashMap::new(),
+                        key_bytes: mysql_key_bytes(&engine, &row_format, page_size),
+                    },
+                )
+            })
+            .collect(),
+    }))
+}
+
+fn mysql_key_bytes(engine: &str, row_format: &str, page_size: i64) -> u32 {
+    if engine.eq_ignore_ascii_case("MyISAM") {
+        1000
+    } else if engine.eq_ignore_ascii_case("InnoDB") {
+        let large_limit = match page_size {
+            4096 => 768,
+            8192 => 1536,
+            _ => 3072,
+        };
+        if row_format.eq_ignore_ascii_case("Compact")
+            || row_format.eq_ignore_ascii_case("Redundant")
+        {
+            large_limit.min(767)
+        } else {
+            large_limit
+        }
+    } else {
+        u32::MAX
     }
 }
 

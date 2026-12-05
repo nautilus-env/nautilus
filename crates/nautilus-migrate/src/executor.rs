@@ -228,6 +228,32 @@ impl MigrationSession<'_> {
         self.tracker.drift_on(self.conn(), migrations).await
     }
 
+    /// Refuse automatic schema changes that would leave stored composites
+    /// without a value for a required field in the target schema.
+    pub async fn check_required_composite_fields(
+        &mut self,
+        live: &LiveSchema,
+        target: &SchemaIr,
+    ) -> Result<()> {
+        self.restore_foreign_keys().await?;
+        for probe in
+            crate::composite_fields::required_composite_probes(self.provider, live, target)?
+        {
+            let mut query = sqlx::query(sqlx::AssertSqlSafe(probe.sql)).persistent(false);
+            for path in probe.json_paths {
+                query = query.bind(path);
+            }
+            let found = query.fetch_optional(self.conn()).await?;
+            if found.is_some() {
+                return Err(MigrationError::ValidationError(format!(
+                    "Existing composites in '{}' need values for all required fields ({}). Use a manual migration to add and backfill the fields, or make them optional.",
+                    probe.location, probe.required,
+                )));
+            }
+        }
+        Ok(())
+    }
+
     /// Labels stored in the enum columns of `target` that their enums no
     /// longer declare, read on the locked connection.
     pub async fn stray_enum_labels(

@@ -15,6 +15,7 @@
 mod applier;
 mod apply;
 mod change;
+mod composite_fields;
 mod ddl;
 mod enum_labels;
 mod error;
@@ -22,6 +23,7 @@ mod executor;
 mod file_store;
 mod lock;
 mod migration;
+mod mysql_keys;
 mod normalize;
 mod plan;
 mod provider;
@@ -53,6 +55,7 @@ pub use live::{
     LiveTable, model_table,
 };
 pub use migration::{Migration, MigrationDirection, MigrationStatus};
+pub use mysql_keys::check_mysql_key_widths;
 pub use plan::{
     ApplyPlan, ChangeSqlPlan, PlannedChange, PlannedPhase, ReversalPlan, RollbackBehavior,
     TransactionRequirement,

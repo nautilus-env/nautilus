@@ -2281,6 +2281,30 @@ model Flag {
 }
 
 #[test]
+fn provider_specific_keys_reject_unsupported_column_types() {
+    for (provider, url, field, reason) in [
+        (
+            "mysql",
+            "mysql://localhost/app",
+            "binary Bytes @id",
+            "Bytes or JSON field on MySQL",
+        ),
+        (
+            "postgresql",
+            "postgresql://localhost/app",
+            "id Int @id value Xml @unique",
+            "directly on Xml",
+        ),
+    ] {
+        let schema = format!(
+            "datasource db {{ provider = \"{provider}\" url = \"{url}\" }}\nmodel Example {{ {field} }}"
+        );
+        let error = nautilus_schema::validate_schema_source(&schema).unwrap_err();
+        assert!(error.to_string().contains(reason), "{error}");
+    }
+}
+
+#[test]
 fn test_ignored_field_cannot_be_a_key() {
     let source = r#"
 model Legacy {

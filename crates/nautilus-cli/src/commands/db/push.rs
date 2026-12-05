@@ -3,7 +3,7 @@ use std::time::Instant;
 use anyhow::{Context, bail};
 use nautilus_migrate::{
     Change, ChangeRisk, DdlGenerator, DiffApplier, EnumLabelRename, RenameDestination,
-    validate_enum_label_renames,
+    check_mysql_key_widths, validate_enum_label_renames,
 };
 
 use crate::context::DbContext;
@@ -55,6 +55,11 @@ pub async fn run(
             if live.tables.len() == 1 { "" } else { "s" },
         ),
     );
+
+    check_mysql_key_widths(&live, &ctx.schema_ir, false)?;
+    session
+        .check_required_composite_fields(&live, &ctx.schema_ir)
+        .await?;
 
     let (live, raw_changes) = diff_renaming_enum_labels(
         &mut session,

@@ -57,6 +57,23 @@ pub struct LiveSchema {
     pub check_constraint_names: HashMap<TableName, HashMap<String, String>>,
     /// PostgreSQL UNIQUE constraints by table and backing index name.
     pub unique_constraint_names: HashMap<TableName, HashMap<String, String>>,
+    /// MySQL index sizing information for the inspected database.
+    pub mysql_key_limits: Option<MysqlKeyLimits>,
+}
+
+/// Character widths and key sizes reported by MySQL for index preflight.
+#[derive(Debug, Clone)]
+pub struct MysqlKeyLimits {
+    pub(crate) default_character_width: u32,
+    pub(crate) default_key_bytes: u32,
+    pub(crate) tables: HashMap<TableName, MysqlTableKeyLimits>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct MysqlTableKeyLimits {
+    pub(crate) character_width: u32,
+    pub(crate) column_widths: HashMap<String, u32>,
+    pub(crate) key_bytes: u32,
 }
 
 impl LiveSchema {

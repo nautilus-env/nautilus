@@ -153,6 +153,7 @@ impl SchemaValidator<'_> {
     }
 
     fn validate_key_field(&mut self, field: &FieldDecl, span: Span, label: &str) {
+        let provider = self.schema.datasource().and_then(|ds| ds.provider());
         let reason = if field.is_optional() {
             "optional"
         } else if field.is_array() {
@@ -160,6 +161,15 @@ impl SchemaValidator<'_> {
         } else if matches!(&field.field_type, FieldType::UserType(name) if self.models.contains_key(name))
         {
             "a relation"
+        } else if provider == Some("mysql")
+            && matches!(
+                field.field_type,
+                FieldType::Bytes | FieldType::Json | FieldType::Jsonb
+            )
+        {
+            "a Bytes or JSON field on MySQL"
+        } else if provider == Some("postgresql") && field.field_type == FieldType::Xml {
+            "an Xml field on PostgreSQL"
         } else {
             return;
         };
@@ -347,6 +357,15 @@ impl SchemaValidator<'_> {
             {
                 format!(
                     "MySQL does not support {attribute} directly on field '{}.{}' of this type",
+                    model.name.value, name.value
+                )
+            }
+            Some(field)
+                if provider == Some(DatabaseProvider::Postgres)
+                    && field.field_type == FieldType::Xml =>
+            {
+                format!(
+                    "PostgreSQL does not support {attribute} directly on Xml field '{}.{}'",
                     model.name.value, name.value
                 )
             }

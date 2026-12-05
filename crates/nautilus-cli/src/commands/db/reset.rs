@@ -1,7 +1,7 @@
 use std::time::Instant;
 
 use anyhow::{Context, bail};
-use nautilus_migrate::{DdlGenerator, DiffApplier, SchemaDiff};
+use nautilus_migrate::{DdlGenerator, DiffApplier, SchemaDiff, check_mysql_key_widths};
 
 use crate::context::DbContext;
 use crate::context::report::apply_changes;
@@ -53,6 +53,7 @@ pub async fn run(
         .await
         .context("Failed to inspect live schema before drop")?;
 
+    check_mysql_key_widths(&live_before, &ctx.schema_ir, true)?;
     let drop_stmts = generator.generate_drop_live_tables(&live_before);
 
     let table_count = live_before.tables.len();

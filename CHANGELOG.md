@@ -926,6 +926,13 @@ before 2.0 once** before generating it again.
 
 ### Fixed
 
+- `db push` and online `migrate generate` stop when stored composites are
+  missing a required field. Existing values can be backfilled before making
+  the field required in the schema.
+- MySQL key preflight checks the target engine and character set before
+  writing DDL. Validation rejects MySQL `Bytes` primary keys and PostgreSQL
+  indexes on `Xml` fields.
+
 - `db pull` keeps MySQL columns with unrepresentable types unmanaged instead
   of proposing a type conversion on the next push. Schema comparison also
   recognises legacy SQLite declarations and PostgreSQL `now()` defaults.
