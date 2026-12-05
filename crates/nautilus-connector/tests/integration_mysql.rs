@@ -448,6 +448,35 @@ async fn test_streaming_drop_mid_iteration_keeps_pool_usable() {
 
 #[tokio::test]
 #[ignore = "requires a running MySQL instance (run `docker-compose up -d` first)"]
+async fn every_mysql_pool_connection_rejects_truncation() {
+    let executor = mysql_common::setup_executor().await.unwrap();
+    let mut connections = Vec::new();
+    for _ in 0..2 {
+        let mut connection = executor.pool().acquire().await.unwrap();
+        sqlx::query("CREATE TEMPORARY TABLE truncate_probe (label VARCHAR(5))")
+            .execute(&mut *connection)
+            .await
+            .unwrap();
+        let overflow = sqlx::query("INSERT INTO truncate_probe VALUES ('too long')")
+            .execute(&mut *connection)
+            .await
+            .unwrap_err();
+        assert!(overflow.to_string().contains("Data too long"), "{overflow}");
+        sqlx::query("INSERT INTO truncate_probe VALUES ('short')")
+            .execute(&mut *connection)
+            .await
+            .unwrap();
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM truncate_probe")
+            .fetch_one(&mut *connection)
+            .await
+            .unwrap();
+        assert_eq!(count, 1);
+        connections.push(connection);
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires a running MySQL instance (run `docker-compose up -d` first)"]
 async fn test_decimal_and_datetime_decoding() {
     use rust_decimal::Decimal;
 

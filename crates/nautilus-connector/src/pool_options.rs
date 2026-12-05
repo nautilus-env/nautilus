@@ -190,7 +190,8 @@ impl ConnectorPoolOptions {
         options
     }
 
-    /// Apply the pool overrides plus MySQL's session-level statement timeout.
+    /// Apply the pool overrides and configure each MySQL session to reject
+    /// values that overflow or would be truncated by a write.
     ///
     /// PostgreSQL carries `statement_timeout` in the startup packet, but MySQL
     /// has no connect option for `max_execution_time`, so it has to be set once
@@ -200,18 +201,23 @@ impl ConnectorPoolOptions {
         options: MySqlPoolOptions,
     ) -> Result<MySqlPoolOptions> {
         let options = self.apply_to(options)?;
-        let Some(statement_timeout) = self.statement_timeout else {
-            return Ok(options);
-        };
-
-        let set_timeout = format!(
-            "SET SESSION max_execution_time = {}",
-            statement_timeout.as_millis()
-        );
+        let statement_timeout = self.statement_timeout;
         Ok(options.after_connect(move |connection, _metadata| {
-            let set_timeout = set_timeout.clone();
             Box::pin(async move {
-                connection.execute(sqlx::AssertSqlSafe(set_timeout)).await?;
+                connection
+                    .execute(
+                        "SET SESSION sql_mode = IF(\
+                        FIND_IN_SET('STRICT_TRANS_TABLES', @@SESSION.sql_mode) OR \
+                        FIND_IN_SET('STRICT_ALL_TABLES', @@SESSION.sql_mode), \
+                        @@SESSION.sql_mode, \
+                        CONCAT_WS(',', NULLIF(@@SESSION.sql_mode, ''), 'STRICT_TRANS_TABLES'))",
+                    )
+                    .await?;
+                if let Some(timeout) = statement_timeout {
+                    let set_timeout =
+                        format!("SET SESSION max_execution_time = {}", timeout.as_millis());
+                    connection.execute(sqlx::AssertSqlSafe(set_timeout)).await?;
+                }
                 Ok(())
             })
         }))

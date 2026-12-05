@@ -926,6 +926,9 @@ before 2.0 once** before generating it again.
 
 ### Fixed
 
+- MySQL engine and Rust client pools enable strict mode on their sessions, so
+  writes that exceed a column's length or range return an error.
+
 - PostgreSQL errors display the server's diagnostic message without the line
   number from PostgreSQL's own source code.
 
