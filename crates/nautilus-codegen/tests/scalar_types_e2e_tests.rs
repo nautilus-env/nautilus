@@ -26,13 +26,13 @@ fn generated_rust_postgres_new_scalars() {
     );
     let fixture = tempfile::tempdir_in(root).unwrap();
     let schema = fixture.path().join("schema.nautilus");
-    let output_path = fixture.path().to_string_lossy().replace('\\', "/");
+    let client = fixture.path().join("client");
     fs::write(
         &schema,
         format!(
             r#"
 datasource db {{ provider = "postgresql" url = env("NAUTILUS_TEST_POSTGRES_URL") }}
-generator client {{ provider = "nautilus-client-rs" interface = "async" output = "{output_path}" }}
+generator client {{ provider = "nautilus-client-rs" interface = "async" output = "client" }}
 model Host {{
   id      Int        @id
   day     Date
@@ -62,15 +62,15 @@ model Host {{
         },
     )
     .unwrap();
-    let manifest_path = fixture.path().join("Cargo.toml");
+    let manifest_path = client.join("Cargo.toml");
     let manifest = fs::read_to_string(&manifest_path).unwrap();
     fs::write(
         &manifest_path,
         manifest + &common::local_nautilus_patch(root),
     )
     .unwrap();
-    fs::copy(root.join("Cargo.lock"), fixture.path().join("Cargo.lock")).unwrap();
-    let tests = fixture.path().join("tests");
+    fs::copy(root.join("Cargo.lock"), client.join("Cargo.lock")).unwrap();
+    let tests = client.join("tests");
     fs::create_dir(&tests).unwrap();
     fs::write(
         tests.join("scalar_types.rs"),
