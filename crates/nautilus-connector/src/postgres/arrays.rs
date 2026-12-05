@@ -5,8 +5,98 @@
 //! the server wrote, and are read here.
 
 use nautilus_core::Value;
+use sqlx::postgres::PgTypeInfo;
 
+use super::binary::{decode_pg_binary_field_text, read_pg_i32, read_pg_u32, take_pg_bytes};
 use crate::error::{ConnectorError as Error, Result};
+
+/// Read a one-dimensional PostgreSQL array literal as text elements and SQL NULLs.
+pub fn parse_pg_array_literal(input: &str) -> Result<Vec<Option<String>>> {
+    let input = input.trim();
+    let input = if input.starts_with('[') {
+        input.split_once('=').map_or(input, |(_, array)| array)
+    } else {
+        input
+    };
+    let inner = input
+        .strip_prefix('{')
+        .and_then(|value| value.strip_suffix('}'))
+        .filter(|value| !value.starts_with('{'))
+        .ok_or_else(|| Error::row_decode_msg("Expected a one-dimensional PostgreSQL array"))?;
+    if inner.is_empty() {
+        return Ok(Vec::new());
+    }
+    Ok(split_pg_array_elements(inner)?
+        .into_iter()
+        .map(|value| {
+            let value = value.trim();
+            (!value.eq_ignore_ascii_case("NULL")).then(|| unquote_pg_string(value))
+        })
+        .collect())
+}
+
+pub(super) fn push_pg_array_element(out: &mut String, text: Option<&str>) {
+    let Some(text) = text else {
+        out.push_str("NULL");
+        return;
+    };
+    out.push('"');
+    for ch in text.chars() {
+        if matches!(ch, '"' | '\\') {
+            out.push('\\');
+        }
+        out.push(ch);
+    }
+    out.push('"');
+}
+
+pub(super) fn decode_pg_binary_array_text(bytes: &[u8], element: &PgTypeInfo) -> Result<String> {
+    let mut offset = 0;
+    let dimensions = read_pg_i32(bytes, &mut offset, "array dimensions")?;
+    read_pg_i32(bytes, &mut offset, "array null flag")?;
+    read_pg_u32(bytes, &mut offset, "array element OID")?;
+    let length = match dimensions {
+        0 => 0,
+        1 => {
+            let length = read_pg_u32(bytes, &mut offset, "array length")?;
+            read_pg_i32(bytes, &mut offset, "array lower bound")?;
+            length
+        }
+        _ => {
+            return Err(Error::row_decode_msg(
+                "Expected a one-dimensional PostgreSQL array",
+            ));
+        }
+    };
+
+    let mut out = String::from("{");
+    for index in 0..length {
+        if index != 0 {
+            out.push(',');
+        }
+        let length = read_pg_i32(bytes, &mut offset, "array element length")?;
+        let text = match length {
+            -1 => None,
+            0.. => {
+                let bytes = take_pg_bytes(bytes, &mut offset, length as usize, "array element")?;
+                Some(decode_pg_binary_field_text(bytes, element).map_err(Error::row_decode_msg)?)
+            }
+            _ => {
+                return Err(Error::row_decode_msg(
+                    "Invalid PostgreSQL array element length",
+                ));
+            }
+        };
+        push_pg_array_element(&mut out, text.as_deref());
+    }
+    if offset != bytes.len() {
+        return Err(Error::row_decode_msg(
+            "Unexpected bytes after PostgreSQL array",
+        ));
+    }
+    out.push('}');
+    Ok(out)
+}
 
 /// Parse a PostgreSQL 2D array literal (e.g. `{{1,2},{3,4}}`) into `Value::Array2D`.
 pub(super) fn parse_pg_2d_array(input: &str, element_type: &str) -> Result<Value> {

@@ -926,6 +926,9 @@ before 2.0 once** before generating it again.
 
 ### Fixed
 
+- Array fields inside native PostgreSQL composites round-trip as arrays,
+  including quoted strings, SQL null elements, and mapped enums.
+
 - MySQL engine and Rust client pools enable strict mode on their sessions, so
   writes that exceed a column's length or range return an error.
 

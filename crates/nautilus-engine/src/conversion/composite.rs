@@ -53,8 +53,16 @@ pub(crate) fn json_to_value_composite(
         JsonValue::Object(object) => {
             let fields = checked_composite_fields(object, composite, site)?
                 .into_iter()
-                .map(|(field, value)| {
-                    json_to_value_field(value.unwrap_or(&JsonValue::Null), &field.field_type)
+                .map(|(field, value)| match (field.is_array, value) {
+                    (true, Some(JsonValue::Array(items))) => items
+                        .iter()
+                        .map(|item| native_composite_scalar(item, &field.field_type))
+                        .collect::<Result<_, _>>()
+                        .map(Value::Array),
+                    _ => native_composite_scalar(
+                        value.unwrap_or(&JsonValue::Null),
+                        &field.field_type,
+                    ),
                 })
                 .collect::<Result<_, _>>()?;
             Ok(Value::Composite {
@@ -64,6 +72,21 @@ pub(crate) fn json_to_value_composite(
         }
         other => Err(not_an_object(composite, site, other)),
     }
+}
+
+fn native_composite_scalar(
+    json: &JsonValue,
+    field_type: &ResolvedFieldType,
+) -> Result<Value, ProtocolError> {
+    if !json.is_null()
+        && matches!(
+            field_type,
+            ResolvedFieldType::Scalar(ScalarType::Json | ScalarType::Jsonb)
+        )
+    {
+        return Ok(Value::Json(json.clone()));
+    }
+    json_to_value_field(json, field_type)
 }
 
 /// A value of `composite` as the JSON document a column stored as JSON holds.
@@ -233,28 +256,37 @@ pub fn normalize_composite_value(
     let mut object = serde_json::Map::with_capacity(composite.fields.len());
     for (field_index, field) in composite.fields.iter().enumerate() {
         let part = parts.get(field_index).and_then(Option::as_deref);
-        object.insert(
-            field.logical_name.clone(),
-            composite_field_to_json(part, field),
-        );
+        let value = match (field.is_array, part) {
+            (_, None) => JsonValue::Null,
+            (true, Some(part)) => {
+                let items = nautilus_connector::parse_pg_array_literal(part).map_err(|error| {
+                    ProtocolError::DatabaseExecution(format!(
+                        "Failed to decode '{}.{}' in column '{column}': {error}",
+                        composite.logical_name, field.logical_name,
+                    ))
+                })?;
+                JsonValue::Array(
+                    items
+                        .iter()
+                        .map(|item| {
+                            item.as_deref().map_or(JsonValue::Null, |text| {
+                                composite_scalar_to_json(text, &field.field_type)
+                            })
+                        })
+                        .collect(),
+                )
+            }
+            (false, Some(part)) => composite_scalar_to_json(part, &field.field_type),
+        };
+        object.insert(field.logical_name.clone(), value);
     }
 
     Ok(Value::Json(serde_json::Value::Object(object)))
 }
 
-/// Coerce one parsed composite field (raw text, or `None` for SQL NULL) into the
-/// JSON value matching its schema type. Array fields and unrecognised types fall
-/// back to the raw string form.
-fn composite_field_to_json(raw: Option<&str>, field: &CompositeFieldIr) -> serde_json::Value {
-    let Some(raw) = raw else {
-        return serde_json::Value::Null;
-    };
-
-    if field.is_array {
-        return serde_json::Value::String(raw.to_string());
-    }
-
-    match &field.field_type {
+/// Coerce a parsed field or array element into the JSON value of its type.
+fn composite_scalar_to_json(raw: &str, field_type: &ResolvedFieldType) -> JsonValue {
+    match field_type {
         ResolvedFieldType::Enum {
             variant_mappings, ..
         } => {
@@ -300,8 +332,25 @@ fn composite_field_to_json(raw: Option<&str>, field: &CompositeFieldIr) -> serde
                 .map(|value| Value::DateTimeTz(value).to_json_plain())
                 .unwrap_or_else(|| serde_json::Value::String(raw.to_string()))
         }
+        ResolvedFieldType::Scalar(ScalarType::Json | ScalarType::Jsonb) => {
+            serde_json::from_str(raw).unwrap_or_else(|_| JsonValue::String(raw.to_owned()))
+        }
+        ResolvedFieldType::Scalar(ScalarType::Bytes) => decode_composite_bytes(raw)
+            .map(|bytes| Value::Bytes(bytes).to_json_plain())
+            .unwrap_or_else(|| JsonValue::String(raw.to_owned())),
         _ => serde_json::Value::String(raw.to_string()),
     }
+}
+
+fn decode_composite_bytes(raw: &str) -> Option<Vec<u8>> {
+    let hex = raw.strip_prefix("\\x")?.as_bytes();
+    let pairs = hex.chunks_exact(2);
+    if !pairs.remainder().is_empty() {
+        return None;
+    }
+    pairs
+        .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok())
+        .collect()
 }
 
 /// Parse a PostgreSQL record/composite literal into its top-level fields.

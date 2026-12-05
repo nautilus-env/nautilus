@@ -18,6 +18,7 @@ mod stream;
 mod temporal;
 mod vector;
 
+pub use arrays::parse_pg_array_literal;
 pub use stream::PgRowStream;
 
 pub(crate) use bind::bind_value;

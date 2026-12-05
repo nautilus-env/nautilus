@@ -7,7 +7,7 @@
 use nautilus_core::{NullType, Value};
 use sqlx::postgres::types::{PgHstore, PgInterval};
 
-use super::numeric::PgNumericText;
+use super::{arrays::push_pg_array_element, binary::format_pg_bytea_hex, numeric::PgNumericText};
 use crate::SqlxQuery;
 use crate::error::{ConnectorError as Error, Result};
 use crate::utils::WholeMicroseconds;
@@ -341,6 +341,7 @@ fn composite_field_text(value: &Value) -> Result<Option<String>> {
             )
         }
         Value::Date(d) => nautilus_core::IsoDate(*d).to_string(),
+        Value::Bytes(bytes) => format_pg_bytea_hex(bytes),
         Value::Time(t) => nautilus_core::IsoTime(t.whole_microseconds()).to_string(),
         Value::Interval(i) => i.to_string(),
         Value::Uuid(u) => u.to_string(),
@@ -351,6 +352,17 @@ fn composite_field_text(value: &Value) -> Result<Option<String>> {
         Value::Vector(values) => format_pg_vector(values)?,
         Value::Json(j) => j.to_string(),
         Value::Composite { fields, .. } => encode_pg_composite_literal(fields)?,
+        Value::Array(values) => {
+            let mut array = String::from("{");
+            for (index, item) in values.iter().enumerate() {
+                if index != 0 {
+                    array.push(',');
+                }
+                push_pg_array_element(&mut array, composite_field_text(item)?.as_deref());
+            }
+            array.push('}');
+            array
+        }
         other => crate::utils::value_to_json(other).to_string(),
     };
     Ok(Some(text))

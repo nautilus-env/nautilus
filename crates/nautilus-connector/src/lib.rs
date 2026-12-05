@@ -95,7 +95,7 @@ pub use from_row::FromRow;
 pub use mysql::MysqlExecutor;
 pub use mysql_stream::MysqlRowStream;
 pub use pool_options::ConnectorPoolOptions;
-pub use postgres::{PgExecutor, PgRowStream};
+pub use postgres::{PgExecutor, PgRowStream, parse_pg_array_literal};
 pub use row::Row;
 pub use row_stream::RowStream;
 pub use sqlite::{SqliteExecutor, sqlite_keeps_decimal};

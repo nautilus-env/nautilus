@@ -387,6 +387,83 @@ async fn composite_writes_on_server(
 
 #[tokio::test]
 #[ignore = "requires PostgreSQL; set NAUTILUS_TEST_POSTGRES_URL"]
+async fn postgres_arrays_inside_native_composites_round_trip() {
+    let url = std::env::var("NAUTILUS_TEST_POSTGRES_URL").unwrap();
+    let ir = parse_ir(
+        r#"
+datasource db { provider = "postgresql" url = env("DATABASE_URL") }
+enum PackageState { READY @map("ready!") SENT }
+type PackageDetails {
+  labels String[]
+  weights Int[]
+  states PackageState[]
+  documents Json[]
+  payloads Bytes[]
+}
+model Package { id Int @id details PackageDetails history PackageDetails[] }
+"#,
+    );
+    let state = EngineState::new_with_engine_pool_options(
+        ir.clone(),
+        url,
+        None,
+        EnginePoolOptions::new().max_connections(1),
+    )
+    .await
+    .unwrap();
+    let cleanup = [
+        r#"DROP TABLE IF EXISTS "Package""#,
+        r#"DROP TYPE IF EXISTS "packagedetails""#,
+        r#"DROP TYPE IF EXISTS "packagestate""#,
+    ]
+    .map(str::to_owned)
+    .to_vec();
+    state.execute_ddl_sql(cleanup.clone()).await.unwrap();
+    state
+        .execute_ddl_sql(
+            DdlGenerator::new(DatabaseProvider::Postgres)
+                .generate_create_tables(&ir)
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    let details = json!({
+        "labels": ["", "NULL", null, "comma,brace{}", "quote\"", "slash\\", "hé"],
+        "weights": [0, -42, null],
+        "states": ["READY", "SENT"],
+        "documents": [{"value": 4}, [1, 2], "{}"],
+        "payloads": ["AP8=", ""],
+    });
+    let created = call(
+        &state,
+        "Package",
+        QUERY_CREATE,
+        json!({"data": {
+            "id": 1, "details": details, "history": [details],
+        }}),
+    )
+    .await;
+    assert_eq!(created["data"][0]["Package__details"], details);
+    assert_eq!(
+        column(&state, "Package", "history").await,
+        [json!([details])]
+    );
+
+    let empty = json!({"labels": [], "weights": [], "states": [], "documents": [], "payloads": []});
+    call(
+        &state,
+        "Package",
+        QUERY_UPDATE,
+        json!({"filter": {"id": 1}, "data": {"details": empty}}),
+    )
+    .await;
+    assert_eq!(column(&state, "Package", "details").await, [empty]);
+    state.execute_ddl_sql(cleanup).await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL; set NAUTILUS_TEST_POSTGRES_URL"]
 async fn postgres_composite_values_are_checked_against_their_type() {
     let url = std::env::var("NAUTILUS_TEST_POSTGRES_URL")
         .expect("set NAUTILUS_TEST_POSTGRES_URL for the PostgreSQL tests");

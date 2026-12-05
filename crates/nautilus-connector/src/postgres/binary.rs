@@ -68,6 +68,10 @@ pub(super) fn decode_pg_binary_field_text(
     if matches!(type_info.kind(), SqlxPgTypeKind::Enum(_)) {
         return decode_pg_utf8(bytes, type_info.name());
     }
+    if let SqlxPgTypeKind::Array(element) = type_info.kind() {
+        return super::arrays::decode_pg_binary_array_text(bytes, element)
+            .map_err(|error| error.to_string());
+    }
 
     match classify_pg_type(type_info.name()) {
         PgTypeKind::Bool => {
@@ -146,7 +150,7 @@ fn decode_pg_utf8(bytes: &[u8], type_name: &str) -> std::result::Result<String, 
         .map_err(|e| format!("invalid UTF-8 for '{}': {}", type_name, e))
 }
 
-fn format_pg_bytea_hex(bytes: &[u8]) -> String {
+pub(super) fn format_pg_bytea_hex(bytes: &[u8]) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut out = String::with_capacity(bytes.len() * 2 + 2);
     out.push_str("\\x");
