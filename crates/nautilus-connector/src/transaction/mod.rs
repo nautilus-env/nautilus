@@ -228,17 +228,22 @@ impl TransactionExecutor {
         }
     }
 
-    /// Begin a SQLite transaction.
+    /// Begin a SQLite transaction that holds the write lock from the start.
     ///
-    /// SQLite has no `SET TRANSACTION ISOLATION LEVEL`, so there is no
-    /// isolation override to apply here.
+    /// A deferred `BEGIN` takes the write lock at the first write, and when
+    /// two transactions that have both read try to write, SQLite fails one of
+    /// them with `SQLITE_BUSY` at once instead of waiting out the busy timeout.
+    /// `BEGIN IMMEDIATE` waits for the lock up front, so concurrent
+    /// transactions queue instead. SQLite has no `SET TRANSACTION ISOLATION
+    /// LEVEL`, so there is no isolation override to apply here.
     ///
     /// # Errors
     ///
-    /// Returns a connection error if `BEGIN` fails.
+    /// Returns a connection error if `BEGIN` fails, including when another
+    /// writer keeps the lock past the busy timeout.
     pub async fn begin_sqlite(pool: &sqlx::SqlitePool) -> Result<Self> {
         let tx = pool
-            .begin()
+            .begin_with("BEGIN IMMEDIATE")
             .await
             .map_err(|e| Error::connection(e, "Failed to begin transaction"))?;
         Ok(Self::sqlite(tx))

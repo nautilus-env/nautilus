@@ -7,8 +7,9 @@ use common::{call_rpc_json, sqlite_state};
 use nautilus_dialect::Sql;
 use nautilus_engine::{EngineState, handlers};
 use nautilus_protocol::{
-    PROTOCOL_VERSION, QUERY_CREATE, QUERY_FIND_MANY, QUERY_FIND_UNIQUE_OR_THROW, RpcError, RpcId,
-    RpcRequest, TRANSACTION_BATCH, TRANSACTION_COMMIT, TRANSACTION_ROLLBACK, TRANSACTION_START,
+    PROTOCOL_VERSION, QUERY_CREATE, QUERY_FIND_MANY, QUERY_FIND_UNIQUE_OR_THROW, QUERY_RAW,
+    RpcError, RpcId, RpcRequest, TRANSACTION_BATCH, TRANSACTION_COMMIT, TRANSACTION_ROLLBACK,
+    TRANSACTION_START,
     error::{
         ERR_INVALID_FILTER, ERR_INVALID_REQUEST_PARAMS, ERR_RECORD_NOT_FOUND,
         ERR_UNIQUE_CONSTRAINT, ERR_UNSUPPORTED_PROTOCOL_VERSION,
@@ -148,24 +149,21 @@ fn create_user_op(email: &str) -> serde_json::Value {
 async fn cancelling_a_batch_releases_its_transaction() {
     let (state, _dir) = sqlite_state("cancelled-batch", schema_source()).await;
     let state = Arc::new(state);
-    state
-        .begin_transaction("blocker".into(), Duration::from_secs(10), None)
-        .await
-        .unwrap();
-    let lock = Sql::new(
-        r#"INSERT INTO "User" ("email", "name") VALUES ('blocker@example.com', 'Blocker')"#,
-        vec![],
-    );
-    state
-        .execute_affected_on(&lock, "lock table", Some("blocker"))
-        .await
-        .unwrap();
 
     let task_state = Arc::clone(&state);
     let task = tokio::spawn(async move {
         transaction_batch_response(
             &task_state,
-            json!([create_user_op("cancelled@example.com")]),
+            json!([
+                create_user_op("cancelled@example.com"),
+                {
+                    "method": QUERY_RAW,
+                    "params": {
+                        "protocolVersion": PROTOCOL_VERSION,
+                        "sql": "WITH RECURSIVE cnt(x) AS (SELECT 0 UNION ALL SELECT x + 1 FROM cnt WHERE x < 5000000) SELECT MAX(x) AS value FROM cnt"
+                    }
+                }
+            ]),
         )
         .await
     });
@@ -180,18 +178,53 @@ async fn cancelling_a_batch_releases_its_transaction() {
             .unwrap()
     };
     tokio::time::timeout(Duration::from_secs(2), async {
-        while active_transactions().await != 2 {
+        while active_transactions().await != 1 {
             tokio::task::yield_now().await;
         }
     })
     .await
-    .expect("batch should start while the blocker is active");
+    .expect("batch should start");
 
     task.abort();
     assert!(task.await.unwrap_err().is_cancelled());
-    assert_eq!(active_transactions().await, 1);
-    state.rollback_transaction("blocker").await.unwrap();
-    assert_eq!(count_users(&state).await, 0);
+    assert_eq!(active_transactions().await, 0);
+    let insert = Sql::new(
+        r#"INSERT INTO "User" ("email", "name") VALUES ('after@example.com', 'After')"#,
+        vec![],
+    );
+    state
+        .execute_affected_on(&insert, "insert after the cancelled batch", None)
+        .await
+        .expect("the cancelled batch should give its write lock back");
+    assert_eq!(count_users(&state).await, 1);
+}
+
+#[tokio::test]
+async fn concurrent_batches_that_read_before_writing_all_commit() {
+    let (state, _dir) = sqlite_state("concurrent-batches", schema_source()).await;
+    let batch = |email: String| {
+        json!([
+            {
+                "method": QUERY_FIND_MANY,
+                "params": {
+                    "protocolVersion": PROTOCOL_VERSION,
+                    "model": "User",
+                    "args": { "where": { "email": email } }
+                }
+            },
+            create_user_op(&email)
+        ])
+    };
+
+    let responses = futures::future::join_all(
+        (0..10).map(|i| transaction_batch_response(&state, batch(format!("u{i}@example.com")))),
+    )
+    .await;
+
+    for response in responses {
+        assert!(response.error.is_none(), "{:?}", response.error);
+    }
+    assert_eq!(count_users(&state).await, 10);
 }
 
 #[tokio::test]

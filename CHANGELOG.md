@@ -996,6 +996,17 @@ before 2.0 once** before generating it again.
   use. `nautilus_engine::conversion::json_to_value_composite` is no longer
   public.
 
+- SQLite transactions start with `BEGIN IMMEDIATE`, so concurrent ones queue
+  for the write lock instead of failing. With a deferred `BEGIN`, two
+  transactions that had both read could not both write: SQLite failed one with
+  `database is locked` at once, without waiting out the busy timeout. Nested
+  writes read before they write, and so can `transaction.batch`, interactive
+  transactions and the generated Rust client's `transaction`: 14 of 40
+  concurrent nested updates and 8 of 10 concurrent batches failed this way.
+  An open SQLite transaction now keeps other transactions waiting until it
+  ends, even when it has only read, for up to the busy timeout of 5 seconds;
+  reads outside a transaction are not held.
+
 - Generated Rust clients re-export `nautilus_core`, so consumers can import
   shared arguments such as `FindManyArgs` through the generated crate.
 

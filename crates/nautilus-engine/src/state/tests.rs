@@ -356,7 +356,7 @@ async fn registered_external_transaction_exposes_uncommitted_rows_to_engine_quer
 }
 
 #[tokio::test]
-async fn long_running_transaction_query_does_not_block_new_transactions() {
+async fn long_running_transaction_query_does_not_hold_the_registry() {
     let (state, temp_dir) = sqlite_state(schema_source()).await;
     let state = Arc::new(state);
     let tx_id = "long-query".to_string();
@@ -380,19 +380,10 @@ async fn long_running_transaction_query_does_not_block_new_transactions() {
 
     tokio::time::sleep(Duration::from_millis(20)).await;
 
-    let second_tx_id = "independent-tx".to_string();
-    tokio::time::timeout(
-        Duration::from_millis(100),
-        state.begin_transaction(second_tx_id.clone(), Duration::from_secs(5), None),
-    )
-    .await
-    .expect("independent transaction start should not wait on another transaction query")
-    .expect("second transaction should start successfully");
-
-    state
-        .rollback_transaction(&second_tx_id)
+    let snapshot = tokio::time::timeout(Duration::from_millis(100), state.metrics_snapshot(false))
         .await
-        .expect("second transaction rollback should succeed");
+        .expect("the transaction registry should not wait on a transaction's query");
+    assert_eq!(snapshot.active_transactions, 1);
 
     let rows = long_query
         .await
