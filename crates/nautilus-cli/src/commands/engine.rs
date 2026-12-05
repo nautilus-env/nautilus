@@ -7,7 +7,7 @@ use std::time::Duration;
 pub enum EngineCommand {
     /// Start the JSON-RPC engine server on stdin/stdout (used by client libraries)
     Serve {
-        /// Path to the schema file (auto-detect the first .nautilus file if not specified)
+        /// Path to the schema file (auto-detect the .nautilus schema root if not specified)
         #[arg(short, long)]
         schema: Option<String>,
 

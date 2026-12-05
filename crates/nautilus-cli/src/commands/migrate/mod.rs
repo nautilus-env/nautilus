@@ -26,7 +26,7 @@ pub enum MigrateCommand {
         #[arg(long)]
         baseline: bool,
 
-        /// Path to the schema file (auto-detect the first .nautilus file if not specified).
+        /// Path to the schema file (auto-detect the .nautilus schema root if not specified).
         #[arg(short, long)]
         schema: Option<String>,
 
@@ -49,7 +49,7 @@ pub enum MigrateCommand {
 
     /// Apply all pending migration files in chronological order.
     Apply {
-        /// Path to the schema file (auto-detect the first .nautilus file if not specified).
+        /// Path to the schema file (auto-detect the .nautilus schema root if not specified).
         #[arg(short, long)]
         schema: Option<String>,
 
@@ -68,7 +68,7 @@ pub enum MigrateCommand {
         #[arg(long, default_value = "1")]
         steps: usize,
 
-        /// Path to the schema file (auto-detect the first .nautilus file if not specified).
+        /// Path to the schema file (auto-detect the .nautilus schema root if not specified).
         #[arg(short, long)]
         schema: Option<String>,
 
@@ -92,7 +92,7 @@ pub enum MigrateCommand {
         #[arg(long, value_name = "MIGRATION")]
         rolled_back: Option<String>,
 
-        /// Path to the schema file (auto-detect the first .nautilus file if not specified).
+        /// Path to the schema file (auto-detect the .nautilus schema root if not specified).
         #[arg(short, long)]
         schema: Option<String>,
 
@@ -107,7 +107,7 @@ pub enum MigrateCommand {
 
     /// Show the pending / applied status of every migration file.
     Status {
-        /// Path to the schema file (auto-detect the first .nautilus file if not specified).
+        /// Path to the schema file (auto-detect the .nautilus schema root if not specified).
         #[arg(short, long)]
         schema: Option<String>,
 

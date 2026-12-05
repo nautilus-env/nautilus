@@ -8,21 +8,21 @@ use nautilus_schema::{SchemaSet, parse_schema_source};
 
 use crate::report;
 
-/// Auto-detect the first `.nautilus` file in the current directory, or return
+/// Auto-detect the `.nautilus` schema root in the current directory, or return
 /// `schema` as-is if explicitly provided.
 pub fn resolve_schema_path(schema: Option<PathBuf>) -> Result<PathBuf> {
     let current_dir = std::env::current_dir().context("Failed to resolve the current directory")?;
     resolve_schema_path_in(&current_dir, schema)
 }
 
-/// Auto-detect the first `.nautilus` file in `dir`, or return `schema` as-is if
+/// Auto-detect the `.nautilus` schema root in `dir`, or return `schema` as-is if
 /// explicitly provided.
 pub fn resolve_schema_path_in(dir: &Path, schema: Option<PathBuf>) -> Result<PathBuf> {
     if let Some(path) = schema {
         return Ok(path);
     }
 
-    let nautilus_files = nautilus_schema::discover_schema_paths(dir)
+    let nautilus_files = nautilus_schema::discover_schema_roots(dir)
         .context("Failed to inspect current directory for .nautilus schema files")?;
 
     if nautilus_files.is_empty() {
@@ -37,7 +37,7 @@ pub fn resolve_schema_path_in(dir: &Path, schema: Option<PathBuf>) -> Result<Pat
 
     if nautilus_files.len() > 1 {
         report::warning(&format!(
-            "multiple .nautilus files found, using: {}",
+            "multiple .nautilus schema roots found, using: {}",
             schema_file.display()
         ));
     }

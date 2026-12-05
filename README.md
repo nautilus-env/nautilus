@@ -257,8 +257,9 @@ nautilus generate --schema schema.nautilus
 ```
 
 `nautilus db push` regenerates the client when the schema declares a `generator` block. Pass `--no-generate` to skip generation.
-If `--schema` is omitted, schema-based commands auto-detect the first
-`.nautilus` file in the current directory.
+If `--schema` is omitted, schema-based commands look for a `.nautilus` root in
+the current directory. They prefer a root that declares a datasource and use
+alphabetical order to break ties.
 
 On PostgreSQL, an enum's `@@map("OrderStatus")` sets its exact database type
 name. Without `@@map`, Nautilus uses the lowercase form of the enum name.

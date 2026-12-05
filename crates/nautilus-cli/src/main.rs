@@ -36,7 +36,7 @@ enum Command {
     },
     /// Generate client code from a schema file
     Generate {
-        /// Path to the schema file (auto-detect the first .nautilus file if not specified)
+        /// Path to the schema file (auto-detect the .nautilus schema root if not specified)
         #[arg(long)]
         schema: Option<String>,
         /// Also install the generated client into the shared
@@ -56,7 +56,7 @@ enum Command {
     },
     /// Validate a schema file without generating code
     Validate {
-        /// Path to the schema file (auto-detect the first .nautilus file if not specified)
+        /// Path to the schema file (auto-detect the .nautilus schema root if not specified)
         #[arg(long)]
         schema: Option<String>,
     },
@@ -67,7 +67,7 @@ enum Command {
     },
     /// Format (canonically indent) a .nautilus schema file in-place
     Format {
-        /// Path to the schema file (auto-detect the first .nautilus file if not specified)
+        /// Path to the schema file (auto-detect the .nautilus schema root if not specified)
         #[arg(long)]
         schema: Option<String>,
     },
@@ -279,7 +279,7 @@ mod tests {
     fn generate_help_mentions_schema_flag_not_positional_argument() {
         let help = help_for("generate");
         assert!(help.contains("--schema <SCHEMA>"));
-        assert!(help.contains("auto-detect the first .nautilus file if not specified"));
+        assert!(help.contains("auto-detect the .nautilus schema root if not specified"));
         assert!(!help.contains("Usage: nautilus.exe generate <SCHEMA>"));
     }
 
@@ -287,13 +287,13 @@ mod tests {
     fn format_help_mentions_schema_auto_detection() {
         let help = help_for("format");
         assert!(help.contains("--schema <SCHEMA>"));
-        assert!(help.contains("auto-detect the first .nautilus file if not specified"));
+        assert!(help.contains("auto-detect the .nautilus schema root if not specified"));
     }
 
     #[test]
     fn db_help_mentions_no_generate_on_push() {
         let help = help_for_nested("db", "push");
-        assert!(help.contains("auto-detect the first .nautilus file if not specified"));
+        assert!(help.contains("auto-detect the .nautilus schema root if not specified"));
         assert!(help.contains("--no-generate"));
     }
 
@@ -346,7 +346,7 @@ mod tests {
     #[test]
     fn db_pull_help_mentions_case_flags() {
         let help = help_for_nested("db", "pull");
-        assert!(help.contains("auto-detects the first .nautilus file if omitted"));
+        assert!(help.contains("auto-detects the .nautilus schema root if omitted"));
         assert!(help.contains("--model-case <MODEL_CASE>"));
         assert!(help.contains("--field-case <FIELD_CASE>"));
         assert!(help.contains("auto"));
@@ -372,13 +372,13 @@ mod tests {
     #[test]
     fn migrate_generate_help_mentions_schema_auto_detection() {
         let help = help_for_nested("migrate", "generate");
-        assert!(help.contains("auto-detect the first .nautilus file if not specified"));
+        assert!(help.contains("auto-detect the .nautilus schema root if not specified"));
     }
 
     #[test]
     fn engine_serve_help_mentions_schema_auto_detection() {
         let help = help_for_nested("engine", "serve");
-        assert!(help.contains("auto-detect the first .nautilus file if not specified"));
+        assert!(help.contains("auto-detect the .nautilus schema root if not specified"));
     }
 
     #[test]

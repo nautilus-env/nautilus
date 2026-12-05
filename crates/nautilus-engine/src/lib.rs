@@ -38,7 +38,7 @@ pub mod bench {
     };
 }
 
-/// Resolve the schema path, auto-detecting the first `.nautilus` file in the
+/// Resolve the schema path, auto-detecting the `.nautilus` schema root in the
 /// current working directory when `--schema` is omitted.
 pub fn resolve_schema_path_arg(schema_path: Option<String>) -> Result<String, EngineError> {
     let current_dir = std::env::current_dir()?;
@@ -54,7 +54,7 @@ fn resolve_schema_path_arg_in(
         return Ok(path);
     }
 
-    let nautilus_files = nautilus_schema::discover_schema_paths(dir)?;
+    let nautilus_files = nautilus_schema::discover_schema_roots(dir)?;
     let schema_path = nautilus_files
         .first()
         .cloned()
@@ -64,7 +64,7 @@ fn resolve_schema_path_arg_in(
         tracing::warn!(
             schema_path = %schema_path.display(),
             candidates = nautilus_files.len(),
-            "multiple .nautilus files found, using the first one"
+            "multiple .nautilus schema roots found"
         );
     }
 

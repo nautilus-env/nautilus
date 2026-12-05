@@ -926,6 +926,10 @@ before 2.0 once** before generating it again.
 
 ### Fixed
 
+- Commands that auto-detect a schema prefer an entry point with a datasource
+  and skip imported fragments. `format` without `--schema` also formats the
+  selected schema's imports.
+
 - `db drop` clears migration history alongside the tables, so `migrate apply`
   can rebuild the database from its migration files.
 

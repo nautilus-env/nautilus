@@ -20,6 +20,33 @@ use crate::error::SchemaError;
 use crate::span::{LineIndex, Span};
 use crate::{ValidatedSchema, discover_schema_paths};
 
+/// Find entry points in a directory of schemas. Prefer roots with a datasource,
+/// then other roots, keeping alphabetical order among equally ranked files.
+pub fn discover_schema_roots(dir: &Path) -> io::Result<Vec<PathBuf>> {
+    let paths = discover_schema_paths(dir)?;
+    if paths.len() < 2 {
+        return Ok(paths);
+    }
+
+    let mut discovery = Discovery::default();
+    let mut assembler = Assembler::new(&|_| None);
+    assembler.discovery = Some(&mut discovery);
+    for path in &paths {
+        assembler.add_root(path)?;
+    }
+
+    let mut roots: Vec<_> = paths
+        .iter()
+        .filter(|path| !discovery.imported.contains(&identity(path)))
+        .cloned()
+        .collect();
+    if roots.is_empty() {
+        roots = paths;
+    }
+    roots.sort_by_cached_key(|path| !discovery.datasources.contains(&identity(path)));
+    Ok(roots)
+}
+
 /// One `.nautilus` file inside a [`SchemaSet`].
 #[derive(Debug, Clone)]
 struct SchemaFile {
@@ -114,15 +141,7 @@ impl SchemaSet {
         paths: &[PathBuf],
         overlay: &dyn Fn(&Path) -> Option<String>,
     ) -> io::Result<SchemaSet> {
-        let mut assembler = Assembler {
-            overlay,
-            visited: HashSet::new(),
-            set: SchemaSet {
-                source: String::new(),
-                files: Vec::new(),
-                import_errors: Vec::new(),
-            },
-        };
+        let mut assembler = Assembler::new(overlay);
 
         for path in paths {
             assembler.add_root(path)?;
@@ -243,9 +262,29 @@ struct Assembler<'a> {
     overlay: &'a dyn Fn(&Path) -> Option<String>,
     visited: HashSet<PathBuf>,
     set: SchemaSet,
+    discovery: Option<&'a mut Discovery>,
 }
 
-impl Assembler<'_> {
+#[derive(Default)]
+struct Discovery {
+    imported: HashSet<PathBuf>,
+    datasources: HashSet<PathBuf>,
+}
+
+impl<'a> Assembler<'a> {
+    fn new(overlay: &'a dyn Fn(&Path) -> Option<String>) -> Self {
+        Self {
+            overlay,
+            visited: HashSet::new(),
+            discovery: None,
+            set: SchemaSet {
+                source: String::new(),
+                files: Vec::new(),
+                import_errors: Vec::new(),
+            },
+        }
+    }
+
     /// Add a file the caller named, whose absence is an error the caller has to
     /// see.
     fn add_root(&mut self, path: &Path) -> io::Result<()> {
@@ -260,8 +299,14 @@ impl Assembler<'_> {
 
     /// Add a file another file imported, whose absence is a diagnostic on the
     /// `import` statement rather than a failure to load anything at all.
-    fn add_import(&mut self, path: &Path, span: Span) {
-        if !self.visited.insert(identity(path)) {
+    fn add_import(&mut self, path: &Path, span: Span, importer: Option<&Path>) {
+        let key = identity(path);
+        if let Some(discovery) = &mut self.discovery
+            && importer != Some(key.as_path())
+        {
+            discovery.imported.insert(key.clone());
+        }
+        if !self.visited.insert(key) {
             return;
         }
         if path.extension().and_then(|extension| extension.to_str()) != Some("nautilus") {
@@ -315,6 +360,7 @@ impl Assembler<'_> {
     /// Resolve and add everything the file at `index` imports.
     fn follow_imports(&mut self, path: &Path, index: usize) {
         let dir = path.parent().unwrap_or_else(|| Path::new("."));
+        let importer = self.discovery.as_ref().map(|_| identity(path));
         for (target, span) in self.imports_of(index) {
             // Cleaned up lexically so that an import of `./domain` names the
             // file as `schema/domain/post.nautilus` in diagnostics rather than
@@ -333,7 +379,7 @@ impl Assembler<'_> {
                     }
                     Ok(paths) => {
                         for path in paths {
-                            self.add_import(&path, span);
+                            self.add_import(&path, span, importer.as_deref());
                         }
                     }
                     Err(error) => self.set.import_errors.push(SchemaError::Validation(
@@ -346,7 +392,7 @@ impl Assembler<'_> {
                     )),
                 }
             } else {
-                self.add_import(&resolved, span);
+                self.add_import(&resolved, span, importer.as_deref());
             }
         }
     }
@@ -356,13 +402,18 @@ impl Assembler<'_> {
     ///
     /// A file that does not parse contributes no imports; its syntax errors are
     /// reported by the analysis pass over the assembled source.
-    fn imports_of(&self, index: usize) -> Vec<(String, Span)> {
+    fn imports_of(&mut self, index: usize) -> Vec<(String, Span)> {
         let file = &self.set.files[index];
         let start = file.start;
         let file_source = &self.set.source[start..file.end];
         let Ok(parsed) = crate::parse_schema_source_with_recovery(file_source) else {
             return Vec::new();
         };
+        if let Some(discovery) = &mut self.discovery
+            && parsed.ast.datasource().is_some()
+        {
+            discovery.datasources.insert(identity(&file.path));
+        }
         parsed
             .ast
             .imports()
@@ -410,6 +461,33 @@ fn normalize(path: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn discovery_prefers_the_datasource_root_and_skips_transitive_imports() {
+        let project = tempfile::tempdir().unwrap();
+        let dir = project.path();
+        for (file, source) in [
+            ("a.nautilus", "model A { id Int @id }"),
+            ("b.nautilus", "import \"./a.nautilus\""),
+            ("c.nautilus", "model C { id Int @id }"),
+            (
+                "z.nautilus",
+                "import \"./b.nautilus\"\ndatasource db { provider = \"sqlite\" url = \"sqlite:dev.db\" }",
+            ),
+        ] {
+            std::fs::write(dir.join(file), source).unwrap();
+        }
+
+        assert_eq!(
+            discover_schema_roots(dir).unwrap(),
+            [dir.join("z.nautilus"), dir.join("c.nautilus")]
+        );
+        std::fs::write(dir.join("z.nautilus"), "import \".\"").unwrap();
+        assert_eq!(
+            discover_schema_roots(dir).unwrap(),
+            [dir.join("z.nautilus")]
+        );
+    }
 
     #[test]
     fn normalizing_paths_preserves_the_working_directory() {

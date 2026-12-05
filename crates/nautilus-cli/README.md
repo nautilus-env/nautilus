@@ -140,7 +140,7 @@ plain Java bundle at `output/dist/{artifact_id}.jar` plus `output/dist/lib/*.jar
 
 ## Notes
 
-- If `--schema` is omitted, schema-based commands auto-detect the first `.nautilus` file in the current directory.
+- If `--schema` is omitted, schema-based commands auto-detect a `.nautilus` root in the current directory, preferring one that declares a datasource.
 - The generator provider inside the schema decides the client target: `nautilus-client-rs`, `nautilus-client-py`, `nautilus-client-js`, or `nautilus-client-java`.
 - For JS and Python, `nautilus generate` produces local source packages first. The normal workflow is to import the generated `output` directory; `install = true` only copies the same files into local `site-packages/nautilus` or `node_modules/nautilus` for convenience.
 - For Java, `nautilus generate` writes a Maven module to the configured `output` directory by default. When the schema sets `mode = "jar"`, generation also builds `output/dist/{artifact_id}.jar` plus `output/dist/lib/*.jar` for plain `java` / `javac` usage, then removes the temporary `.nautilus-build` directory. `install = true` is currently ignored for the Java generator.

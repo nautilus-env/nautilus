@@ -6,7 +6,7 @@
 //! command starts from.
 
 use anyhow::Context;
-use nautilus_schema::{SchemaSet, discover_schema_paths, ir::SchemaIr};
+use nautilus_schema::{SchemaSet, discover_schema_roots, ir::SchemaIr};
 use std::path::{Path, PathBuf};
 
 use crate::context::environment::CommandEnv;
@@ -14,7 +14,7 @@ use crate::tui;
 
 /// Locate the `.nautilus` schema file.
 ///
-/// Priority: explicit `--schema` argument -> first `.nautilus` file in the
+/// Priority: explicit `--schema` argument -> `.nautilus` schema root in the
 /// directory the command was invoked from. Returns an error if neither is
 /// available.
 pub fn resolve_schema_path(
@@ -36,7 +36,7 @@ pub(crate) fn maybe_resolve_schema_path(
         return Ok(Some(PathBuf::from(path)));
     }
 
-    let nautilus_files = discover_schema_paths(env.current_dir())
+    let nautilus_files = discover_schema_roots(env.current_dir())
         .context("Failed to inspect current directory for .nautilus schema files")?;
     let schema_path = nautilus_files.first().cloned();
 
@@ -44,7 +44,7 @@ pub(crate) fn maybe_resolve_schema_path(
         && nautilus_files.len() > 1
     {
         tui::eprint_warning(&format!(
-            "multiple .nautilus files found, using: {}",
+            "multiple .nautilus schema roots found, using: {}",
             path.display()
         ));
     }

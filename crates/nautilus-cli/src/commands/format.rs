@@ -1,6 +1,6 @@
 use anyhow::Context;
 use nautilus_schema::{
-    LineIndex, discover_schema_paths, format_schema, parse_schema_source_with_recovery,
+    LineIndex, SchemaSet, discover_schema_paths, format_schema, parse_schema_source_with_recovery,
 };
 use std::path::{Path, PathBuf};
 
@@ -19,8 +19,17 @@ use crate::tui;
 pub async fn run(schema_arg: Option<String>) -> anyhow::Result<()> {
     tui::print_header("format");
 
+    let auto_detected = schema_arg.is_none();
     let schema_path = resolve_schema_path(schema_arg, &CommandEnv::from_process())?;
-    let targets = format_targets(&schema_path)?;
+    let targets = if auto_detected {
+        SchemaSet::load_path(&schema_path)
+            .with_context(|| format!("Cannot read schema: {}", schema_path.display()))?
+            .paths()
+            .map(Path::to_path_buf)
+            .collect()
+    } else {
+        format_targets(&schema_path)?
+    };
 
     let mut formatted_count = 0usize;
     for target in &targets {
