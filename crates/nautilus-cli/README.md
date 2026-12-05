@@ -9,13 +9,13 @@
 | `nautilus generate [--schema <path>] [--standalone]` | Validates the schema and generates the client selected by the generator block |
 | `nautilus validate [--schema <path>]` | Parse + validate only |
 | `nautilus format [--schema <path>]` | Rewrites a schema file in canonical formatting |
-| `nautilus db push [--schema <path>] [--accept-data-loss] [--no-generate]` | Diffs the live database against the schema and applies the change set |
+| `nautilus db push [--schema <path>] [--accept-data-loss] [--rename-enum-label <Enum.old=new>] [--no-generate]` | Diffs the live database against the schema and applies the change set |
 | `nautilus db status [--schema <path>]` | Shows the pending diff without applying it |
 | `nautilus db pull [--schema <path>] [--output <path>]` | Introspects a live database and writes a `.nautilus` schema |
 | `nautilus db drop [--schema <path>] [--force] [--allow-remote]` | Drops all live tables without recreating them |
 | `nautilus db reset [--schema <path>] [--force] [--allow-remote] [--only-data]` | Drops and recreates schema state, or truncates only data when `--only-data` is set |
 | `nautilus db seed <file>` | Executes a SQL seed script |
-| `nautilus migrate generate [label] [--baseline]` | Writes versioned `up.sql` and `down.sql` files from the live diff or an empty schema |
+| `nautilus migrate generate [label] [--baseline] [--rename-enum-label <Enum.old=new>]` | Writes versioned `up.sql` and `down.sql` files from the live diff or an empty schema |
 | `nautilus migrate apply` | Applies pending migrations |
 | `nautilus migrate rollback [--steps N]` | Rolls back the last applied migrations |
 | `nautilus migrate resolve --applied <migration>` or `--rolled-back <migration>` | Reconciles migration history after confirming the database state |
@@ -42,6 +42,26 @@ before connecting to a non-local PostgreSQL or MySQL endpoint. SQLite files,
 Unix sockets, `localhost`, and loopback IP addresses count as local. PostgreSQL
 host and address overrides are taken into account. The command still prompts
 for confirmation unless `--force` is also set.
+
+### Enum labels
+
+The database stores an enum value as its label: the variant's `@map`, or its
+name. When a variant's `@map` changes, the rows keep the old label, and the
+database cannot tell a renamed label from a removed one. `db push` and
+`migrate generate` stop when rows hold a label the schema no longer declares,
+and name the column and the label. Pass the rename to rewrite those rows:
+
+```bash
+nautilus db push --schema schema.nautilus --rename-enum-label Status.active=is_active
+```
+
+The option takes the enum, the stored label and the new one, and can be
+repeated. A rename with nothing left to rename does nothing, so a script can
+keep passing it. `migrate generate` writes the rename into the migration; for
+SQLite columns and MySQL lists stored as JSON it rewrites the rows whatever the
+development database holds, because the migration runs on other databases.
+Enum fields of composite types stored as JSON are not checked. To remove a
+variant instead, update or delete its rows first.
 
 ### PostgreSQL extensions
 

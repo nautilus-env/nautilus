@@ -85,7 +85,7 @@ mod tests {
 model User { id Int @id }
 "#,
         )?;
-        generate::run(None, true, schema(), None, None).await?;
+        generate::run(None, true, schema(), None, None, &[]).await?;
         assert!(!db_path.exists());
 
         let migrations = dir.path().join("migrations");
@@ -94,7 +94,7 @@ model User { id Int @id }
         assert_eq!(names.len(), 1);
         let baseline = &names[0];
         assert!(baseline.ends_with("_baseline"));
-        let error = generate::run(None, true, schema(), None, None)
+        let error = generate::run(None, true, schema(), None, None, &[])
             .await
             .unwrap_err();
         assert!(error.to_string().contains("first migration"));

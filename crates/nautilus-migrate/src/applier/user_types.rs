@@ -185,11 +185,18 @@ impl DiffApplier<'_> {
             new_type,
         ));
 
-        if let Some(default) = &col.default_value {
-            let expression = default
-                .strip_suffix(&format!("::{old_type_unquoted}"))
-                .or_else(|| default.strip_suffix(&format!("::{old_type}")))
-                .unwrap_or(default);
+        // The live default may name a label the new type no longer has.
+        let default = match self.find_field(table_name, &col.name) {
+            Ok(field) => self.ddl.column_default_sql(field).ok().flatten(),
+            Err(_) => col.default_value.as_ref().map(|default| {
+                default
+                    .strip_suffix(&format!("::{old_type_unquoted}"))
+                    .or_else(|| default.strip_suffix(&format!("::{old_type}")))
+                    .unwrap_or(default)
+                    .to_owned()
+            }),
+        };
+        if let Some(expression) = default {
             stmts.push(format!(
                 "ALTER TABLE {} ALTER COLUMN {} SET DEFAULT ({expression})::{new_type}",
                 self.q_table(table_name),

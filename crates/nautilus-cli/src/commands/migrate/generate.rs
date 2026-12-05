@@ -1,10 +1,12 @@
 use anyhow::{Context, ensure};
 use nautilus_migrate::{
-    Change, LiveSchema, Migration, MigrationFileStore, MigrationSession, SchemaDiff,
+    Change, EnumLabelRename, LiveSchema, Migration, MigrationFileStore, MigrationSession,
+    RenameDestination, SchemaDiff, validate_enum_label_renames,
 };
 
 use crate::context::MigrateContext;
 use crate::context::database::{detect_provider, resolve_db_url};
+use crate::context::enum_labels::diff_renaming_enum_labels;
 use crate::context::environment::CommandEnv;
 use crate::tui;
 
@@ -15,10 +17,11 @@ pub async fn run(
     schema: Option<String>,
     database_url: Option<String>,
     migrations_dir: Option<String>,
+    rename_enum_labels: &[EnumLabelRename],
 ) -> anyhow::Result<()> {
     tui::print_header("migrate generate");
 
-    let (schema, store, provider, live) = if baseline {
+    let (schema, store, provider, live, changes) = if baseline {
         let env = CommandEnv::from_process();
         let (schema, store) = MigrateContext::load_files(schema, migrations_dir, &env)?;
         ensure_first_migration(&store)?;
@@ -29,11 +32,14 @@ pub async fn run(
                 .into(),
             (url, _) => detect_provider(&resolve_db_url(url, &schema, &env)?)?,
         };
-        (schema, store, provider, LiveSchema::default())
+        let live = LiveSchema::default();
+        let changes = SchemaDiff::compute(&live, &schema, provider);
+        (schema, store, provider, live, changes)
     } else {
         let sp = tui::spinner("Loading schema and connecting…");
         let ctx = MigrateContext::build(schema, database_url, migrations_dir, true).await?;
         tui::spinner_ok(sp, "Connected");
+        validate_enum_label_renames(rename_enum_labels, &ctx.schema_ir)?;
 
         let mut session = ctx.lock().await?;
         ensure_nothing_pending(&mut session, &ctx.store).await?;
@@ -52,11 +58,18 @@ pub async fn run(
                 if live.tables.len() == 1 { "" } else { "s" },
             ),
         );
+        let (live, changes) = diff_renaming_enum_labels(
+            &mut session,
+            &live,
+            &ctx.schema_ir,
+            ctx.provider,
+            rename_enum_labels,
+            RenameDestination::MigrationFile,
+        )
+        .await?;
         drop(session);
-        (ctx.schema_ir, ctx.store, ctx.provider, live)
+        (ctx.schema_ir, ctx.store, ctx.provider, live, changes)
     };
-
-    let changes = SchemaDiff::compute(&live, &schema, provider);
 
     if changes.is_empty() {
         tui::print_summary_ok(
@@ -223,6 +236,67 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn generate_renames_a_label_in_every_column_of_its_enum() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let schema_path = dir.path().join("schema.nautilus");
+        let db_url = format!(
+            "{}?mode=rwc",
+            crate::test_support::sqlite_url(&dir.path().join("database.db"))
+        );
+        let schema = || Some(schema_path.to_string_lossy().into_owned());
+        let url = || Some(db_url.replacen("sqlite:", "sqlite://", 1));
+        let write_schema = |label: &str| {
+            std::fs::write(
+                &schema_path,
+                format!(
+                    r#"datasource db {{ provider = "sqlite" url = env("NAUTILUS_R161_URL") }}
+enum Status {{
+  ACTIVE @map("{label}")
+  DONE
+}}
+model T {{
+  id   Int      @id
+  s    Status   @default(ACTIVE)
+  tags Status[] @store(json)
+}}
+"#
+                ),
+            )
+        };
+        let store = nautilus_migrate::MigrationFileStore::new(dir.path().join("migrations"));
+
+        write_schema("active")?;
+        run(Some("first".into()), false, schema(), url(), None, &[]).await?;
+        apply::run(schema(), url(), None).await?;
+
+        write_schema("is_active")?;
+        let renames = ["Status.active=is_active"
+            .parse()
+            .map_err(anyhow::Error::msg)?];
+        run(
+            Some("relabel".into()),
+            false,
+            schema(),
+            url(),
+            None,
+            &renames,
+        )
+        .await?;
+        let name = store.list_migration_names()?.remove(1);
+        let up = store.load_migration(&name)?.up_sql.join(
+            "
+",
+        );
+        assert!(
+            up.contains(r#"UPDATE "T" SET "s" = CASE "s" WHEN 'active' THEN 'is_active' END"#),
+            "{up}"
+        );
+        assert!(up.contains(r#"UPDATE "T" SET "tags" = "#), "{up}");
+        apply::run(schema(), url(), None).await?;
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn generate_refuses_while_a_migration_is_pending() -> anyhow::Result<()> {
         let dir = tempfile::tempdir()?;
         let schema_path = dir.path().join("schema.nautilus");
@@ -243,11 +317,11 @@ model Note {{ id Int @id {fields} }}
         let store = nautilus_migrate::MigrationFileStore::new(dir.path().join("migrations"));
 
         write_schema("")?;
-        run(Some("first".into()), false, schema(), url(), None).await?;
+        run(Some("first".into()), false, schema(), url(), None, &[]).await?;
         let first = store.list_migration_names()?.remove(0);
 
         write_schema("tag String?")?;
-        let error = run(Some("second".into()), false, schema(), url(), None)
+        let error = run(Some("second".into()), false, schema(), url(), None, &[])
             .await
             .unwrap_err();
         assert!(
@@ -259,7 +333,7 @@ model Note {{ id Int @id {fields} }}
         assert_eq!(store.list_migration_names()?, [first]);
 
         apply::run(schema(), url(), None).await?;
-        run(Some("second".into()), false, schema(), url(), None).await?;
+        run(Some("second".into()), false, schema(), url(), None, &[]).await?;
         apply::run(schema(), url(), None).await?;
 
         let pool = sqlx::SqlitePool::connect(&db_url).await?;

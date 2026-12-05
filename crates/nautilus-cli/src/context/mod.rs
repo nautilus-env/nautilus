@@ -7,6 +7,7 @@
 //! a migration executor and file store for `migrate`.
 
 pub mod database;
+pub mod enum_labels;
 pub mod environment;
 pub mod report;
 pub mod schema;

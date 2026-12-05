@@ -14,8 +14,9 @@ pub(super) fn order_type_prerequisites(changes: &mut [Change]) {
     changes.sort_by_key(|change| match change {
         Change::CreateSchema { .. } => 0,
         Change::CreateExtension { .. } => 1,
-        Change::CreateEnum { .. } | Change::AlterEnum { .. } => 2,
-        _ => 3,
+        Change::RenameEnumLabels { .. } | Change::RelabelEnumColumn { .. } => 2,
+        Change::CreateEnum { .. } | Change::AlterEnum { .. } => 3,
+        _ => 4,
     });
 }
 
@@ -23,9 +24,33 @@ pub(super) fn order_type_prerequisites(changes: &mut [Change]) {
 ///
 /// The plan prefers dropping foreign keys before destructive column/table
 /// changes, drops tables in reverse live dependency order, and defers foreign
-/// key creation until after structural changes complete.
+/// key creation until after structural changes complete. Renamed enum labels
+/// come first, so later changes see the new labels. A default of a column
+/// whose enum type is recreated waits for the new type: it may name a label
+/// only that type has.
 pub fn order_changes_for_apply(changes: &[Change], live: &LiveSchema) -> Vec<Change> {
-    use std::collections::HashMap;
+    use std::collections::{HashMap, HashSet};
+
+    let recreated_enums: HashSet<&str> = changes
+        .iter()
+        .filter_map(|change| match change {
+            Change::AlterEnum {
+                name,
+                removed_variants,
+                ..
+            } if !removed_variants.is_empty() => Some(name.as_str()),
+            _ => None,
+        })
+        .collect();
+    let follows_recreated_type = |table: &TableName, column: &str| {
+        live.tables
+            .get(table)
+            .and_then(|t| t.columns.iter().find(|c| c.name == column))
+            .is_some_and(|c| {
+                let base = c.col_type.strip_suffix("[]").unwrap_or(&c.col_type);
+                recreated_enums.contains(base)
+            })
+    };
 
     let mut pre_type_changes = Vec::new();
     let mut new_tables = Vec::new();
@@ -37,9 +62,18 @@ pub fn order_changes_for_apply(changes: &[Change], live: &LiveSchema) -> Vec<Cha
     let mut index_adds = Vec::new();
     let mut foreign_key_adds = Vec::new();
     let mut post_type_changes = Vec::new();
+    let mut recreated_type_defaults = Vec::new();
 
     for change in changes {
         match change {
+            Change::RenameEnumLabels { .. } | Change::RelabelEnumColumn { .. } => {
+                pre_type_changes.push(change.clone());
+            }
+            Change::DefaultChanged { table, column, .. }
+                if follows_recreated_type(table, column) =>
+            {
+                recreated_type_defaults.push(change.clone());
+            }
             Change::CreateCompositeType { .. }
             | Change::CreateEnum { .. }
             | Change::CreateSchema { .. }
@@ -101,6 +135,7 @@ pub fn order_changes_for_apply(changes: &[Change], live: &LiveSchema) -> Vec<Cha
     ordered.extend(index_adds);
     ordered.extend(foreign_key_adds);
     ordered.extend(post_type_changes);
+    ordered.extend(recreated_type_defaults);
     ordered
 }
 

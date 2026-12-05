@@ -1,9 +1,13 @@
 use std::time::Instant;
 
 use anyhow::{Context, bail};
-use nautilus_migrate::{Change, ChangeRisk, DdlGenerator, DiffApplier, SchemaDiff};
+use nautilus_migrate::{
+    Change, ChangeRisk, DdlGenerator, DiffApplier, EnumLabelRename, RenameDestination,
+    validate_enum_label_renames,
+};
 
 use crate::context::DbContext;
+use crate::context::enum_labels::diff_renaming_enum_labels;
 use crate::context::report::apply_changes;
 use crate::{commands::generate::run_generate, tui};
 
@@ -20,12 +24,14 @@ pub async fn run(
     schema_arg: Option<String>,
     db_url_arg: Option<String>,
     accept_data_loss: bool,
+    rename_enum_labels: &[EnumLabelRename],
     no_generate: bool,
 ) -> anyhow::Result<()> {
     tui::print_header("db push");
 
     let schema_arg_for_generate = schema_arg.clone();
     let ctx = DbContext::build_for_push(schema_arg, db_url_arg).await?;
+    validate_enum_label_renames(rename_enum_labels, &ctx.schema_ir)?;
 
     let sp = tui::spinner("Waiting for migration lock…");
     let mut session = ctx
@@ -50,7 +56,15 @@ pub async fn run(
         ),
     );
 
-    let raw_changes = SchemaDiff::compute(&live, &ctx.schema_ir, ctx.provider);
+    let (live, raw_changes) = diff_renaming_enum_labels(
+        &mut session,
+        &live,
+        &ctx.schema_ir,
+        ctx.provider,
+        rename_enum_labels,
+        RenameDestination::InspectedDatabase,
+    )
+    .await?;
 
     if raw_changes.is_empty() {
         drop(session);
@@ -265,6 +279,7 @@ generator client {{
             Some(schema_path.to_string_lossy().to_string()),
             Some(database_url.clone()),
             false,
+            &[],
             true,
         )
         .await
@@ -322,6 +337,7 @@ model User {{ id Int @id }}
             Some(schema_path.clone()),
             Some(database_url.clone()),
             false,
+            &[],
             true,
         );
         let apply =
@@ -337,6 +353,84 @@ model User {{ id Int @id }}
         session.apply_migration(&migration).await?;
         drop(session);
         tokio::time::timeout(Duration::from_secs(5), commands).await??;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn push_keeps_rows_of_a_remapped_enum_variant_only_with_its_new_label()
+    -> anyhow::Result<()> {
+        let _cwd_lock = lock_working_dir_async().await;
+        let temp_dir = TempDir::new()?;
+        let _dir_guard = CurrentDirGuard::set(temp_dir.path());
+        let database_url = sqlite_url(&temp_dir.path().join("relabel.db"));
+        let schema = temp_dir.path().join("schema.nautilus");
+        let write_schema = |label: &str| {
+            std::fs::write(
+                &schema,
+                format!(
+                    r#"datasource db {{ provider = "sqlite" url = "{database_url}" }}
+enum Status {{
+  ACTIVE @map("{label}")
+  DONE
+}}
+model T {{
+  id   Int           @id
+  s    Status        @default(ACTIVE)
+  tags Status[] @store(json)
+}}
+"#
+                ),
+            )
+        };
+        let schema_arg = || Some(schema.to_string_lossy().into_owned());
+        let rows = async || -> anyhow::Result<Vec<(i64, String, Option<String>)>> {
+            let pool = sqlx::SqlitePool::connect(&database_url).await?;
+            let rows = sqlx::query_as(r#"SELECT id, s, tags FROM "T" ORDER BY id"#)
+                .fetch_all(&pool)
+                .await?;
+            pool.close().await;
+            Ok(rows)
+        };
+
+        write_schema("active")?;
+        super::run(schema_arg(), None, false, &[], true).await?;
+        let pool = sqlx::SqlitePool::connect(&database_url).await?;
+        sqlx::query(r#"INSERT INTO "T" (id, s, tags) VALUES (1, 'active', '["active","DONE"]'), (2, 'DONE', NULL)"#)
+            .execute(&pool)
+            .await?;
+        pool.close().await;
+        let before = rows().await?;
+
+        write_schema("is_active")?;
+        let error = super::run(schema_arg(), None, false, &[], true)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains(r#"T.s (Status): "active""#), "{error}");
+        assert!(error.contains(r#"T.tags (Status): "active""#), "{error}");
+        assert!(
+            error.contains("--rename-enum-label Status.active=NEW;"),
+            "{error}"
+        );
+        assert_eq!(rows().await?, before);
+
+        let renames = ["Status.active=is_active"
+            .parse()
+            .map_err(anyhow::Error::msg)?];
+        for _ in 0..2 {
+            super::run(schema_arg(), None, false, &renames, true).await?;
+            assert_eq!(
+                rows().await?,
+                [
+                    (
+                        1,
+                        "is_active".to_owned(),
+                        Some(r#"["is_active","DONE"]"#.to_owned())
+                    ),
+                    (2, "DONE".to_owned(), None),
+                ]
+            );
+        }
         Ok(())
     }
 
@@ -362,6 +456,7 @@ model User {{ id Int @id }}
                 Some(schema.to_string_lossy().into_owned()),
                 None,
                 false,
+                &[],
                 false,
             )
             .await?;

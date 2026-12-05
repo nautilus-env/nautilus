@@ -965,6 +965,23 @@ before 2.0 once** before generating it again.
   to it since was never created while `migrate apply` reported the database up
   to date, and rolling the new migration back dropped the table and its rows.
 
+- A changed `@map` on an enum variant no longer strands the rows holding the
+  old label. `db push` and `migrate generate` read the labels stored in each
+  enum column and stop when one is no longer declared, naming the column and
+  the label. SQLite used to change only the column default, leaving rows no
+  client could read that no filter on the variant matched; PostgreSQL and
+  MySQL failed, even with `--accept-data-loss`. The new repeatable
+  `--rename-enum-label Enum.old=new` renames the stored label instead:
+  `ALTER TYPE … RENAME VALUE` on PostgreSQL, an `UPDATE` of the column or of
+  its JSON lists elsewhere, with a MySQL `ENUM` restated around it. A rename
+  with nothing left to rename does nothing. Enum fields of composite types
+  stored as JSON are not checked.
+
+- PostgreSQL: removing an enum variant failed with `invalid input value for
+  enum` when a column default moved to a variant added in the same change,
+  because the default was set before the type was recreated. The recreated
+  type now gets the schema's default.
+
 - Generated Rust clients re-export `nautilus_core`, so consumers can import
   shared arguments such as `FindManyArgs` through the generated crate.
 

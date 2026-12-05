@@ -403,6 +403,13 @@ jobs:
           NAUTILUS_TEST_MYSQL_URL: mysql://nautilus:nautilus@localhost:3306/nautilus_test
         run: cargo test --locked -p nautilus-orm-migrate --test index_order_e2e -- --ignored --test-threads=1 --nocapture
 
+      - name: Run enum label rename tests
+        env:
+          NAUTILUS_REQUIRE_E2E: '1'
+          NAUTILUS_TEST_POSTGRES_URL: postgres://nautilus:nautilus@localhost:5432/nautilus_test
+          NAUTILUS_TEST_MYSQL_URL: mysql://nautilus:nautilus@localhost:3306/nautilus_test
+        run: cargo test --locked -p nautilus-orm-migrate --test enum_label_rename_e2e -- --ignored --test-threads=1 --nocapture
+
       - name: Run push and pull tests of the date, time, interval and network scalars
         env:
           NAUTILUS_REQUIRE_E2E: '1'

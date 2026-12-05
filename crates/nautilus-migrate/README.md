@@ -223,6 +223,16 @@ Vec<Change> [
 ]
 ```
 
+**Enum labels.** The database knows an enum only by its labels, so a variant
+whose `@map` changed reads as one label removed and another added. Before
+diffing, the CLI asks `MigrationSession::stray_enum_labels` for the labels rows
+hold that the schema no longer declares, and stops if any is left. The
+`--rename-enum-label` declarations account for them: `plan_enum_label_renames`
+returns `RenameEnumLabels` (PostgreSQL, `ALTER TYPE … RENAME VALUE`) and
+`RelabelEnumColumn` (an `UPDATE` of a SQLite column, a MySQL `ENUM` or a JSON
+list) changes, plus the live schema with the new labels in place, which the
+rest of the diff and the applier then use.
+
 Each `Change` also carries a `ChangeRisk`:
 - `Safe` — `NewTable`, `AddedColumn` (nullable or with default), `IndexAdded`
 - `Destructive` — `DroppedTable`, `DroppedColumn`, `TypeChanged`, `NullabilityChanged`
@@ -395,6 +405,10 @@ nautilus db push
 # (stops while a migration file is pending: apply it first)
 nautilus migrate generate <label> [--schema schema.nautilus]
 
+# Either command, when a variant's @map changed from "active" to "is_active"
+# and rows still hold the old label
+nautilus db push --rename-enum-label Status.active=is_active
+
 # Show applied / pending status of all migration files
 nautilus migrate status
 
@@ -460,6 +474,7 @@ down migration before rolling back across the baseline.
 | **Primary key change** (`PrimaryKeyChanged`) | ✅ | ✅ | ❌ | Reconstructs old PK from live snapshot |
 | **Add index** (`IndexAdded`) | ✅ | ✅ | ✅ | `DROP INDEX IF EXISTS` |
 | **Drop index** (`IndexDropped`) | ✅ | ✅ | ✅ | `CREATE [UNIQUE] INDEX` reconstructed from live snapshot |
+| **Enum label rename** (`RenameEnumLabels`, `RelabelEnumColumn`) | ✅ | ✅ | ✅ | Renames the labels back; MySQL restores the old `ENUM` |
 
 Changes marked ❌ emit a `-- Cannot auto-reverse` comment in the down file so you can identify exactly what needs to be filled in manually.
 

@@ -126,6 +126,48 @@ impl<'a> ChangeReverser<'a> {
             Change::DropExtension { name } => self.reverse_user_type(|| {
                 cannot_reverse(format!("extension drop for '{}'; reinstall manually", name))
             }),
+            Change::RenameEnumLabels { name, renames } => self.reverse_user_type(|| {
+                crate::enum_labels::rename_enum_labels_sql(name, &inverse_renames(renames)).into()
+            }),
+            Change::RelabelEnumColumn {
+                table,
+                column,
+                list,
+                renames,
+            } => self.reverse_relabel_enum_column(table, column, *list, renames),
+        }
+    }
+
+    /// Rewrite the labels back and, for a MySQL `ENUM`, restore the type the
+    /// column had before.
+    fn reverse_relabel_enum_column(
+        &self,
+        table: &TableName,
+        column: &str,
+        list: bool,
+        renames: &[(String, String)],
+    ) -> ReversalPlan {
+        let inverse = inverse_renames(renames);
+        let before = self
+            .live
+            .tables
+            .get(table)
+            .and_then(|t| t.columns.iter().find(|c| c.name == column))
+            .map(|live_column| {
+                let mut before = live_column.clone();
+                crate::enum_labels::relabel_live_column(&mut before, self.provider, &inverse);
+                before
+            });
+        match crate::enum_labels::relabel_column_sql(
+            self.provider,
+            table,
+            column,
+            list,
+            &inverse,
+            before.as_ref(),
+        ) {
+            Ok(statements) => statements.into(),
+            Err(_) => missing_snapshot(format!("enum labels of {}.{}", table, column)),
         }
     }
 
@@ -178,4 +220,12 @@ fn missing_snapshot(detail: String) -> ReversalPlan {
         "{MANUAL_REVERSAL}: {} (no live snapshot)",
         detail
     )])
+}
+
+fn inverse_renames(renames: &[(String, String)]) -> Vec<(String, String)> {
+    renames
+        .iter()
+        .rev()
+        .map(|(from, to)| (to.clone(), from.clone()))
+        .collect()
 }

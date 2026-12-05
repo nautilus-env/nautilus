@@ -1,5 +1,5 @@
 use clap::{Subcommand, ValueEnum};
-use nautilus_migrate::{PullNameCase, PullNamingOptions};
+use nautilus_migrate::{EnumLabelRename, PullNameCase, PullNamingOptions};
 
 mod drop;
 mod pull;
@@ -54,6 +54,10 @@ pub enum DbCommand {
         /// Skip interactive confirmation for destructive changes (CI/non-interactive mode)
         #[arg(long)]
         accept_data_loss: bool,
+
+        /// Rename a stored enum label in place, as ENUM.OLD=NEW, when a variant's @map changed (repeatable)
+        #[arg(long = "rename-enum-label", value_name = "ENUM.OLD=NEW")]
+        rename_enum_label: Vec<EnumLabelRename>,
 
         /// Apply schema changes without triggering client generation afterwards
         #[arg(long)]
@@ -167,8 +171,18 @@ pub async fn run(cmd: DbCommand) -> anyhow::Result<()> {
             schema,
             database_url,
             accept_data_loss,
+            rename_enum_label,
             no_generate,
-        } => push::run(schema, database_url, accept_data_loss, no_generate).await,
+        } => {
+            push::run(
+                schema,
+                database_url,
+                accept_data_loss,
+                &rename_enum_label,
+                no_generate,
+            )
+            .await
+        }
         DbCommand::Status {
             schema,
             database_url,

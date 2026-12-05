@@ -22,7 +22,8 @@ pub fn change_display_name(change: &Change) -> String {
         | Change::NullabilityChanged { table, column, .. }
         | Change::DefaultChanged { table, column, .. }
         | Change::AutoIncrementChanged { table, column, .. }
-        | Change::ComputedExprChanged { table, column, .. } => format!("{}.{}", table, column),
+        | Change::ComputedExprChanged { table, column, .. }
+        | Change::RelabelEnumColumn { table, column, .. } => format!("{}.{}", table, column),
         Change::CheckChanged {
             table,
             column: Some(col),
@@ -42,7 +43,8 @@ pub fn change_display_name(change: &Change) -> String {
         | Change::AlterCompositeType { name, .. } => format!("type:{}", name),
         Change::CreateEnum { name, .. }
         | Change::DropEnum { name }
-        | Change::AlterEnum { name, .. } => format!("enum:{}", name),
+        | Change::AlterEnum { name, .. }
+        | Change::RenameEnumLabels { name, .. } => format!("enum:{}", name),
         Change::CreateExtension { name, .. } | Change::DropExtension { name } => {
             format!("ext:{}", name)
         }

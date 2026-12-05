@@ -192,6 +192,22 @@ impl<'a> DiffApplier<'a> {
             } => self.sql_for_user_type(|this| {
                 this.sql_alter_enum(name, added_variants, removed_variants, *reordered)
             }),
+            Change::RenameEnumLabels { name, renames } => self.sql_for_user_type(|_| {
+                Ok(crate::enum_labels::rename_enum_labels_sql(name, renames))
+            }),
+            Change::RelabelEnumColumn {
+                table,
+                column,
+                list,
+                renames,
+            } => crate::enum_labels::relabel_column_sql(
+                self.provider,
+                table,
+                column,
+                *list,
+                renames,
+                self.live_column(table, column),
+            ),
 
             Change::CreateExtension { name, schema } => self.sql_for_user_type(|this| {
                 let ext = PostgresExtensionIr {
@@ -252,6 +268,15 @@ impl<'a> DiffApplier<'a> {
             .iter()
             .find(|f| f.db_name == column)
             .ok_or_else(|| MigrationError::Other(format!("Field not found: {}.{}", table, column)))
+    }
+
+    fn live_column(&self, table: &TableName, column: &str) -> Option<&crate::live::LiveColumn> {
+        self.live
+            .tables
+            .get(table)?
+            .columns
+            .iter()
+            .find(|c| c.name == column)
     }
 
     /// Find a [`ModelIr`] by table DB-name.

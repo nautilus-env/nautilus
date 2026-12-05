@@ -230,6 +230,29 @@ pub enum Change {
         reordered: bool,
     },
 
+    /// PostgreSQL enum labels renamed in place, as `--rename-enum-label`
+    /// declared them. Rows and defaults keep their variant.
+    RenameEnumLabels {
+        /// DB type name.
+        name: String,
+        /// `(old, new)` label pairs, in the order they run.
+        renames: Vec<(String, String)>,
+    },
+
+    /// Enum labels rewritten in the rows of one column, as
+    /// `--rename-enum-label` declared them: a MySQL `ENUM`, a SQLite column, or
+    /// a list stored as JSON.
+    RelabelEnumColumn {
+        /// DB table name.
+        table: TableName,
+        /// DB column name.
+        column: String,
+        /// The column stores a JSON list of labels.
+        list: bool,
+        /// `(old, new)` label pairs.
+        renames: Vec<(String, String)>,
+    },
+
     /// A foreign-key constraint is present in the target schema but absent from
     /// the live database (or its referential actions have changed and the old
     /// constraint was already emitted as `ForeignKeyDropped`).
@@ -344,7 +367,9 @@ impl Change {
             Change::CreateEnum { .. }
             | Change::CreateCompositeType { .. }
             | Change::CreateSchema { .. }
-            | Change::CreateExtension { .. } => ChangeRisk::Safe,
+            | Change::CreateExtension { .. }
+            | Change::RenameEnumLabels { .. }
+            | Change::RelabelEnumColumn { .. } => ChangeRisk::Safe,
 
             Change::AlterEnum {
                 removed_variants, ..
@@ -572,6 +597,24 @@ impl Change {
                 };
                 ("~", format!("enum:{}", name), annotation)
             }
+            Change::RenameEnumLabels { name, renames } => (
+                "~",
+                format!("enum:{}", name),
+                format!("RENAME VALUE {} (safe)", describe_renames(renames)),
+            ),
+            Change::RelabelEnumColumn {
+                table,
+                column,
+                renames,
+                ..
+            } => (
+                "~",
+                format!("{}.{}", table, column),
+                format!(
+                    "RENAME LABEL {} (safe — rewrites stored values)",
+                    describe_renames(renames)
+                ),
+            ),
             Change::CreateSchema { name } => (
                 "+",
                 format!("schema:{}", name),
@@ -618,4 +661,12 @@ impl Change {
             annotation,
         }
     }
+}
+
+fn describe_renames(renames: &[(String, String)]) -> String {
+    renames
+        .iter()
+        .map(|(from, to)| format!("{from:?} -> {to:?}"))
+        .collect::<Vec<_>>()
+        .join(", ")
 }

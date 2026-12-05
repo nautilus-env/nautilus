@@ -2,6 +2,7 @@ use crate::applier::SQLITE_REBUILD_MARKER;
 use crate::apply::{ApplyFailure, ApplyOutcome};
 use crate::ddl::{DatabaseProvider, DdlGenerator};
 use crate::diff::Change;
+use crate::enum_labels::StrayEnumLabels;
 use crate::error::{MigrationError, Result};
 use crate::file_store::MigrationFileStore;
 use crate::live::LiveSchema;
@@ -225,6 +226,47 @@ impl MigrationSession<'_> {
     pub async fn migration_drift(&mut self, migrations: &[Migration]) -> Result<MigrationDrift> {
         self.restore_foreign_keys().await?;
         self.tracker.drift_on(self.conn(), migrations).await
+    }
+
+    /// Labels stored in the enum columns of `target` that their enums no
+    /// longer declare, read on the locked connection.
+    pub async fn stray_enum_labels(
+        &mut self,
+        live: &LiveSchema,
+        target: &SchemaIr,
+    ) -> Result<Vec<StrayEnumLabels>> {
+        self.restore_foreign_keys().await?;
+        let mut found = Vec::new();
+        for probe in crate::enum_labels::stray_label_probes(self.provider, live, target) {
+            let failed = |e: sqlx::Error| {
+                MigrationError::Database(format!(
+                    "Failed to read the enum labels stored in {}.{}: {e}",
+                    probe.table, probe.column
+                ))
+            };
+            let rows = sqlx::query(sqlx::AssertSqlSafe(probe.sql.as_str()))
+                .persistent(false)
+                .fetch_all(self.conn())
+                .await
+                .map_err(failed)?;
+            let mut labels = rows
+                .iter()
+                .map(|row| row.try_get::<String, _>(0))
+                .collect::<std::result::Result<Vec<_>, _>>()
+                .map_err(failed)?;
+            if labels.is_empty() {
+                continue;
+            }
+            labels.sort();
+            found.push(StrayEnumLabels {
+                table: probe.table,
+                column: probe.column,
+                enum_name: probe.enum_name,
+                labels,
+                new_labels: probe.new_labels,
+            });
+        }
+        Ok(found)
     }
 
     /// Check whether a migration is recorded on the locked database.

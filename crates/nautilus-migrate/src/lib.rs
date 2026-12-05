@@ -16,6 +16,7 @@ mod applier;
 mod apply;
 mod change;
 mod ddl;
+mod enum_labels;
 mod error;
 mod executor;
 mod file_store;
@@ -38,6 +39,10 @@ pub use apply::{ApplyFailure, ApplyOutcome, ApplyPhase, GroupStatus, plan_apply_
 pub use ddl::{DatabaseProvider, DdlGenerator};
 pub use diff::{
     Change, ChangeDescription, ChangeRisk, SchemaDiff, change_risk, order_changes_for_apply,
+};
+pub use enum_labels::{
+    EnumLabelRename, EnumRenamePlan, RenameDestination, StrayEnumLabels, plan_enum_label_renames,
+    unrenamed_stray_labels, validate_enum_label_renames,
 };
 pub use error::{MigrationError, Result};
 pub use executor::{MigrationExecutor, MigrationSession};

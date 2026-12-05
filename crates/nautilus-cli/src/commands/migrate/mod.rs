@@ -1,6 +1,6 @@
 use anyhow::{Context, ensure};
 use clap::Subcommand;
-use nautilus_migrate::{Migration, MigrationSession};
+use nautilus_migrate::{EnumLabelRename, Migration, MigrationSession};
 
 pub mod apply;
 pub mod generate;
@@ -37,6 +37,14 @@ pub enum MigrateCommand {
         /// Directory to write migration files into (default: migrations/ next to the schema file, or next to the schema directory).
         #[arg(long)]
         migrations_dir: Option<String>,
+
+        /// Rename a stored enum label in place, as ENUM.OLD=NEW, when a variant's @map changed (repeatable)
+        #[arg(
+            long = "rename-enum-label",
+            value_name = "ENUM.OLD=NEW",
+            conflicts_with = "baseline"
+        )]
+        rename_enum_label: Vec<EnumLabelRename>,
     },
 
     /// Apply all pending migration files in chronological order.
@@ -151,7 +159,18 @@ pub async fn run(args: MigrateArgs) -> anyhow::Result<()> {
             schema,
             database_url,
             migrations_dir,
-        } => generate::run(label, baseline, schema, database_url, migrations_dir).await,
+            rename_enum_label,
+        } => {
+            generate::run(
+                label,
+                baseline,
+                schema,
+                database_url,
+                migrations_dir,
+                &rename_enum_label,
+            )
+            .await
+        }
         MigrateCommand::Apply {
             schema,
             database_url,
