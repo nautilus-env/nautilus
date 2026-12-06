@@ -1,6 +1,6 @@
 use super::{
     SchemaInspector, group_sqlite_foreign_keys, parse_sqlite_check_constraints,
-    parse_sqlite_generated_exprs,
+    parse_sqlite_generated_exprs, sqlite_identifier_byte, sqlite_sql_chars,
 };
 use crate::error::{MigrationError, Result};
 use crate::live::{ComputedKind, LiveColumn, LiveIndex, LiveIndexKind, LiveSchema, LiveTable};
@@ -28,7 +28,7 @@ impl SchemaInspector {
             "SELECT name, COALESCE(sql, '') AS create_sql FROM sqlite_master \
              WHERE type = 'table' \
                AND (name = 'sqlite_sequence' \
-                    OR (name NOT LIKE 'sqlite_%' AND name NOT LIKE '_nautilus_%')) \
+                    OR (lower(name) NOT GLOB 'sqlite_*' AND lower(name) NOT GLOB '_nautilus_*')) \
              ORDER BY name",
         )
         .fetch_all(&pool)
@@ -228,7 +228,11 @@ impl SchemaInspector {
         }
 
         let view_rows = sqlx::query(
-            "SELECT name FROM sqlite_master              WHERE type = 'view'                AND name NOT LIKE 'sqlite_%'                AND name NOT LIKE '_nautilus_%'              ORDER BY name",
+            "SELECT name FROM sqlite_master \
+             WHERE type = 'view' \
+               AND lower(name) NOT GLOB 'sqlite_*' \
+               AND lower(name) NOT GLOB '_nautilus_*' \
+             ORDER BY name",
         )
         .fetch_all(&pool)
         .await
@@ -296,40 +300,26 @@ impl SchemaInspector {
 /// paren, so scanning for the first `WHERE` at paren depth zero is enough.
 fn parse_sqlite_index_predicate(create_sql: &str) -> Option<String> {
     let bytes = create_sql.as_bytes();
-    let mut depth = 0i32;
-    let mut in_string = false;
-    let mut i = 0usize;
-
-    while i < bytes.len() {
-        let ch = bytes[i] as char;
-        if in_string {
-            if ch == '\'' {
-                in_string = false;
-            }
-            i += 1;
-            continue;
-        }
+    let mut depth = 0;
+    for (pos, ch) in sqlite_sql_chars(create_sql) {
         match ch {
-            '\'' => in_string = true,
             '(' => depth += 1,
             ')' => depth -= 1,
-            'w' | 'W' if depth == 0 => {
-                let rest = &create_sql[i..];
-                if rest.len() >= 5
-                    && rest[..5].eq_ignore_ascii_case("where")
-                    && (i == 0 || !bytes[i - 1].is_ascii_alphanumeric())
-                    && rest[5..].starts_with(|c: char| c.is_whitespace() || c == '(')
-                {
-                    let predicate = rest[5..].trim().trim_end_matches(';').trim();
-                    if predicate.is_empty() {
-                        return None;
-                    }
-                    return Some(predicate.to_string());
-                }
+            'w' | 'W'
+                if depth == 0
+                    && (pos == 0 || !sqlite_identifier_byte(bytes[pos - 1]))
+                    && bytes[pos..]
+                        .get(..5)
+                        .is_some_and(|word| word.eq_ignore_ascii_case(b"where"))
+                    && bytes
+                        .get(pos + 5)
+                        .is_some_and(|&byte| !sqlite_identifier_byte(byte)) =>
+            {
+                let predicate = create_sql[pos + 5..].trim().trim_end_matches(';').trim();
+                return (!predicate.is_empty()).then(|| predicate.to_owned());
             }
             _ => {}
         }
-        i += 1;
     }
 
     None
@@ -371,6 +361,21 @@ mod tests {
     fn column_named_where_prefix_is_not_a_predicate() {
         assert_eq!(
             parse_sqlite_index_predicate("CREATE INDEX i ON t (whereabouts)"),
+            None
+        );
+    }
+
+    #[test]
+    fn index_predicate_ignores_quoted_identifiers_and_comments() {
+        assert_eq!(
+            parse_sqlite_index_predicate(
+                r#"CREATE INDEX "contains(where" ON [t)] ("label") /* where ( */ WHERE "label" <> 'test'"#
+            )
+            .as_deref(),
+            Some(r#""label" <> 'test'"#)
+        );
+        assert_eq!(
+            parse_sqlite_index_predicate(r#"CREATE INDEX "waéé" ON t (label)"#),
             None
         );
     }

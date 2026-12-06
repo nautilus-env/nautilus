@@ -70,3 +70,39 @@ async fn a_delimiter_in_a_name_survives_creation_and_introspection() {
     );
     assert!(SchemaDiff::compute(&live, &reparsed, DatabaseProvider::Sqlite).is_empty());
 }
+
+#[tokio::test]
+async fn sqlite_catalog_filters_only_literal_internal_prefixes() -> Result<(), sqlx::Error> {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("catalog.db");
+    let url = format!(
+        "sqlite://{}?mode=rwc",
+        path.to_string_lossy().replace('\\', "/")
+    );
+    let pool = sqlx::SqlitePool::connect(&url).await?;
+    sqlx::raw_sql(
+        "CREATE TABLE AnautilusLog (id INTEGER PRIMARY KEY AUTOINCREMENT);
+         CREATE TABLE SQLiteArchive (id INTEGER PRIMARY KEY);
+         CREATE TABLE _nautilus_migrations (id INTEGER PRIMARY KEY);
+         CREATE VIEW AnautilusProjection AS SELECT id FROM AnautilusLog;
+         CREATE VIEW SQLiteProjection AS SELECT id FROM SQLiteArchive;
+         CREATE VIEW _nautilus_projection AS SELECT id FROM SQLiteArchive;",
+    )
+    .execute(&pool)
+    .await?;
+
+    let live = SchemaInspector::new(DatabaseProvider::Sqlite, &url)
+        .inspect()
+        .await
+        .unwrap();
+    for name in ["AnautilusLog", "SQLiteArchive"] {
+        assert!(live.tables.contains_key(&TableName::new(name)), "{name}");
+    }
+    for name in ["AnautilusProjection", "SQLiteProjection"] {
+        assert!(live.views.contains_key(&TableName::new(name)), "{name}");
+    }
+    assert_eq!(live.tables.len(), 2);
+    assert_eq!(live.views.len(), 2);
+    assert!(live.has_sqlite_sequence);
+    Ok(())
+}

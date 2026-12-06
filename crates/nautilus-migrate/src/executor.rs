@@ -17,6 +17,8 @@ use sqlx::{Any, AnyConnection, AnyPool, Connection, Row};
 use std::sync::Arc;
 use std::time::Instant;
 
+mod sqlite_rebuild;
+
 /// Executes schema migrations
 pub struct MigrationExecutor {
     pool: Arc<AnyPool>,
@@ -33,6 +35,7 @@ pub struct MigrationSession<'a> {
     tracker: &'a MigrationTracker,
     provider: DatabaseProvider,
     restore_foreign_keys: bool,
+    restore_legacy_alter_table: bool,
 }
 
 impl MigrationExecutor {
@@ -64,6 +67,7 @@ impl MigrationExecutor {
             tracker: &self.tracker,
             provider,
             restore_foreign_keys: false,
+            restore_legacy_alter_table: false,
         })
     }
 
@@ -175,7 +179,11 @@ impl MigrationSession<'_> {
             .0
     }
 
-    async fn restore_foreign_keys(&mut self) -> sqlx::Result<()> {
+    async fn restore_sqlite_settings(&mut self) -> sqlx::Result<()> {
+        if self.restore_legacy_alter_table {
+            sqlite_rebuild::disable_legacy_alter_table(self.conn()).await?;
+            self.restore_legacy_alter_table = false;
+        }
         if self.restore_foreign_keys {
             set_sqlite_foreign_keys(self.conn(), true).await?;
             self.restore_foreign_keys = false;
@@ -185,7 +193,7 @@ impl MigrationSession<'_> {
 
     /// Create the migration history table while holding the lock.
     pub async fn init(&mut self) -> Result<()> {
-        self.restore_foreign_keys().await?;
+        self.restore_sqlite_settings().await?;
         self.tracker.init_on(self.conn()).await
     }
 
@@ -224,7 +232,7 @@ impl MigrationSession<'_> {
 
     /// Applied migrations whose files changed since, or no longer exist.
     pub async fn migration_drift(&mut self, migrations: &[Migration]) -> Result<MigrationDrift> {
-        self.restore_foreign_keys().await?;
+        self.restore_sqlite_settings().await?;
         self.tracker.drift_on(self.conn(), migrations).await
     }
 
@@ -235,7 +243,7 @@ impl MigrationSession<'_> {
         live: &LiveSchema,
         target: &SchemaIr,
     ) -> Result<()> {
-        self.restore_foreign_keys().await?;
+        self.restore_sqlite_settings().await?;
         for probe in
             crate::composite_fields::required_composite_probes(self.provider, live, target)?
         {
@@ -261,7 +269,7 @@ impl MigrationSession<'_> {
         live: &LiveSchema,
         target: &SchemaIr,
     ) -> Result<Vec<StrayEnumLabels>> {
-        self.restore_foreign_keys().await?;
+        self.restore_sqlite_settings().await?;
         let mut found = Vec::new();
         for probe in crate::enum_labels::stray_label_probes(self.provider, live, target) {
             let failed = |e: sqlx::Error| {
@@ -297,14 +305,14 @@ impl MigrationSession<'_> {
 
     /// Check whether a migration is recorded on the locked database.
     pub async fn is_applied(&mut self, name: &str) -> Result<bool> {
-        self.restore_foreign_keys().await?;
+        self.restore_sqlite_settings().await?;
         self.tracker.is_applied_on(self.conn(), name).await
     }
 
     /// Record a migration whose changes already exist, or accept its current checksum.
     /// This only updates migration history. The caller must verify the database state.
     pub async fn resolve_applied(&mut self, migration: &Migration) -> Result<()> {
-        self.restore_foreign_keys().await?;
+        self.restore_sqlite_settings().await?;
         migration.validate_checksum()?;
         let tracker = self.tracker;
         match tracker.checksum_on(self.conn(), &migration.name).await? {
@@ -319,7 +327,7 @@ impl MigrationSession<'_> {
     /// Remove a migration from history after its changes have been manually undone.
     /// Returns whether a record was removed. No down SQL is executed.
     pub async fn resolve_rolled_back(&mut self, name: &str) -> Result<bool> {
-        self.restore_foreign_keys().await?;
+        self.restore_sqlite_settings().await?;
         self.tracker.remove_migration_on(self.conn(), name).await
     }
 
@@ -359,7 +367,7 @@ impl MigrationSession<'_> {
     /// Down statements are phased like up statements, so a failure part-way
     /// leaves the earlier phases committed and the migration still recorded.
     pub async fn rollback_migration(&mut self, migration: &Migration) -> Result<()> {
-        self.restore_foreign_keys().await?;
+        self.restore_sqlite_settings().await?;
         let Some(expected) = self
             .tracker
             .checksum_on(self.conn(), &migration.name)
@@ -417,8 +425,8 @@ impl MigrationSession<'_> {
     pub async fn apply_plan(&mut self, plan: &ApplyPlan) -> ApplyOutcome {
         for phase in plan.phases() {
             let stmts = &plan.statements()[phase.statement_range()];
-            if let Err(e) = self.restore_foreign_keys().await {
-                return plan.stopped(phase, 0, sqlite_foreign_key_failure(e));
+            if let Err(e) = self.restore_sqlite_settings().await {
+                return plan.stopped(phase, 0, sqlite_setting_failure(e));
             }
             match phase.transaction() {
                 TransactionRequirement::Standalone => {
@@ -441,11 +449,18 @@ impl MigrationSession<'_> {
                                 || legacy_sqlite_rebuild(&stmts[i..])
                         });
                     if rebuild && let Err(e) = self.suspend_foreign_keys().await {
-                        let _ = self.restore_foreign_keys().await;
-                        return plan.stopped(phase, 0, sqlite_foreign_key_failure(e));
+                        let _ = self.restore_sqlite_settings().await;
+                        return plan.stopped(phase, 0, sqlite_setting_failure(e));
                     }
-                    let result = execute_transaction(self.conn(), stmts, rebuild).await;
-                    let restored = self.restore_foreign_keys().await;
+                    let (conn, _) = self.lease.as_mut().expect("migration session owns a lease");
+                    let result = execute_transaction(
+                        conn,
+                        stmts,
+                        rebuild,
+                        &mut self.restore_legacy_alter_table,
+                    )
+                    .await;
+                    let restored = self.restore_sqlite_settings().await;
                     if let Err((attempted, failure)) = result {
                         return plan.stopped(phase, attempted, failure);
                     }
@@ -454,7 +469,7 @@ impl MigrationSession<'_> {
                         return ApplyOutcome {
                             committed,
                             not_applied: plan.statements().len() - committed,
-                            failure: Some(sqlite_foreign_key_failure(e)),
+                            failure: Some(sqlite_setting_failure(e)),
                             ..ApplyOutcome::default()
                         };
                     }
@@ -493,18 +508,24 @@ impl Drop for MigrationSession<'_> {
         {
             // A cancelled query can still have work queued on SQLite's worker thread.
             let restore_foreign_keys = self.restore_foreign_keys;
+            let restore_legacy_alter_table = self.restore_legacy_alter_table;
             runtime.spawn(async move {
-                let ready = if restore_foreign_keys {
-                    set_sqlite_foreign_keys(&mut conn, true).await
-                } else {
+                let ready = async {
+                    if restore_legacy_alter_table {
+                        sqlite_rebuild::disable_legacy_alter_table(&mut conn).await?;
+                    }
+                    if restore_foreign_keys {
+                        set_sqlite_foreign_keys(&mut conn, true).await?;
+                    }
                     conn.ping().await
-                };
+                }
+                .await;
                 if ready.is_err() {
                     let _ = conn.close().await;
                 }
                 drop(lock);
             });
-        } else if self.restore_foreign_keys
+        } else if (self.restore_foreign_keys || self.restore_legacy_alter_table)
             && let Some((conn, _)) = self.lease.as_mut()
         {
             conn.close_on_drop();
@@ -531,6 +552,7 @@ async fn execute_transaction(
     conn: &mut AnyConnection,
     stmts: &[String],
     sqlite_rebuild: bool,
+    restore_legacy_alter_table: &mut bool,
 ) -> std::result::Result<(), (usize, ApplyFailure)> {
     let mut tx = conn.begin().await.map_err(|e| {
         (
@@ -541,18 +563,34 @@ async fn execute_transaction(
             },
         )
     })?;
+    let mut saved_triggers = None;
+    let mut rebuilt_table = false;
     for (attempted, sql) in stmts.iter().enumerate() {
-        let result = if sqlite_rebuild && legacy_sqlite_rebuild(&stmts[attempted..]) {
-            // Legacy files used DROP IF EXISTS before creating the copy.
-            // Let the strict CREATE fail if that name is occupied.
-            continue;
-        } else if sqlite_rebuild && attempted > 0 && legacy_sqlite_rebuild(&stmts[attempted - 1..])
-        {
-            let strict = sql.replacen("CREATE TABLE IF NOT EXISTS ", "CREATE TABLE ", 1);
-            execute_sql(&mut tx, &strict).await
-        } else {
+        let result = async {
+            if sqlite_rebuild {
+                if legacy_sqlite_rebuild(&stmts[attempted..]) {
+                    // Legacy files used DROP IF EXISTS before creating the copy.
+                    // Let the strict CREATE fail if that name is occupied.
+                    return Ok(());
+                }
+                if attempted > 0 && legacy_sqlite_rebuild(&stmts[attempted - 1..]) {
+                    let strict = sql.replacen("CREATE TABLE IF NOT EXISTS ", "CREATE TABLE ", 1);
+                    return execute_sql(&mut tx, &strict).await;
+                }
+                if let Some(triggers) = saved_triggers.take() {
+                    sqlite_rebuild::rename_replacement(&mut tx, sql, restore_legacy_alter_table)
+                        .await?;
+                    sqlite_rebuild::restore_triggers(&mut tx, triggers).await?;
+                    rebuilt_table = true;
+                    return Ok(());
+                }
+                if let Some(swap) = sqlite_rebuild::TableSwap::at_drop(stmts, attempted) {
+                    saved_triggers = Some(swap.prepare(&mut tx).await?);
+                }
+            }
             execute_sql(&mut tx, sql).await
-        };
+        }
+        .await;
         if let Err(e) = result {
             let _ = tx.rollback().await;
             return Err((
@@ -563,6 +601,16 @@ async fn execute_transaction(
                 },
             ));
         }
+    }
+    if rebuilt_table && let Err(e) = sqlite_rebuild::check_views(&mut tx).await {
+        let _ = tx.rollback().await;
+        return Err((
+            stmts.len(),
+            ApplyFailure {
+                statement: "SQLite view validation after table rebuild".to_string(),
+                message: sqlx_error_message(&e),
+            },
+        ));
     }
     if sqlite_rebuild && let Err(e) = check_sqlite_foreign_keys(&mut tx).await {
         let _ = tx.rollback().await;
@@ -621,9 +669,9 @@ async fn check_sqlite_foreign_keys(conn: &mut AnyConnection) -> sqlx::Result<()>
     Ok(())
 }
 
-fn sqlite_foreign_key_failure(error: sqlx::Error) -> ApplyFailure {
+fn sqlite_setting_failure(error: sqlx::Error) -> ApplyFailure {
     ApplyFailure {
-        statement: "PRAGMA foreign_keys".to_string(),
+        statement: "Configure SQLite connection for migration".to_string(),
         message: error.to_string(),
     }
 }
@@ -901,6 +949,48 @@ model Post {
             .fetch_one(session.conn())
             .await?;
         assert_eq!(parent, 1);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn sqlite_rebuild_rolls_back_if_it_invalidates_a_view() -> Result<()> {
+        let pool = sqlite_test_pool().await?;
+        let executor = MigrationExecutor::new(pool, DatabaseProvider::Sqlite);
+        let mut session = executor.lock().await?;
+        for sql in [
+            "CREATE TABLE article (id INTEGER PRIMARY KEY, title TEXT)",
+            "INSERT INTO article VALUES (1, 'original')",
+            "CREATE VIEW article_view AS SELECT title FROM article",
+        ] {
+            execute_sql(session.conn(), sql).await?;
+        }
+
+        let rebuild = [
+            format!(
+                r#"{SQLITE_REBUILD_MARKER}
+CREATE TABLE "replacement" (id INTEGER PRIMARY KEY)"#
+            ),
+            r#"INSERT INTO "replacement" ("id") SELECT "id" FROM "article""#.into(),
+            r#"DROP TABLE "article""#.into(),
+            r#"ALTER TABLE "replacement" RENAME TO "article""#.into(),
+        ];
+        let outcome = session.run_phases(&rebuild).await;
+        assert_eq!(outcome.committed, 0);
+        assert_eq!(outcome.rolled_back, rebuild.len());
+        let failure = outcome.failure.unwrap();
+        assert!(
+            failure.message.contains("no such column: title"),
+            "{failure:?}"
+        );
+        let title: String = sqlx::query_scalar("SELECT title FROM article_view")
+            .fetch_one(session.conn())
+            .await?;
+        assert_eq!(title, "original");
+        assert!(sqlite_foreign_keys(session.conn()).await?);
+        let legacy: i64 = sqlx::query_scalar("PRAGMA legacy_alter_table")
+            .fetch_one(session.conn())
+            .await?;
+        assert_eq!(legacy, 0);
         Ok(())
     }
 
