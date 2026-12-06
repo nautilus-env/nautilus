@@ -141,9 +141,13 @@ jobs:
         run: 'cargo test --locked -p nautilus-orm commands::studio::'
 
   codegen-e2e:
-    name: Codegen runtime end-to-end
-    runs-on: ubuntu-latest
+    name: Codegen runtime end-to-end (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
     needs: ci
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
     env:
       NAUTILUS_REQUIRE_E2E: '1'
 
@@ -180,7 +184,7 @@ jobs:
       - name: Resolve Java release from the code generator
         id: java-release
         run: |
-          version="$(grep -oP '^const JAVA_RELEASE: &str = "\K[^"]+' \
+          version="$(awk -F '"' '/^const JAVA_RELEASE: &str = "/ { print $2; exit }' \
             crates/nautilus-codegen/src/java/bundle.rs)"
           test -n "$version"
           echo "version=$version" >> "$GITHUB_OUTPUT"
@@ -206,9 +210,15 @@ jobs:
         run: python -m pip install --upgrade pip pydantic orjson mypy==2.4.0
 
       - name: Install SQLite CLI
+        if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y sqlite3
 
-
+      - name: Install SQLite CLI and PostgreSQL 16
+        if: runner.os == 'macOS'
+        run: |
+          brew install sqlite postgresql@16
+          echo "$(brew --prefix sqlite)/bin" >> "$GITHUB_PATH"
+          echo "$(brew --prefix postgresql@16)/bin" >> "$GITHUB_PATH"
 
       - name: Build the nautilus binary
         run: cargo build --locked -p nautilus-orm --bin nautilus
@@ -217,9 +227,10 @@ jobs:
       - name: Fetch Jackson jars for the Java client tests
         run: |
           tests=crates/nautilus-codegen/tests/stream_runtime_e2e_tests.rs
-          version="$(grep -oP 'JAVA_JACKSON_VERSION: &str = "\K[^"]+' "$tests")"
-          annotations="$(grep -oP 'JAVA_JACKSON_ANNOTATIONS_VERSION: &str = "\K[^"]+' "$tests")"
-          test -n "$version" && test -n "$annotations"
+          version="$(awk -F '"' '/^const JAVA_JACKSON_VERSION: &str = "/ { print $2; exit }' "$tests")"
+          annotations="$(awk -F '"' '/^const JAVA_JACKSON_ANNOTATIONS_VERSION: &str = "/ { print $2; exit }' "$tests")"
+          test -n "$version"
+          test -n "$annotations"
           dir="target/test-jars/jackson-${version}"
           mkdir -p "$dir"
           base=https://repo1.maven.org/maven2/com/fasterxml/jackson
@@ -237,6 +248,22 @@ jobs:
 
       - name: Type-check generated Python clients
         run: cargo test --locked -p nautilus-orm-codegen --test python_typecheck_tests -- --nocapture
+
+      - name: Run codegen runtime end-to-end tests with PostgreSQL 16
+        if: runner.os == 'macOS'
+        env:
+          NAUTILUS_TEST_POSTGRES_URL: postgres://nautilus@127.0.0.1:35439/postgres
+        run: |
+          pgdata="$RUNNER_TEMP/nautilus-postgres"
+          # The ltree round-trip uses non-ASCII labels.
+          initdb --pgdata="$pgdata" --username=nautilus --auth=trust --locale=en_US.UTF-8 --encoding=UTF8
+          if ! pg_ctl --pgdata="$pgdata" --log="$pgdata/server.log" \
+            --options="-h 127.0.0.1 -p 35439 -c unix_socket_directories=" --wait start; then
+            cat "$pgdata/server.log"
+            exit 1
+          fi
+          trap 'pg_ctl --pgdata="$pgdata" --mode=fast --wait stop' EXIT
+          cargo test --locked -p nautilus-orm-codegen --test stream_runtime_e2e_tests -- --ignored --test-threads=1 --nocapture
 
   postgres-extensions:
     name: Migration tests (PostgreSQL extensions)
