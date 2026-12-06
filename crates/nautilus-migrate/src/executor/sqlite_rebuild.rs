@@ -1,3 +1,4 @@
+use crate::inspector::sqlite_sql_tokens;
 use nautilus_core::ident::quote_ident;
 use sqlx::AnyConnection;
 
@@ -63,12 +64,39 @@ impl TableSwap {
         }
         sqlx::query_scalar(
             "SELECT sql FROM main.sqlite_schema
-             WHERE type = 'trigger' AND tbl_name = ? COLLATE NOCASE
+             WHERE tbl_name = ? COLLATE NOCASE
+               AND (type = 'trigger' OR (
+                   type = 'index' AND sql IS NOT NULL AND EXISTS (
+                       SELECT 1 FROM pragma_index_info(sqlite_schema.name, 'main') WHERE cid = -2
+                   )
+               ))
              ORDER BY rowid",
         )
         .bind(&self.source)
         .fetch_all(conn)
         .await
+    }
+
+    pub(super) async fn create_replacement(
+        &self,
+        conn: &mut AnyConnection,
+        sql: &str,
+    ) -> sqlx::Result<()> {
+        let (without_rowid, strict): (i64, i64) = sqlx::query_as(
+            "SELECT wr, strict FROM pragma_table_list
+             WHERE schema = 'main' AND name = ? COLLATE NOCASE",
+        )
+        .bind(&self.source)
+        .fetch_one(&mut *conn)
+        .await?;
+        let suffix = match (without_rowid != 0, strict != 0) {
+            (true, true) => " WITHOUT ROWID, STRICT",
+            (true, false) => " WITHOUT ROWID",
+            (false, true) => " STRICT",
+            (false, false) => return execute_sql(conn, sql).await,
+        };
+        let create = sql.trim_end().trim_end_matches(';');
+        execute_sql(conn, &format!("{create}{suffix}")).await
     }
 }
 
@@ -105,12 +133,131 @@ pub(super) async fn disable_legacy_alter_table(conn: &mut AnyConnection) -> sqlx
     execute_sql(conn, "PRAGMA legacy_alter_table = OFF").await
 }
 
-pub(super) async fn restore_triggers(
+pub(super) async fn restore_objects(
     conn: &mut AnyConnection,
-    triggers: Vec<String>,
+    objects: Vec<String>,
 ) -> sqlx::Result<()> {
-    for sql in triggers {
+    for sql in objects {
         execute_sql(conn, &sql).await?;
+    }
+    Ok(())
+}
+
+pub(super) struct Trigger {
+    name: String,
+    table: String,
+    event: String,
+    update_of: Vec<String>,
+}
+
+impl Trigger {
+    fn from_catalog(name: String, table: String, sql: &str) -> Option<Self> {
+        let mut tokens = sqlite_sql_tokens(sql).peekable();
+        tokens.find(|token| token.eq_ignore_ascii_case("TRIGGER"))?;
+        if tokens.peek()?.eq_ignore_ascii_case("IF") {
+            tokens.nth(2)?;
+        }
+        tokens.next()?; // Trigger name
+        if tokens.peek() == Some(&".") {
+            tokens.nth(1)?;
+        }
+        let mut event = tokens.next()?;
+        if event.eq_ignore_ascii_case("INSTEAD") {
+            tokens.next()?; // OF
+            event = tokens.next()?;
+        } else if event.eq_ignore_ascii_case("BEFORE") || event.eq_ignore_ascii_case("AFTER") {
+            event = tokens.next()?;
+        }
+        let mut update_of = Vec::new();
+        if event.eq_ignore_ascii_case("UPDATE") && tokens.next()?.eq_ignore_ascii_case("OF") {
+            for token in tokens.take_while(|token| !token.eq_ignore_ascii_case("ON")) {
+                if token != "," {
+                    let column = match token.as_bytes()[0] {
+                        b'[' => token[1..token.len() - 1].to_owned(),
+                        quote @ (b'"' | b'\'' | b'`') => {
+                            let quote = char::from(quote);
+                            token[1..token.len() - 1]
+                                .replace(&format!("{quote}{quote}"), &quote.to_string())
+                        }
+                        _ => token.to_owned(),
+                    };
+                    update_of.push(column);
+                }
+            }
+        }
+        Some(Self {
+            name,
+            table,
+            event: event.to_ascii_uppercase(),
+            update_of,
+        })
+    }
+
+    async fn validate(&self, conn: &mut AnyConnection) -> sqlx::Result<()> {
+        let table = format!("main.{}", quote_ident(&self.table, '"'));
+        let sql = match self.event.as_str() {
+            "INSERT" => format!("EXPLAIN INSERT INTO {table} DEFAULT VALUES"),
+            "DELETE" => format!("EXPLAIN DELETE FROM {table}"),
+            "UPDATE" => {
+                let columns: Vec<String> = sqlx::query_scalar(
+                    "SELECT name FROM pragma_table_xinfo(?, 'main') WHERE hidden = 0",
+                )
+                .bind(&self.table)
+                .fetch_all(&mut *conn)
+                .await?;
+                for column in &self.update_of {
+                    if !columns.iter().any(|name| name.eq_ignore_ascii_case(column)) {
+                        return Err(sqlx::Error::Protocol(format!(
+                            "UPDATE OF refers to missing column {column:?}"
+                        )));
+                    }
+                }
+                let assignments = columns
+                    .iter()
+                    .map(|column| format!("{} = NULL", quote_ident(column, '"')))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!("EXPLAIN UPDATE {table} SET {assignments}")
+            }
+            _ => return Ok(()),
+        };
+        execute_sql(conn, &sql).await
+    }
+}
+
+pub(super) async fn valid_triggers(conn: &mut AnyConnection) -> sqlx::Result<Vec<Trigger>> {
+    let rows: Vec<(String, String, String)> = sqlx::query_as(
+        "SELECT name, tbl_name, sql FROM main.sqlite_schema WHERE type = 'trigger' ORDER BY name",
+    )
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut valid = Vec::new();
+    for (name, table, sql) in rows {
+        if let Some(trigger) = Trigger::from_catalog(name, table, &sql)
+            && trigger.validate(conn).await.is_ok()
+        {
+            valid.push(trigger);
+        }
+    }
+    Ok(valid)
+}
+
+pub(super) async fn check_triggers(
+    conn: &mut AnyConnection,
+    triggers: Vec<Trigger>,
+) -> sqlx::Result<()> {
+    for trigger in triggers {
+        let exists: i64 = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM main.sqlite_schema WHERE type = 'trigger' AND name = ?)",
+        )
+        .bind(&trigger.name)
+        .fetch_one(&mut *conn)
+        .await?;
+        if exists != 0 {
+            trigger.validate(conn).await.map_err(|error| {
+                sqlx::Error::Protocol(format!("trigger {:?}: {error}", trigger.name))
+            })?;
+        }
     }
     Ok(())
 }

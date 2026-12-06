@@ -45,18 +45,71 @@ public final class Nautilus extends BaseNautilusClient {
         Function<TransactionClient, CompletableFuture<T>> callback,
         TransactionOptions options
     ) {
-        return CompletableFuture.supplyAsync(() -> {
-            String transactionId = startTransaction(options);
-            TransactionClient tx = new TransactionClient(this, transactionId);
-            try {
-                T result = callback.apply(tx).join();
-                commitTransaction(transactionId);
-                return result;
-            } catch (RuntimeException | Error e) {
-                rollbackTransaction(transactionId);
-                throw e;
+        // Cancellation and callback completion compete to decide how the
+        // transaction ends. A cancellation accepted here must never commit.
+        CompletableFuture<T> decision = new CompletableFuture<>();
+        CompletableFuture<T> result = new CompletableFuture<>() {
+            @Override
+            public boolean cancel(boolean mayInterruptIfRunning) {
+                return decision.cancel(false) && super.cancel(mayInterruptIfRunning);
             }
-        }, executor());
+        };
+        executor().execute(() -> {
+            if (decision.isCancelled()) {
+                return;
+            }
+            final String transactionId;
+            try {
+                transactionId = startTransaction(options);
+            } catch (RuntimeException | Error failure) {
+                if (decision.completeExceptionally(failure)) {
+                    result.completeExceptionally(failure);
+                }
+                return;
+            }
+            decision.whenCompleteAsync((value, failure) -> {
+                if (failure == null) {
+                    try {
+                        commitTransaction(transactionId);
+                        result.complete(value);
+                    } catch (RuntimeException | Error commitFailure) {
+                        rollbackTransaction(transactionId);
+                        result.completeExceptionally(commitFailure);
+                    }
+                } else {
+                    rollbackTransaction(transactionId);
+                    if (!decision.isCancelled()) {
+                        result.completeExceptionally(failure);
+                    }
+                }
+            }, executor()).exceptionally(failure -> {
+                if (!decision.isCancelled()) {
+                    result.completeExceptionally(failure);
+                }
+                return null;
+            });
+            if (!decision.isCancelled()) {
+                TransactionClient tx = new TransactionClient(this, transactionId);
+                try {
+                    callback.apply(tx).whenComplete((value, failure) -> {
+                        if (failure == null) {
+                            decision.complete(value);
+                        } else {
+                            decision.completeExceptionally(transactionCallbackFailure(failure));
+                        }
+                    });
+                } catch (RuntimeException | Error failure) {
+                    decision.completeExceptionally(transactionCallbackFailure(failure));
+                }
+            }
+        });
+        return result;
+    }
+
+    private static CompletionException transactionCallbackFailure(Throwable failure) {
+        return failure instanceof CompletionException wrapped
+            ? wrapped
+            : new CompletionException(failure);
     }
 
     public CompletableFuture<List<JsonNode>> transactionBatch(List<TransactionBatchOperation> operations) {

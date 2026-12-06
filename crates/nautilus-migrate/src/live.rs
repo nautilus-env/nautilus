@@ -59,6 +59,8 @@ pub struct LiveSchema {
     pub unique_constraint_names: HashMap<TableName, HashMap<String, String>>,
     /// MySQL index sizing information for the inspected database.
     pub mysql_key_limits: Option<MysqlKeyLimits>,
+    /// Names reserved by SQLite indexes whose keys the schema cannot represent.
+    pub sqlite_expression_indexes: std::collections::HashSet<String>,
 }
 
 /// Character widths and key sizes reported by MySQL for index preflight.

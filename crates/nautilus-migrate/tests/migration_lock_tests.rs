@@ -47,6 +47,12 @@ async fn check_migration_lock(
         second.apply_migration(&failing).await,
         Err(MigrationError::Database(_))
     ));
+    if provider == DatabaseProvider::Mysql {
+        let mut session = timeout(Duration::from_secs(5), first.lock()).await??;
+        // The original table is still present and none of the retry's SQL
+        // took effect. Reconcile the conservative marker before retrying.
+        assert!(session.resolve_rolled_back(&failing.name).await?);
+    }
     timeout(Duration::from_secs(5), first.rollback_migration(&migration)).await??;
     first.apply_migration(&failing).await?;
     first.rollback_migration(&failing).await?;

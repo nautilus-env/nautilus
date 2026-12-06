@@ -369,10 +369,18 @@ CREATE TABLE IF NOT EXISTS _nautilus_migrations (
 );
 ```
 
-A migration is **not** one atomic unit. `ALTER TYPE ... ADD VALUE` cannot run inside a
-transaction block on PostgreSQL, and MySQL commits implicitly before and after most DDL, so
-a statement that fails rolls back at most the phase it belongs to. When that happens the
-migration is left unrecorded while its committed statements stay in the database.
+On SQLite and PostgreSQL, a migration that fits in one transaction commits its SQL
+and migration history together. PostgreSQL enum additions can require a separate
+commit before subsequent statements use the value. MySQL commits implicitly around
+most DDL. For runs that can commit SQL separately, Nautilus records that the migration
+is in progress before running its SQL and clears that record when it updates history.
+
+After an interruption or failure in such a run, `migrate status` shows the interrupted
+migration and subsequent apply or rollback commands wait for it to be resolved.
+Inspect the database and complete any manual repairs first. Run
+`nautilus migrate resolve --applied <name>` if the database reflects the applied
+migration, or `nautilus migrate resolve --rolled-back <name>` if it is ready to apply again.
+
 `apply_migration` returns a `MigrationError::Database` naming the failing statement, whose
 message says how many statements are durable and asks to reconcile the database before
 retrying. A failure that kept nothing, such as one inside the only transaction of a PostgreSQL

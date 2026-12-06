@@ -102,6 +102,7 @@ fn insert_raw_sql_imports(imports: &mut BTreeSet<String>, config: &JavaConfig) {
     imports.insert("java.util.List".to_string());
     if config.is_async {
         imports.insert("java.util.concurrent.CompletableFuture".to_string());
+        imports.insert("java.util.concurrent.CompletionException".to_string());
     }
 }
 

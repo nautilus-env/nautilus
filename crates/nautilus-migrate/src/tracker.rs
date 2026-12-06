@@ -1,6 +1,6 @@
 use crate::ddl::DatabaseProvider;
 use crate::error::{MigrationError, Result};
-use crate::migration::{Migration, MigrationRecord};
+use crate::migration::{Migration, MigrationDirection, MigrationRecord};
 use sqlx::{Any, AnyPool, Executor, Row};
 use std::sync::Arc;
 
@@ -28,18 +28,91 @@ impl MigrationTracker {
 
     /// Initialize the migration tracking table
     pub async fn init(&self) -> Result<()> {
-        self.init_on(self.pool.as_ref()).await
+        self.init_on(&mut *self.pool.acquire().await?).await
     }
 
-    pub(crate) async fn init_on<'e>(&self, conn: impl Executor<'e, Database = Any>) -> Result<()> {
+    pub(crate) async fn init_on(&self, conn: &mut sqlx::AnyConnection) -> Result<()> {
         let create_table_sql = self.create_migrations_table_sql();
 
         sqlx::query(sqlx::AssertSqlSafe(create_table_sql.as_str()))
             .persistent(false)
-            .execute(conn)
+            .execute(&mut *conn)
             .await?;
 
+        let statement = if self.provider == DatabaseProvider::Mysql {
+            "CREATE TABLE IF NOT EXISTS _nautilus_migration_in_progress (
+                slot INTEGER PRIMARY KEY, name TEXT NOT NULL, direction VARCHAR(4) NOT NULL
+            ) ENGINE=InnoDB"
+        } else {
+            "CREATE TABLE IF NOT EXISTS _nautilus_migration_in_progress (
+                slot INTEGER PRIMARY KEY, name TEXT NOT NULL, direction VARCHAR(4) NOT NULL
+            )"
+        };
+        sqlx::query(statement)
+            .persistent(false)
+            .execute(conn)
+            .await?;
         Ok(())
+    }
+
+    pub(crate) async fn interrupted_on<'e>(
+        &self,
+        conn: impl Executor<'e, Database = Any>,
+    ) -> Result<Option<(String, MigrationDirection)>> {
+        let pending: Option<(String, String)> = sqlx::query_as(
+            "SELECT name, direction FROM _nautilus_migration_in_progress WHERE slot = 1",
+        )
+        .persistent(false)
+        .fetch_optional(conn)
+        .await?;
+        pending
+            .map(|(name, direction)| match direction.as_str() {
+                "up" => Ok((name, MigrationDirection::Up)),
+                "down" => Ok((name, MigrationDirection::Down)),
+                _ => Err(MigrationError::InvalidState(format!(
+                    "Unknown migration direction '{direction}' for '{name}'"
+                ))),
+            })
+            .transpose()
+    }
+
+    pub(crate) async fn mark_in_progress(
+        &self,
+        conn: &mut sqlx::AnyConnection,
+        name: &str,
+        direction: MigrationDirection,
+    ) -> Result<()> {
+        let sql = format!(
+            "INSERT INTO _nautilus_migration_in_progress (slot, name, direction) VALUES (1, {})",
+            self.provider.placeholders(2)
+        );
+        sqlx::query(sqlx::AssertSqlSafe(sql))
+            .persistent(false)
+            .bind(name)
+            .bind(match direction {
+                MigrationDirection::Up => "up",
+                MigrationDirection::Down => "down",
+            })
+            .execute(conn)
+            .await?;
+        Ok(())
+    }
+
+    pub(crate) async fn clear_in_progress(
+        &self,
+        conn: &mut sqlx::AnyConnection,
+        name: &str,
+    ) -> Result<bool> {
+        let sql = format!(
+            "DELETE FROM _nautilus_migration_in_progress WHERE slot = 1 AND name = {}",
+            self.provider.placeholder(1)
+        );
+        let result = sqlx::query(sqlx::AssertSqlSafe(sql))
+            .persistent(false)
+            .bind(name)
+            .execute(conn)
+            .await?;
+        Ok(result.rows_affected() != 0)
     }
 
     /// Generate SQL to create the migrations tracking table

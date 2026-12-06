@@ -45,6 +45,12 @@ impl DiffApplier<'_> {
                     .iter()
                     .filter_map(|index| index.map.as_deref())
             }))
+            .chain(
+                self.live
+                    .sqlite_expression_indexes
+                    .iter()
+                    .map(String::as_str),
+            )
             .map(str::to_ascii_lowercase)
             .collect();
         let base = format!("__tmp_{}", table.name);

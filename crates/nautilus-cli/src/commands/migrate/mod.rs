@@ -138,6 +138,7 @@ async fn ensure_no_drift(
     session: &mut MigrationSession<'_>,
     migrations: &[Migration],
 ) -> anyhow::Result<()> {
+    session.ensure_migration_reconciled().await?;
     let drift = session
         .migration_drift(migrations)
         .await

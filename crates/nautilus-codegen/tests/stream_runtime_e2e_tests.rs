@@ -2682,6 +2682,27 @@ generator client {{
     Some(parse_key_values(&stdout))
 }
 
+#[test]
+fn generated_java_async_cancel_rolls_back_before_callback_returns() {
+    let Some(values) = run_generated_java_with(
+        None,
+        "model Item { id Int @id }",
+        (
+            "AsyncTransactionCancelE2e",
+            include_str!("fixtures/stream_runtime_e2e/AsyncTransactionCancelE2e.java"),
+        ),
+        "Java async transaction cancellation",
+        &JavaRun {
+            interface: "async",
+            sources: &[],
+            env: &[],
+        },
+    ) else {
+        return;
+    };
+    assert_eq!(values["transaction_cancel"], "ok");
+}
+
 /// The shapes of [`generated_python_reads_every_row_shape`] through the
 /// JavaScript client, plus a raw column named `__proto__`, which has to stay a
 /// key of the row.

@@ -1,6 +1,6 @@
 use super::DiffApplier;
 use crate::ddl::DatabaseProvider;
-use crate::error::Result;
+use crate::error::{MigrationError, Result};
 use crate::provider::CreateIndex;
 use crate::utils::default_index_name;
 use nautilus_core::TableName;
@@ -18,6 +18,16 @@ impl DiffApplier<'_> {
         let idx_name = index_name
             .map(|s| s.to_string())
             .unwrap_or_else(|| default_index_name(self.provider, &table.name, columns));
+        if self.provider == DatabaseProvider::Sqlite
+            && self
+                .live
+                .sqlite_expression_indexes
+                .contains(&idx_name.to_ascii_lowercase())
+        {
+            return Err(MigrationError::UnsupportedChange(format!(
+                "Index '{idx_name}' conflicts with an existing SQLite expression index. Choose a different name or change the expression index in a manual migration."
+            )));
+        }
         if unique && let Some(constraint) = self.live.unique_constraint_name(table, &idx_name) {
             return Ok(vec![
                 self.strategy()

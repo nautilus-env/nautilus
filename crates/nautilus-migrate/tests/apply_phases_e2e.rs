@@ -12,7 +12,7 @@ mod common;
 use nautilus_core::TableName;
 use nautilus_migrate::{
     ApplyPlan, Change, DatabaseProvider, DdlGenerator, DiffApplier, LiveSchema, Migration,
-    MigrationError, MigrationExecutor,
+    MigrationDirection, MigrationError, MigrationExecutor,
 };
 use sqlx::{AnyPool, Row};
 
@@ -283,6 +283,7 @@ async fn postgres_failure(generated: bool) -> Result<(), Box<dyn std::error::Err
         ],
     )
     .await;
+    check_recovery(&executor, &migration, generated).await?;
     Ok(())
 }
 
@@ -359,5 +360,29 @@ async fn mysql_failure(generated: bool) -> Result<(), Box<dyn std::error::Error>
         ],
     )
     .await;
+    check_recovery(&executor, &migration, generated).await?;
+    Ok(())
+}
+
+async fn check_recovery(
+    executor: &MigrationExecutor,
+    migration: &Migration,
+    generated: bool,
+) -> nautilus_migrate::Result<()> {
+    let mut session = executor.lock().await?;
+    if generated {
+        assert!(session.interrupted_migration().await?.is_none());
+    } else {
+        assert_eq!(
+            session.interrupted_migration().await?,
+            Some((migration.name.clone(), MigrationDirection::Up)),
+        );
+        assert!(matches!(
+            session.apply_migration(migration).await,
+            Err(MigrationError::InvalidState(_)),
+        ));
+        assert!(session.resolve_rolled_back(&migration.name).await?);
+        assert!(session.interrupted_migration().await?.is_none());
+    }
     Ok(())
 }

@@ -15,7 +15,8 @@ impl DdlGenerator {
             // history table owned by another schema on search_path.
             DatabaseProvider::Postgres => {
                 "DO $$ BEGIN EXECUTE format(\
-                'DROP TABLE IF EXISTS %I._nautilus_migrations', current_schema()); END $$"
+                'DROP TABLE IF EXISTS %1$I._nautilus_migrations, %1$I._nautilus_migration_in_progress', \
+                current_schema()); END $$"
             }
             DatabaseProvider::Sqlite => "DROP TABLE IF EXISTS main._nautilus_migrations",
             DatabaseProvider::Mysql => {
@@ -26,6 +27,7 @@ impl DdlGenerator {
                     .collect();
                 names.sort_unstable();
                 names.push("`_nautilus_migrations`".to_string());
+                names.push("`_nautilus_migration_in_progress`".to_string());
                 return vec![
                     "SET FOREIGN_KEY_CHECKS=0".to_string(),
                     format!("DROP TABLE IF EXISTS {}", names.join(", ")),
@@ -35,6 +37,10 @@ impl DdlGenerator {
         };
         let mut statements = self.generate_drop_live_tables(live);
         statements.push(drop_history.to_string());
+        if self.provider == DatabaseProvider::Sqlite {
+            statements
+                .push("DROP TABLE IF EXISTS main._nautilus_migration_in_progress".to_string());
+        }
         statements
     }
 

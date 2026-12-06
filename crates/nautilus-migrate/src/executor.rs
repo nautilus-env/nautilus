@@ -7,7 +7,7 @@ use crate::error::{MigrationError, Result, sqlx_error_message};
 use crate::file_store::MigrationFileStore;
 use crate::live::LiveSchema;
 use crate::lock::Lock;
-use crate::migration::Migration;
+use crate::migration::{Migration, MigrationDirection};
 use crate::plan::{ApplyPlan, TransactionRequirement};
 use crate::reverse::MANUAL_REVERSAL;
 use crate::tracker::{MigrationDrift, MigrationTracker};
@@ -36,6 +36,39 @@ pub struct MigrationSession<'a> {
     provider: DatabaseProvider,
     restore_foreign_keys: bool,
     restore_legacy_alter_table: bool,
+}
+
+#[derive(Clone, Copy)]
+struct HistoryUpdate<'a> {
+    tracker: &'a MigrationTracker,
+    migration: &'a Migration,
+    direction: MigrationDirection,
+    started: Instant,
+    marked_in_progress: bool,
+}
+
+impl HistoryUpdate<'_> {
+    async fn finish(self, conn: &mut AnyConnection) -> Result<()> {
+        let name = &self.migration.name;
+        match self.direction {
+            MigrationDirection::Up => {
+                self.tracker
+                    .record_migration_on(
+                        &mut *conn,
+                        self.migration,
+                        self.started.elapsed().as_millis() as i64,
+                    )
+                    .await?;
+            }
+            MigrationDirection::Down => {
+                self.tracker.remove_migration_on(&mut *conn, name).await?;
+            }
+        }
+        if self.marked_in_progress {
+            self.tracker.clear_in_progress(conn, name).await?;
+        }
+        Ok(())
+    }
 }
 
 impl MigrationExecutor {
@@ -116,11 +149,11 @@ impl MigrationExecutor {
     /// The statements run in the order the migration lists them, grouped into
     /// as few transactions as the provider allows: a statement that cannot run
     /// inside a transaction block commits on its own, and on MySQL DDL commits
-    /// implicitly whatever the transaction says. The migration is recorded only
-    /// once every statement succeeded, so a stopped run stays unrecorded while
-    /// its committed statements remain in the database.
+    /// implicitly whatever the transaction says. A run that can commit SQL
+    /// before recording history leaves a durable marker until it finishes or
+    /// is reconciled with `migrate resolve`.
     ///
-    /// `Err` is reserved for the checks that run before any statement does.
+    /// `Err` can report a failed precondition or a separate history write.
     pub async fn apply_migration_reporting(&self, migration: &Migration) -> Result<ApplyOutcome> {
         self.lock()
             .await?
@@ -161,9 +194,11 @@ impl MigrationExecutor {
 
     /// Get the status of all migrations
     pub async fn migration_status(&self, migrations: &[Migration]) -> Result<Vec<(String, bool)>> {
+        let mut session = self.lock().await?;
+        session.ensure_migration_reconciled().await?;
         let mut status = Vec::with_capacity(migrations.len());
         for migration in migrations {
-            let is_applied = self.tracker.is_applied(&migration.name).await?;
+            let is_applied = session.is_applied(&migration.name).await?;
             status.push((migration.name.clone(), is_applied));
         }
         Ok(status)
@@ -309,26 +344,54 @@ impl MigrationSession<'_> {
         self.tracker.is_applied_on(self.conn(), name).await
     }
 
+    /// The migration whose SQL may have committed before its history update.
+    pub async fn interrupted_migration(&mut self) -> Result<Option<(String, MigrationDirection)>> {
+        self.restore_sqlite_settings().await?;
+        self.tracker.interrupted_on(self.conn()).await
+    }
+
+    /// Stop migration execution until interrupted work has been reconciled.
+    pub async fn ensure_migration_reconciled(&mut self) -> Result<()> {
+        if let Some((name, direction)) = self.interrupted_migration().await? {
+            let action = match direction {
+                MigrationDirection::Up => "apply",
+                MigrationDirection::Down => "rollback",
+            };
+            return Err(MigrationError::InvalidState(format!(
+                "Migration '{name}' has an interrupted {action}. Verify the database state, then run `nautilus migrate resolve --applied {name}` or `nautilus migrate resolve --rolled-back {name}`."
+            )));
+        }
+        Ok(())
+    }
+
     /// Record a migration whose changes already exist, or accept its current checksum.
     /// This only updates migration history. The caller must verify the database state.
     pub async fn resolve_applied(&mut self, migration: &Migration) -> Result<()> {
         self.restore_sqlite_settings().await?;
         migration.validate_checksum()?;
         let tracker = self.tracker;
-        match tracker.checksum_on(self.conn(), &migration.name).await? {
-            None => tracker.record_migration_on(self.conn(), migration, 0).await,
+        let mut tx = self.begin().await?;
+        match tracker.checksum_on(&mut *tx, &migration.name).await? {
+            None => tracker.record_migration_on(&mut *tx, migration, 0).await?,
             Some(checksum) if checksum != migration.checksum => {
-                tracker.update_checksum_on(self.conn(), migration).await
+                tracker.update_checksum_on(&mut *tx, migration).await?;
             }
-            Some(_) => Ok(()),
+            Some(_) => {}
         }
+        tracker.clear_in_progress(&mut tx, &migration.name).await?;
+        commit(tx).await
     }
 
     /// Remove a migration from history after its changes have been manually undone.
     /// Returns whether a record was removed. No down SQL is executed.
     pub async fn resolve_rolled_back(&mut self, name: &str) -> Result<bool> {
         self.restore_sqlite_settings().await?;
-        self.tracker.remove_migration_on(self.conn(), name).await
+        let tracker = self.tracker;
+        let mut tx = self.begin().await?;
+        let removed = tracker.remove_migration_on(&mut *tx, name).await?;
+        let cleared = tracker.clear_in_progress(&mut tx, name).await?;
+        commit(tx).await?;
+        Ok(removed || cleared)
     }
 
     /// Apply a migration using the existing lock. See [`MigrationExecutor::apply_migration`].
@@ -338,27 +401,14 @@ impl MigrationSession<'_> {
     }
 
     async fn apply_migration_reporting(&mut self, migration: &Migration) -> Result<ApplyOutcome> {
+        self.ensure_migration_reconciled().await?;
         if self.is_applied(&migration.name).await? {
             return Err(MigrationError::AlreadyApplied(migration.name.clone()));
         }
 
         migration.validate_checksum()?;
 
-        let start = Instant::now();
-        let outcome = self.run_phases(&migration.up_sql).await;
-        if !outcome.succeeded() {
-            return Ok(outcome);
-        }
-
-        let execution_time = start.elapsed().as_millis() as i64;
-        let tracker = self.tracker;
-        let mut tx = self.begin().await?;
-        tracker
-            .record_migration_in_tx(&mut tx, migration, execution_time)
-            .await?;
-        commit(tx).await?;
-
-        Ok(outcome)
+        self.run_migration(migration, MigrationDirection::Up).await
     }
 
     /// Rollback a migration (run "down" direction).
@@ -367,7 +417,7 @@ impl MigrationSession<'_> {
     /// Down statements are phased like up statements, so a failure part-way
     /// leaves the earlier phases committed and the migration still recorded.
     pub async fn rollback_migration(&mut self, migration: &Migration) -> Result<()> {
-        self.restore_sqlite_settings().await?;
+        self.ensure_migration_reconciled().await?;
         let Some(expected) = self
             .tracker
             .checksum_on(self.conn(), &migration.name)
@@ -401,20 +451,77 @@ impl MigrationSession<'_> {
             )));
         }
 
-        let outcome = self.run_phases(&migration.down_sql).await;
-        stopped_run_error(&migration.name, migration.down_sql.len(), outcome)?;
-
-        let tracker = self.tracker;
-        let mut tx = self.begin().await?;
-        tracker
-            .remove_migration_in_tx(&mut tx, &migration.name)
+        let outcome = self
+            .run_migration(migration, MigrationDirection::Down)
             .await?;
-        commit(tx).await?;
+        stopped_run_error(&migration.name, migration.down_sql.len(), outcome)
+    }
 
-        Ok(())
+    async fn run_migration(
+        &mut self,
+        migration: &Migration,
+        direction: MigrationDirection,
+    ) -> Result<ApplyOutcome> {
+        let statements = match direction {
+            MigrationDirection::Up => &migration.up_sql,
+            MigrationDirection::Down => &migration.down_sql,
+        };
+        let plan = ApplyPlan::from_sql(self.provider, statements);
+        // Hand-written transaction control can close the transaction SQLx
+        // opened for the phase. Keep the same safeguards as for native DDL
+        // that commits outside our control.
+        let explicit_boundary = statements.iter().any(|sql| {
+            let mut tokens = crate::inspector::sqlite_sql_tokens(sql);
+            tokens.next().is_some_and(|keyword| {
+                ["COMMIT", "END", "ROLLBACK", "ABORT"]
+                    .iter()
+                    .any(|command| keyword.eq_ignore_ascii_case(command))
+                    || (keyword.eq_ignore_ascii_case("PREPARE")
+                        && tokens
+                            .next()
+                            .is_some_and(|next| next.eq_ignore_ascii_case("TRANSACTION")))
+            })
+        });
+        let marked_in_progress = explicit_boundary
+            || plan
+                .phases()
+                .iter()
+                .any(|phase| phase.rollback() == crate::plan::RollbackBehavior::KeepsStatements);
+        let history = HistoryUpdate {
+            tracker: self.tracker,
+            migration,
+            direction,
+            started: Instant::now(),
+            marked_in_progress,
+        };
+        if marked_in_progress {
+            history
+                .tracker
+                .mark_in_progress(self.conn(), &migration.name, direction)
+                .await?;
+        }
+
+        let final_shared_transaction = !explicit_boundary
+            && self.provider.ddl_rolls_back()
+            && plan
+                .phases()
+                .last()
+                .is_some_and(|phase| phase.transaction() == TransactionRequirement::Shared);
+        let outcome = self
+            .apply_plan_with_history(&plan, final_shared_transaction.then_some(history))
+            .await;
+        if outcome.succeeded() && !final_shared_transaction {
+            // MySQL DDL and standalone statements can end their transaction
+            // before the history write. Finalize both history tables together.
+            let mut tx = self.begin().await?;
+            history.finish(&mut tx).await?;
+            commit(tx).await?;
+        }
+        Ok(outcome)
     }
 
     /// Run `statements` phase by phase, stopping at the first failure.
+    #[cfg(test)]
     async fn run_phases(&mut self, statements: &[String]) -> ApplyOutcome {
         let plan = ApplyPlan::from_sql(self.provider, statements);
         self.apply_plan(&plan).await
@@ -423,6 +530,14 @@ impl MigrationSession<'_> {
     /// Execute a prepared plan without migration tracking. Generated callers
     /// retain their metadata; SQL-only migrations enter through `from_sql`.
     pub async fn apply_plan(&mut self, plan: &ApplyPlan) -> ApplyOutcome {
+        self.apply_plan_with_history(plan, None).await
+    }
+
+    async fn apply_plan_with_history(
+        &mut self,
+        plan: &ApplyPlan,
+        history: Option<HistoryUpdate<'_>>,
+    ) -> ApplyOutcome {
         for phase in plan.phases() {
             let stmts = &plan.statements()[phase.statement_range()];
             if let Err(e) = self.restore_sqlite_settings().await {
@@ -453,11 +568,14 @@ impl MigrationSession<'_> {
                         return plan.stopped(phase, 0, sqlite_setting_failure(e));
                     }
                     let (conn, _) = self.lease.as_mut().expect("migration session owns a lease");
+                    let history =
+                        history.filter(|_| phase.statement_range().end == plan.statements().len());
                     let result = execute_transaction(
                         conn,
                         stmts,
                         rebuild,
                         &mut self.restore_legacy_alter_table,
+                        history,
                     )
                     .await;
                     let restored = self.restore_sqlite_settings().await;
@@ -553,6 +671,7 @@ async fn execute_transaction(
     stmts: &[String],
     sqlite_rebuild: bool,
     restore_legacy_alter_table: &mut bool,
+    history: Option<HistoryUpdate<'_>>,
 ) -> std::result::Result<(), (usize, ApplyFailure)> {
     let mut tx = conn.begin().await.map_err(|e| {
         (
@@ -563,7 +682,22 @@ async fn execute_transaction(
             },
         )
     })?;
-    let mut saved_triggers = None;
+    let valid_triggers = if sqlite_rebuild {
+        sqlite_rebuild::valid_triggers(&mut tx)
+            .await
+            .map_err(|error| {
+                (
+                    0,
+                    ApplyFailure {
+                        statement: "Read SQLite triggers before table rebuild".to_string(),
+                        message: sqlx_error_message(&error),
+                    },
+                )
+            })?
+    } else {
+        Vec::new()
+    };
+    let mut saved_objects = None;
     let mut rebuilt_table = false;
     for (attempted, sql) in stmts.iter().enumerate() {
         let result = async {
@@ -575,17 +709,25 @@ async fn execute_transaction(
                 }
                 if attempted > 0 && legacy_sqlite_rebuild(&stmts[attempted - 1..]) {
                     let strict = sql.replacen("CREATE TABLE IF NOT EXISTS ", "CREATE TABLE ", 1);
+                    if let Some(swap) = sqlite_rebuild::TableSwap::at_drop(stmts, attempted + 2) {
+                        return swap.create_replacement(&mut tx, &strict).await;
+                    }
                     return execute_sql(&mut tx, &strict).await;
                 }
-                if let Some(triggers) = saved_triggers.take() {
+                if let Some(objects) = saved_objects.take() {
                     sqlite_rebuild::rename_replacement(&mut tx, sql, restore_legacy_alter_table)
                         .await?;
-                    sqlite_rebuild::restore_triggers(&mut tx, triggers).await?;
+                    sqlite_rebuild::restore_objects(&mut tx, objects).await?;
                     rebuilt_table = true;
                     return Ok(());
                 }
+                if sql.starts_with(SQLITE_REBUILD_MARKER)
+                    && let Some(swap) = sqlite_rebuild::TableSwap::at_drop(stmts, attempted + 2)
+                {
+                    return swap.create_replacement(&mut tx, sql).await;
+                }
                 if let Some(swap) = sqlite_rebuild::TableSwap::at_drop(stmts, attempted) {
-                    saved_triggers = Some(swap.prepare(&mut tx).await?);
+                    saved_objects = Some(swap.prepare(&mut tx).await?);
                 }
             }
             execute_sql(&mut tx, sql).await
@@ -612,6 +754,16 @@ async fn execute_transaction(
             },
         ));
     }
+    if rebuilt_table && let Err(e) = sqlite_rebuild::check_triggers(&mut tx, valid_triggers).await {
+        let _ = tx.rollback().await;
+        return Err((
+            stmts.len(),
+            ApplyFailure {
+                statement: "SQLite trigger validation after table rebuild".to_string(),
+                message: sqlx_error_message(&e),
+            },
+        ));
+    }
     if sqlite_rebuild && let Err(e) = check_sqlite_foreign_keys(&mut tx).await {
         let _ = tx.rollback().await;
         return Err((
@@ -619,6 +771,18 @@ async fn execute_transaction(
             ApplyFailure {
                 statement: "PRAGMA main.foreign_key_check".to_string(),
                 message: e.to_string(),
+            },
+        ));
+    }
+    if let Some(history) = history
+        && let Err(error) = history.finish(&mut tx).await
+    {
+        let _ = tx.rollback().await;
+        return Err((
+            stmts.len(),
+            ApplyFailure {
+                statement: "Update migration history".to_string(),
+                message: error.to_string(),
             },
         ));
     }
@@ -995,6 +1159,64 @@ CREATE TABLE "replacement" (id INTEGER PRIMARY KEY)"#
     }
 
     #[tokio::test]
+    async fn sqlite_rebuild_retains_table_options_and_expression_indexes() -> Result<()> {
+        let pool = sqlite_test_pool().await?;
+        let executor = MigrationExecutor::new(pool, DatabaseProvider::Sqlite);
+        let mut session = executor.lock().await?;
+        for sql in [
+            "CREATE TABLE item (id INTEGER PRIMARY KEY, label TEXT) WITHOUT ROWID, STRICT",
+            "INSERT INTO item VALUES (1, 'kept')",
+            "CREATE UNIQUE INDEX item_label ON item (lower(label))",
+            "CREATE TRIGGER item_update AFTER UPDATE OF [label] ON item BEGIN SELECT 1; END",
+        ] {
+            execute_sql(session.conn(), sql).await?;
+        }
+
+        let replacement = |columns: &str, copy_columns: &str| {
+            [
+                format!("{SQLITE_REBUILD_MARKER}\nCREATE TABLE \"replacement\" ({columns})"),
+                format!(
+                    "INSERT INTO \"replacement\" ({copy_columns}) SELECT {copy_columns} FROM \"item\""
+                ),
+                r#"DROP TABLE "item""#.to_string(),
+                r#"ALTER TABLE "replacement" RENAME TO "item""#.to_string(),
+            ]
+        };
+        let outcome = session
+            .run_phases(&replacement(
+                "id INTEGER PRIMARY KEY, label TEXT DEFAULT 'new'",
+                "id, label",
+            ))
+            .await;
+        assert!(outcome.succeeded(), "{outcome:?}");
+        for sql in [
+            "SELECT rowid FROM item",
+            "INSERT INTO item VALUES ('invalid', 'new')",
+            "INSERT INTO item VALUES (2, 'KEPT')",
+        ] {
+            assert!(execute_sql(session.conn(), sql).await.is_err(), "{sql}");
+        }
+
+        execute_sql(session.conn(), "DROP INDEX item_label").await?;
+        let outcome = session
+            .run_phases(&replacement("id INTEGER PRIMARY KEY", "id"))
+            .await;
+        assert_eq!(outcome.committed, 0);
+        assert!(
+            outcome
+                .failure
+                .unwrap()
+                .message
+                .contains("missing column \"label\"")
+        );
+        let label: String = sqlx::query_scalar("SELECT label FROM item WHERE id = 1")
+            .fetch_one(session.conn())
+            .await?;
+        assert_eq!(label, "kept");
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn a_manual_down_step_stops_rollback_before_any_sql_or_history_changes() -> Result<()> {
         let pool = sqlite_test_pool().await?;
         let executor = MigrationExecutor::new(pool, DatabaseProvider::Sqlite);
@@ -1045,6 +1267,49 @@ model User {
             .unwrap();
         assert_eq!(status.len(), 1);
         assert!(status[0].1);
+    }
+
+    #[tokio::test]
+    async fn sqlite_history_failure_rolls_back_the_migration_sql() -> Result<()> {
+        let pool = sqlite_test_pool().await?;
+        let executor = MigrationExecutor::new(pool, DatabaseProvider::Sqlite);
+        let mut session = executor.lock().await?;
+        session.init().await?;
+        let migration = Migration::new(
+            "history_failure".into(),
+            vec![
+                "CREATE TABLE item (id INTEGER PRIMARY KEY)".into(),
+                "INSERT INTO item VALUES (42)".into(),
+            ],
+            vec!["DROP TABLE item".into()],
+        );
+        execute_sql(
+            session.conn(),
+            "CREATE TRIGGER reject_insert BEFORE INSERT ON _nautilus_migrations
+             BEGIN SELECT RAISE(ABORT, 'history write refused'); END",
+        )
+        .await?;
+        let error = session.apply_migration(&migration).await.unwrap_err();
+        assert!(error.to_string().contains("No statement was committed"));
+        assert!(!session.is_applied(&migration.name).await?);
+        assert!(session.interrupted_migration().await?.is_none());
+        execute_sql(session.conn(), "DROP TRIGGER reject_insert").await?;
+        session.apply_migration(&migration).await?;
+
+        execute_sql(
+            session.conn(),
+            "CREATE TRIGGER reject_delete BEFORE DELETE ON _nautilus_migrations
+             BEGIN SELECT RAISE(ABORT, 'history write refused'); END",
+        )
+        .await?;
+        let error = session.rollback_migration(&migration).await.unwrap_err();
+        assert!(error.to_string().contains("No statement was committed"));
+        assert!(session.is_applied(&migration.name).await?);
+        let id: i64 = sqlx::query_scalar("SELECT id FROM item")
+            .fetch_one(session.conn())
+            .await?;
+        assert_eq!(id, 42);
+        Ok(())
     }
 
     #[tokio::test]

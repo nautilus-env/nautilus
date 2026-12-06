@@ -25,8 +25,9 @@ pub async fn run(
         .migration_drift(&migrations)
         .await
         .context("Failed to compare applied migrations with their files")?;
+    let interrupted = session.interrupted_migration().await?;
 
-    if migrations.is_empty() && drift.is_empty() {
+    if migrations.is_empty() && drift.is_empty() && interrupted.is_none() {
         tui::print_summary_ok(
             "No migration files found",
             &format!(
@@ -46,10 +47,14 @@ pub async fn run(
     println!("  {}", "─".repeat(60));
 
     let mut pending_count = 0usize;
-    let mut applied_count = drift.missing.len();
+    let mut applied_count = 0usize;
+    let interrupted_name = interrupted.as_ref().map(|(name, _)| name);
 
     for migration in &migrations {
         let name = &migration.name;
+        if interrupted_name == Some(name) {
+            continue;
+        }
         let is_applied = session
             .is_applied(name)
             .await
@@ -71,7 +76,25 @@ pub async fn run(
     }
 
     for name in &drift.missing {
+        if interrupted_name == Some(name) {
+            continue;
+        }
         println!("  {:<50}  {}", name, style("Applied, file missing").red());
+        applied_count += 1;
+    }
+
+    if let Some((name, direction)) = interrupted {
+        let action = match direction {
+            nautilus_migrate::MigrationDirection::Up => "Interrupted apply",
+            nautilus_migrate::MigrationDirection::Down => "Interrupted rollback",
+        };
+        println!("  {:<50}  {}", name, style(action).red());
+        println!();
+        tui::print_summary_ok(
+            &format!("{applied_count} applied, {pending_count} pending, 1 interrupted"),
+            "Verify the database state, then run `nautilus migrate resolve`.",
+        );
+        return Ok(());
     }
 
     println!();

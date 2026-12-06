@@ -199,19 +199,44 @@ fn sqlite_quoted_len(sql: &str) -> Option<usize> {
     }
 }
 
+fn sqlite_comment_len(sql: &str) -> Option<usize> {
+    if sql.starts_with("--") {
+        return Some(sql.find('\n').unwrap_or(sql.len()));
+    }
+    sql.strip_prefix("/*")
+        .map(|rest| rest.find("*/").map_or(sql.len(), |pos| pos + 4))
+}
+
+pub(crate) fn sqlite_sql_tokens(mut sql: &str) -> impl Iterator<Item = &str> {
+    std::iter::from_fn(move || {
+        loop {
+            sql = sql.trim_start();
+            if let Some(len) = sqlite_comment_len(sql) {
+                sql = &sql[len..];
+                continue;
+            }
+            let first = sql.chars().next()?;
+            let len = sqlite_quoted_len(sql).unwrap_or_else(|| {
+                if sqlite_identifier_byte(sql.as_bytes()[0]) {
+                    sql.bytes()
+                        .take_while(|byte| sqlite_identifier_byte(*byte))
+                        .count()
+                } else {
+                    first.len_utf8()
+                }
+            });
+            let (token, rest) = sql.split_at(len);
+            sql = rest;
+            return Some(token);
+        }
+    })
+}
+
 fn sqlite_sql_chars(mut sql: &str) -> impl Iterator<Item = (usize, char)> + '_ {
     let mut offset = 0;
     std::iter::from_fn(move || {
         while !sql.is_empty() {
-            let skipped = sqlite_quoted_len(sql)
-                .or_else(|| {
-                    sql.starts_with("--")
-                        .then(|| sql.find('\n').unwrap_or(sql.len()))
-                })
-                .or_else(|| {
-                    sql.strip_prefix("/*")
-                        .map(|rest| rest.find("*/").map_or(sql.len(), |pos| pos + 4))
-                });
+            let skipped = sqlite_quoted_len(sql).or_else(|| sqlite_comment_len(sql));
             if let Some(len) = skipped {
                 sql = &sql[len..];
                 offset += len;

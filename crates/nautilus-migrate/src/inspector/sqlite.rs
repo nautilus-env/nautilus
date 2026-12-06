@@ -188,17 +188,24 @@ impl SchemaInspector {
                     let seqno: i64 = irow
                         .try_get("seqno")
                         .map_err(|e| MigrationError::Database(e.to_string()))?;
-                    let col: String = irow
+                    let col: Option<String> = irow
                         .try_get("name")
                         .map_err(|e| MigrationError::Database(e.to_string()))?;
                     idx_cols.push((seqno, col));
                 }
                 idx_cols.sort_by_key(|(seq, _)| *seq);
+                let Some(columns) = idx_cols.into_iter().map(|(_, col)| col).collect() else {
+                    // The schema language cannot declare expression keys.
+                    // Leave their SQL in the catalog for the rebuild executor.
+                    live.sqlite_expression_indexes
+                        .insert(idx_name.to_ascii_lowercase());
+                    continue;
+                };
 
                 let predicate = index_predicates.get(&idx_name).cloned();
                 indexes.push(LiveIndex {
                     name: idx_name,
-                    columns: idx_cols.into_iter().map(|(_, col)| col).collect(),
+                    columns,
                     unique: unique_val != 0,
                     kind: LiveIndexKind::Unknown(None),
                     predicate,
