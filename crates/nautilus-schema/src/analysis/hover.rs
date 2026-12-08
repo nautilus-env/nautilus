@@ -287,11 +287,7 @@ fn field_attr_hover_text(name: &str, ast: Option<&Schema>, offset: usize) -> Str
         && let Some(schema) = ast
         && let Some(extra) = relation_hover_details(schema, offset)
     {
-        return format!(
-            "{text}  
-
-{extra}"
-        );
+        return format!("{text}  \n\n{extra}");
     }
     text
 }

@@ -947,22 +947,22 @@ Both single-line (`//`) and multi-line (`/* */`) comments are supported and igno
 
 ## AST Mapping
 
-Each grammar production maps to an AST node type defined in [`ast.rs`](src/ast.rs):
+Each grammar production maps to a node type in the [AST module](src/ast/mod.rs).
 
 | Grammar Production | AST Type |
 |-------------------|----------|
-| `Schema` | [`Schema`](src/ast.rs) |
-| `Declaration` | [`Declaration`](src/ast.rs) enum |
-| `DatasourceDecl` | [`DatasourceDecl`](src/ast.rs) |
-| `GeneratorDecl` | [`GeneratorDecl`](src/ast.rs) |
-| `ModelDecl` | [`ModelDecl`](src/ast.rs) |
-| `EnumDecl` | [`EnumDecl`](src/ast.rs) |
-| `FieldDecl` | [`FieldDecl`](src/ast.rs) |
-| `FieldType` | [`FieldType`](src/ast.rs) enum |
-| `FieldAttribute` | [`FieldAttribute`](src/ast.rs) enum |
-| `ModelAttribute` | [`ModelAttribute`](src/ast.rs) enum |
-| `Expr` | [`Expr`](src/ast.rs) enum |
-| `Literal` | [`Literal`](src/ast.rs) enum |
+| `Schema` | [`Schema`](src/ast/mod.rs) |
+| `Declaration` | [`Declaration`](src/ast/mod.rs) enum |
+| `DatasourceDecl` | [`DatasourceDecl`](src/ast/config.rs) |
+| `GeneratorDecl` | [`GeneratorDecl`](src/ast/config.rs) |
+| `ModelDecl` | [`ModelDecl`](src/ast/model.rs) |
+| `EnumDecl` | [`EnumDecl`](src/ast/model.rs) |
+| `FieldDecl` | [`FieldDecl`](src/ast/model.rs) |
+| `FieldType` | [`FieldType`](src/ast/types.rs) enum |
+| `FieldAttribute` | [`FieldAttribute`](src/ast/attributes.rs) enum |
+| `ModelAttribute` | [`ModelAttribute`](src/ast/attributes.rs) enum |
+| `Expr` | [`Expr`](src/ast/expr.rs) enum |
+| `Literal` | [`Literal`](src/ast/expr.rs) enum |
 
 ## Visitor Pattern
 
@@ -1080,7 +1080,7 @@ The parser produces a syntax-valid AST even if the schema has semantic errors li
 
 ## Implementation Notes
 
-The parser is implemented as a recursive descent parser in [`parser.rs`](src/parser.rs). Key features:
+The [parser module](src/parser/mod.rs) implements recursive descent parsing with the following features.
 
 - **One-token lookahead**: Uses `peek()` to make parsing decisions
 - **Error recovery**: Attempts to continue after errors
@@ -1101,8 +1101,8 @@ Grammar features planned for future phases:
 
 ---
 
-**Parser Implementation**: [`parser.rs`](src/parser.rs)  
-**AST Definitions**: [`ast.rs`](src/ast.rs)  
-**Visitor Pattern**: [`visitor.rs`](src/visitor.rs)  
-**Lexer Implementation**: [`lexer.rs`](src/lexer.rs)  
-**Token Definitions**: [`token.rs`](src/token.rs)
+- [Parser implementation](src/parser/mod.rs)
+- [AST definitions](src/ast/mod.rs)
+- [Visitor pattern](src/visitor.rs)
+- [Lexer implementation](src/lexer.rs)
+- [Token definitions](src/token.rs)

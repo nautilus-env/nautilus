@@ -9,6 +9,21 @@ authors.workspace = true
 repository.workspace = true
 keywords.workspace = true
 categories.workspace = true
+# These suites require sibling crates, tools, or documentation from the workspace.
+exclude = [
+    "/tests/common/",
+    "/tests/fixtures/path_equivalence/",
+    "/tests/fixtures/result_aliases/",
+    "/tests/fixtures/scalar_types/",
+    "/tests/fixtures/stream_runtime_e2e/",
+    "/tests/path_equivalence_tests.rs",
+    "/tests/readme_contract_tests.rs",
+    "/tests/result_alias_e2e_tests.rs",
+    "/tests/rust_workspace_tests.rs",
+    "/tests/scalar_types_e2e_tests.rs",
+    "/tests/stream_runtime_e2e_tests.rs",
+    "/tests/writer_tests.rs",
+]
 
 [package.metadata.wix]
 upgrade-guid = "B75F8964-1B21-40CD-B02B-A9B4B5BC81A2"
