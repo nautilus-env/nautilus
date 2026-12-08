@@ -25,3 +25,6 @@ install-updater = false
 github-attestations = true
 # Allow custom jobs in the CI file without failing the dist check
 allow-dirty = ["ci", "msi"]
+
+[dist.github-custom-runners]
+aarch64-apple-darwin = "macos-15"
