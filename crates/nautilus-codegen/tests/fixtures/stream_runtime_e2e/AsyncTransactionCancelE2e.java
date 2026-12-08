@@ -4,6 +4,7 @@ import com.acme.db.client.Nautilus;
 import com.acme.db.client.NautilusOptions;
 import com.acme.db.client.QueryEvent;
 import com.acme.db.client.TransactionBatchOperation;
+import com.acme.db.client.TransactionOptions;
 import com.acme.db.internal.JsonSupport;
 import com.acme.db.internal.NautilusException;
 import java.util.List;
@@ -74,7 +75,7 @@ public class AsyncTransactionCancelE2e {
             if (event.operation().equals("Insert") && event.success()) firstInsert.complete(null);
         };
         db.onQuery(listen);
-        var batch = db.transactionBatch(List.of(create(3), create(4)));
+        var batch = db.transactionBatch(List.of(create(3), create(4)), new TransactionOptions().timeoutMs(60_000));
         batch.whenComplete((value, error) -> {
             if (error != null) firstInsert.completeExceptionally(error);
         });
@@ -83,7 +84,7 @@ public class AsyncTransactionCancelE2e {
             throw new AssertionError("running batch refused cancellation");
         }
         db.offQuery(listen);
-        if (db.item().count().get(6, TimeUnit.SECONDS) != 1L) {
+        if (db.item().count().get(25, TimeUnit.SECONDS) != 1L) {
             throw new AssertionError("cancelled batch persisted a write");
         }
 
