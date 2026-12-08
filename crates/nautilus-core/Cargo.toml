@@ -19,7 +19,7 @@ time = { workspace = true }
 uuid = { workspace = true, features = ["serde"] }
 rust_decimal = { workspace = true }
 serde_json = { workspace = true }
-base64 = "0.22"
+base64 = "0.23"
 thiserror = { workspace = true }
 
 [dev-dependencies]

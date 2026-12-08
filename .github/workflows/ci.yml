@@ -319,6 +319,9 @@ jobs:
     name: Integration tests (Postgres + MySQL + SQLite)
     runs-on: ubuntu-latest
     needs: ci
+    env:
+      NAUTILUS_TEST_POSTGRES_URL: postgres://nautilus:nautilus@localhost:5432/nautilus_test
+      NAUTILUS_TEST_MYSQL_URL: mysql://nautilus:nautilus@localhost:3306/nautilus_test
 
     services:
       postgres:
@@ -385,194 +388,113 @@ jobs:
           MYSQL_URL: mysql://nautilus:nautilus@localhost:3306/nautilus_test
         run: cargo test --locked -p nautilus-orm-connector --test integration_mysql -- --ignored --test-threads=1
 
-
       - name: Run MySQL transaction isolation tests
         env:
           MYSQL_URL: mysql://root:nautilus_root@localhost:3306/nautilus_test
-          NAUTILUS_TEST_MYSQL_URL: mysql://nautilus:nautilus@localhost:3306/nautilus_test
         run: |
           cargo test --locked -p nautilus-orm-connector --lib transaction::mysql:: -- --ignored --test-threads=1
           cargo test --locked -p nautilus-orm-connector --test transaction_mysql -- --ignored --test-threads=1
           cargo test --locked -p nautilus-orm-engine --test mysql_transaction_tests -- --ignored --test-threads=1
 
-
-
       - name: Run migration apply-phase tests
         env:
           NAUTILUS_REQUIRE_E2E: '1'
-          NAUTILUS_TEST_POSTGRES_URL: postgres://nautilus:nautilus@localhost:5432/nautilus_test
-          NAUTILUS_TEST_MYSQL_URL: mysql://nautilus:nautilus@localhost:3306/nautilus_test
         run: cargo test --locked -p nautilus-orm-migrate --test apply_phases_e2e -- --ignored --test-threads=1 --nocapture
 
       - name: Run hand-written routine body migration tests
         env:
           NAUTILUS_REQUIRE_E2E: '1'
-          NAUTILUS_TEST_POSTGRES_URL: postgres://nautilus:nautilus@localhost:5432/nautilus_test
-          NAUTILUS_TEST_MYSQL_URL: mysql://nautilus:nautilus@localhost:3306/nautilus_test
         run: cargo test --locked -p nautilus-orm-migrate --test routine_bodies_e2e -- --ignored --test-threads=1 --nocapture
 
       - name: Run concurrent migration tests
-        env:
-          NAUTILUS_TEST_POSTGRES_URL: postgres://nautilus:nautilus@localhost:5432/nautilus_test
-          NAUTILUS_TEST_MYSQL_URL: mysql://nautilus:nautilus@localhost:3306/nautilus_test
         run: cargo test --locked -p nautilus-orm-migrate --test migration_lock_tests -- --ignored --test-threads=1
 
       - name: Run migration history resolution tests
-        env:
-          NAUTILUS_TEST_POSTGRES_URL: postgres://nautilus:nautilus@localhost:5432/nautilus_test
-          NAUTILUS_TEST_MYSQL_URL: mysql://nautilus:nautilus@localhost:3306/nautilus_test
         run: cargo test --locked -p nautilus-orm-migrate --test migration_resolve_tests -- --ignored --test-threads=1
 
       - name: Run CHECK constraint migration tests
         env:
           NAUTILUS_REQUIRE_E2E: '1'
-          NAUTILUS_TEST_POSTGRES_URL: postgres://nautilus:nautilus@localhost:5432/nautilus_test
-          NAUTILUS_TEST_MYSQL_URL: mysql://nautilus:nautilus@localhost:3306/nautilus_test
         run: cargo test --locked -p nautilus-orm-migrate --test check_constraints_e2e -- --ignored --test-threads=1 --nocapture
 
       - name: Run compound index and primary key migration tests
         env:
           NAUTILUS_REQUIRE_E2E: '1'
-          NAUTILUS_TEST_POSTGRES_URL: postgres://nautilus:nautilus@localhost:5432/nautilus_test
-          NAUTILUS_TEST_MYSQL_URL: mysql://nautilus:nautilus@localhost:3306/nautilus_test
         run: cargo test --locked -p nautilus-orm-migrate --test index_order_e2e -- --ignored --test-threads=1 --nocapture
 
       - name: Run enum label rename tests
         env:
           NAUTILUS_REQUIRE_E2E: '1'
-          NAUTILUS_TEST_POSTGRES_URL: postgres://nautilus:nautilus@localhost:5432/nautilus_test
-          NAUTILUS_TEST_MYSQL_URL: mysql://nautilus:nautilus@localhost:3306/nautilus_test
         run: cargo test --locked -p nautilus-orm-migrate --test enum_label_rename_e2e -- --ignored --test-threads=1 --nocapture
 
       - name: Run push and pull tests of the date, time, interval and network scalars
         env:
           NAUTILUS_REQUIRE_E2E: '1'
-          NAUTILUS_TEST_POSTGRES_URL: postgres://nautilus:nautilus@localhost:5432/nautilus_test
-          NAUTILUS_TEST_MYSQL_URL: mysql://nautilus:nautilus@localhost:3306/nautilus_test
         run: cargo test --locked -p nautilus-orm-migrate --test scalar_types_e2e -- --ignored --test-threads=1 --nocapture
 
       - name: Run push and pull tests of dbgenerated and generated-id defaults
         env:
           NAUTILUS_REQUIRE_E2E: '1'
-          NAUTILUS_TEST_POSTGRES_URL: postgres://nautilus:nautilus@localhost:5432/nautilus_test
-          NAUTILUS_TEST_MYSQL_URL: mysql://nautilus:nautilus@localhost:3306/nautilus_test
         run: cargo test --locked -p nautilus-orm-migrate --test default_function_roundtrip -- --ignored --test-threads=1 --nocapture
 
       - name: Run engine --migrate restart tests
-        env:
-          NAUTILUS_TEST_POSTGRES_URL: postgres://nautilus:nautilus@localhost:5432/nautilus_test
-          NAUTILUS_TEST_MYSQL_URL: mysql://nautilus:nautilus@localhost:3306/nautilus_test
         run: cargo test --locked -p nautilus-orm-engine --lib migrate_on_start -- --ignored --test-threads=1 --nocapture
 
-      - name: Run PostgreSQL upsert tests
-        env:
-          NAUTILUS_TEST_POSTGRES_URL: postgres://nautilus:nautilus@localhost:5432/nautilus_test
+      - name: Run PostgreSQL and MySQL upsert tests
         run: cargo test --locked -p nautilus-orm-engine --test upsert_tests -- --ignored --nocapture
 
       - name: Run PostgreSQL and MySQL array tests
-        env:
-          NAUTILUS_TEST_POSTGRES_URL: postgres://nautilus:nautilus@localhost:5432/nautilus_test
-          NAUTILUS_TEST_MYSQL_URL: mysql://nautilus:nautilus@localhost:3306/nautilus_test
         run: cargo test --locked -p nautilus-orm-engine --test native_array_tests -- --ignored --nocapture
 
       - name: Run cursor tests
-        env:
-          NAUTILUS_TEST_POSTGRES_URL: postgres://nautilus:nautilus@localhost:5432/nautilus_test
-          NAUTILUS_TEST_MYSQL_URL: mysql://nautilus:nautilus@localhost:3306/nautilus_test
         run: cargo test --locked -p nautilus-orm-engine --test cursor_tests -- --ignored --test-threads=1 --nocapture
 
       - name: Run dunder name tests
-        env:
-          NAUTILUS_TEST_POSTGRES_URL: postgres://nautilus:nautilus@localhost:5432/nautilus_test
-          NAUTILUS_TEST_MYSQL_URL: mysql://nautilus:nautilus@localhost:3306/nautilus_test
         run: cargo test --locked -p nautilus-orm-engine --test dunder_name_tests -- --ignored --nocapture
 
       - name: Run offset paging tests
-        env:
-          NAUTILUS_TEST_POSTGRES_URL: postgres://nautilus:nautilus@localhost:5432/nautilus_test
-          NAUTILUS_TEST_MYSQL_URL: mysql://nautilus:nautilus@localhost:3306/nautilus_test
         run: cargo test --locked -p nautilus-orm-engine --test offset_paging_tests -- --ignored --test-threads=1 --nocapture
 
       - name: Run in-list tests
-        env:
-          NAUTILUS_TEST_POSTGRES_URL: postgres://nautilus:nautilus@localhost:5432/nautilus_test
-          NAUTILUS_TEST_MYSQL_URL: mysql://nautilus:nautilus@localhost:3306/nautilus_test
         run: cargo test --locked -p nautilus-orm-engine --test in_list_tests -- --ignored --test-threads=1 --nocapture
 
       - name: Run case-insensitive filter tests
-        env:
-          NAUTILUS_TEST_POSTGRES_URL: postgres://nautilus:nautilus@localhost:5432/nautilus_test
-          NAUTILUS_TEST_MYSQL_URL: mysql://nautilus:nautilus@localhost:3306/nautilus_test
         run: cargo test --locked -p nautilus-orm-engine --test case_insensitive_filter_tests -- --ignored --test-threads=1 --nocapture
 
       - name: Run list filter tests
-        env:
-          NAUTILUS_TEST_POSTGRES_URL: postgres://nautilus:nautilus@localhost:5432/nautilus_test
-          NAUTILUS_TEST_MYSQL_URL: mysql://nautilus:nautilus@localhost:3306/nautilus_test
         run: cargo test --locked -p nautilus-orm-engine --test list_filter_tests -- --ignored --test-threads=1 --nocapture
 
       - name: Run relation count tests
-        env:
-          NAUTILUS_TEST_POSTGRES_URL: postgres://nautilus:nautilus@localhost:5432/nautilus_test
-          NAUTILUS_TEST_MYSQL_URL: mysql://nautilus:nautilus@localhost:3306/nautilus_test
         run: cargo test --locked -p nautilus-orm-engine --test relation_count_tests -- --ignored --test-threads=1 --nocapture
 
       - name: Run omit tests
-        env:
-          NAUTILUS_TEST_POSTGRES_URL: postgres://nautilus:nautilus@localhost:5432/nautilus_test
-          NAUTILUS_TEST_MYSQL_URL: mysql://nautilus:nautilus@localhost:3306/nautilus_test
         run: cargo test --locked -p nautilus-orm-engine --test omit_tests -- --ignored --test-threads=1 --nocapture
 
       - name: Run createMany tests
-        env:
-          NAUTILUS_TEST_POSTGRES_URL: postgres://nautilus:nautilus@localhost:5432/nautilus_test
-          NAUTILUS_TEST_MYSQL_URL: mysql://nautilus:nautilus@localhost:3306/nautilus_test
         run: cargo test --locked -p nautilus-orm-engine --test create_many_e2e_tests -- --ignored --test-threads=1 --nocapture
 
       - name: Run generated default tests
-        env:
-          NAUTILUS_TEST_POSTGRES_URL: postgres://nautilus:nautilus@localhost:5432/nautilus_test
-          NAUTILUS_TEST_MYSQL_URL: mysql://nautilus:nautilus@localhost:3306/nautilus_test
         run: cargo test --locked -p nautilus-orm-engine --test generated_default_tests -- --ignored --test-threads=1 --nocapture
 
       - name: Run mapped enum tests
-        env:
-          NAUTILUS_TEST_POSTGRES_URL: postgres://nautilus:nautilus@localhost:5432/nautilus_test
-          NAUTILUS_TEST_MYSQL_URL: mysql://nautilus:nautilus@localhost:3306/nautilus_test
         run: cargo test --locked -p nautilus-orm-engine --test enum_mapping_tests -- --ignored --test-threads=1 --nocapture
 
       - name: Run JSON document and composite write tests
-        env:
-          NAUTILUS_TEST_POSTGRES_URL: postgres://nautilus:nautilus@localhost:5432/nautilus_test
-          NAUTILUS_TEST_MYSQL_URL: mysql://nautilus:nautilus@localhost:3306/nautilus_test
         run: cargo test --locked -p nautilus-orm-engine --test readable_write_tests -- --ignored --test-threads=1 --nocapture
 
       - name: Run raw SQL tests
-        env:
-          NAUTILUS_TEST_POSTGRES_URL: postgres://nautilus:nautilus@localhost:5432/nautilus_test
-          NAUTILUS_TEST_MYSQL_URL: mysql://nautilus:nautilus@localhost:3306/nautilus_test
         run: cargo test --locked -p nautilus-orm-engine --test raw_sql_e2e_tests -- --ignored --test-threads=1 --nocapture
 
       - name: Run date, time, interval and network scalar tests
-        env:
-          NAUTILUS_TEST_POSTGRES_URL: postgres://nautilus:nautilus@localhost:5432/nautilus_test
-          NAUTILUS_TEST_MYSQL_URL: mysql://nautilus:nautilus@localhost:3306/nautilus_test
         run: cargo test --locked -p nautilus-orm-engine --test scalar_type_tests -- --ignored --test-threads=1 --nocapture
 
       - name: Run MIN and MAX tests
-        env:
-          NAUTILUS_TEST_POSTGRES_URL: postgres://nautilus:nautilus@localhost:5432/nautilus_test
-          NAUTILUS_TEST_MYSQL_URL: mysql://nautilus:nautilus@localhost:3306/nautilus_test
         run: cargo test --locked -p nautilus-orm-engine --test min_max_tests -- --ignored --test-threads=1 --nocapture
 
       - name: Run PostgreSQL XML tests
-        env:
-          NAUTILUS_TEST_POSTGRES_URL: postgres://nautilus:nautilus@localhost:5432/nautilus_test
         run: cargo test --locked -p nautilus-orm-engine --test xml_tests -- --ignored --nocapture
 
       - name: Run PostgreSQL ltree and result alias tests
-        env:
-          NAUTILUS_TEST_POSTGRES_URL: postgres://nautilus:nautilus@localhost:5432/nautilus_test
         run: |
           cargo test --locked -p nautilus-orm-connector --lib postgres::ltree -- --include-ignored --nocapture
           cargo test --locked -p nautilus-orm-engine --test ltree_tests -- --ignored --nocapture
@@ -581,7 +503,6 @@ jobs:
       - name: Run generated PostgreSQL client tests
         env:
           NAUTILUS_REQUIRE_E2E: '1'
-          NAUTILUS_TEST_POSTGRES_URL: postgres://nautilus:nautilus@localhost:5432/nautilus_test
         run: |
           python -m pip install 'pydantic>=2,<3'
           cargo build --locked -p nautilus-orm --bin nautilus

@@ -48,11 +48,11 @@ nautilus-dialect = { workspace = true }
 nautilus-migrate = { workspace = true }
 uuid = { workspace = true, features = ["v4"] }
 getrandom = "0.4"
-sha3 = { version = "0.11", default-features = false }
+sha3 = { version = "0.12", default-features = false }
 time = { workspace = true }
 rust_decimal = { workspace = true }
 futures = { workspace = true }
-base64 = "0.22"
+base64 = "0.23"
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 thiserror = { workspace = true }
