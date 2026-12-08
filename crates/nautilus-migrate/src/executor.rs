@@ -726,6 +726,15 @@ async fn execute_transaction(
                 {
                     return swap.create_replacement(&mut tx, sql).await;
                 }
+                if attempted > 0
+                    && sql.starts_with("INSERT INTO ")
+                    && sqlite_rebuild::TableSwap::at_drop(stmts, attempted + 1).is_some()
+                {
+                    // Copy every row or abort the rebuild. The table's conflict
+                    // policies apply to application writes after the swap.
+                    let copy = sql.replacen("INSERT INTO ", "INSERT OR ABORT INTO ", 1);
+                    return execute_sql(&mut tx, &copy).await;
+                }
                 if let Some(swap) = sqlite_rebuild::TableSwap::at_drop(stmts, attempted) {
                     saved_objects = Some(swap.prepare(&mut tx).await?);
                 }

@@ -24,6 +24,7 @@ model Price {
   amount Decimal(10, 2)?
   whole  Decimal(20, 0)?
   wide   Decimal(38, 4)?
+  scaled Decimal(20, 2)?
 }
 "#;
 
@@ -265,6 +266,39 @@ async fn sqlite_decimal_arithmetic_rounds_to_its_scale_and_stops_at_its_precisio
         assert!(message.contains("integer overflow"), "{method}: {message}");
     }
     assert_eq!(stored(&state, 3, "amount").await, json!("99999999"));
+}
+
+#[tokio::test]
+async fn sqlite_decimal_arithmetic_checks_the_exact_result_before_writing() {
+    let (state, _dir) = sqlite_state("decimal-arithmetic-exact", SCHEMA).await;
+    create(&state, 1, "scaled", "1.25").await;
+    create(&state, 2, "scaled", "123456789012345").await;
+
+    for (method, filter) in [
+        (QUERY_UPDATE, json!({ "id": 2 })),
+        (QUERY_UPDATE_MANY, json!({ "id": { "in": [1, 2] } })),
+    ] {
+        let (_, message) = refusal(
+            &state,
+            method,
+            json!({ "filter": filter, "data": { "scaled": { "increment": "0.12" } } }),
+        )
+        .await;
+        assert!(message.contains("precision loss"), "{message}");
+        assert_eq!(stored(&state, 1, "scaled").await, json!("1.25"));
+        assert_eq!(stored(&state, 2, "scaled").await, json!("123456789012345"));
+    }
+
+    call(
+        &state,
+        QUERY_UPDATE,
+        json!({
+            "filter": { "id": 2 },
+            "data": { "scaled": { "decrement": "123456789012344.88" } }
+        }),
+    )
+    .await;
+    assert_eq!(stored(&state, 2, "scaled").await, json!("0.12"));
 }
 
 #[tokio::test]

@@ -1,8 +1,10 @@
-use crate::inspector::sqlite_sql_tokens;
+use crate::inspector::{sqlite_identifier, sqlite_sql_tokens};
 use nautilus_core::ident::quote_ident;
 use sqlx::AnyConnection;
 
 use super::{SQLITE_REBUILD_MARKER, execute_sql, legacy_sqlite_rebuild};
+
+mod constraints;
 
 pub(super) struct TableSwap {
     source: String,
@@ -82,9 +84,12 @@ impl TableSwap {
         conn: &mut AnyConnection,
         sql: &str,
     ) -> sqlx::Result<()> {
-        let (without_rowid, strict): (i64, i64) = sqlx::query_as(
-            "SELECT wr, strict FROM pragma_table_list
-             WHERE schema = 'main' AND name = ? COLLATE NOCASE",
+        let (source_sql, without_rowid, strict): (String, i64, i64) = sqlx::query_as(
+            "SELECT catalog.sql, tables.wr, tables.strict
+             FROM pragma_table_list AS tables
+             JOIN main.sqlite_schema AS catalog ON catalog.name = tables.name
+             WHERE tables.schema = 'main' AND tables.name = ? COLLATE NOCASE
+               AND catalog.type = 'table'",
         )
         .bind(&self.source)
         .fetch_one(&mut *conn)
@@ -93,9 +98,9 @@ impl TableSwap {
             (true, true) => " WITHOUT ROWID, STRICT",
             (true, false) => " WITHOUT ROWID",
             (false, true) => " STRICT",
-            (false, false) => return execute_sql(conn, sql).await,
+            (false, false) => "",
         };
-        let create = sql.trim_end().trim_end_matches(';');
+        let create = constraints::preserve(&source_sql, sql.trim_end().trim_end_matches(';'));
         execute_sql(conn, &format!("{create}{suffix}")).await
     }
 }
@@ -172,16 +177,7 @@ impl Trigger {
         if event.eq_ignore_ascii_case("UPDATE") && tokens.next()?.eq_ignore_ascii_case("OF") {
             for token in tokens.take_while(|token| !token.eq_ignore_ascii_case("ON")) {
                 if token != "," {
-                    let column = match token.as_bytes()[0] {
-                        b'[' => token[1..token.len() - 1].to_owned(),
-                        quote @ (b'"' | b'\'' | b'`') => {
-                            let quote = char::from(quote);
-                            token[1..token.len() - 1]
-                                .replace(&format!("{quote}{quote}"), &quote.to_string())
-                        }
-                        _ => token.to_owned(),
-                    };
-                    update_of.push(column);
+                    update_of.push(sqlite_identifier(token));
                 }
             }
         }

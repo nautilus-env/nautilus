@@ -8,6 +8,10 @@ use nautilus_core::Value;
 use nautilus_dialect::Sql;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePool, SqlitePoolOptions};
 
+#[allow(unsafe_code)]
+mod decimal_arithmetic;
+pub use decimal_arithmetic::SQLITE_DECIMAL_ARITHMETIC;
+
 /// SQLite executor using sqlx.
 ///
 /// Manages a connection pool and executes queries against SQLite databases.
@@ -60,6 +64,7 @@ impl SqliteExecutor {
             );
             let pool = pool_options
                 .apply_to(SqlitePoolOptions::new().max_connections(5))?
+                .after_connect(|conn, _| Box::pin(decimal_arithmetic::register(conn)))
                 .connect_with(connect_options)
                 .await
                 .map_err(|e| Error::connection(e, "Failed to connect to SQLite"))?;

@@ -12,7 +12,7 @@ mod common;
 use nautilus_core::TableName;
 use nautilus_migrate::{
     ApplyPlan, Change, DatabaseProvider, DdlGenerator, DiffApplier, LiveSchema, Migration,
-    MigrationDirection, MigrationError, MigrationExecutor,
+    MigrationDirection, MigrationError, MigrationExecutor, MigrationFileStore,
 };
 use sqlx::{AnyPool, Row};
 
@@ -198,6 +198,55 @@ async fn postgres_reports_a_committed_phase_before_the_failure()
 -> Result<(), Box<dyn std::error::Error>> {
     postgres_failure(false).await?;
     postgres_failure(true).await
+}
+
+#[tokio::test]
+#[ignore = "requires a running PostgreSQL instance (run `docker compose up -d` first)"]
+async fn postgres_uses_an_enum_value_added_by_a_statement_with_a_comment()
+-> Result<(), Box<dyn std::error::Error>> {
+    let Some(pool) = connect(&postgres_url()).await else {
+        return skip_missing_prerequisite("cannot connect to PostgreSQL");
+    };
+    let suffix = unique_suffix();
+    let stage = format!("stage_{suffix}");
+    let table = format!("item_{suffix}");
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "CREATE TYPE {stage} AS ENUM ('old')"
+    )))
+    .execute(&pool)
+    .await?;
+
+    let project = tempfile::tempdir()?;
+    let store = MigrationFileStore::new(project.path().join("migrations"));
+    store.write_migration(
+        &format!("enum_{suffix}"),
+        &[
+            format!("-- Add the value before using it\nALTER TYPE {stage} ADD VALUE 'new'"),
+            format!("CREATE TABLE {table} (stage {stage} NOT NULL DEFAULT 'new')"),
+        ],
+        &[],
+    )?;
+    let executor = MigrationExecutor::new(pool.clone(), DatabaseProvider::Postgres);
+    executor.init().await?;
+    let result = executor
+        .apply_migration(&store.load_migration(&format!("enum_{suffix}"))?)
+        .await;
+    let value = sqlx::query_scalar::<_, String>(sqlx::AssertSqlSafe(format!(
+        "INSERT INTO {table} DEFAULT VALUES RETURNING stage::text"
+    )))
+    .fetch_one(&pool)
+    .await;
+    drop_quietly(
+        &pool,
+        &[
+            format!("DROP TABLE IF EXISTS {table}"),
+            format!("DROP TYPE IF EXISTS {stage}"),
+        ],
+    )
+    .await;
+    result?;
+    assert_eq!(value?, "new");
+    Ok(())
 }
 
 async fn postgres_failure(generated: bool) -> Result<(), Box<dyn std::error::Error>> {

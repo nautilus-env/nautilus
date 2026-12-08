@@ -1,4 +1,4 @@
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
 //! Database executors and connection management for Nautilus ORM.
 //!
 //! [`Executor`] is the interface the rest of the workspace runs SQL through;
@@ -98,7 +98,7 @@ pub use pool_options::ConnectorPoolOptions;
 pub use postgres::{PgExecutor, PgRowStream, parse_pg_array_literal};
 pub use row::Row;
 pub use row_stream::RowStream;
-pub use sqlite::{SqliteExecutor, sqlite_keeps_decimal};
+pub use sqlite::{SQLITE_DECIMAL_ARITHMETIC, SqliteExecutor, sqlite_keeps_decimal};
 pub use sqlite_stream::SqliteRowStream;
 pub use transaction::{
     IsolationLevel, MysqlWarning, MysqlWarnings, TransactionExecutor, TransactionOptions,

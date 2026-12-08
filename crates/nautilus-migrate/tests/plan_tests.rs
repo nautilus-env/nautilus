@@ -332,9 +332,8 @@ fn generated_composite_attributes_do_not_mistake_quoted_names_for_enum_additions
         TransactionRequirement::Shared
     );
     assert_eq!(plan.phases()[0].rollback(), RollbackBehavior::Transactional);
-    assert!(nautilus_migrate::requires_own_transaction(
-        &plan.statements()[0]
-    ));
+    let from_sql = ApplyPlan::from_sql(DatabaseProvider::Postgres, plan.statements());
+    assert_eq!(from_sql.phases(), plan.phases());
 }
 
 #[test]

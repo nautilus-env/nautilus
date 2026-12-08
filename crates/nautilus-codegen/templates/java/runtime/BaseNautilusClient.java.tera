@@ -400,12 +400,30 @@ public abstract class BaseNautilusClient implements RpcCaller, AutoCloseable {
         if (actual.isolationLevel() != null) {
             params.put("isolationLevel", actual.isolationLevel().wireValue());
         }
+        return requestBatch("transaction.batch", params, operations);
+    }
+
+    protected final List<JsonNode> runBatchInTransaction(
+        List<TransactionBatchOperation> operations,
+        String transactionId
+    ) {
+        ObjectNode params = JsonSupport.object();
+        params.put("protocolVersion", JsonSupport.PROTOCOL_VERSION);
+        params.put("transactionId", transactionId);
+        return requestBatch("transaction.batchInTransaction", params, operations);
+    }
+
+    private List<JsonNode> requestBatch(
+        String method,
+        ObjectNode params,
+        List<TransactionBatchOperation> operations
+    ) {
         ArrayNode items = JsonSupport.array();
         for (TransactionBatchOperation operation : operations) {
             items.add(operation.toJsonNode());
         }
         params.set("operations", items);
-        JsonNode result = rpc("transaction.batch", params);
+        JsonNode result = rpc(method, params);
         return JsonSupport.asList(JsonSupport.firstPresent(result, "results"), JsonSupport::keyedRows);
     }
 

@@ -277,23 +277,33 @@ fn field_assignment(
     } else {
         op
     };
-    // SQLite stores a whole decimal as an integer and divides two integers as
-    // integers, so `10.00 / 3` gave `3`.
-    let operand = match operand {
-        Value::Decimal(divisor)
-            if op == BinaryOp::Div && state.provider() == DatabaseProvider::Sqlite =>
-        {
-            f64::try_from(divisor).map_or(Value::Decimal(divisor), Value::F64)
-        }
-        Value::WideDecimal(divisor)
-            if op == BinaryOp::Div && state.provider() == DatabaseProvider::Sqlite =>
-        {
-            divisor
-                .parse()
-                .map_or(Value::WideDecimal(divisor), Value::F64)
-        }
-        operand => operand,
-    };
+    if state.provider() == DatabaseProvider::Sqlite
+        && let ResolvedFieldType::Scalar(ScalarType::Decimal { precision, scale }) =
+            field.field_type
+    {
+        let text = match operand {
+            Value::Decimal(decimal) => decimal.to_string(),
+            Value::WideDecimal(text) => text,
+            _ => unreachable!("a Decimal field takes a decimal operand"),
+        };
+        let operation = match op {
+            BinaryOp::Add => 0,
+            BinaryOp::Sub => 1,
+            BinaryOp::Mul => 2,
+            BinaryOp::Div => 3,
+            _ => unreachable!("unexpected arithmetic operator"),
+        };
+        return Ok(Some(Assignment::Expr(Expr::function_call(
+            nautilus_connector::SQLITE_DECIMAL_ARITHMETIC,
+            vec![
+                Expr::column(&field.db_name),
+                Expr::param(text),
+                Expr::param(operation),
+                Expr::param(i64::from(precision)),
+                Expr::param(i64::from(scale)),
+            ],
+        ))));
+    }
     let result = Expr::Binary {
         left: Box::new(Expr::column(&field.db_name)),
         op,
@@ -309,27 +319,9 @@ fn field_assignment(
     Ok(Some(Assignment::Expr(result)))
 }
 
-/// Abort the statement when an arithmetic result is one the column cannot
-/// hold: an integer past its declared width or promoted to a float, or a
-/// decimal past its precision or at [`SQLITE_DECIMAL_LIMIT`].
-///
-/// A decimal result is rounded to the column's scale first, as PostgreSQL and
-/// MySQL store it. An integer result is left as it is, since `ROUND` would
-/// turn it into a float and drop the digits of a whole number past 2^53.
+/// Abort the statement if an integer result exceeds its declared width
+/// or SQLite has promoted it to a float.
 fn checked_sqlite_result(result: Expr, scalar: ScalarType) -> Expr {
-    let result = match scalar {
-        ScalarType::Decimal { scale, .. } => Expr::function_call(
-            "COALESCE",
-            vec![
-                Expr::case_when(
-                    Expr::function_call("TYPEOF", vec![result.clone()]).eq(Expr::param("integer")),
-                    result.clone(),
-                ),
-                Expr::function_call("ROUND", vec![result, Expr::param(i64::from(scale))]),
-            ],
-        ),
-        _ => result,
-    };
     let non_integer = || {
         Expr::function_call("TYPEOF", vec![result.clone()])
             .ne(Expr::param("integer"))
@@ -344,17 +336,6 @@ fn checked_sqlite_result(result: Expr, scalar: ScalarType) -> Expr {
         ScalarType::SmallInt => outside(i16::MIN.into(), i16::MAX.into()),
         ScalarType::Int => outside(i32::MIN, i32::MAX),
         ScalarType::BigInt => non_integer(),
-        ScalarType::Decimal { precision, scale } => {
-            let bound = 10_f64
-                .powi(
-                    precision
-                        .saturating_sub(scale)
-                        .try_into()
-                        .unwrap_or(i32::MAX),
-                )
-                .min(SQLITE_DECIMAL_LIMIT);
-            Expr::function_call("ABS", vec![result.clone()]).ge(Expr::param(bound))
-        }
         _ => return result,
     };
     // SQLite promotes integer overflow to REAL. ABS of its least signed
@@ -553,13 +534,6 @@ pub(super) fn convert_field_input(
     Ok(value)
 }
 
-/// The magnitude from which a SQLite `Decimal` column may hold a value the
-/// engine cannot read back. The column stores a 64-bit float, which reads
-/// back as a decimal, a 96-bit integer with a scale, only below 2^96. SQLite
-/// does not always round text to the nearest float, so the limit is the float
-/// just below 2^96 rather than 2^96 itself.
-const SQLITE_DECIMAL_LIMIT: f64 = 79_228_162_514_264_328_797_450_928_128.0;
-
 /// A decimal written to a SQLite `Decimal(precision, scale)` column, which
 /// the database stores as an integer or a float without applying the
 /// precision or the scale.
@@ -567,7 +541,7 @@ const SQLITE_DECIMAL_LIMIT: f64 = 79_228_162_514_264_328_797_450_928_128.0;
 /// The value is rounded to the scale, half away from zero, and refused past
 /// the precision, as PostgreSQL and MySQL do. A value the column would not
 /// keep as written is refused, where SQLite would round it to 15 significant
-/// digits. What remains stays below [`SQLITE_DECIMAL_LIMIT`].
+/// digits.
 ///
 /// A [`Value::WideDecimal`] is rounded the same way from its text, and
 /// refused if it is still too wide for `rust_decimal`.

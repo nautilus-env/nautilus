@@ -85,3 +85,94 @@ async fn sqlite_rebuild_preserves_sequence_triggers_and_dependent_views()
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn sqlite_rebuild_preserves_collations_and_conflict_policies()
+-> Result<(), Box<dyn std::error::Error>> {
+    let schema = common::parse(
+        r#"
+        datasource db { provider = "sqlite" url = "sqlite:example.db" }
+        model Item {
+          id Int @id
+          label String @unique @default("after")
+          alias String
+          category Int
+          @@unique([alias, category])
+        }
+        "#,
+    )?;
+    for from_file in [false, true] {
+        let project = tempfile::tempdir()?;
+        let path = project.path().join("test.db");
+        std::fs::File::create(&path)?;
+        let url = format!("sqlite:{}", path.to_string_lossy().replace('\\', "/"));
+        let database = SqlitePool::connect(&url).await?;
+        sqlx::raw_sql(
+            "CREATE TABLE Item (
+                id INTEGER PRIMARY KEY ON CONFLICT IGNORE,
+                label TEXT COLLATE [NOCASE] NOT NULL ON CONFLICT REPLACE
+                    UNIQUE ON CONFLICT IGNORE DEFAULT 'before',
+                alias TEXT NOT NULL,
+                category INTEGER NOT NULL,
+                CONSTRAINT alternate UNIQUE (alias COLLATE RTRIM DESC, category)
+            );
+            INSERT INTO Item VALUES (1, 'Ada', 'alias', 10);",
+        )
+        .execute(&database)
+        .await?;
+
+        let provider = DatabaseProvider::Sqlite;
+        let live = SchemaInspector::new(provider, &url).inspect().await?;
+        let changes = SchemaDiff::compute(&live, &schema, provider);
+        assert_eq!(changes.len(), 1, "{changes:?}");
+        let ddl = DdlGenerator::new(provider);
+        let applier = DiffApplier::new(provider, &ddl, &schema, &live);
+        let plan = ApplyPlan::for_changes(provider, &applier, &live, &changes)?;
+        sqlx::any::install_default_drivers();
+        let executor = MigrationExecutor::new(AnyPool::connect(&url).await?, provider);
+        if from_file {
+            let store = MigrationFileStore::new(project.path().join("migrations"));
+            store.write_migration("001_rebuild", plan.statements(), &[])?;
+            executor.init().await?;
+            executor
+                .apply_migration(&store.load_migration("001_rebuild")?)
+                .await?;
+        } else {
+            let outcome = executor.apply_plan(&plan).await?;
+            assert!(outcome.succeeded(), "{outcome:?}");
+        }
+
+        let label: String = sqlx::query_scalar("SELECT label FROM Item WHERE label = 'aDA'")
+            .fetch_one(&database)
+            .await?;
+        assert_eq!(label, "Ada");
+        let insert = "INSERT INTO Item VALUES (?, ?, ?, ?)";
+        for (id, label) in [(1, "different"), (2, "ada")] {
+            let rows = sqlx::query(insert)
+                .bind(id)
+                .bind(label)
+                .bind("other")
+                .bind(10)
+                .execute(&database)
+                .await?
+                .rows_affected();
+            assert_eq!(rows, 0);
+        }
+        assert!(
+            sqlx::query(insert)
+                .bind(3)
+                .bind("other")
+                .bind("alias  ")
+                .bind(10)
+                .execute(&database)
+                .await
+                .is_err()
+        );
+        let label: String =
+            sqlx::query_scalar("INSERT INTO Item VALUES (4, NULL, 'other', 10) RETURNING label")
+                .fetch_one(&database)
+                .await?;
+        assert_eq!(label, "after");
+    }
+    Ok(())
+}

@@ -24,6 +24,8 @@ tls-native-tls = ["sqlx/tls-native-tls"]
 nautilus-core = { workspace = true }
 nautilus-dialect = { workspace = true }
 sqlx = { workspace = true, features = ["uuid", "time", "rust_decimal"] }
+libsqlite3-sys = "0.40"
+bigdecimal = "0.4"
 futures = { workspace = true }
 async-stream = "0.3"
 tokio = { workspace = true, features = ["sync", "time", "rt", "net"] }
@@ -48,5 +50,11 @@ harness = false
 name = "decode_rows"
 harness = false
 
-[lints]
-workspace = true
+[lints.rust]
+# Only the SQLite function registration module can use the C API.
+unsafe_code = "deny"
+
+[lints.clippy]
+all = "warn"
+pedantic = "allow"
+nursery = "allow"

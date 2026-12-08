@@ -98,18 +98,42 @@ pub(super) async fn handle_transaction_batch(
     let params: TransactionBatchParams = parse_params(&request, "transactionBatch")?;
     check_protocol_version(params.protocol_version)?;
 
-    for (index, operation) in params.operations.iter().enumerate() {
-        ensure_batchable(index, operation)?;
-    }
-
     let timeout = std::time::Duration::from_millis(params.timeout_ms.unwrap_or(5000));
 
+    validate_batch(&params.operations)?;
     let results = state
         .in_new_transaction(Some(timeout), params.isolation_level, |tx_id| {
             run_batch_operations(state, params.operations, tx_id)
         })
         .await?;
     Ok(TransactionBatchResult { results }.to_result_json())
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BatchInTransactionParams {
+    protocol_version: u32,
+    transaction_id: String,
+    operations: Vec<BatchOperation>,
+}
+
+/// Run a batch in a transaction whose caller decides when to commit.
+pub(super) async fn handle_batch_in_transaction(
+    state: &EngineState,
+    request: RpcRequest,
+) -> Result<ResultJson, ProtocolError> {
+    let params: BatchInTransactionParams = parse_params(&request, "transactionBatchInTransaction")?;
+    check_protocol_version(params.protocol_version)?;
+    validate_batch(&params.operations)?;
+    let results = run_batch_operations(state, params.operations, params.transaction_id).await?;
+    Ok(TransactionBatchResult { results }.to_result_json())
+}
+
+fn validate_batch(operations: &[BatchOperation]) -> Result<(), ProtocolError> {
+    for (index, operation) in operations.iter().enumerate() {
+        ensure_batchable(index, operation)?;
+    }
+    Ok(())
 }
 
 async fn run_batch_operations(

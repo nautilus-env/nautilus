@@ -344,6 +344,12 @@ mod own_transaction_tests {
         assert!(requires_own_transaction(
             "ALTER TYPE \"shade\" ADD VALUE IF NOT EXISTS 'blue'"
         ));
+        assert!(requires_own_transaction(
+            "-- add a color\r\n/* outer /* nested */ */ ALTER/*kw*/type \"a.b\" . \"shade\" ADD -- enum\n VALUE 'blue'"
+        ));
+        assert!(requires_own_transaction(
+            r#"ALTER TYPE U&"schem!0061" UESCAPE '!'.U&"stag!0065" UESCAPE '!' ADD VALUE 'blue'"#
+        ));
     }
 
     #[test]
@@ -353,6 +359,9 @@ mod own_transaction_tests {
         ));
         assert!(!requires_own_transaction(
             "ALTER TYPE \"shade\" RENAME TO \"shade_old\""
+        ));
+        assert!(!requires_own_transaction(
+            "ALTER TYPE \"shade\" /* ADD VALUE */ RENAME TO \"has ADD VALUE in its name\""
         ));
     }
 }

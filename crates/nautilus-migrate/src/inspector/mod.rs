@@ -109,7 +109,7 @@ fn parse_sqlite_check_constraints(
     (column_checks, table_checks)
 }
 
-fn sqlite_table_definitions(sql: &str) -> Vec<&str> {
+pub(crate) fn sqlite_table_definitions(sql: &str) -> Vec<&str> {
     let mut chars = sqlite_sql_chars(sql);
     let Some((open, _)) = chars.find(|(_, ch)| *ch == '(') else {
         return Vec::new();
@@ -135,26 +135,26 @@ fn sqlite_table_definitions(sql: &str) -> Vec<&str> {
 }
 
 fn sqlite_column_definition(def: &str) -> Option<(String, &str)> {
-    if let Some(len) = sqlite_quoted_len(def) {
-        if len < 2 {
-            return None;
-        }
-        let close = def.as_bytes()[len - 1] as char;
-        let name = def[1..len - 1].replace(&format!("{close}{close}"), &close.to_string());
-        return Some((name, &def[len..]));
-    }
-
-    let end = def
-        .find(|c: char| c.is_whitespace() || c == '(')
-        .unwrap_or(def.len());
-    let (name, rest) = def.split_at(end);
+    let name = sqlite_sql_tokens(def).next()?;
     if matches!(
         name.to_ascii_lowercase().as_str(),
-        "" | "check" | "constraint" | "primary" | "unique" | "foreign"
+        "check" | "constraint" | "primary" | "unique" | "foreign"
     ) {
         return None;
     }
-    Some((name.to_owned(), rest))
+    let end = name.as_ptr() as usize - def.as_ptr() as usize + name.len();
+    Some((sqlite_identifier(name), &def[end..]))
+}
+
+pub(crate) fn sqlite_identifier(token: &str) -> String {
+    match token.as_bytes()[0] {
+        b'[' => token[1..token.len() - 1].to_owned(),
+        quote @ (b'"' | b'\'' | b'`') if token.len() >= 2 => {
+            let quote = char::from(quote);
+            token[1..token.len() - 1].replace(&format!("{quote}{quote}"), &quote.to_string())
+        }
+        _ => token.to_owned(),
+    }
 }
 
 fn sqlite_expression_clause<'a>(sql: &'a str, keyword: &str) -> Option<&'a str> {

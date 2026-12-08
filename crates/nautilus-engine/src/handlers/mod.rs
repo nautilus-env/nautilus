@@ -192,6 +192,9 @@ pub(super) async fn dispatch_inner(
         TRANSACTION_COMMIT => transactions::handle_transaction_commit(state, request).await,
         TRANSACTION_ROLLBACK => transactions::handle_transaction_rollback(state, request).await,
         TRANSACTION_BATCH => transactions::handle_transaction_batch(state, request).await,
+        "transaction.batchInTransaction" => {
+            transactions::handle_batch_in_transaction(state, request).await
+        }
         _ => Err(ProtocolError::InvalidMethod(request.method)),
     }
 }
