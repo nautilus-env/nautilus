@@ -39,11 +39,11 @@
   },
   "devDependencies": {
     "@types/node": "^20.0.0",
-    "@types/vscode": "^1.85.0",
-    "esbuild": "^0.28.1",
+    "@types/vscode": "^1.146.0",
+    "esbuild": "^0.28.2",
     "typescript": "^5.3.0",
     "vscode-oniguruma": "^2.0.1",
-    "vscode-textmate": "^9.3.2"
+    "vscode-textmate": "^9.4.0"
   },
   "overrides": {
     "minimatch": "^5.1.8",
