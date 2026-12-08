@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased (2.0.0)
+## Version 2.0.0
 
 ### ⚠️ Breaking — how generated clients find the engine
 
@@ -851,6 +851,8 @@ before 2.0 once** before generating it again.
 
 ### Security
 
+- Updated `serde_json` to 1.0.157 for RUSTSEC-2026-0649, RUSTSEC-2026-0650,
+  and RUSTSEC-2026-0659.
 - The CLI no longer prints the database password. A failed connection in the
   `db` and `migrate` commands and in `db seed`, and an unrecognised URL scheme,
   quoted the whole `DATABASE_URL`; credentials in the user-info and in the
@@ -1020,6 +1022,11 @@ before 2.0 once** before generating it again.
   enum` when a column default moved to a variant added in the same change,
   because the default was set before the type was recreated. The recreated
   type now gets the schema's default.
+- PostgreSQL migrations commit `ALTER TYPE … ADD VALUE` before running
+  statements that use the new enum value, including when a hand-written
+  migration uses comments or a quoted, schema-qualified type name.
+- SQLite table rebuilds preserve autoincrement sequences, triggers, dependent
+  views, collations, and constraint conflict policies.
 
 - Hand-written migration files can create triggers, stored procedures,
   functions and events. The reader ended a statement at every `;` outside
@@ -1312,6 +1319,8 @@ before 2.0 once** before generating it again.
   until the 30-second reaper; it is now rolled back at once. Expiring a
   transaction no longer holds the transaction registry, and so every other
   request in a transaction, while the rollback reaches the database.
+- Cancelling a generated Java client's asynchronous transaction or batch rolls
+  back writes that have not committed.
 - **`DateTime` fields on Python 3.9 and 3.10.** Reading a row with a
   `DateTime` field raised `ValueError`: the engine sends the value with a
   trailing `Z`, which `datetime.fromisoformat` reads only from Python 3.11. On
@@ -1323,7 +1332,10 @@ before 2.0 once** before generating it again.
 - **Changed migrations.** `migrate status` reports applied migrations whose
   checksum changed or whose directory disappeared. `migrate apply` and
   `migrate rollback` stop before executing migration SQL until the files are
-  restored or the history is reconciled with `migrate resolve`.
+  restored or the history is reconciled with `migrate resolve`. `migrate status`
+  also reports partially applied migrations. After manually completing or
+  reversing their changes, use `migrate resolve --applied` or
+  `migrate resolve --rolled-back` to reconcile the history.
 - **Connection errors in the CLI.** A connection that could not be made was
   reported as `pool timed out while waiting for an open connection` after 30
   seconds; the CLI now reports the cause (refused port, unknown host, wrong

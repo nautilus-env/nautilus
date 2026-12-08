@@ -53,35 +53,6 @@ pub(crate) fn events_module(args: &EventsArgs, mut module: ItemMod) -> syn::Resu
     Ok(quote!(#module))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn events_requires_an_inline_module() {
-        let args = EventsArgs {
-            client_crate: syn::parse_quote!(crate::client),
-        };
-        let error = events_module(
-            &args,
-            syn::parse_quote!(
-                mod hooks;
-            ),
-        )
-        .unwrap_err();
-        assert_eq!(error.to_string(), "#[events] requires an inline module");
-        assert!(
-            events_module(
-                &args,
-                syn::parse_quote!(
-                    mod hooks {}
-                )
-            )
-            .is_ok()
-        );
-    }
-}
-
 /// The tokens one hook contributes to the body of `register`.
 fn registration(
     client_crate: &Path,
@@ -156,4 +127,33 @@ pub(crate) fn hook_outside_events(operation: Operation, input: TokenStream) -> T
     .to_compile_error();
     expanded.extend(input);
     expanded
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn events_requires_an_inline_module() {
+        let args = EventsArgs {
+            client_crate: syn::parse_quote!(crate::client),
+        };
+        let error = events_module(
+            &args,
+            syn::parse_quote!(
+                mod hooks;
+            ),
+        )
+        .unwrap_err();
+        assert_eq!(error.to_string(), "#[events] requires an inline module");
+        assert!(
+            events_module(
+                &args,
+                syn::parse_quote!(
+                    mod hooks {}
+                )
+            )
+            .is_ok()
+        );
+    }
 }
