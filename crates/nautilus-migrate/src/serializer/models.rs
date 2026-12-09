@@ -10,7 +10,7 @@ use super::expressions::{
 };
 use super::naming::{
     TableNamingContext, apply_scalar_field_case, choose_unique_field_name, enum_source_name,
-    join_logical_fields, to_pascal_case,
+    join_logical_fields, logical_field_name, to_pascal_case,
 };
 use super::relations::{BackRelation, ForwardRelation, ManyToManyEnd};
 use super::types::{
@@ -22,7 +22,8 @@ use crate::normalize::defaults::normalize_pg_default;
 use crate::provider::DatabaseProvider;
 use crate::utils::default_index_name;
 use nautilus_core::TableName;
-use nautilus_schema::ir::{BasicIndexType, PgvectorIndexOptions};
+use nautilus_schema::ast::IndexFieldOrder;
+use nautilus_schema::ir::{BasicIndexType, IndexColumnOrder, PgvectorIndexOptions, SortOrder};
 
 pub(super) fn render_composite_type_block(
     live: &LiveSchema,
@@ -430,10 +431,27 @@ fn render_index_lines(
                 .any(|column| unmodellable_columns.contains(column.as_str()))
         })
         .map(|idx| {
-            let columns = join_logical_fields(naming, &idx.columns);
             if idx.unique {
-                return format!("  @@unique([{}])", columns);
+                return format!(
+                    "  @@unique([{}])",
+                    join_logical_fields(naming, &idx.columns)
+                );
             }
+            let columns = idx
+                .columns
+                .iter()
+                .enumerate()
+                .map(|(i, column)| {
+                    let order = IndexColumnOrder::at(&idx.orders, i);
+                    let written = IndexFieldOrder {
+                        sort: (order.sort == SortOrder::Desc).then_some(SortOrder::Desc),
+                        nulls: order.nulls,
+                        span: None,
+                    };
+                    format!("{}{written}", logical_field_name(naming, column))
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
 
             let mut args = Vec::new();
             match &idx.kind {

@@ -81,6 +81,7 @@ impl DdlGenerator {
                     table: &model_table(model),
                     name: &index_name,
                     columns: &columns,
+                    orders: &idx.orders,
                     unique: false,
                     kind: &idx.kind,
                     if_not_exists: true,

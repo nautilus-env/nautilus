@@ -72,14 +72,16 @@ impl<'a> ChangeReverser<'a> {
             Change::IndexAdded {
                 table,
                 columns,
+                unique,
                 index_name,
                 ..
-            } => self.reverse_index_added(table, columns, index_name.as_deref()),
+            } => self.reverse_index_added(table, columns, *unique, index_name.as_deref()),
             Change::IndexDropped {
                 table,
                 columns,
                 unique,
                 index_name,
+                ..
             } => self.reverse_index_dropped(table, columns, *unique, index_name),
 
             Change::CheckChanged { table, column, .. } => {

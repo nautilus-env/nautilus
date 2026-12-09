@@ -264,6 +264,14 @@
     ],
     "description": "Composite index with explicit type (BTree/Hash/Gin/Gist/Brin/Hnsw/Ivfflat/FullText)"
   },
+  "@@index with sort order": {
+    "prefix": "@@index-sorted",
+    "scope": "nautilus",
+    "body": [
+      "@@index([${1:field}(sort: ${2|Desc,Asc|})])"
+    ],
+    "description": "Index with a descending (or explicit ascending) key"
+  },
   "@@index with name": {
     "prefix": "@@index-named",
     "scope": "nautilus",

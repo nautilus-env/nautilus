@@ -71,6 +71,7 @@ pub(super) fn external_tables(live: &LiveSchema) -> Vec<LiveTable> {
                 table.indexes.push(LiveIndex {
                     name: String::new(),
                     columns: fk.referenced_columns.clone(),
+                    orders: Vec::new(),
                     unique: true,
                     kind: LiveIndexKind::Unknown(None),
                     predicate: None,

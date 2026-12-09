@@ -1,7 +1,7 @@
 //! The individual schema changes a diff produces, their risk classification,
 //! and how they are described to the user.
 
-use nautilus_schema::ir::{FieldIr, IndexKind, ModelIr};
+use nautilus_schema::ir::{FieldIr, IndexColumnOrder, IndexKind, ModelIr};
 
 use nautilus_core::TableName;
 
@@ -99,6 +99,9 @@ pub enum Change {
         table: TableName,
         /// DB column names that form the index key, in key order.
         columns: Vec<String>,
+        /// Key order of each column, at the same position; a missing entry
+        /// is the default order.
+        orders: Vec<IndexColumnOrder>,
         /// Whether the index enforces uniqueness.
         unique: bool,
         /// Access method + extension payload (BTree, pgvector HNSW, ...).
@@ -117,6 +120,9 @@ pub enum Change {
         table: TableName,
         /// DB column names that form the index key, in key order.
         columns: Vec<String>,
+        /// Key order of each column, at the same position; a missing entry
+        /// is the default order.
+        orders: Vec<IndexColumnOrder>,
         /// Whether the index enforces uniqueness.
         unique: bool,
         /// Physical name of the index as it exists in the database.
@@ -488,21 +494,39 @@ impl Change {
             Change::IndexAdded {
                 table,
                 columns,
+                orders,
                 unique,
                 kind,
                 ..
-            } => ("+", format!("{} ({})", table, columns.join(", ")), {
-                let mut words = vec!["ADD"];
-                if *unique {
-                    words.push("UNIQUE");
-                }
-                words.extend(kind.as_type_str());
-                words.push("INDEX");
-                format!("{} (safe)", words.join(" "))
-            }),
-            Change::IndexDropped { table, columns, .. } => (
+            } => (
+                "+",
+                format!(
+                    "{} ({})",
+                    table,
+                    crate::utils::index_columns_display(columns, orders, ", ")
+                ),
+                {
+                    let mut words = vec!["ADD"];
+                    if *unique {
+                        words.push("UNIQUE");
+                    }
+                    words.extend(kind.as_type_str());
+                    words.push("INDEX");
+                    format!("{} (safe)", words.join(" "))
+                },
+            ),
+            Change::IndexDropped {
+                table,
+                columns,
+                orders,
+                ..
+            } => (
                 "-",
-                format!("{} ({})", table, columns.join(", ")),
+                format!(
+                    "{} ({})",
+                    table,
+                    crate::utils::index_columns_display(columns, orders, ", ")
+                ),
                 "DROP INDEX (safe)".into(),
             ),
             Change::ComputedExprChanged {

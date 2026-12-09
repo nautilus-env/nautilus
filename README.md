@@ -229,6 +229,7 @@ model Order {
 
   @@check(totalAmount > 0)
   @@index([userId, status])
+  @@index([userId, createdAt(sort: Desc)])
   @@index([createdAt], type: Brin, map: "idx_orders_created")
   @@map("orders")
 }

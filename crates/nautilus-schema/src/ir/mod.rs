@@ -19,9 +19,9 @@ pub use config::{
 };
 pub use defaults::{DefaultValue, FunctionCall, IdGenerator};
 pub use index::{
-    ALL_INDEX_TYPE_NAMES, BasicIndexType, IndexIr, IndexKind, IndexTypeTag,
-    ParseBasicIndexTypeError, PgvectorIndex, PgvectorIndexOptions, PgvectorMethod, PgvectorOpClass,
-    parse_index_type_tag,
+    ALL_INDEX_TYPE_NAMES, BasicIndexType, IndexColumnOrder, IndexIr, IndexKind, IndexTypeTag,
+    NullsOrder, ParseBasicIndexTypeError, PgvectorIndex, PgvectorIndexOptions, PgvectorMethod,
+    PgvectorOpClass, SortOrder, parse_index_type_tag,
 };
 pub use model::{
     CompositeFieldIr, CompositeTypeIr, EnumIr, FieldIr, ModelIr, PrimaryKeyIr, UniqueConstraintIr,

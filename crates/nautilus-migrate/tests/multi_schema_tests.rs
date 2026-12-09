@@ -58,6 +58,7 @@ fn postgres_drops_an_index_in_the_schema_that_owns_its_table() {
             table: TableName::qualified("analytics", "events"),
             index_name: "event_kind".into(),
             columns: vec!["kind".into()],
+            orders: Vec::new(),
             unique: false,
         })
         .unwrap();

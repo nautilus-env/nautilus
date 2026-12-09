@@ -2,47 +2,42 @@ use super::DiffApplier;
 use crate::ddl::DatabaseProvider;
 use crate::error::{MigrationError, Result};
 use crate::provider::CreateIndex;
-use crate::utils::default_index_name;
 use nautilus_core::TableName;
 
 impl DiffApplier<'_> {
-    pub(super) fn sql_create_index(
-        &self,
-        table: &TableName,
-        columns: &[String],
-        unique: bool,
-        kind: &nautilus_schema::ir::IndexKind,
-        index_name: Option<&str>,
-        predicate: Option<&str>,
-    ) -> Result<Vec<String>> {
-        let idx_name = index_name
-            .map(|s| s.to_string())
-            .unwrap_or_else(|| default_index_name(self.provider, &table.name, columns));
+    pub(super) fn sql_create_index(&self, index: CreateIndex<'_>) -> Result<Vec<String>> {
+        let table = index.table;
         if self.provider == DatabaseProvider::Sqlite
             && self
                 .live
                 .sqlite_expression_indexes
-                .contains(&idx_name.to_ascii_lowercase())
+                .contains(&index.name.to_ascii_lowercase())
         {
             return Err(MigrationError::UnsupportedChange(format!(
-                "Index '{idx_name}' conflicts with an existing SQLite expression index. Choose a different name or change the expression index in a manual migration."
+                "Index '{}' conflicts with an existing SQLite expression index. Choose a different name or change the expression index in a manual migration.",
+                index.name
             )));
         }
-        if unique && let Some(constraint) = self.live.unique_constraint_name(table, &idx_name) {
-            return Ok(vec![
-                self.strategy()
-                    .add_unique_constraint_sql(table, constraint, columns),
-            ]);
+        if index.unique
+            && let Some(constraint) = self.live.unique_constraint_name(table, index.name)
+        {
+            return Ok(vec![self.strategy().add_unique_constraint_sql(
+                table,
+                constraint,
+                index.columns,
+            )]);
         }
-        Ok(vec![self.strategy().create_index_sql(CreateIndex {
-            table,
-            name: &idx_name,
-            columns,
-            unique,
-            kind,
-            if_not_exists: true,
-            predicate,
-        })])
+        if self.provider == DatabaseProvider::Mysql
+            && !index.unique
+            && self.live.tables.get(table).is_some_and(|live| {
+                live.indexes
+                    .iter()
+                    .any(|live| !live.unique && live.name == index.name)
+            })
+        {
+            return Ok(vec![self.strategy().replace_index_sql(index)]);
+        }
+        Ok(vec![self.strategy().create_index_sql(index)])
     }
 
     pub(super) fn sql_drop_index(

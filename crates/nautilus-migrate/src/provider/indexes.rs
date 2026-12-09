@@ -1,11 +1,14 @@
 use super::{DatabaseProvider, ProviderStrategy, pgvector};
+use crate::utils::index_order_sql;
 use nautilus_core::TableName;
-use nautilus_schema::ir::{BasicIndexType, IndexKind};
+use nautilus_schema::ir::{BasicIndexType, IndexColumnOrder, IndexKind};
 
 pub(crate) struct CreateIndex<'a> {
     pub(crate) table: &'a TableName,
     pub(crate) name: &'a str,
     pub(crate) columns: &'a [String],
+    /// Key order of each column; a missing entry is the default order.
+    pub(crate) orders: &'a [IndexColumnOrder],
     pub(crate) unique: bool,
     pub(crate) kind: &'a IndexKind,
     pub(crate) if_not_exists: bool,
@@ -17,28 +20,7 @@ impl ProviderStrategy {
     pub(crate) fn create_index_sql(&self, index: CreateIndex<'_>) -> String {
         let q = |name: &str| self.provider.quote_identifier(name);
         let unique_kw = if index.unique { "UNIQUE " } else { "" };
-
-        let opclass_suffix = match index.kind {
-            IndexKind::Pgvector(p) => pgvector::opclass_suffix(p),
-            _ => None,
-        };
-
-        let columns_sql = index
-            .columns
-            .iter()
-            .enumerate()
-            .map(|(idx, column)| {
-                let mut rendered = q(column);
-                if idx == 0
-                    && let Some(suffix) = opclass_suffix
-                {
-                    rendered.push(' ');
-                    rendered.push_str(suffix);
-                }
-                rendered
-            })
-            .collect::<Vec<_>>()
-            .join(", ");
+        let columns_sql = self.index_columns_sql(&index);
 
         let where_clause = match index.predicate {
             Some(predicate) if self.provider != DatabaseProvider::Mysql => {
@@ -93,6 +75,51 @@ impl ProviderStrategy {
                 using_clause,
             ),
         }
+    }
+
+    fn index_columns_sql(&self, index: &CreateIndex<'_>) -> String {
+        let opclass_suffix = match index.kind {
+            IndexKind::Pgvector(p) => pgvector::opclass_suffix(p),
+            _ => None,
+        };
+        index
+            .columns
+            .iter()
+            .enumerate()
+            .map(|(idx, column)| {
+                let mut rendered = self.provider.quote_identifier(column);
+                if idx == 0
+                    && let Some(suffix) = opclass_suffix
+                {
+                    rendered.push(' ');
+                    rendered.push_str(suffix);
+                }
+                rendered.push_str(index_order_sql(IndexColumnOrder::at(index.orders, idx)));
+                rendered
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
+    /// MySQL: replace the index named `index.name` with this definition in
+    /// one `ALTER TABLE`. A separate `DROP INDEX` fails while a foreign key
+    /// needs the index, and the new one cannot be created beside it under the
+    /// same name.
+    pub(crate) fn replace_index_sql(&self, index: CreateIndex<'_>) -> String {
+        let name = self.provider.quote_identifier(index.name);
+        let kind = if matches!(index.kind, IndexKind::Basic(BasicIndexType::FullText)) {
+            "FULLTEXT "
+        } else if index.unique {
+            "UNIQUE "
+        } else {
+            ""
+        };
+        format!(
+            "ALTER TABLE {} DROP INDEX {name}, ADD {kind}INDEX {name} ({}){}",
+            self.quote_table(index.table),
+            self.index_columns_sql(&index),
+            self.using_clause(index.kind),
+        )
     }
 
     /// Omit the default BTree method. MySQL FULLTEXT uses dedicated CREATE syntax

@@ -14,6 +14,7 @@
 use crate::ast::{
     ComputedKind, ConfigField, Declaration, Expr, FieldAttribute, FieldDecl, FieldModifier,
     FieldType, Ident, Literal, ModelAttribute, ReferentialAction, Schema, StorageStrategy,
+    format_index_fields,
 };
 use crate::lexer::{Lexer, quote_schema_string};
 use crate::span::Span;
@@ -391,6 +392,7 @@ fn format_model_attr(attr: &ModelAttribute) -> String {
         }
         ModelAttribute::Index {
             fields,
+            orders,
             index_type,
             opclass,
             m,
@@ -401,8 +403,7 @@ fn format_model_attr(attr: &ModelAttribute) -> String {
             predicate,
             ..
         } => {
-            let names: Vec<_> = fields.iter().map(|i| i.value.clone()).collect();
-            let mut s = format!("@@index([{}])", names.join(", "));
+            let mut s = format!("@@index([{}])", format_index_fields(fields, orders));
             if index_type.is_some()
                 || opclass.is_some()
                 || m.is_some()

@@ -9,12 +9,13 @@ use crate::ast::Declaration;
 use crate::token::Token;
 use attribute_args::{
     attr_argument_completions, datasource_extension_array_item_completions,
-    datasource_extension_value_completions,
+    datasource_extension_value_completions, index_field_argument_completions,
 };
 use context::{
     AttributeContext, ConfigBlockKind, DeclarationContext, attr_arg_index_at, attribute_context_at,
     config_block_kind_at, config_value_context_at, declaration_context_at_tokens,
-    extract_provider_from_tokens, inside_attr_args_at, user_enums_from_tokens,
+    extract_provider_from_tokens, inside_attr_args_at, inside_index_field_args_at,
+    user_enums_from_tokens,
 };
 
 /// The kind of a completion item.
@@ -178,6 +179,9 @@ fn attribute_completions_at(
     offset: usize,
     provider: Option<&str>,
 ) -> Option<Vec<CompletionItem>> {
+    if inside_index_field_args_at(tokens, offset) {
+        return Some(index_field_argument_completions(provider));
+    }
     if let Some(attr_name) = inside_attr_args_at(tokens, offset) {
         let arg_index = attr_arg_index_at(tokens, offset).unwrap_or(0);
         return Some(attr_argument_completions(&attr_name, provider, arg_index));

@@ -70,6 +70,8 @@ const INDEXES_SQL: &str = "SELECT \
          CASE WHEN op.opcname LIKE 'vector_%' THEN op.opcname END AS opclass, \
          idx.reloptions                                         AS index_options, \
          pg_get_expr(ix.indpred, ix.indrelid)                   AS index_predicate, \
+         (COALESCE(k.option, 0) & 1) = 1                        AS is_descending, \
+         (COALESCE(k.option, 0) & 2) = 2                        AS nulls_first, \
          k.ord                                                  AS column_position \
      FROM pg_class       tbl \
      JOIN pg_namespace   ns   ON ns.oid            = tbl.relnamespace \
@@ -78,8 +80,8 @@ const INDEXES_SQL: &str = "SELECT \
      LEFT JOIN pg_constraint con ON con.conrelid   = tbl.oid \
                                 AND con.conindid  = idx.oid AND con.contype = 'u' \
      JOIN pg_am          am   ON am.oid            = idx.relam \
-     JOIN unnest(ix.indkey::int[], ix.indclass::oid[]) \
-          WITH ORDINALITY AS k(attnum, opclass_oid, ord) ON true \
+     JOIN unnest(ix.indkey::int[], ix.indclass::oid[], ix.indoption::int[]) \
+          WITH ORDINALITY AS k(attnum, opclass_oid, option, ord) ON true \
      JOIN pg_attribute   attr ON attr.attrelid      = tbl.oid \
                              AND attr.attnum        = k.attnum \
      LEFT JOIN pg_opclass op  ON op.oid             = k.opclass_oid \

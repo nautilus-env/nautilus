@@ -4,6 +4,7 @@ use std::fmt::Write as _;
 
 use crate::normalize::sql_text::decode_utf8_hex;
 use crate::provider::DatabaseProvider;
+use nautilus_schema::ir::{IndexColumnOrder, NullsOrder, SortOrder};
 
 pub(crate) fn quote_enum_label(provider: DatabaseProvider, label: &str) -> String {
     let quoted = label.replace('\'', "''");
@@ -279,6 +280,38 @@ mod bool_expr_tests {
 /// The name lists the columns sorted, so it does not change when the same
 /// columns are declared in another order; the index key keeps the declared
 /// order.
+/// The `DESC` / `NULLS FIRST|LAST` written after an index column, with a
+/// leading space; empty for the default order.
+pub(crate) fn index_order_sql(order: IndexColumnOrder) -> &'static str {
+    match (order.sort, order.nulls) {
+        (SortOrder::Asc, None) => "",
+        (SortOrder::Asc, Some(NullsOrder::First)) => " NULLS FIRST",
+        (SortOrder::Asc, Some(NullsOrder::Last)) => " NULLS LAST",
+        (SortOrder::Desc, None) => " DESC",
+        (SortOrder::Desc, Some(NullsOrder::First)) => " DESC NULLS FIRST",
+        (SortOrder::Desc, Some(NullsOrder::Last)) => " DESC NULLS LAST",
+    }
+}
+
+/// `columns` joined by `separator`, each followed by its non-default order.
+pub(crate) fn index_columns_display(
+    columns: &[String],
+    orders: &[IndexColumnOrder],
+    separator: &str,
+) -> String {
+    columns
+        .iter()
+        .enumerate()
+        .map(|(i, column)| {
+            format!(
+                "{column}{}",
+                index_order_sql(IndexColumnOrder::at(orders, i))
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(separator)
+}
+
 pub(crate) fn default_index_name(
     provider: DatabaseProvider,
     table: &str,

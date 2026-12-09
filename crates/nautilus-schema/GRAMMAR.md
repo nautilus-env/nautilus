@@ -686,7 +686,10 @@ AttributeName ::= 'map'
                 | 'index'
                 | 'check'
 
-IndexArgs ::= IdentArray ( ',' IndexNamedArg )*
+IndexArgs ::= '[' ( IndexField ( ',' IndexField )* )? ']' ( ',' IndexNamedArg )*
+IndexField ::= Ident ( '(' IndexFieldArg ( ',' IndexFieldArg )* ')' )?
+IndexFieldArg ::= 'sort' ':' ( 'Asc' | 'Desc' )
+               | 'nulls' ':' ( 'First' | 'Last' )
 IndexNamedArg ::= 'type' ':' IndexType
                | 'name' ':' String
                | 'map'  ':' String
@@ -780,6 +783,31 @@ model Task {
 
 MySQL has no partial index syntax; declaring `where:` against a MySQL
 datasource is a validation error rather than a silently widened index.
+
+**Key order.** A field in the list may carry its order in parentheses:
+`sort: Asc` (the default) or `sort: Desc`, and on PostgreSQL `nulls: First` or
+`nulls: Last`. Without `nulls:`, PostgreSQL puts NULLs last in an ascending
+key and first in a descending one; MySQL and SQLite have no `NULLS` clause in
+an index, so `nulls:` is a validation error there.
+
+```prisma
+model Post {
+  id          Int       @id
+  authorId    Int
+  createdAt   DateTime
+  publishedAt DateTime?
+
+  @@index([authorId, createdAt(sort: Desc)])
+  @@index([publishedAt(sort: Desc, nulls: Last)])
+}
+```
+
+Only B-tree indexes have a key order: `sort:` or `nulls:` together with a
+`type:` other than `BTree` is a validation error. `@@unique` and `@@id` take no
+order. The generated name `idx_{table}_{cols}` does not include the order, so
+two `@@index` on the same fields that differ only in order need `map:` on one
+of them. Changing the order of an existing index drops it and creates it
+again.
 
 #### @@check(expr)
 Adds a table-level SQL `CHECK` constraint.

@@ -7,6 +7,7 @@ pub mod pgvector;
 
 pub use pgvector::{PgvectorIndex, PgvectorIndexOptions, PgvectorMethod, PgvectorOpClass};
 
+pub use crate::ast::{NullsOrder, SortOrder};
 use crate::ir::DatabaseProvider;
 use std::fmt;
 use std::str::FromStr;
@@ -20,6 +21,9 @@ use std::str::FromStr;
 pub struct IndexIr {
     /// Field names (logical) that form the index.
     pub fields: Vec<String>,
+    /// Key order of each entry of `fields`, at the same position. A missing
+    /// entry is the default order; read it through [`IndexColumnOrder::at`].
+    pub orders: Vec<IndexColumnOrder>,
     /// Access method + extension payload. See [`IndexKind`].
     pub kind: IndexKind,
     /// Logical name — for developer reference only.
@@ -33,6 +37,45 @@ pub struct IndexIr {
     /// PostgreSQL and SQLite spell this `CREATE INDEX ... WHERE <predicate>`;
     /// MySQL has no equivalent and the validator rejects the attribute there.
     pub predicate: Option<String>,
+}
+
+/// Key order of one indexed column, in canonical form: `nulls` is `Some` only
+/// when it differs from the position PostgreSQL gives NULLs for `sort` (last
+/// when ascending, first when descending). MySQL and SQLite have no `nulls`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct IndexColumnOrder {
+    /// Key direction.
+    pub sort: SortOrder,
+    /// Non-default NULLs position, PostgreSQL only.
+    pub nulls: Option<NullsOrder>,
+}
+
+impl IndexColumnOrder {
+    /// Builds the canonical order: a `nulls` equal to the default for `sort` is
+    /// dropped.
+    pub fn new(sort: SortOrder, nulls: Option<NullsOrder>) -> Self {
+        let implied = match sort {
+            SortOrder::Asc => NullsOrder::Last,
+            SortOrder::Desc => NullsOrder::First,
+        };
+        Self {
+            sort,
+            nulls: nulls.filter(|nulls| *nulls != implied),
+        }
+    }
+
+    /// The order of column `index`, the default when `orders` has no entry
+    /// for it.
+    pub fn at(orders: &[IndexColumnOrder], index: usize) -> IndexColumnOrder {
+        orders
+            .get(index)
+            .map_or_else(Self::default, |order| Self::new(order.sort, order.nulls))
+    }
+
+    /// Whether this is the plain ascending order every provider defaults to.
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 /// Tagged union of every supported index access method.

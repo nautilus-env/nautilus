@@ -79,6 +79,55 @@ pub(super) fn inside_attr_args_at(tokens: &[Token], offset: usize) -> Option<Str
     None
 }
 
+/// Whether `offset` sits inside the `(…)` written after a field of
+/// `@@index([…])`, e.g. `@@index([createdAt(|)])`.
+pub(super) fn inside_index_field_args_at(tokens: &[Token], offset: usize) -> bool {
+    let relevant: Vec<&Token> = tokens
+        .iter()
+        .filter(|t| t.span.end <= offset && !matches!(t.kind, TokenKind::Newline))
+        .collect();
+
+    let Some(lparen) = innermost_unclosed(&relevant, TokenKind::LParen, TokenKind::RParen) else {
+        return false;
+    };
+    if lparen < 2
+        || !matches!(relevant[lparen - 1].kind, TokenKind::Ident(_))
+        || !matches!(
+            relevant[lparen - 2].kind,
+            TokenKind::LBracket | TokenKind::Comma
+        )
+    {
+        return false;
+    }
+    let Some(lbracket) = innermost_unclosed(
+        &relevant[..lparen - 1],
+        TokenKind::LBracket,
+        TokenKind::RBracket,
+    ) else {
+        return false;
+    };
+    lbracket >= 3
+        && relevant[lbracket - 1].kind == TokenKind::LParen
+        && matches!(&relevant[lbracket - 2].kind, TokenKind::Ident(name) if name == "index")
+        && relevant[lbracket - 3].kind == TokenKind::AtAt
+}
+
+/// Position of the last `open` token in `tokens` that no later `close` matches.
+fn innermost_unclosed(tokens: &[&Token], open: TokenKind, close: TokenKind) -> Option<usize> {
+    let mut depth = 0usize;
+    for (position, token) in tokens.iter().enumerate().rev() {
+        if token.kind == close {
+            depth += 1;
+        } else if token.kind == open {
+            if depth == 0 {
+                return Some(position);
+            }
+            depth -= 1;
+        }
+    }
+    None
+}
+
 /// Detects whether `offset` sits in a config value position (`key = <cursor>`)
 /// within a datasource or generator block. Returns the key name if so.
 pub(super) fn config_value_context_at(tokens: &[Token], offset: usize) -> Option<String> {

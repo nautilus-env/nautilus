@@ -781,6 +781,7 @@ fn no_change_when_map_matches_live_name() {
     let live = common::make_live_schema(vec![base_user_table(vec![LiveIndex {
         name: "custom_idx".to_string(),
         columns: vec!["id".to_string()],
+        orders: Vec::new(),
         unique: false,
         kind: LiveIndexKind::Basic(nautilus_schema::ir::BasicIndexType::BTree),
         predicate: None,
@@ -802,6 +803,7 @@ fn detects_index_method_change() {
     let live = common::make_live_schema(vec![base_user_table(vec![LiveIndex {
         name: "idx_User_id".to_string(),
         columns: vec!["id".to_string()],
+        orders: Vec::new(),
         unique: false,
         kind: LiveIndexKind::Basic(nautilus_schema::ir::BasicIndexType::BTree),
         predicate: None,
@@ -874,6 +876,7 @@ model Embedding {
         indexes: vec![LiveIndex {
             name: "idx_Embedding_embedding".to_string(),
             columns: vec!["embedding".to_string()],
+            orders: Vec::new(),
             unique: false,
             kind: LiveIndexKind::Pgvector(nautilus_schema::ir::PgvectorIndex {
                 method: nautilus_schema::ir::PgvectorMethod::Hnsw,
@@ -910,6 +913,7 @@ fn no_false_positive_when_method_is_default_btree() {
     let live = common::make_live_schema(vec![base_user_table(vec![LiveIndex {
         name: "idx_User_id".to_string(),
         columns: vec!["id".to_string()],
+        orders: Vec::new(),
         unique: false,
         kind: LiveIndexKind::Basic(nautilus_schema::ir::BasicIndexType::BTree),
         predicate: None,
@@ -931,6 +935,7 @@ fn dropped_index_carries_live_physical_name() {
     let live = common::make_live_schema(vec![base_user_table(vec![LiveIndex {
         name: "custom_legacy_idx".to_string(),
         columns: vec!["id".to_string()],
+        orders: Vec::new(),
         unique: false,
         kind: LiveIndexKind::Unknown(None),
         predicate: None,
@@ -980,6 +985,7 @@ fn unique_constraint_name_mismatch_does_not_trigger_index_churn() {
         indexes: vec![LiveIndex {
             name: "users_email_key".to_string(),
             columns: vec!["email".to_string()],
+            orders: Vec::new(),
             unique: true,
             kind: LiveIndexKind::Basic(nautilus_schema::ir::BasicIndexType::BTree),
             predicate: None,
@@ -1025,6 +1031,7 @@ fn message_index(name: &str, columns: &[&str], unique: bool) -> LiveIndex {
     LiveIndex {
         name: name.to_string(),
         columns: columns.iter().map(|c| c.to_string()).collect(),
+        orders: Vec::new(),
         unique,
         kind: LiveIndexKind::Basic(nautilus_schema::ir::BasicIndexType::BTree),
         predicate: None,
@@ -1529,6 +1536,7 @@ model Post {
                 LiveIndex {
                     name: "authorId".to_string(),
                     columns: vec!["authorId".to_string()],
+                    orders: Vec::new(),
                     unique: false,
                     kind: LiveIndexKind::Basic(nautilus_schema::ir::BasicIndexType::BTree),
                     predicate: None,
@@ -1536,6 +1544,7 @@ model Post {
                 LiveIndex {
                     name: "unrelated_index".to_string(),
                     columns: vec!["id".to_string()],
+                    orders: Vec::new(),
                     unique: false,
                     kind: LiveIndexKind::Basic(nautilus_schema::ir::BasicIndexType::BTree),
                     predicate: None,
@@ -2441,6 +2450,7 @@ fn partial_index_matching_live_predicate_is_not_rewritten() {
     let live = common::make_live_schema(vec![partial_task_table(vec![LiveIndex {
         name: "idx_Task_done".to_string(),
         columns: vec!["done".to_string()],
+        orders: Vec::new(),
         unique: false,
         kind: LiveIndexKind::Basic(nautilus_schema::ir::BasicIndexType::BTree),
         predicate: Some("done = false".to_string()),
@@ -2464,6 +2474,7 @@ fn widening_a_partial_index_to_a_full_index_is_a_drop_and_add() {
     let live = common::make_live_schema(vec![partial_task_table(vec![LiveIndex {
         name: "idx_Task_done".to_string(),
         columns: vec!["done".to_string()],
+        orders: Vec::new(),
         unique: false,
         kind: LiveIndexKind::Basic(nautilus_schema::ir::BasicIndexType::BTree),
         predicate: Some("done = FALSE".to_string()),
@@ -2541,6 +2552,7 @@ fn index_over_an_ignored_column_is_left_alone() {
         common::make_live_schema(vec![device_table_with_unmanaged_column(vec![LiveIndex {
             name: "idx_Device_uptime".to_string(),
             columns: vec!["uptime".to_string()],
+            orders: Vec::new(),
             unique: false,
             kind: LiveIndexKind::Basic(nautilus_schema::ir::BasicIndexType::BTree),
             predicate: None,

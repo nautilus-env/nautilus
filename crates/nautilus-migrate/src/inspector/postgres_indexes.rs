@@ -3,21 +3,22 @@
 
 use crate::live::{LiveIndex, LiveIndexKind};
 use nautilus_schema::ir::{
-    BasicIndexType, PgvectorIndex, PgvectorIndexOptions, PgvectorMethod, PgvectorOpClass,
+    BasicIndexType, IndexColumnOrder, NullsOrder, PgvectorIndex, PgvectorIndexOptions,
+    PgvectorMethod, PgvectorOpClass, SortOrder,
 };
 
-/// Intermediate row aggregator: `(index_name, is_unique, method, columns,
-/// opclass, with_options, predicate)`. One entry per logical index, accumulated
-/// as the `pg_indexes` rows are folded by index name.
-type PgIndexAccum = (
-    String,
-    bool,
-    String,
-    Vec<String>,
-    Option<String>,
-    Vec<(String, String)>,
-    Option<String>,
-);
+/// One logical index, accumulated as the `pg_indexes` rows (one per column)
+/// are folded by index name.
+struct PgIndexAccum {
+    name: String,
+    unique: bool,
+    method: String,
+    columns: Vec<String>,
+    orders: Vec<IndexColumnOrder>,
+    opclass: Option<String>,
+    with_options: Vec<(String, String)>,
+    predicate: Option<String>,
+}
 
 /// Groups raw `pg_indexes` rows (one per index/column) into [`LiveIndex`]
 /// entries, parsing the access method into a typed [`LiveIndexKind`].
@@ -39,39 +40,55 @@ pub(crate) fn group_pg_indexes(rows: Vec<sqlx::postgres::PgRow>) -> Vec<LiveInde
             .ok()
             .flatten()
             .map(|raw| crate::normalize::predicates::normalize_pg_check_expr(&raw));
+        let descending: bool = row.try_get("is_descending").unwrap_or(false);
+        let nulls_first: bool = row.try_get("nulls_first").unwrap_or(false);
+        let order = IndexColumnOrder::new(
+            if descending {
+                SortOrder::Desc
+            } else {
+                SortOrder::Asc
+            },
+            Some(if nulls_first {
+                NullsOrder::First
+            } else {
+                NullsOrder::Last
+            }),
+        );
 
-        if let Some(entry) = ordered
-            .iter_mut()
-            .find(|(name, _, _, _, _, _, _)| name == &index_name)
-        {
-            entry.3.push(column_name);
-            if entry.4.is_none() {
-                entry.4 = row_opclass;
+        if let Some(entry) = ordered.iter_mut().find(|entry| entry.name == index_name) {
+            entry.columns.push(column_name);
+            entry.orders.push(order);
+            if entry.opclass.is_none() {
+                entry.opclass = row_opclass;
             }
         } else {
-            ordered.push((
-                index_name,
-                is_unique,
-                index_method,
-                vec![column_name],
-                row_opclass,
+            ordered.push(PgIndexAccum {
+                name: index_name,
+                unique: is_unique,
+                method: index_method,
+                columns: vec![column_name],
+                orders: vec![order],
+                opclass: row_opclass,
                 with_options,
                 predicate,
-            ));
+            });
         }
     }
 
     ordered
         .into_iter()
-        .map(
-            |(name, unique, method, cols, opclass, with_options, predicate)| LiveIndex {
-                name,
-                columns: cols,
-                unique,
-                kind: parse_live_index_kind(&method, opclass.as_deref(), &with_options),
-                predicate,
-            },
-        )
+        .map(|index| LiveIndex {
+            kind: parse_live_index_kind(
+                &index.method,
+                index.opclass.as_deref(),
+                &index.with_options,
+            ),
+            name: index.name,
+            columns: index.columns,
+            orders: index.orders,
+            unique: index.unique,
+            predicate: index.predicate,
+        })
         .collect()
 }
 

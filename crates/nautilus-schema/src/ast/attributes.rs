@@ -104,6 +104,101 @@ impl fmt::Display for ReferentialAction {
     }
 }
 
+/// Key direction of an indexed column: `sort:` in `@@index([field(sort: Desc)])`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum SortOrder {
+    /// Ascending, the default.
+    #[default]
+    Asc,
+    /// Descending.
+    Desc,
+}
+
+impl SortOrder {
+    /// The spelling the schema language uses.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SortOrder::Asc => "Asc",
+            SortOrder::Desc => "Desc",
+        }
+    }
+}
+
+impl fmt::Display for SortOrder {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// Where NULLs sort in an indexed column: `nulls:` in
+/// `@@index([field(nulls: Last)])`. PostgreSQL only.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum NullsOrder {
+    /// `NULLS FIRST`.
+    First,
+    /// `NULLS LAST`.
+    Last,
+}
+
+impl NullsOrder {
+    /// The spelling the schema language uses.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            NullsOrder::First => "First",
+            NullsOrder::Last => "Last",
+        }
+    }
+}
+
+impl fmt::Display for NullsOrder {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// The `(sort: …, nulls: …)` arguments written after one field of `@@index`,
+/// as written: an argument left out stays `None`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct IndexFieldOrder {
+    /// `sort:` argument.
+    pub sort: Option<SortOrder>,
+    /// `nulls:` argument.
+    pub nulls: Option<NullsOrder>,
+    /// Span of the parenthesised arguments; `None` for a bare field.
+    pub span: Option<Span>,
+}
+
+impl fmt::Display for IndexFieldOrder {
+    /// Renders `(sort: Desc, nulls: Last)`, or nothing for a bare field.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut args = Vec::new();
+        if let Some(sort) = self.sort {
+            args.push(format!("sort: {sort}"));
+        }
+        if let Some(nulls) = self.nulls {
+            args.push(format!("nulls: {nulls}"));
+        }
+        if args.is_empty() {
+            return Ok(());
+        }
+        write!(f, "({})", args.join(", "))
+    }
+}
+
+/// Renders the field list of `@@index`, each field followed by its order:
+/// `createdAt(sort: Desc), id`.
+pub fn format_index_fields(fields: &[Ident], orders: &[IndexFieldOrder]) -> String {
+    fields
+        .iter()
+        .enumerate()
+        .map(|(i, field)| match orders.get(i) {
+            Some(order) => format!("{}{order}", field.value),
+            None => field.value.clone(),
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 /// A model-level attribute (@@map, @@id, etc.).
 #[derive(Debug, Clone, PartialEq)]
 pub enum ModelAttribute {
@@ -113,10 +208,13 @@ pub enum ModelAttribute {
     Id(Vec<Ident>),
     /// @@unique([field1, field2]) composite unique constraint.
     Unique(Vec<Ident>),
-    /// @@index([field1, field2], type: Hash, opclass: vector_l2_ops, m: 16, ef_construction: 64, name: "idx_name", map: "db_idx", where: active = true) index.
+    /// @@index([field1, field2(sort: Desc)], type: Hash, opclass: vector_l2_ops, m: 16, ef_construction: 64, name: "idx_name", map: "db_idx", where: active = true) index.
     Index {
         /// Fields that form the index key.
         fields: Vec<Ident>,
+        /// The `(sort: …, nulls: …)` written after each entry of `fields`, at
+        /// the same position; a bare field has [`IndexFieldOrder::default`].
+        orders: Vec<IndexFieldOrder>,
         /// Optional index type (`type:` argument). `None` -> let the DBMS choose.
         index_type: Option<Ident>,
         /// Optional pgvector operator class (`opclass:` argument).

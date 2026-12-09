@@ -310,6 +310,7 @@ fn build_join_model(
         unique_constraints: Vec::new(),
         indexes: vec![IndexIr {
             fields: vec![JOIN_COLUMN_B.to_string()],
+            orders: Vec::new(),
             kind: IndexKind::Default,
             name: None,
             map: Some(format!("{}_{}_index", table, JOIN_COLUMN_B)),

@@ -497,6 +497,7 @@ fn serialises_indexes() {
             LiveIndex {
                 name: "idx_users_email".to_string(),
                 columns: vec!["email".to_string()],
+                orders: Vec::new(),
                 unique: true,
                 kind: LiveIndexKind::Unknown(None),
                 predicate: None,
@@ -504,6 +505,7 @@ fn serialises_indexes() {
             LiveIndex {
                 name: "idx_users_name".to_string(),
                 columns: vec!["name".to_string()],
+                orders: Vec::new(),
                 unique: false,
                 kind: LiveIndexKind::Unknown(None),
                 predicate: None,
@@ -551,6 +553,7 @@ fn serialises_index_type_and_map() {
         indexes: vec![LiveIndex {
             name: "idx_users_created".to_string(),
             columns: vec!["created_at".to_string()],
+            orders: Vec::new(),
             unique: false,
             kind: LiveIndexKind::Basic(BasicIndexType::Brin),
             predicate: None,
@@ -596,6 +599,7 @@ fn serialises_pgvector_index_options() {
         indexes: vec![LiveIndex {
             name: "idx_embeddings_embedding".to_string(),
             columns: vec!["embedding".to_string()],
+            orders: Vec::new(),
             unique: false,
             kind: LiveIndexKind::Pgvector(PgvectorIndex {
                 method: PgvectorMethod::Hnsw,
@@ -1238,6 +1242,7 @@ fn serialises_one_to_one_back_reference_as_optional_scalar() {
             indexes: vec![LiveIndex {
                 name: "idx_profiles_user_id".to_string(),
                 columns: vec!["user_id".to_string()],
+                orders: Vec::new(),
                 unique: true,
                 kind: LiveIndexKind::Basic(BasicIndexType::BTree),
                 predicate: None,
@@ -1387,6 +1392,7 @@ fn serialises_ambiguous_relations_with_explicit_names() {
             indexes: vec![LiveIndex {
                 name: "idx_App_current_version_id".to_string(),
                 columns: vec!["current_version_id".to_string()],
+                orders: Vec::new(),
                 unique: true,
                 kind: LiveIndexKind::Basic(BasicIndexType::BTree),
                 predicate: None,
@@ -1924,6 +1930,7 @@ fn serialises_partial_index_predicate_with_logical_field_names() {
         indexes: vec![LiveIndex {
             name: "idx_tasks_is_done".to_string(),
             columns: vec!["is_done".to_string()],
+            orders: Vec::new(),
             unique: false,
             kind: LiveIndexKind::Basic(BasicIndexType::BTree),
             predicate: Some("is_done = false".to_string()),
@@ -1986,6 +1993,7 @@ fn pull_preserves_keyless_tables_and_their_foreign_keys() {
             indexes: vec![LiveIndex {
                 name: "legacy_code_key".to_string(),
                 columns: vec!["code".to_string()],
+                orders: Vec::new(),
                 unique: true,
                 kind: LiveIndexKind::Basic(BasicIndexType::BTree),
                 predicate: None,
@@ -2126,6 +2134,7 @@ fn pull_marks_an_unmodellable_nullable_column_ignored() {
         indexes: vec![LiveIndex {
             name: "idx_device_uptime".to_string(),
             columns: vec!["uptime".to_string()],
+            orders: Vec::new(),
             unique: false,
             kind: LiveIndexKind::Basic(BasicIndexType::BTree),
             predicate: None,

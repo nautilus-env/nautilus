@@ -145,20 +145,45 @@ pub(super) fn create_index_sql_from_live(
     index: &LiveIndex,
     provider: DatabaseProvider,
 ) -> String {
+    index_sql_from_live(table_name, index, provider, false)
+}
+
+/// MySQL: put `index` back in place of the index that took its name.
+pub(super) fn replace_index_sql_from_live(
+    table_name: &TableName,
+    index: &LiveIndex,
+    provider: DatabaseProvider,
+) -> String {
+    index_sql_from_live(table_name, index, provider, true)
+}
+
+fn index_sql_from_live(
+    table_name: &TableName,
+    index: &LiveIndex,
+    provider: DatabaseProvider,
+    replace: bool,
+) -> String {
     let kind = index.kind.to_index_kind();
     let predicate = index
         .predicate
         .as_deref()
         .map(|expr| schema_bool_expr_to_sql(expr, provider));
-    ProviderStrategy::new(provider).create_index_sql(CreateIndex {
+    let create = CreateIndex {
         table: table_name,
         name: &index.name,
         columns: &index.columns,
+        orders: &index.orders,
         unique: index.unique,
         kind: &kind,
         if_not_exists: true,
         predicate: predicate.as_deref(),
-    })
+    };
+    let strategy = ProviderStrategy::new(provider);
+    if replace {
+        strategy.replace_index_sql(create)
+    } else {
+        strategy.create_index_sql(create)
+    }
 }
 
 #[cfg(test)]
@@ -212,6 +237,7 @@ mod tests {
                 LiveIndex {
                     name: "email_hash_idx".to_string(),
                     columns: vec!["email".to_string()],
+                    orders: Vec::new(),
                     unique: false,
                     kind: crate::live::LiveIndexKind::Basic(
                         nautilus_schema::ir::BasicIndexType::Hash,
@@ -247,6 +273,7 @@ mod tests {
                 LiveIndex {
                     name: "body_search".to_string(),
                     columns: vec!["body".to_string()],
+                    orders: Vec::new(),
                     unique: false,
                     kind: crate::live::LiveIndexKind::Basic(
                         nautilus_schema::ir::BasicIndexType::FullText,
@@ -281,6 +308,7 @@ mod tests {
             LiveIndex {
                 name: "amount_idx".into(),
                 columns: vec!["net amount".into()],
+                orders: Vec::new(),
                 unique: false,
                 kind: crate::live::LiveIndexKind::Basic(nautilus_schema::ir::BasicIndexType::BTree),
                 predicate: None,

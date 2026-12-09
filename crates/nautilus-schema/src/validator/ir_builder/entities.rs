@@ -210,6 +210,7 @@ impl SchemaValidator<'_> {
         for attr in &model.attributes {
             if let ModelAttribute::Index {
                 fields,
+                orders,
                 index_type,
                 opclass,
                 m,
@@ -245,6 +246,12 @@ impl SchemaValidator<'_> {
 
                 indexes.push(IndexIr {
                     fields: fields.iter().map(|f| f.value.clone()).collect(),
+                    orders: (0..fields.len())
+                        .map(|i| {
+                            let order = orders.get(i).copied().unwrap_or_default();
+                            IndexColumnOrder::new(order.sort.unwrap_or_default(), order.nulls)
+                        })
+                        .collect(),
                     kind,
                     name: name.clone(),
                     map: map.clone(),

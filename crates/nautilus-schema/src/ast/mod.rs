@@ -22,7 +22,10 @@ mod types;
 
 use crate::span::Span;
 
-pub use attributes::{FieldAttribute, ModelAttribute, ReferentialAction};
+pub use attributes::{
+    FieldAttribute, IndexFieldOrder, ModelAttribute, NullsOrder, ReferentialAction, SortOrder,
+    format_index_fields,
+};
 pub use config::{ConfigField, DatasourceDecl, GeneratorDecl, ImportDecl};
 pub use expr::{Expr, Ident, Literal};
 pub use model::{EnumDecl, EnumVariant, FieldDecl, FieldModifier, ModelDecl, TypeDecl};

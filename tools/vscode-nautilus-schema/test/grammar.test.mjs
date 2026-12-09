@@ -182,6 +182,18 @@ test("@computed reads function calls, concatenation and the storage kind", () =>
   expectScope(tokens, "Stored", "constant.language.nautilus");
 });
 
+test("the key order of an @@index field", () => {
+  const tokens = tokenize("  @@index([authorId, createdAt(sort: Desc, nulls: Last), id(sort: Asc)])");
+  expectScope(tokens, "authorId", "variable.other.property.nautilus");
+  expectScope(tokens, "createdAt", "variable.other.property.nautilus");
+  expectScope(tokens, "sort", "variable.parameter.nautilus");
+  expectScope(tokens, "Desc", "constant.language.nautilus");
+  expectScope(tokens, "nulls", "variable.parameter.nautilus");
+  expectScope(tokens, "Last", "constant.language.nautilus");
+  expectScope(tokens, "id", "variable.other.property.nautilus");
+  expectScope(tokens, "Asc", "constant.language.nautilus");
+});
+
 test("the where: predicate of a partial index ends at the next argument", () => {
   const tokens = tokenize('  @@index([email], where: deleted_at = NULL AND active, map: "live_email")');
   expectScope(tokens, "where", "variable.parameter.nautilus");

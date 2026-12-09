@@ -283,6 +283,7 @@ impl SchemaValidator<'_> {
                 self.validate_indexed_field(model, &field.name, "@unique", provider);
             }
         }
+        let mut index_names = Vec::new();
         for attr in &model.attributes {
             if let ModelAttribute::Unique(fields) = attr {
                 for field in fields {
@@ -291,6 +292,8 @@ impl SchemaValidator<'_> {
             }
             if let ModelAttribute::Index {
                 fields,
+                orders,
+                map,
                 index_type,
                 opclass,
                 m,
@@ -329,6 +332,17 @@ impl SchemaValidator<'_> {
                 for diag in diagnostics {
                     self.errors.push_back(diag);
                 }
+                self.errors.extend(super::index::validate_index_orders(
+                    orders,
+                    index_type.as_ref(),
+                    provider,
+                ));
+                index_names.push(super::index::IndexNameKey {
+                    fields,
+                    orders,
+                    has_map: map.is_some(),
+                    span: *span,
+                });
 
                 if let Some(expr) = predicate {
                     let scalar_field_names = self.scalar_field_names(model);
@@ -344,6 +358,11 @@ impl SchemaValidator<'_> {
                 }
             }
         }
+        self.errors
+            .extend(super::index::validate_index_name_collisions(
+                &index_names,
+                &model.name.value,
+            ));
     }
 
     fn validate_indexed_field(

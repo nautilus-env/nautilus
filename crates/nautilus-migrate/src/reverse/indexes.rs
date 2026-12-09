@@ -1,5 +1,5 @@
 use super::ChangeReverser;
-use super::snapshot::create_index_sql_from_live;
+use super::snapshot::{create_index_sql_from_live, replace_index_sql_from_live};
 use crate::ddl::DatabaseProvider;
 use crate::plan::ReversalPlan;
 use crate::provider::CreateIndex;
@@ -12,11 +12,22 @@ impl ChangeReverser<'_> {
         &self,
         table: &TableName,
         columns: &[String],
+        unique: bool,
         index_name: Option<&str>,
     ) -> ReversalPlan {
         let index_name = index_name
             .map(|name| name.to_string())
             .unwrap_or_else(|| default_index_name(self.provider, &table.name, columns));
+        if self.provider == DatabaseProvider::Mysql
+            && !unique
+            && let Some(replaced) = self.live.tables.get(table).and_then(|live| {
+                live.indexes
+                    .iter()
+                    .find(|index| !index.unique && index.name == index_name)
+            })
+        {
+            return vec![replace_index_sql_from_live(table, replaced, self.provider)].into();
+        }
         vec![self.strategy.drop_index_sql(table, &index_name)].into()
     }
 
@@ -74,6 +85,7 @@ impl ChangeReverser<'_> {
             table,
             name: index_name,
             columns,
+            orders: &[],
             unique,
             kind: &IndexKind::Default,
             if_not_exists: true,

@@ -1,9 +1,10 @@
 //! Compound indexes against a live database: an index added to an existing
 //! table keeps its declared column order, `db status` tells `(a, b)` from
 //! `(b, a)`, and a reordered declaration is recreated under the same name and
-//! restored in its previous order by the rollback. A compound primary key
-//! whose live order differs from its `@@id` is rebuilt in the declared order,
-//! keeping its rows, and the rollback restores the live order.
+//! restored in its previous order by the rollback. The same holds for the
+//! direction of a column, `@@index([threadId(sort: Desc)])`. A compound
+//! primary key whose live order differs from its `@@id` is rebuilt in the
+//! declared order, keeping its rows, and the rollback restores the live order.
 
 mod common;
 
@@ -13,7 +14,7 @@ use nautilus_migrate::{
     ApplyPlan, Change, DatabaseProvider, DdlGenerator, DiffApplier, Migration, MigrationFileStore,
     SchemaDiff, SchemaInspector,
 };
-use nautilus_schema::ir::SchemaIr;
+use nautilus_schema::ir::{IndexColumnOrder, NullsOrder, SchemaIr, SortOrder};
 use sqlx::{AnyPool, Row};
 
 fn postgres_url() -> String {
@@ -257,11 +258,7 @@ async fn compound_index_keeps_its_declared_order(
         );
 
         let changes = SchemaDiff::compute(&added, &id_first, provider);
-        assert_eq!(
-            changes.len(),
-            2,
-            "a reordered index must be dropped and added again, got {changes:?}"
-        );
+        assert_replaced(&changes, &name, provider);
         let reorder = sandbox
             .migrate("reorder_index", &id_first, &added, &changes)
             .await?;
@@ -304,6 +301,243 @@ async fn postgres_compound_index_keeps_its_declared_order() -> Result<(), Box<dy
 #[ignore = "requires a running MySQL instance (run `docker-compose up -d` first)"]
 async fn mysql_compound_index_keeps_its_declared_order() -> Result<(), Box<dyn std::error::Error>> {
     compound_index_keeps_its_declared_order(DatabaseProvider::Mysql).await
+}
+
+/// `changes` replace the index `name` under the same name: a drop and an add,
+/// or on MySQL one add that the applier turns into a single `ALTER TABLE`.
+fn assert_replaced(changes: &[Change], name: &str, provider: DatabaseProvider) {
+    let added = changes.iter().any(|change| {
+        matches!(change, Change::IndexAdded { index_name: Some(added), .. } if added == name)
+    });
+    let dropped = changes.iter().any(
+        |change| matches!(change, Change::IndexDropped { index_name, .. } if index_name == name),
+    );
+    let expected = if provider == DatabaseProvider::Mysql {
+        1
+    } else {
+        2
+    };
+    assert!(
+        added && dropped == (provider != DatabaseProvider::Mysql) && changes.len() == expected,
+        "expected {name} to be replaced, got {changes:?}"
+    );
+}
+
+fn reply_schema(table: &str, index: &str) -> Result<SchemaIr, Box<dyn std::error::Error>> {
+    Ok(common::parse(&format!(
+        r#"model Reply {{
+  id       Int     @id
+  parentId Int?    @map("parent_id")
+  parent   Reply?  @relation("thread", fields: [parentId], references: [id])
+  replies  Reply[] @relation("thread")
+  {index}
+  @@map("{table}")
+}}"#
+    ))?)
+}
+
+/// MySQL refuses to drop the only index a foreign key can use, so a new
+/// direction for it has to replace it in one statement.
+async fn index_serving_a_foreign_key_changes_direction(
+    provider: DatabaseProvider,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let Some(sandbox) = Sandbox::open(provider, "replies").await else {
+        if provider == DatabaseProvider::Sqlite {
+            return Err("cannot open a SQLite file database".into());
+        }
+        return skip_missing_prerequisite(&format!("cannot connect to {provider:?}"));
+    };
+
+    let result = async {
+        let table = sandbox.table.as_str();
+        let name = format!("idx_{table}_id_parent_id");
+        let parent_desc = reply_schema(table, "@@index([parentId(sort: Desc), id])")?;
+        let id_desc = reply_schema(table, "@@index([parentId, id(sort: Desc)])")?;
+
+        let ddl = DdlGenerator::new(provider);
+        sandbox
+            .execute(&ddl.generate_create_tables(&id_desc)?)
+            .await?;
+        let live = sandbox.inspect().await?;
+        assert_eq!(index_orders(&live, table, &name)[1].sort, SortOrder::Desc);
+        let drift = SchemaDiff::compute(&live, &id_desc, provider);
+        assert!(
+            drift.is_empty(),
+            "expected no change after create, got {drift:?}"
+        );
+
+        let changes = SchemaDiff::compute(&live, &parent_desc, provider);
+        assert_replaced(&changes, &name, provider);
+        let flip = sandbox
+            .migrate("flip_fk_index", &parent_desc, &live, &changes)
+            .await?;
+        let flipped = sandbox.inspect().await?;
+        assert_eq!(
+            index_orders(&flipped, table, &name)[0].sort,
+            SortOrder::Desc
+        );
+        let drift = SchemaDiff::compute(&flipped, &parent_desc, provider);
+        assert!(
+            drift.is_empty(),
+            "expected no change after the flip, got {drift:?}"
+        );
+
+        sandbox.execute(&flip.down_sql).await?;
+        let restored = sandbox.inspect().await?;
+        let drift = SchemaDiff::compute(&restored, &id_desc, provider);
+        assert!(drift.is_empty(), "schema drift after rollback: {drift:?}");
+        Ok::<(), Box<dyn std::error::Error>>(())
+    }
+    .await;
+
+    sandbox.close().await;
+    result
+}
+
+#[tokio::test]
+async fn sqlite_index_serving_a_foreign_key_changes_direction()
+-> Result<(), Box<dyn std::error::Error>> {
+    index_serving_a_foreign_key_changes_direction(DatabaseProvider::Sqlite).await
+}
+
+#[tokio::test]
+#[ignore = "requires a running PostgreSQL instance (run `docker-compose up -d` first)"]
+async fn postgres_index_serving_a_foreign_key_changes_direction()
+-> Result<(), Box<dyn std::error::Error>> {
+    index_serving_a_foreign_key_changes_direction(DatabaseProvider::Postgres).await
+}
+
+#[tokio::test]
+#[ignore = "requires a running MySQL instance (run `docker-compose up -d` first)"]
+async fn mysql_index_serving_a_foreign_key_changes_direction()
+-> Result<(), Box<dyn std::error::Error>> {
+    index_serving_a_foreign_key_changes_direction(DatabaseProvider::Mysql).await
+}
+
+/// The key order of each column of the index named `name`, as the database
+/// reports it.
+fn index_orders(live: &LiveSchema, table: &str, name: &str) -> Vec<IndexColumnOrder> {
+    live.tables
+        .get(&TableName::new(table))
+        .and_then(|t| t.indexes.iter().find(|i| i.name == name))
+        .map(|i| {
+            (0..i.columns.len())
+                .map(|n| IndexColumnOrder::at(&i.orders, n))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+async fn index_keeps_its_declared_direction(
+    provider: DatabaseProvider,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let Some(sandbox) = Sandbox::open(provider, "threads").await else {
+        if provider == DatabaseProvider::Sqlite {
+            return Err("cannot open a SQLite file database".into());
+        }
+        return skip_missing_prerequisite(&format!("cannot connect to {provider:?}"));
+    };
+
+    let result = async {
+        let table = sandbox.table.as_str();
+        let name = format!("idx_{table}_id_thread_id");
+        let (written, expected) = if provider == DatabaseProvider::Postgres {
+            (
+                "@@index([id, threadId(sort: Desc, nulls: Last)])",
+                IndexColumnOrder {
+                    sort: SortOrder::Desc,
+                    nulls: Some(NullsOrder::Last),
+                },
+            )
+        } else {
+            (
+                "@@index([id, threadId(sort: Desc)])",
+                IndexColumnOrder {
+                    sort: SortOrder::Desc,
+                    nulls: None,
+                },
+            )
+        };
+        let base = message_schema(table, "")?;
+        let descending = message_schema(table, written)?;
+        let ascending = message_schema(table, "@@index([id, threadId])")?;
+
+        let ddl = DdlGenerator::new(provider);
+        sandbox.execute(&ddl.generate_create_tables(&base)?).await?;
+        let live = sandbox.inspect().await?;
+        let changes = SchemaDiff::compute(&live, &descending, provider);
+        sandbox
+            .migrate("add_index", &descending, &live, &changes)
+            .await?;
+
+        let added = sandbox.inspect().await?;
+        assert_eq!(
+            index_orders(&added, table, &name),
+            [IndexColumnOrder::default(), expected]
+        );
+        let drift = SchemaDiff::compute(&added, &descending, provider);
+        assert!(
+            drift.is_empty(),
+            "expected no change after apply, got {drift:?}"
+        );
+
+        let changes = SchemaDiff::compute(&added, &ascending, provider);
+        assert_replaced(&changes, &name, provider);
+        assert!(
+            changes.iter().any(|change| matches!(
+                change,
+                Change::IndexAdded { orders, .. } if orders.iter().all(IndexColumnOrder::is_default)
+            )),
+            "{changes:?}"
+        );
+        let flip = sandbox
+            .migrate("flip_index", &ascending, &added, &changes)
+            .await?;
+
+        let flipped = sandbox.inspect().await?;
+        assert_eq!(
+            index_orders(&flipped, table, &name),
+            [IndexColumnOrder::default(); 2]
+        );
+        let drift = SchemaDiff::compute(&flipped, &ascending, provider);
+        assert!(
+            drift.is_empty(),
+            "expected no change after the flip, got {drift:?}"
+        );
+        let drift = SchemaDiff::compute(&flipped, &descending, provider);
+        assert_replaced(&drift, &name, provider);
+
+        sandbox.execute(&flip.down_sql).await?;
+        let restored = sandbox.inspect().await?;
+        assert_eq!(
+            index_orders(&restored, table, &name),
+            [IndexColumnOrder::default(), expected]
+        );
+        let drift = SchemaDiff::compute(&restored, &descending, provider);
+        assert!(drift.is_empty(), "schema drift after rollback: {drift:?}");
+        Ok::<(), Box<dyn std::error::Error>>(())
+    }
+    .await;
+
+    sandbox.close().await;
+    result
+}
+
+#[tokio::test]
+async fn sqlite_index_keeps_its_declared_direction() -> Result<(), Box<dyn std::error::Error>> {
+    index_keeps_its_declared_direction(DatabaseProvider::Sqlite).await
+}
+
+#[tokio::test]
+#[ignore = "requires a running PostgreSQL instance (run `docker-compose up -d` first)"]
+async fn postgres_index_keeps_its_declared_direction() -> Result<(), Box<dyn std::error::Error>> {
+    index_keeps_its_declared_direction(DatabaseProvider::Postgres).await
+}
+
+#[tokio::test]
+#[ignore = "requires a running MySQL instance (run `docker-compose up -d` first)"]
+async fn mysql_index_keeps_its_declared_direction() -> Result<(), Box<dyn std::error::Error>> {
+    index_keeps_its_declared_direction(DatabaseProvider::Mysql).await
 }
 
 fn order_line_schema(table: &str, id: &str) -> Result<SchemaIr, Box<dyn std::error::Error>> {

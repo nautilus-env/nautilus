@@ -38,6 +38,37 @@
   `is_external`. `SchemaIr::without_ignored` also drops external models and the
   relation fields that point at them.
 
+- **Index key direction.** A field of `@@index` may carry its order:
+  `@@index([userId, createdAt(sort: Desc)])`, and on PostgreSQL
+  `nulls: First|Last`. `db push` and `migrate` create the index with `DESC` and
+  `NULLS FIRST|LAST`, the diff compares the direction of each column, and
+  `db pull` writes it (`nulls:` only when it differs from the default for the
+  direction: last when ascending, first when descending). Only B-tree indexes
+  take an order, `nulls:` is rejected on MySQL and SQLite, and two `@@index` on
+  the same fields that differ only in order need `map:` on one of them, because
+  the generated name does not include the order. `@@unique` and `@@id` take no
+  order.
+
+  An existing index whose direction differs from its declaration, such as a
+  `DESC` index made by hand under `@@index([createdAt])`, used to count as in
+  sync; `db push` now drops it and creates it ascending. Declare
+  `createdAt(sort: Desc)` to keep it.
+
+  For crates that read the schema: `nautilus_schema::ast::ModelAttribute::Index`
+  has a new field, `orders` (`IndexFieldOrder`), `nautilus_schema::ir::IndexIr`
+  a new field, `orders` (`IndexColumnOrder`), and `SortOrder` and `NullsOrder`
+  are new. In `nautilus-migrate`, `LiveIndex`, `Change::IndexAdded` and
+  `Change::IndexDropped` have a new field, `orders`.
+
+### Changed
+
+- On MySQL, an index replaced by one with the same name (new direction,
+  reordered columns, another type) is now changed with one
+  `ALTER TABLE … DROP INDEX x, ADD INDEX x (…)`, and the plan shows only the
+  addition. When a foreign key needed the old index, the plan used to keep it
+  and the `CREATE INDEX` failed with `Duplicate key name`; MySQL refuses a
+  separate `DROP INDEX` of such an index.
+
 ### Fixed
 
 - `db pull` no longer panics on a foreign key into a table it did not inspect

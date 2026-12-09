@@ -236,6 +236,35 @@ fn index_argument_completions(provider: Option<&str>) -> Vec<CompletionItem> {
     items
 }
 
+/// The arguments of the `(…)` after a field of `@@index([…])`.
+pub(super) fn index_field_argument_completions(provider: Option<&str>) -> Vec<CompletionItem> {
+    let mut items = vec![
+        CompletionItem::new(
+            "sort: Asc",
+            CompletionKind::Keyword,
+            Some("Ascending key order (the default)".to_string()),
+        ),
+        CompletionItem::new(
+            "sort: Desc",
+            CompletionKind::Keyword,
+            Some("Descending key order".to_string()),
+        ),
+    ];
+    if matches!(provider, Some("postgresql") | None) {
+        items.push(CompletionItem::new(
+            "nulls: First",
+            CompletionKind::Keyword,
+            Some("NULLs before every value (PostgreSQL; the default with Desc)".to_string()),
+        ));
+        items.push(CompletionItem::new(
+            "nulls: Last",
+            CompletionKind::Keyword,
+            Some("NULLs after every value (PostgreSQL; the default with Asc)".to_string()),
+        ));
+    }
+    items
+}
+
 pub(super) fn datasource_extension_value_completions(
     tokens: &[Token],
     offset: usize,

@@ -3,6 +3,7 @@
 use super::{AnalysisResult, analyze, catalog, span_contains};
 use crate::ast::{
     ComputedKind, Declaration, FieldAttribute, FieldModifier, FieldType, ModelAttribute, Schema,
+    format_index_fields,
 };
 use crate::span::Span;
 use crate::token::{Token, TokenKind};
@@ -461,6 +462,7 @@ fn model_hover_content(
             }
             ModelAttribute::Index {
                 fields,
+                orders,
                 index_type,
                 opclass,
                 m,
@@ -471,8 +473,7 @@ fn model_hover_content(
                 predicate,
                 ..
             } => {
-                let fs: Vec<&str> = fields.iter().map(|f| f.value.as_str()).collect();
-                let mut parts = vec![format!("[{}]", fs.join(", "))];
+                let mut parts = vec![format!("[{}]", format_index_fields(fields, orders))];
                 if let Some(t) = index_type {
                     parts.push(format!("type: {}", t.value));
                 }

@@ -100,6 +100,7 @@ fn generated_failure_plan(
     changes.push(Change::IndexAdded {
         table: TableName::new(format!("{table}_missing")),
         columns: vec!["id".into()],
+        orders: Vec::new(),
         unique: false,
         kind: nautilus_schema::ir::IndexKind::Default,
         index_name: None,

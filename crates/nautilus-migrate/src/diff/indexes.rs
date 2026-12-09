@@ -3,7 +3,7 @@
 
 use std::collections::HashSet;
 
-use nautilus_schema::ir::{BasicIndexType, IndexKind, ModelIr, SchemaIr};
+use nautilus_schema::ir::{BasicIndexType, IndexColumnOrder, IndexKind, ModelIr, SchemaIr};
 
 use super::DiffAccumulator;
 use crate::change::Change;
@@ -53,19 +53,23 @@ impl DiffAccumulator {
             .map(|i| i.name.as_str())
             .collect();
 
+        let mut added_names = HashSet::new();
         for ti in &target_indexes {
             let existing = live_table.indexes.iter().find(|li| indexes_match(ti, li));
             if existing.is_none() || index_uses_rebuilt_column(ti, &rebuilt_columns) {
+                let index_name = existing
+                    .map_or(&ti.effective_name, |index| &index.name)
+                    .clone();
+                if !ti.unique {
+                    added_names.insert(index_name.clone());
+                }
                 self.changes.push(Change::IndexAdded {
                     table: table_name.clone(),
                     columns: ti.columns.clone(),
+                    orders: ti.orders.clone().unwrap_or_default(),
                     unique: ti.unique,
                     kind: ti.kind.clone(),
-                    index_name: Some(
-                        existing
-                            .map_or(&ti.effective_name, |index| &index.name)
-                            .clone(),
-                    ),
+                    index_name: Some(index_name),
                     predicate: ti.predicate.clone(),
                 });
             }
@@ -73,12 +77,22 @@ impl DiffAccumulator {
 
         if self.provider == DatabaseProvider::Mysql {
             retain_mysql_foreign_key_indexes(live_table, &self.changes, &mut retained);
+            // The added index replaces its namesake in one ALTER TABLE: a
+            // separate DROP INDEX fails while a foreign key needs the index.
+            retained.extend(
+                live_table
+                    .indexes
+                    .iter()
+                    .filter(|li| !li.unique && added_names.contains(&li.name))
+                    .map(|li| li.name.as_str()),
+            );
         }
         for li in &live_table.indexes {
             if !retained.contains(li.name.as_str()) {
                 self.changes.push(Change::IndexDropped {
                     table: table_name.clone(),
                     columns: li.columns.clone(),
+                    orders: li.orders.clone(),
                     unique: li.unique,
                     index_name: li.name.clone(),
                 });
@@ -141,6 +155,9 @@ fn retain_mysql_foreign_key_indexes<'a>(
 struct TargetIndex {
     /// Physical column names in key order, as declared.
     columns: Vec<String>,
+    /// Key order of each column. `None` for a `@@unique`, which declares no
+    /// order and so accepts any.
+    orders: Option<Vec<IndexColumnOrder>>,
     unique: bool,
     kind: IndexKind,
     predicate: Option<String>,
@@ -178,6 +195,7 @@ fn collect_target_indexes(
             .unwrap_or_else(|| secondary_index_name(provider, schema, model, &cols));
         idxs.push(TargetIndex {
             columns: cols,
+            orders: Some(idx.orders.clone()),
             unique: false,
             kind: idx.kind.clone(),
             predicate: idx.predicate.clone(),
@@ -191,6 +209,7 @@ fn collect_target_indexes(
         let ddl_name = default_index_name(provider, &model.db_name, &cols);
         idxs.push(TargetIndex {
             columns: cols,
+            orders: None,
             unique: true,
             kind: IndexKind::Default,
             predicate: None,
@@ -206,9 +225,14 @@ fn collect_target_indexes(
 /// physical index.
 ///
 /// Columns compare in key order: `(a, b)` and `(b, a)` hold the same values
-/// but serve different queries, so a reordered declaration is a new index.
+/// but serve different queries, so a reordered declaration is a new index. The
+/// direction of each column counts the same way.
 fn indexes_match(target: &TargetIndex, live: &LiveIndex) -> bool {
     live.columns == target.columns
+        && target.orders.as_ref().is_none_or(|orders| {
+            (0..target.columns.len())
+                .all(|i| IndexColumnOrder::at(orders, i) == IndexColumnOrder::at(&live.orders, i))
+        })
         && live.unique == target.unique
         && (!target.name_must_match || live.name == target.effective_name)
         && index_kinds_match(&target.kind, &live.kind)

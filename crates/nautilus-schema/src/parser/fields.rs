@@ -323,7 +323,7 @@ impl<'a> Parser<'a> {
                 let start = name.span;
                 self.expect(TokenKind::LParen)?;
                 self.skip_newlines();
-                let fields = self.parse_ident_array()?;
+                let (fields, orders) = self.parse_index_field_array()?;
                 self.skip_newlines();
                 let mut index_type: Option<Ident> = None;
                 let mut opclass: Option<Ident> = None;
@@ -380,6 +380,7 @@ impl<'a> Parser<'a> {
                 let end = self.expect(TokenKind::RParen)?.span;
                 Ok(ModelAttribute::Index {
                     fields,
+                    orders,
                     index_type,
                     opclass,
                     m,
@@ -435,6 +436,101 @@ impl<'a> Parser<'a> {
 
         self.expect(TokenKind::RBracket)?;
         Ok(idents)
+    }
+
+    /// Parses the field list of `@@index`, where each field may carry
+    /// `(sort: Asc|Desc, nulls: First|Last)`.
+    fn parse_index_field_array(&mut self) -> Result<(Vec<Ident>, Vec<IndexFieldOrder>)> {
+        self.expect(TokenKind::LBracket)?;
+        self.skip_newlines();
+        let mut fields = Vec::new();
+        let mut orders = Vec::new();
+
+        while !self.check(TokenKind::RBracket) && !self.is_at_end() {
+            fields.push(self.parse_ident()?);
+            orders.push(if self.check(TokenKind::LParen) {
+                self.parse_index_field_order()?
+            } else {
+                IndexFieldOrder::default()
+            });
+            self.skip_newlines();
+            if self.check(TokenKind::Comma) {
+                self.advance();
+                self.skip_newlines();
+            }
+        }
+
+        self.expect(TokenKind::RBracket)?;
+        Ok((fields, orders))
+    }
+
+    fn parse_index_field_order(&mut self) -> Result<IndexFieldOrder> {
+        let start = self.expect(TokenKind::LParen)?.span;
+        self.skip_newlines();
+        let mut order = IndexFieldOrder::default();
+        loop {
+            let key = self.parse_ident()?;
+            self.skip_newlines();
+            self.expect(TokenKind::Colon)?;
+            self.skip_newlines();
+            let value = self.parse_ident()?;
+            let duplicate = match key.value.as_str() {
+                "sort" => {
+                    let sort = match value.value.as_str() {
+                        "Asc" => SortOrder::Asc,
+                        "Desc" => SortOrder::Desc,
+                        other => {
+                            return Err(SchemaError::Parse(
+                                format!("Unknown sort order '{other}'. Valid options: Asc, Desc"),
+                                value.span,
+                            ));
+                        }
+                    };
+                    order.sort.replace(sort).is_some()
+                }
+                "nulls" => {
+                    let nulls = match value.value.as_str() {
+                        "First" => NullsOrder::First,
+                        "Last" => NullsOrder::Last,
+                        other => {
+                            return Err(SchemaError::Parse(
+                                format!(
+                                    "Unknown nulls order '{other}'. Valid options: First, Last"
+                                ),
+                                value.span,
+                            ));
+                        }
+                    };
+                    order.nulls.replace(nulls).is_some()
+                }
+                other => {
+                    return Err(SchemaError::Parse(
+                        format!(
+                            "Unknown @@index field argument: '{other}'. Valid arguments: sort, nulls"
+                        ),
+                        key.span,
+                    ));
+                }
+            };
+            if duplicate {
+                return Err(SchemaError::Parse(
+                    format!("Duplicate @@index field argument: '{}'", key.value),
+                    key.span,
+                ));
+            }
+            self.skip_newlines();
+            if !self.check(TokenKind::Comma) {
+                break;
+            }
+            self.advance();
+            self.skip_newlines();
+            if self.check(TokenKind::RParen) {
+                break;
+            }
+        }
+        let end = self.expect(TokenKind::RParen)?.span;
+        order.span = Some(start.merge(end));
+        Ok(order)
     }
 
     /// Parses a referential action (Cascade, SetNull, etc.).

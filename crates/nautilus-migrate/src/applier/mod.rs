@@ -111,18 +111,26 @@ impl<'a> DiffApplier<'a> {
             Change::IndexAdded {
                 table,
                 columns,
+                orders,
                 unique,
                 kind,
                 index_name,
                 predicate,
-            } => self.sql_create_index(
-                table,
-                columns,
-                *unique,
-                kind,
-                index_name.as_deref(),
-                predicate.as_deref(),
-            ),
+            } => {
+                let name = index_name.clone().unwrap_or_else(|| {
+                    crate::utils::default_index_name(self.provider, &table.name, columns)
+                });
+                self.sql_create_index(crate::provider::CreateIndex {
+                    table,
+                    name: &name,
+                    columns,
+                    orders,
+                    unique: *unique,
+                    kind,
+                    if_not_exists: true,
+                    predicate: predicate.as_deref(),
+                })
+            }
             Change::IndexDropped {
                 table, index_name, ..
             } => self.sql_drop_index(table, index_name),

@@ -13,7 +13,7 @@ use crate::normalize::types::normalize_mysql_type;
 use crate::provider::DatabaseProvider;
 use crate::utils::is_one_string_literal;
 use nautilus_core::TableName;
-use nautilus_schema::ir::BasicIndexType;
+use nautilus_schema::ir::{BasicIndexType, IndexColumnOrder, SortOrder};
 
 impl SchemaInspector {
     pub(super) async fn inspect_mysql(&self) -> Result<LiveSchema> {
@@ -91,7 +91,8 @@ impl SchemaInspector {
                         CAST(column_name AS CHAR) AS column_name, \
                         non_unique                AS non_unique, \
                         seq_in_index              AS seq_in_index, \
-                        CAST(index_type  AS CHAR) AS index_type \
+                        CAST(index_type  AS CHAR) AS index_type, \
+                        CAST(`collation` AS CHAR) AS sort_order \
                  FROM information_schema.statistics \
                  WHERE table_schema = DATABASE() \
                  ORDER BY table_name, index_name, seq_in_index",
@@ -184,6 +185,17 @@ impl SchemaInspector {
                 let index_type: String = row
                     .try_get("index_type")
                     .map_err(|e| MigrationError::Database(e.to_string()))?;
+                let sort_order: Option<String> = row
+                    .try_get("sort_order")
+                    .map_err(|e| MigrationError::Database(e.to_string()))?;
+                let order = IndexColumnOrder {
+                    sort: if sort_order.as_deref() == Some("D") {
+                        SortOrder::Desc
+                    } else {
+                        SortOrder::Asc
+                    },
+                    nulls: None,
+                };
 
                 if index_name == "PRIMARY" {
                     primary_key.push(col_name);
@@ -194,29 +206,34 @@ impl SchemaInspector {
                     idx_order.push(index_name.clone());
                     idx_map.insert(
                         index_name.clone(),
-                        (non_unique == 0, index_type, Vec::new()),
+                        (non_unique == 0, index_type, Vec::new(), Vec::new()),
                     );
                 }
-                idx_map.get_mut(&index_name).unwrap().2.push(col_name);
+                let entry = idx_map.get_mut(&index_name).unwrap();
+                entry.2.push(col_name);
+                entry.3.push(order);
             }
 
             let indexes: Vec<LiveIndex> = idx_order
                 .into_iter()
                 .filter_map(|name| {
-                    idx_map.remove(&name).map(|(unique, method, columns)| {
-                        let lower = method.to_lowercase();
-                        let kind = match lower.parse::<BasicIndexType>() {
-                            Ok(b) => LiveIndexKind::Basic(b),
-                            Err(_) => LiveIndexKind::Unknown(Some(lower)),
-                        };
-                        LiveIndex {
-                            name,
-                            columns,
-                            unique,
-                            kind,
-                            predicate: None,
-                        }
-                    })
+                    idx_map
+                        .remove(&name)
+                        .map(|(unique, method, columns, orders)| {
+                            let lower = method.to_lowercase();
+                            let kind = match lower.parse::<BasicIndexType>() {
+                                Ok(b) => LiveIndexKind::Basic(b),
+                                Err(_) => LiveIndexKind::Unknown(Some(lower)),
+                            };
+                            LiveIndex {
+                                name,
+                                columns,
+                                orders,
+                                unique,
+                                kind,
+                                predicate: None,
+                            }
+                        })
                 })
                 .collect();
 

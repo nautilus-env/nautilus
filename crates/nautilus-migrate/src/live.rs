@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use nautilus_core::TableName;
 pub use nautilus_schema::ComputedKind;
-use nautilus_schema::ir::{BasicIndexType, IndexKind, PgvectorIndex};
+use nautilus_schema::ir::{BasicIndexType, IndexColumnOrder, IndexKind, PgvectorIndex};
 
 /// The physical table a model owns, qualified by `@@schema("...")` when the
 /// model declares one.
@@ -211,6 +211,9 @@ pub struct LiveIndex {
     pub name: String,
     /// DB column names that make up the index key, in index order.
     pub columns: Vec<String>,
+    /// Key order of each column, at the same position; a missing entry is
+    /// the default order (see [`IndexColumnOrder::at`]).
+    pub orders: Vec<IndexColumnOrder>,
     /// Whether the index enforces uniqueness.
     pub unique: bool,
     /// Resolved access method + extension payload.

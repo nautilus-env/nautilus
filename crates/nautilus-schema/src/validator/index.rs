@@ -6,13 +6,13 @@
 //! The validator uses it to surface errors; the IR builder uses it to
 //! produce the final [`IndexIr::kind`](crate::ir::IndexIr::kind) and ignores the diagnostics.
 
-use crate::ast::{FieldType, Ident};
+use crate::ast::{FieldType, Ident, IndexFieldOrder};
 use crate::bool_expr::BoolExpr;
 use crate::error::SchemaError;
 use crate::ir::DatabaseProvider;
 use crate::ir::{
-    ALL_INDEX_TYPE_NAMES, IndexKind, IndexTypeTag, PgvectorIndex, PgvectorIndexOptions,
-    PgvectorMethod, PgvectorOpClass, parse_index_type_tag,
+    ALL_INDEX_TYPE_NAMES, BasicIndexType, IndexColumnOrder, IndexKind, IndexTypeTag, PgvectorIndex,
+    PgvectorIndexOptions, PgvectorMethod, PgvectorOpClass, parse_index_type_tag,
 };
 use crate::span::Span;
 
@@ -294,5 +294,117 @@ pub(super) fn validate_index_predicate(
         }
     }
 
+    diagnostics
+}
+
+/// Diagnostics for the `(sort:, nulls:)` written after the fields of one
+/// `@@index`.
+///
+/// Only B-tree indexes have a key order: PostgreSQL and MySQL reject `ASC`,
+/// `DESC` and `NULLS` on every other access method. `NULLS FIRST|LAST` exists
+/// only in PostgreSQL index definitions.
+pub(super) fn validate_index_orders(
+    orders: &[IndexFieldOrder],
+    index_type: Option<&Ident>,
+    provider: Option<DatabaseProvider>,
+) -> Vec<SchemaError> {
+    let mut diagnostics = Vec::new();
+    // An unknown `type:` is reported by `build_index_kind`.
+    let ordered_type = index_type.is_none_or(|ident| {
+        matches!(
+            parse_index_type_tag(&ident.value),
+            None | Some(IndexTypeTag::Basic(BasicIndexType::BTree))
+        )
+    });
+
+    for order in orders {
+        let Some(span) = order.span else {
+            continue;
+        };
+        if !ordered_type {
+            diagnostics.push(SchemaError::Validation(
+                format!(
+                    "`sort:` and `nulls:` need a BTree index, but this @@index has `type: {}`",
+                    index_type.map_or("", |ident| ident.value.as_str())
+                ),
+                span,
+            ));
+            continue;
+        }
+        if order.nulls.is_some()
+            && let Some(provider) = provider
+            && provider != DatabaseProvider::Postgres
+        {
+            diagnostics.push(SchemaError::Validation(
+                format!(
+                    "`nulls:` is not supported by provider '{}' (supported by: PostgreSQL)",
+                    provider.as_str()
+                ),
+                span,
+            ));
+        }
+    }
+
+    diagnostics
+}
+
+/// One `@@index` of a model, as [`validate_index_name_collisions`] compares it.
+pub(super) struct IndexNameKey<'a> {
+    pub fields: &'a [Ident],
+    pub orders: &'a [IndexFieldOrder],
+    pub has_map: bool,
+    pub span: Span,
+}
+
+/// Two `@@index` without `map:` over the same fields get the same generated
+/// name, which does not include the key order. When they are different
+/// indexes, the second would never be created; one of them has to be named.
+pub(super) fn validate_index_name_collisions(
+    indexes: &[IndexNameKey<'_>],
+    model_name: &str,
+) -> Vec<SchemaError> {
+    fn field_set<'a>(index: &IndexNameKey<'a>) -> Vec<&'a str> {
+        let mut names: Vec<&str> = index.fields.iter().map(|f| f.value.as_str()).collect();
+        names.sort_unstable();
+        names
+    }
+    fn key<'a>(index: &IndexNameKey<'a>) -> Vec<(&'a str, IndexColumnOrder)> {
+        index
+            .fields
+            .iter()
+            .enumerate()
+            .map(|(i, field)| {
+                let order = index.orders.get(i).copied().unwrap_or_default();
+                (
+                    field.value.as_str(),
+                    IndexColumnOrder::new(order.sort.unwrap_or_default(), order.nulls),
+                )
+            })
+            .collect()
+    }
+    let has_order = |index: &IndexNameKey<'_>| index.orders.iter().any(|o| o.span.is_some());
+
+    let mut diagnostics = Vec::new();
+    for (position, index) in indexes.iter().enumerate() {
+        if index.has_map {
+            continue;
+        }
+        let collides = indexes[..position].iter().any(|earlier| {
+            !earlier.has_map
+                && (has_order(earlier) || has_order(index))
+                && field_set(earlier) == field_set(index)
+                && key(earlier) != key(index)
+        });
+        if collides {
+            diagnostics.push(SchemaError::Validation(
+                format!(
+                    "Two @@index in model '{model_name}' cover the same fields and get the same \
+                     generated name, which does not include `sort:` or `nulls:`; give one of \
+                     them `map:`"
+                ),
+                index.span,
+            ));
+        }
+    }
     diagnostics
 }

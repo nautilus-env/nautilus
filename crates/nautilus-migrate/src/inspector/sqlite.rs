@@ -9,6 +9,7 @@ use crate::normalize::predicates::normalize_sqlite_check_expr;
 use crate::normalize::types::normalize_sqlite_type;
 use nautilus_core::TableName;
 use nautilus_core::ident::quote_ident;
+use nautilus_schema::ir::{IndexColumnOrder, SortOrder};
 
 impl SchemaInspector {
     pub(super) async fn inspect_sqlite(&self) -> Result<LiveSchema> {
@@ -177,7 +178,7 @@ impl SchemaInspector {
                     continue;
                 }
 
-                let index_info_sql = format!("PRAGMA index_info({})", quote_ident(&idx_name, '"'));
+                let index_info_sql = format!("PRAGMA index_xinfo({})", quote_ident(&idx_name, '"'));
                 let idx_info_rows = sqlx::query(sqlx::AssertSqlSafe(index_info_sql.as_str()))
                     .fetch_all(&pool)
                     .await
@@ -185,16 +186,34 @@ impl SchemaInspector {
 
                 let mut idx_cols = Vec::new();
                 for irow in &idx_info_rows {
+                    let key: i64 = irow
+                        .try_get("key")
+                        .map_err(|e| MigrationError::Database(e.to_string()))?;
+                    if key == 0 {
+                        continue;
+                    }
                     let seqno: i64 = irow
                         .try_get("seqno")
                         .map_err(|e| MigrationError::Database(e.to_string()))?;
                     let col: Option<String> = irow
                         .try_get("name")
                         .map_err(|e| MigrationError::Database(e.to_string()))?;
-                    idx_cols.push((seqno, col));
+                    let desc: i64 = irow
+                        .try_get("desc")
+                        .map_err(|e| MigrationError::Database(e.to_string()))?;
+                    let order = IndexColumnOrder {
+                        sort: if desc != 0 {
+                            SortOrder::Desc
+                        } else {
+                            SortOrder::Asc
+                        },
+                        nulls: None,
+                    };
+                    idx_cols.push((seqno, col, order));
                 }
-                idx_cols.sort_by_key(|(seq, _)| *seq);
-                let Some(columns) = idx_cols.into_iter().map(|(_, col)| col).collect() else {
+                idx_cols.sort_by_key(|(seq, ..)| *seq);
+                let orders = idx_cols.iter().map(|(.., order)| *order).collect();
+                let Some(columns) = idx_cols.into_iter().map(|(_, col, _)| col).collect() else {
                     // The schema language cannot declare expression keys.
                     // Leave their SQL in the catalog for the rebuild executor.
                     live.sqlite_expression_indexes
@@ -206,6 +225,7 @@ impl SchemaInspector {
                 indexes.push(LiveIndex {
                     name: idx_name,
                     columns,
+                    orders,
                     unique: unique_val != 0,
                     kind: LiveIndexKind::Unknown(None),
                     predicate,

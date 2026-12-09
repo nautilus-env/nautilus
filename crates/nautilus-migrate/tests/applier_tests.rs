@@ -281,6 +281,7 @@ fn index_added_and_dropped() {
         .sql_for(&Change::IndexAdded {
             table: TableName::new("User".to_string()),
             columns: cols.clone(),
+            orders: Vec::new(),
             unique: true,
             kind: nautilus_schema::ir::IndexKind::Default,
             index_name: None,
@@ -294,6 +295,7 @@ fn index_added_and_dropped() {
         .sql_for(&Change::IndexDropped {
             table: TableName::new("User".to_string()),
             columns: cols,
+            orders: Vec::new(),
             unique: false,
             index_name: "idx_User_email".to_string(),
         })
@@ -437,6 +439,7 @@ fn drop_index_uses_live_physical_name() {
         .sql_for(&Change::IndexDropped {
             table: TableName::new("User".to_string()),
             columns: vec!["email".to_string()],
+            orders: Vec::new(),
             unique: false,
             index_name: "my_custom_idx".to_string(),
         })
@@ -458,6 +461,7 @@ fn drop_index_uses_live_physical_name_mysql() {
         .sql_for(&Change::IndexDropped {
             table: TableName::new("User".to_string()),
             columns: vec!["email".to_string()],
+            orders: Vec::new(),
             unique: false,
             index_name: "my_custom_idx".to_string(),
         })
@@ -479,6 +483,7 @@ fn index_added_with_custom_map_generates_correct_create() {
         .sql_for(&Change::IndexAdded {
             table: TableName::new("User".to_string()),
             columns: vec!["email".to_string()],
+            orders: Vec::new(),
             unique: false,
             kind: nautilus_schema::ir::IndexKind::Default,
             index_name: Some("email_lookup".to_string()),
@@ -504,6 +509,7 @@ fn index_added_with_hash_type_postgres() {
         .sql_for(&Change::IndexAdded {
             table: TableName::new("User".to_string()),
             columns: vec!["email".to_string()],
+            orders: Vec::new(),
             unique: false,
             kind: IndexKind::Basic(BasicIndexType::Hash),
             index_name: Some("email_hash_idx".to_string()),
@@ -531,6 +537,7 @@ fn index_added_with_pgvector_hnsw_options_postgres() {
         .sql_for(&Change::IndexAdded {
             table: TableName::new("Embedding".to_string()),
             columns: vec!["embedding".to_string()],
+            orders: Vec::new(),
             unique: false,
             kind: IndexKind::Pgvector(PgvectorIndex {
                 method: PgvectorMethod::Hnsw,
@@ -560,6 +567,7 @@ fn index_added_description_spaces_its_words() {
         Change::IndexAdded {
             table: TableName::new("orders"),
             columns: vec!["customer_id".to_string(), "placed_at".to_string()],
+            orders: Vec::new(),
             unique,
             kind,
             index_name: None,
