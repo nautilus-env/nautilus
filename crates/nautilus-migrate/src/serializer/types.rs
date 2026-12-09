@@ -243,15 +243,11 @@ pub(super) fn render_column_type(
     {
         type_str = "String".to_string();
     }
-    if column.nullable && type_supports_optional_modifier(&type_str) {
-        format!("{}?", type_str)
-    } else {
-        type_str
+    match (type_str.ends_with("[]"), column.nullable) {
+        (false, true) => format!("{type_str}?"),
+        (true, false) => format!("{type_str}!"),
+        _ => type_str,
     }
-}
-
-fn type_supports_optional_modifier(nautilus_type: &str) -> bool {
-    !nautilus_type.ends_with("[]")
 }
 
 fn parse_sized_type_length(sql_type: &str, prefix: &str) -> Option<usize> {

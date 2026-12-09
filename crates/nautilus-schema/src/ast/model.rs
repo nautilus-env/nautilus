@@ -111,19 +111,38 @@ pub struct FieldDecl {
 }
 
 impl FieldDecl {
-    /// Checks if this field is optional (has `?` modifier).
+    /// Checks if this field holds a single value that may be NULL (`?`).
+    ///
+    /// A list written `[]?` is an array, not an optional field.
     pub fn is_optional(&self) -> bool {
         matches!(self.modifier, FieldModifier::Optional)
     }
 
-    /// Checks if this field has an explicit not-null modifier (`!`).
+    /// Checks if this field holds a single value with an explicit not-null
+    /// modifier (`!`).
+    ///
+    /// A list written `[]!` is an array, see [`FieldDecl::is_not_null_array`].
     pub fn is_not_null(&self) -> bool {
         matches!(self.modifier, FieldModifier::NotNull)
     }
 
-    /// Checks if this field is an array (has `[]` modifier).
+    /// Checks if this field is an array (`[]`, `[]?` or `[]!`).
     pub fn is_array(&self) -> bool {
-        matches!(self.modifier, FieldModifier::Array)
+        self.modifier.is_array()
+    }
+
+    /// Checks if this field is an array whose column is NOT NULL (`[]!`).
+    pub fn is_not_null_array(&self) -> bool {
+        matches!(self.modifier, FieldModifier::NotNullArray)
+    }
+
+    /// Checks if this field is required: a single value without `?`, or a
+    /// list written `[]!`.
+    pub fn is_required(&self) -> bool {
+        matches!(
+            self.modifier,
+            FieldModifier::None | FieldModifier::NotNull | FieldModifier::NotNullArray
+        )
     }
 
     /// Finds a field attribute by kind.
@@ -184,8 +203,36 @@ pub enum FieldModifier {
     Optional,
     /// Explicit not-null field (`!`).
     NotNull,
-    /// Array field (`[]`).
+    /// Array field (`[]`) whose column accepts NULL.
     Array,
+    /// Array field written `[]?`: the same as [`FieldModifier::Array`],
+    /// spelled out.
+    OptionalArray,
+    /// Array field written `[]!`, whose column is NOT NULL.
+    NotNullArray,
+}
+
+impl FieldModifier {
+    /// Returns `true` for the three list modifiers: `[]`, `[]?` and `[]!`.
+    pub fn is_array(self) -> bool {
+        matches!(
+            self,
+            FieldModifier::Array | FieldModifier::OptionalArray | FieldModifier::NotNullArray
+        )
+    }
+
+    /// The modifier as written after the field type: `""`, `?`, `!`, `[]`,
+    /// `[]?` or `[]!`.
+    pub fn suffix(self) -> &'static str {
+        match self {
+            FieldModifier::None => "",
+            FieldModifier::Optional => "?",
+            FieldModifier::NotNull => "!",
+            FieldModifier::Array => "[]",
+            FieldModifier::OptionalArray => "[]?",
+            FieldModifier::NotNullArray => "[]!",
+        }
+    }
 }
 
 /// An enum block declaration.

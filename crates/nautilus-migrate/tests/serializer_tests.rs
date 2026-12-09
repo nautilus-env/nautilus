@@ -391,6 +391,48 @@ fn serialises_nullable_array_without_optional_marker() {
 }
 
 #[test]
+fn serialises_not_null_array_with_not_null_marker() {
+    let column = |name: &str, col_type: &str, nullable: bool| LiveColumn {
+        name: name.to_string(),
+        col_type: col_type.to_string(),
+        nullable,
+        default_value: None,
+        generated_expr: None,
+        computed_kind: None,
+        check_expr: None,
+        auto_increment: false,
+        self_updating: false,
+    };
+    let live = common::make_live_schema(vec![LiveTable {
+        name: TableName::new("posts".to_string()),
+        columns: vec![
+            column("id", "integer", false),
+            column("tags", "text[]", false),
+            column("scores", "integer[]", true),
+        ],
+        primary_key: vec!["id".to_string()],
+        indexes: vec![],
+        check_constraints: vec![],
+        foreign_keys: vec![],
+    }]);
+
+    let out = serialize_live_schema(&live, DatabaseProvider::Postgres, "postgres://localhost/db");
+
+    let line = |field: &str| {
+        out.lines()
+            .map(|line| line.split_whitespace().collect::<Vec<_>>())
+            .find(|words| words.first() == Some(&field))
+            .unwrap_or_else(|| panic!("no {field} in\n{out}"))
+    };
+    assert_eq!(line("tags"), ["tags", "String[]!"]);
+    assert_eq!(line("scores"), ["scores", "Int[]"]);
+    let pulled = common::parse(&out).unwrap();
+    let fields = &pulled.models["Posts"].fields;
+    assert!(fields[1].is_array && fields[1].is_required);
+    assert!(fields[2].is_array && !fields[2].is_required);
+}
+
+#[test]
 fn serialises_composite_pk() {
     let live = common::make_live_schema(vec![LiveTable {
         name: TableName::new("order_items".to_string()),

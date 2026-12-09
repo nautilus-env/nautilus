@@ -223,7 +223,7 @@ ModelDecl ::= 'model' Ident '{' Newline*
 
 FieldDecl ::= Ident FieldType FieldModifier? FieldAttribute* Newline*
 
-FieldModifier ::= '?' | '!' | '[' ']'
+FieldModifier ::= '?' | '!' | '[' ']' ( '?' | '!' )?
 
 ModelAttribute ::= '@@' AttributeName AttributeArgs?
 ```
@@ -391,6 +391,8 @@ field19 Interval      // PostgreSQL interval
 field20 Inet          // PostgreSQL IP address with optional netmask
 field21 SmallInt      // 16-bit integer
 field22 Float4        // 32-bit float
+field23 String[]      // List; the column accepts NULL (also written String[]?)
+field24 String[]!     // List in a NOT NULL column
 ```
 
 #### Dates, times, intervals and networks
@@ -998,8 +1000,9 @@ Newlines are used to terminate field declarations and configuration fields. Mult
 - Fields without any modifier are implicitly required (NOT NULL in SQL)
 - Fields with `!` are **explicitly** NOT NULL — identical SQL/codegen behaviour to no modifier, but self-documenting
 - Fields with `?` are optional (nullable — no NOT NULL constraint in SQL, wrapped in `Option<T>` / `T | null`)
-- Fields with `[]` are arrays (one-to-many relations or lists)
-- `!` cannot be used on relation fields (NOT NULL is a column-level constraint and relations have no column)
+- Fields with `[]` are arrays (one-to-many relations or lists). A list column accepts NULL; `[]?` says so explicitly and behaves the same
+- Lists with `[]!` are NOT NULL columns, required in create inputs unless they have a `@default`
+- `!` cannot be used on relation fields (NOT NULL is a column-level constraint and relations have no column), nor can `[]?` and `[]!`
 
 ### User Types vs. Keywords
 

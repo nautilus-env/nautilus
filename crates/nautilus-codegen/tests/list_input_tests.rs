@@ -224,3 +224,52 @@ fn rust_and_java_numeric_aggregates_exclude_lists() {
         assert!(!where_section.contains(&format!("Where {field}(")));
     }
 }
+
+const NOT_NULL_LISTS: &str = r#"
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Item {
+  id     Int       @id @default(autoincrement())
+  tags   String[]
+  maybe  String[]?
+  labels String[]!
+  scores Int[]!    @default([])
+}
+"#;
+
+#[test]
+fn not_null_lists_without_default_are_required_on_create() {
+    let ir = validate_schema_source(NOT_NULL_LISTS).unwrap().ir;
+
+    let files = generate_all_python_models(&ir, true, 3).unwrap();
+    let code = &files.iter().find(|(name, _)| name == "item.py").unwrap().1;
+    let create = declaration(code, "class ItemCreateInput(");
+    for (field, wrapper) in [
+        ("tags", "NotRequired[List[str]]"),
+        ("maybe", "NotRequired[List[str]]"),
+        ("labels", "Required[List[str]]"),
+        ("scores", "NotRequired[List[int]]"),
+    ] {
+        let line = format!("    {field}: {wrapper}");
+        assert!(create.contains(&line.as_str()), "{line} not in {create:#?}");
+    }
+
+    let (_, files) = generate_all_js_models(&ir).unwrap();
+    let code = &files
+        .iter()
+        .find(|(name, _)| name.starts_with("item.") && name.ends_with(".d.ts"))
+        .unwrap()
+        .1;
+    let create = declaration(code, "export interface ItemCreateInput {");
+    for line in [
+        "  tags?: string[];",
+        "  maybe?: string[];",
+        "  labels: string[];",
+        "  scores?: number[];",
+    ] {
+        assert!(create.contains(&line), "{line} not in {create:#?}");
+    }
+}

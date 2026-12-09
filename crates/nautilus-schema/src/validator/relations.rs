@@ -121,13 +121,13 @@ impl SchemaValidator<'_> {
                     .or_default()
                     .push(RelationSlot {
                         name: name.clone(),
-                        is_dangling_array: field.modifier == FieldModifier::Array
+                        is_dangling_array: field.is_array()
                             && fields.is_none()
                             && references.is_none(),
                         is_owning: fields.is_some() || references.is_some(),
                     });
 
-                if field.modifier == FieldModifier::Array {
+                if field.is_array() {
                     if fields.is_some() || references.is_some() {
                         self.errors.push_back(SchemaError::Validation(
                             format!(
@@ -291,7 +291,7 @@ impl SchemaValidator<'_> {
             let mut used_back_fields: HashMap<(String, String), String> = HashMap::new();
 
             for field in &model.fields {
-                if field.modifier == FieldModifier::Array {
+                if field.is_array() {
                     continue;
                 }
 

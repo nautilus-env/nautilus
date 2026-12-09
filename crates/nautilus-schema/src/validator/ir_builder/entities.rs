@@ -79,7 +79,7 @@ impl SchemaValidator<'_> {
                 let logical_name = f.name.value.clone();
                 let db_name = f.column_name().to_string();
                 let field_type = self.resolve_field_type(f)?;
-                let is_required = !f.is_optional() && !f.is_array();
+                let is_required = f.is_required();
                 let is_array = f.is_array();
                 let storage_strategy = f.attributes.iter().find_map(|attr| {
                     if let FieldAttribute::Store { strategy, .. } = attr {

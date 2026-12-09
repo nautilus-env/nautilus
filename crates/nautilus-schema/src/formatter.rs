@@ -312,13 +312,7 @@ fn indent_comment(comment: &str) -> String {
 }
 
 fn format_field_type_with_modifier(ft: &FieldType, modifier: FieldModifier) -> String {
-    let base = ft.to_string();
-    match modifier {
-        FieldModifier::None => base,
-        FieldModifier::Optional => format!("{}?", base),
-        FieldModifier::NotNull => format!("{}!", base),
-        FieldModifier::Array => format!("{}[]", base),
-    }
+    format!("{ft}{}", modifier.suffix())
 }
 
 /// Format a field-level attribute (`@id`, `@default(…)`, …).

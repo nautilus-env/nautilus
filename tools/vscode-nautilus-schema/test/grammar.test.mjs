@@ -81,6 +81,7 @@ test("fields, scalar types, modifiers and relation arguments", () => {
       "  id       Int      @id @default(autoincrement())",
       "  title    String?",
       "  tags     String[]",
+      "  labels   String[]!",
       "  authorId Int",
       "  author   User     @relation(fields: [authorId], references: [id], onDelete: Cascade)",
       "}",
@@ -92,6 +93,8 @@ test("fields, scalar types, modifiers and relation arguments", () => {
   expectScope(tokens, "autoincrement", "support.function.nautilus");
   expectScope(tokens, "?", "storage.modifier.optional.nautilus");
   expectScope(tokens, "[]", "storage.modifier.array.nautilus");
+  expectScope(tokens, "[]", "storage.modifier.array.nautilus", 1);
+  expectScope(tokens, "!", "storage.modifier.not-null.nautilus");
   expectScope(tokens, "User", "constant.language.nautilus");
   expectScope(tokens, "fields", "variable.parameter.nautilus");
   expectScope(tokens, "authorId", "variable.other.property.nautilus", 1);

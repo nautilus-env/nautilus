@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **NOT NULL lists.** A list field written `String[]!` is a NOT NULL column.
+  `db push` and `migrate` create it with `NOT NULL`, and no longer propose
+  `DROP NOT NULL` for a list column that already has it; `db pull` writes `[]!`
+  for such a column. The Python and JavaScript clients require the field in
+  create inputs unless it has a `@default`. `String[]` keeps its meaning, a
+  column that accepts NULL, and `String[]?` spells that out. In a `type`, a
+  `[]!` field must be present and non-null in every value written. Relation
+  lists take neither `[]?` nor `[]!`.
+
+  For crates that read the schema AST: `nautilus_schema::ast::FieldModifier`
+  has two new variants, `OptionalArray` and `NotNullArray`, and
+  `FieldModifier::suffix` returns the modifier as written.
+
 ## Version 2.0.0
 
 ### ⚠️ Breaking — how generated clients find the engine

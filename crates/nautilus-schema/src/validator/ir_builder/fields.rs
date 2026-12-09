@@ -12,7 +12,7 @@ impl SchemaValidator<'_> {
         let logical_name = field.name.value.clone();
         let db_name = field.column_name().to_string();
         let field_type = self.resolve_field_type(field)?;
-        let is_required = !field.is_optional() && !field.is_array();
+        let is_required = field.is_required();
         let is_array = field.is_array();
         let default_value = self.extract_default_value(field)?;
         let is_unique = field
@@ -59,6 +59,19 @@ impl SchemaValidator<'_> {
         if field.is_not_null() && matches!(field_type, ResolvedFieldType::Relation(_)) {
             return Err(SchemaError::Validation(
                 "The `!` modifier cannot be used on relation fields — NOT NULL applies only to scalar and enum columns.".to_string(),
+                field.span,
+            ));
+        }
+        if matches!(
+            field.modifier,
+            FieldModifier::OptionalArray | FieldModifier::NotNullArray
+        ) && matches!(field_type, ResolvedFieldType::Relation(_))
+        {
+            return Err(SchemaError::Validation(
+                format!(
+                    "The `{}` modifier cannot be used on relation fields — a relation list has no column; write `[]`.",
+                    field.modifier.suffix()
+                ),
                 field.span,
             ));
         }

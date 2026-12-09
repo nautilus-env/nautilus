@@ -52,12 +52,7 @@ pub fn hover_with_analysis(
             Declaration::Model(model) => {
                 for field in &model.fields {
                     if span_contains(field.span, offset) {
-                        let modifier = match field.modifier {
-                            FieldModifier::Array => "[]",
-                            FieldModifier::Optional => "?",
-                            FieldModifier::NotNull => "!",
-                            FieldModifier::None => "",
-                        };
+                        let modifier = field.modifier.suffix();
                         let type_str =
                             format!("{}{}", field_type_name(&field.field_type), modifier);
 
@@ -78,8 +73,12 @@ pub fn hover_with_analysis(
                         let attrs_str = format_field_attrs_short(&field.attributes);
                         let detail = field_type_description(&field.field_type);
                         let nullability = match field.modifier {
-                            FieldModifier::Optional => Some("nullable"),
-                            FieldModifier::NotNull => Some("not null"),
+                            FieldModifier::Optional | FieldModifier::OptionalArray => {
+                                Some("nullable")
+                            }
+                            FieldModifier::NotNull | FieldModifier::NotNullArray => {
+                                Some("not null")
+                            }
                             _ => None,
                         };
                         let mut content = format!("**{}**: `{}`", field.name.value, type_str);
@@ -160,12 +159,7 @@ pub fn hover_with_analysis(
             Declaration::Type(type_decl) => {
                 for field in &type_decl.fields {
                     if span_contains(field.span, offset) {
-                        let modifier = match field.modifier {
-                            FieldModifier::Array => "[]",
-                            FieldModifier::Optional => "?",
-                            FieldModifier::NotNull => "!",
-                            FieldModifier::None => "",
-                        };
+                        let modifier = field.modifier.suffix();
                         let type_str =
                             format!("{}{}", field_type_name(&field.field_type), modifier);
                         let attrs_str = format_field_attrs_short(&field.attributes);
@@ -324,16 +318,11 @@ fn relation_hover_details(ast: &Schema, offset: usize) -> Option<String> {
                     } = attr
                     {
                         let target = field_type_name(&field.field_type);
-                        let modifier_str = match field.modifier {
-                            FieldModifier::Array => "[]",
-                            FieldModifier::Optional => "?",
-                            FieldModifier::NotNull => "!",
-                            FieldModifier::None => "",
-                        };
-                        let relation_kind = match field.modifier {
-                            FieldModifier::Array => "one-to-many",
-                            _ if fields.is_some() => "one-to-many",
-                            _ => "one-to-one",
+                        let modifier_str = field.modifier.suffix();
+                        let relation_kind = if field.is_array() || fields.is_some() {
+                            "one-to-many"
+                        } else {
+                            "one-to-one"
                         };
 
                         let mut lines: Vec<String> = vec![format!(
@@ -444,12 +433,7 @@ fn model_hover_content(
     lines.push(String::new());
 
     for field in &model.fields {
-        let modifier = match field.modifier {
-            FieldModifier::Array => "[]",
-            FieldModifier::Optional => "?",
-            FieldModifier::NotNull => "!",
-            FieldModifier::None => "",
-        };
+        let modifier = field.modifier.suffix();
         let type_str = format!("{}{}", field_type_name(&field.field_type), modifier);
         let attrs_str = format_field_attrs_short(&field.attributes);
         if attrs_str.is_empty() {
@@ -539,12 +523,7 @@ fn composite_type_hover_content(type_decl: &crate::ast::TypeDecl) -> String {
     lines.push(String::new());
 
     for field in &type_decl.fields {
-        let modifier = match field.modifier {
-            FieldModifier::Array => "[]",
-            FieldModifier::Optional => "?",
-            FieldModifier::NotNull => "!",
-            FieldModifier::None => "",
-        };
+        let modifier = field.modifier.suffix();
         let type_str = format!("{}{}", field_type_name(&field.field_type), modifier);
         let attrs_str = format_field_attrs_short(&field.attributes);
         if attrs_str.is_empty() {

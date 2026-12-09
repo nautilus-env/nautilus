@@ -2616,3 +2616,65 @@ fn pulling_and_pushing_back_a_raw_check_is_a_no_op() {
 
     assert!(changes.is_empty(), "{changes:?}\n{pulled}");
 }
+
+#[test]
+fn not_null_lists_keep_and_set_not_null_on_their_columns() {
+    let column = |name: &str, col_type: &str, nullable: bool| LiveColumn {
+        name: name.to_string(),
+        col_type: col_type.to_string(),
+        nullable,
+        default_value: None,
+        generated_expr: None,
+        computed_kind: None,
+        check_expr: None,
+        auto_increment: false,
+        self_updating: false,
+    };
+    let live = common::make_live_schema(vec![LiveTable {
+        name: TableName::new("Item".to_string()),
+        columns: vec![
+            column("id", "integer", false),
+            column("kept", "text[]", false),
+            column("tightened", "text[]", true),
+            column("loosened", "text[]", false),
+            column("spelled", "text[]", true),
+        ],
+        primary_key: vec!["id".to_string()],
+        indexes: vec![],
+        check_constraints: vec![],
+        foreign_keys: vec![],
+    }]);
+    let target = common::parse(
+        r#"
+datasource db {
+  provider = "postgresql"
+  url      = "postgresql://localhost/test"
+}
+
+model Item {
+  id        Int      @id
+  kept      String[]!
+  tightened String[]!
+  loosened  String[]
+  spelled   String[]?
+}
+"#,
+    )
+    .unwrap();
+
+    let changes = SchemaDiff::compute(&live, &target, DatabaseProvider::Postgres);
+
+    let nullability: Vec<_> = changes
+        .iter()
+        .filter_map(|change| match change {
+            Change::NullabilityChanged {
+                column,
+                now_required,
+                ..
+            } => Some((column.as_str(), *now_required)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(nullability, [("tightened", true), ("loosened", false)]);
+    assert_eq!(changes.len(), 2, "{changes:?}");
+}

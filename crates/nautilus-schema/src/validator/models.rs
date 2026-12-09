@@ -521,8 +521,7 @@ impl SchemaValidator<'_> {
     /// too, which is exactly what `db pull` emits for such a table.
     fn require_ignored_model_for_unwritable_fields(&mut self, model: &ModelDecl) {
         for field in model.fields.iter().filter(|f| f.is_ignored()) {
-            if field.is_optional()
-                || field.is_array()
+            if !field.is_required()
                 || matches!(&field.field_type, FieldType::UserType(name) if self.models.contains_key(name))
             {
                 continue;

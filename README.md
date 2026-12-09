@@ -261,6 +261,11 @@ If `--schema` is omitted, schema-based commands look for a `.nautilus` root in
 the current directory. They prefer a root that declares a datasource and use
 alphabetical order to break ties.
 
+A list field such as `tags String[]` is a column that accepts NULL; `String[]?`
+says the same explicitly. Write `String[]!` for a NOT NULL column: the clients
+then require the list in a create unless the field has a `@default`. Relation
+lists such as `orders Order[]` take neither modifier.
+
 On PostgreSQL, an enum's `@@map("OrderStatus")` sets its exact database type
 name. Without `@@map`, Nautilus uses the lowercase form of the enum name.
 `db pull` adds this mapping when adopting an existing type with a different spelling.

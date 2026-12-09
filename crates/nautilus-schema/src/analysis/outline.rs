@@ -1,6 +1,6 @@
 //! The outline of a schema file: its blocks and what each one declares.
 
-use crate::ast::{ConfigField, Declaration, FieldDecl, FieldModifier, ModelAttribute, Schema};
+use crate::ast::{ConfigField, Declaration, FieldDecl, ModelAttribute, Schema};
 use crate::formatter::format_expr;
 use crate::span::Span;
 
@@ -132,12 +132,7 @@ fn fields(fields: &[FieldDecl]) -> Vec<DocumentSymbol> {
     fields
         .iter()
         .map(|field| {
-            let modifier = match field.modifier {
-                FieldModifier::None => "",
-                FieldModifier::Optional => "?",
-                FieldModifier::NotNull => "!",
-                FieldModifier::Array => "[]",
-            };
+            let modifier = field.modifier.suffix();
             DocumentSymbol {
                 name: field.name.value.clone(),
                 detail: Some(format!("{}{modifier}", field.field_type)),

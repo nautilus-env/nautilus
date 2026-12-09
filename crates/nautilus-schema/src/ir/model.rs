@@ -98,7 +98,8 @@ pub struct FieldIr {
     pub db_name: String,
     /// The resolved field type (scalar, enum, or relation).
     pub field_type: ResolvedFieldType,
-    /// Whether the field is required (not optional and not array).
+    /// Whether the column is NOT NULL: a single value without `?`, or a list
+    /// written `[]!`.
     pub is_required: bool,
     /// Whether the field is an array.
     pub is_array: bool,
@@ -252,7 +253,8 @@ pub struct CompositeFieldIr {
     pub db_name: String,
     /// The resolved field type (Scalar or Enum only).
     pub field_type: ResolvedFieldType,
-    /// Whether the field is required (not optional).
+    /// Whether the field must hold a value: a single value without `?`, or a
+    /// list written `[]!`.
     pub is_required: bool,
     /// Whether the field is an array.
     pub is_array: bool,

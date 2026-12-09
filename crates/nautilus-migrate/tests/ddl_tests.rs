@@ -1325,3 +1325,45 @@ model Host {
         assert!(sql.contains(column), "expected `{column}` in\n{sql}");
     }
 }
+
+#[test]
+fn only_not_null_lists_get_not_null_columns() {
+    let ir = common::parse(
+        r#"
+datasource db {
+  provider = "postgresql"
+  url      = "postgresql://localhost/test"
+}
+
+model Item {
+  id     Int      @id
+  tags   String[]
+  maybe  String[]?
+  labels String[]!
+  scores Int[]!   @default([])
+}
+"#,
+    )
+    .unwrap();
+
+    let statements = DdlGenerator::new(DatabaseProvider::Postgres)
+        .generate_create_tables(&ir)
+        .unwrap();
+    let table = statements
+        .iter()
+        .find(|s| s.contains("CREATE TABLE"))
+        .unwrap();
+
+    for nullable in ["tags", "maybe"] {
+        assert!(table.contains(&format!("\"{nullable}\" TEXT[]")), "{table}");
+        assert!(
+            !table.contains(&format!("\"{nullable}\" TEXT[] NOT NULL")),
+            "{table}"
+        );
+    }
+    assert!(table.contains("\"labels\" TEXT[] NOT NULL"), "{table}");
+    assert!(
+        table.contains("\"scores\" INTEGER[] NOT NULL DEFAULT"),
+        "{table}"
+    );
+}

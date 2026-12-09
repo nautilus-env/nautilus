@@ -115,7 +115,7 @@ impl<'a> Parser<'a> {
         Ok(field_type)
     }
 
-    /// Parses field modifiers (?, !, or []).
+    /// Parses field modifiers (`?`, `!`, `[]`, `[]?` or `[]!`).
     pub(super) fn parse_field_modifier(&mut self) -> Result<FieldModifier> {
         if self.check(TokenKind::Question) {
             self.advance();
@@ -126,7 +126,15 @@ impl<'a> Parser<'a> {
         } else if self.check(TokenKind::LBracket) {
             self.advance();
             self.expect(TokenKind::RBracket)?;
-            Ok(FieldModifier::Array)
+            if self.check(TokenKind::Question) {
+                self.advance();
+                Ok(FieldModifier::OptionalArray)
+            } else if self.check(TokenKind::Bang) {
+                self.advance();
+                Ok(FieldModifier::NotNullArray)
+            } else {
+                Ok(FieldModifier::Array)
+            }
         } else {
             Ok(FieldModifier::None)
         }
