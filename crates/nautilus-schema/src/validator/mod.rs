@@ -6,6 +6,7 @@
 mod composites;
 mod declarations;
 mod defaults;
+mod external;
 mod fields;
 mod index;
 mod ir_builder;
@@ -141,6 +142,7 @@ impl<'a> SchemaValidator<'a> {
         self.validate_composite_types();
         self.validate_models();
         self.validate_views();
+        self.validate_external_models();
         self.validate_relations();
         self.validate_back_relations();
         self.validate_defaults();

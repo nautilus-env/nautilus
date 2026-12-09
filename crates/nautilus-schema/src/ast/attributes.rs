@@ -151,6 +151,14 @@ pub enum ModelAttribute {
         /// Span covering `@@ignore`.
         span: Span,
     },
+    /// @@external — the table belongs to another system (e.g. Supabase's
+    /// `auth.users`): migrations never create, alter or drop it and it is left
+    /// out of the generated client, but managed models may point foreign keys
+    /// at it.
+    External {
+        /// Span covering `@@external`.
+        span: Span,
+    },
     /// @@schema("analytics") — the PostgreSQL schema that owns the table.
     Schema {
         /// Schema name, which must appear in the datasource's `schemas` list.

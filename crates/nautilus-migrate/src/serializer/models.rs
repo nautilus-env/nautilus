@@ -341,7 +341,9 @@ fn render_forward_relation_lines(
         if let Some(action) = &fk.on_update {
             rel_args.push(format!("onUpdate: {}", render_referential_action(action)));
         }
-        let ignore = if table_is_unmodellable(live, provider, &live.tables[&fk.referenced_table]) {
+        let ignore = if !table_naming[&fk.referenced_table].is_external
+            && table_is_unmodellable(live, provider, &live.tables[&fk.referenced_table])
+        {
             "  @ignore"
         } else {
             ""

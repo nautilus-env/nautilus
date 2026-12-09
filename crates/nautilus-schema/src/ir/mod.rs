@@ -70,17 +70,29 @@ impl SchemaIr {
     /// `db pull` — keeps using the full IR. Migrations are the third case: they
     /// need to know an ignored table exists so they leave it alone instead of
     /// dropping it, so they read `is_ignored` directly rather than pruning.
+    ///
+    /// An `@@external` model is pruned the same way, together with every
+    /// relation field pointing at it: only migrations need it, to create the
+    /// foreign keys into its table. The foreign-key columns themselves stay.
     pub fn without_ignored(&self) -> SchemaIr {
+        let hidden = |model: &ModelIr| model.is_ignored || model.is_external;
         SchemaIr {
             datasource: self.datasource.clone(),
             generator: self.generator.clone(),
             models: self
                 .models
                 .iter()
-                .filter(|(_, model)| !model.is_ignored)
+                .filter(|(_, model)| !hidden(model))
                 .map(|(name, model)| {
                     let mut kept = model.clone();
-                    kept.fields.retain(|field| !field.is_ignored);
+                    kept.fields.retain(|field| {
+                        !field.is_ignored
+                            && !matches!(
+                                &field.field_type,
+                                ResolvedFieldType::Relation(relation)
+                                    if self.models.get(&relation.target_model).is_some_and(hidden)
+                            )
+                    });
                     (name.clone(), kept)
                 })
                 .collect(),

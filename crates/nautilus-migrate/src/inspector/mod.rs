@@ -258,7 +258,13 @@ fn sqlite_sql_chars(mut sql: &str) -> impl Iterator<Item = (usize, char)> + '_ {
 /// `qualified` mirrors how the tables themselves are keyed: a single-schema
 /// inspection leaves every name bare, so stamping the referenced table with its
 /// schema there would make it point at a table the snapshot does not hold.
-fn group_pg_foreign_keys(rows: Vec<sqlx::postgres::PgRow>, qualified: bool) -> Vec<LiveForeignKey> {
+/// A target outside `home_schema`, the inspected schema, keeps its schema even
+/// then: bare, an FK to `auth.users` would compare equal to one to `users`.
+fn group_pg_foreign_keys(
+    rows: Vec<sqlx::postgres::PgRow>,
+    home_schema: &str,
+    qualified: bool,
+) -> Vec<LiveForeignKey> {
     use sqlx::Row as _;
 
     let mut ordered: Vec<String> = Vec::new();
@@ -269,9 +275,11 @@ fn group_pg_foreign_keys(rows: Vec<sqlx::postgres::PgRow>, qualified: bool) -> V
         let con_name: String = row.try_get("constraint_name").unwrap_or_default();
         let col: String = row.try_get("column_name").unwrap_or_default();
         let ref_table: String = row.try_get("referenced_table").unwrap_or_default();
-        let ref_schema: Option<String> = qualified
-            .then(|| row.try_get("referenced_schema").ok().flatten())
-            .flatten();
+        let ref_schema: Option<String> = row
+            .try_get::<Option<String>, _>("referenced_schema")
+            .ok()
+            .flatten()
+            .filter(|schema| qualified || schema != home_schema);
         let ref_col: String = row.try_get("referenced_column").unwrap_or_default();
         let del_type: String = row.try_get("delete_type").unwrap_or_default();
         let upd_type: String = row.try_get("update_type").unwrap_or_default();

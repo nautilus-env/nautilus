@@ -16,17 +16,17 @@ pub use crate::provider::DatabaseProvider;
 pub(crate) use columns::generated_column_clause;
 pub(crate) use defaults::is_sqlite_now;
 
-/// Every model Nautilus manages, i.e. everything except `@@ignore`d models and
-/// `view` blocks.
+/// Every model Nautilus manages, i.e. everything except `@@ignore`d and
+/// `@@external` models and `view` blocks.
 ///
-/// An ignored model names a table that exists but that Nautilus neither creates
-/// nor drops; a view names a relation the database owns outright. Neither may
-/// appear in any generated DDL.
+/// An ignored or external model names a table that exists but that Nautilus
+/// neither creates nor drops; a view names a relation the database owns
+/// outright. None may appear in any generated DDL.
 pub(crate) fn managed_models(schema: &SchemaIr) -> Vec<&ModelIr> {
     schema
         .models
         .values()
-        .filter(|model| !model.is_ignored && !model.is_view)
+        .filter(|model| !model.is_ignored && !model.is_external && !model.is_view)
         .collect()
 }
 

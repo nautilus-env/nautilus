@@ -128,6 +128,15 @@ fn collect_pairings(ir: &SchemaIr) -> Result<Vec<Pairing>> {
             let Some(opposite) = opposite_array_field(target, &this, relation)? else {
                 continue;
             };
+            if let Some(external) = [model, target].into_iter().find(|m| m.is_external) {
+                return Err(SchemaError::Validation(
+                    format!(
+                        "Relation field '{}.{}' is a many-to-many with @@external model '{}'. An external model never reaches the client, so the join table would serve nothing.",
+                        this.model, this.field, external.logical_name
+                    ),
+                    field.span,
+                ));
+            }
 
             let other = Endpoint {
                 model: target.logical_name.clone(),
@@ -308,6 +317,7 @@ fn build_join_model(
         }],
         check_constraints: Vec::new(),
         is_ignored: false,
+        is_external: false,
         is_view: false,
         is_join_table: true,
         span: pairing.span,

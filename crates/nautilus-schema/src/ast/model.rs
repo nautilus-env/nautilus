@@ -79,6 +79,13 @@ impl ModelDecl {
             .any(|attr| matches!(attr, ModelAttribute::Ignore { .. }))
     }
 
+    /// Checks if this model carries `@@external`.
+    pub fn is_external(&self) -> bool {
+        self.attributes
+            .iter()
+            .any(|attr| matches!(attr, ModelAttribute::External { .. }))
+    }
+
     /// Checks if this model has a composite primary key (@@id).
     pub fn has_composite_key(&self) -> bool {
         self.attributes

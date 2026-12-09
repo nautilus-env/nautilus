@@ -822,6 +822,41 @@ Nautilus has no spelling for.
 A model that is *not* ignored may not declare a relation to one that is; mark the
 relation field `@ignore` or drop `@@ignore` from the target.
 
+#### @@external
+Declares a table that belongs to another system, such as Supabase's `auth.users`,
+so that managed models can point foreign keys at it. Migrations never create,
+alter or drop the table, and the model is left out of the generated client
+together with every relation field pointing at it; the foreign-key columns stay.
+`db push` and `migrate` create and compare the foreign keys of those relations.
+
+```prisma
+model AuthUser {
+  id Uuid @id
+
+  @@map("users")
+  @@schema("auth")
+  @@external
+}
+
+model Profile {
+  id   Uuid     @id
+  user AuthUser @relation(fields: [id], references: [id], onDelete: Cascade)
+}
+```
+
+On PostgreSQL, `@@schema` on an external model may name a schema missing from the
+datasource `schemas` list, or be used when there is no list: that schema is never
+inspected, so its other tables are left alone. The opposite relation field on the
+external model is optional, and it needs no primary key: declaring the referenced
+columns `@unique` is enough.
+
+An external model declares only what its table already has. `@default`,
+`@updatedAt`, `@computed`, `@check`, `@store`, `@omit`, `@@index` and `@@check` are
+rejected, as are a relation with `fields:` on the external side and an implicit
+many-to-many with it. `@@external` cannot be combined with `@@ignore` or used on a
+`view`. `db pull` writes an `@@external` model for every foreign key into a table
+it did not inspect, with the referenced columns marked `@unique`.
+
 ## Expressions
 
 ```ebnf

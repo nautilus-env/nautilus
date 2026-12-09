@@ -304,6 +304,7 @@ model Post {
             check_constraints: vec![],
             span: Span::new(0, 0),
             is_ignored: false,
+            is_external: false,
             is_view: false,
             is_join_table: false,
         };
@@ -335,6 +336,7 @@ model Post {
             check_constraints: vec![],
             span: Span::new(0, 0),
             is_ignored: false,
+            is_external: false,
             is_view: false,
             is_join_table: false,
         };
@@ -355,6 +357,7 @@ model Post {
             check_constraints: vec![],
             span: Span::new(0, 0),
             is_ignored: false,
+            is_external: false,
             is_view: false,
             is_join_table: false,
         };

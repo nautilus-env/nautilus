@@ -334,6 +334,10 @@ impl SchemaValidator<'_> {
                     let matching_back_relations =
                         Self::matching_back_relations(&back_relation_candidates, name.as_deref());
 
+                    if back_relation_candidates.is_empty() && target_model_decl.is_external() {
+                        continue;
+                    }
+
                     if matching_back_relations.is_empty() {
                         let message = if back_relation_candidates.is_empty() {
                             Self::missing_back_relation_message(

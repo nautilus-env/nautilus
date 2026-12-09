@@ -18,12 +18,15 @@ pub(super) struct TableNamingContext {
     pub(super) model_name: String,
     pub(super) db_to_logical_field: HashMap<String, String>,
     pub(super) logical_field_order: Vec<String>,
+    /// The table was not inspected and is written as an `@@external` model.
+    pub(super) is_external: bool,
 }
 
 pub(super) fn build_table_naming_contexts(
     live: &LiveSchema,
     table_names: &[&TableName],
     view_names: &[&TableName],
+    external_names: &[&TableName],
     options: PullNamingOptions,
 ) -> HashMap<TableName, TableNamingContext> {
     let mut contexts = HashMap::new();
@@ -38,15 +41,26 @@ pub(super) fn build_table_naming_contexts(
         )
         .collect();
 
-    for &table_name in table_names.iter().chain(view_names.iter()) {
+    // External tables come last so the inspected ones keep their names.
+    for &table_name in table_names
+        .iter()
+        .chain(view_names.iter())
+        .chain(external_names.iter())
+    {
         let table = live
             .tables
             .get(table_name)
             .unwrap_or_else(|| &live.views[table_name]);
-        let model_name = choose_unique_field_name(
-            vec![apply_model_case(&table_name.name, options.model_case)],
-            &mut used_model_names,
-        );
+        let mut candidates = vec![apply_model_case(&table_name.name, options.model_case)];
+        if let Some(schema) = table_name.schema()
+            && external_names.contains(&table_name)
+        {
+            candidates.push(apply_model_case(
+                &format!("{schema}_{}", table_name.name),
+                options.model_case,
+            ));
+        }
+        let model_name = choose_unique_field_name(candidates, &mut used_model_names);
 
         let mut used_field_names = HashSet::new();
         let mut db_to_logical_field = HashMap::new();
@@ -67,6 +81,7 @@ pub(super) fn build_table_naming_contexts(
                 model_name,
                 db_to_logical_field,
                 logical_field_order,
+                is_external: external_names.contains(&table_name),
             },
         );
     }
@@ -385,7 +400,7 @@ mod tests {
         options: PullNamingOptions,
     ) -> TableNamingContext {
         let name = TableName::new(table);
-        build_table_naming_contexts(live, &[&name], &[], options)
+        build_table_naming_contexts(live, &[&name], &[], &[], options)
             .remove(&name)
             .expect("a context for the table")
     }

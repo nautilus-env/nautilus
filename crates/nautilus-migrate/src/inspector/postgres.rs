@@ -186,7 +186,7 @@ impl SchemaInspector {
 
             for table_name in table_names {
                 let (table, check_names) =
-                    metadata.build_table(table_name, qualifier.clone(), &mut live)?;
+                    metadata.build_table(table_name, schema_name, qualifier.clone(), &mut live)?;
                 if !check_names.is_empty() {
                     live.check_constraint_names
                         .insert(table.name.clone(), check_names);
@@ -272,6 +272,7 @@ impl TableMetadata {
     fn build_table(
         &mut self,
         table_name: String,
+        schema_name: &str,
         schema: Option<String>,
         live: &mut LiveSchema,
     ) -> Result<(LiveTable, HashMap<String, String>)> {
@@ -304,6 +305,7 @@ impl TableMetadata {
         )?;
         let foreign_keys = group_pg_foreign_keys(
             take_rows(&mut self.foreign_keys, &table_name),
+            schema_name,
             schema.is_some(),
         );
 

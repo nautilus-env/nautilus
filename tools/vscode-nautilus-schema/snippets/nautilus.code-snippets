@@ -320,6 +320,14 @@
     ],
     "description": "Exclude this model from the generated client"
   },
+  "@@external attribute": {
+    "prefix": "@@external",
+    "scope": "nautilus",
+    "body": [
+      "@@external"
+    ],
+    "description": "A table another system owns, that foreign keys may point at"
+  },
   "@@schema attribute": {
     "prefix": "@@schema",
     "scope": "nautilus",

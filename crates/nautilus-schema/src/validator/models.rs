@@ -24,6 +24,9 @@ impl SchemaValidator<'_> {
     /// deliberate: `search_path` decides where an unqualified name lands at
     /// runtime, so a silent default would let the diff and the query planner
     /// disagree about which table a model means.
+    ///
+    /// An `@@external` model may name any PostgreSQL schema, listed or not,
+    /// since Nautilus only points foreign keys at its table.
     fn validate_model_schema(&mut self, model: &ModelDecl) {
         let declared: Vec<String> = self
             .schema
@@ -35,8 +38,23 @@ impl SchemaValidator<'_> {
             ModelAttribute::Schema { name, span } => Some((name.clone(), *span)),
             _ => None,
         });
+        let external = model.is_external() && !model.is_view;
 
         match (attribute, declared.is_empty()) {
+            (Some((_, span)), _)
+                if external
+                    && self.schema.datasource().and_then(|ds| ds.provider())
+                        != Some("postgresql") =>
+            {
+                self.errors.push_back(SchemaError::Validation(
+                    format!(
+                        "@@schema on @@external model '{}' is only supported for the 'postgresql' provider",
+                        model.name.value
+                    ),
+                    span,
+                ))
+            }
+            (Some(_), _) if external => {}
             (Some((_, span)), true) => self.errors.push_back(SchemaError::Validation(
                 format!(
                     "{} '{}' declares @@schema but the datasource has no 'schemas' list.                      Add `schemas = [...]` to the datasource block.",
@@ -75,8 +93,8 @@ impl SchemaValidator<'_> {
     /// Inventing one from the first declared field gives the user a uniqueness
     /// constraint they never asked for, discovered only when a second row
     /// collides with it at runtime. A view is exempt: it names a relation the
-    /// database owns, which need not have a key at all. An ignored model can
-    /// also represent a table that exists without a key.
+    /// database owns, which need not have a key at all. An ignored or external
+    /// model can also represent a table that exists without a key.
     fn validate_primary_key(&mut self, model: &ModelDecl) {
         let mut has_key = false;
         for field in &model.fields {
@@ -126,7 +144,7 @@ impl SchemaValidator<'_> {
             }
         }
 
-        if !has_key && !model.is_view && !model.is_ignored() {
+        if !has_key && !model.is_view && !model.is_ignored() && !model.is_external() {
             self.errors.push_back(SchemaError::Validation(
                 format!(
                     "{} '{}' has no primary key. Mark a field with @id, or declare @@id([...]) for a composite key.",
@@ -405,7 +423,7 @@ impl SchemaValidator<'_> {
             .collect();
 
         for model in &models {
-            if model.is_ignored() {
+            if model.is_ignored() || model.is_external() {
                 continue;
             }
             self.reject_ignored_key_fields(model);

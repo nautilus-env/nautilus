@@ -111,6 +111,15 @@ impl SchemaValidator<'_> {
                     ),
                     *span,
                 )),
+                ModelAttribute::External { span } => {
+                    self.errors.push_back(SchemaError::Validation(
+                        format!(
+                            "@@external is not allowed on a composite type (type '{}')",
+                            type_decl.name.value
+                        ),
+                        *span,
+                    ))
+                }
                 ModelAttribute::Schema { span, .. } => {
                     self.errors.push_back(SchemaError::Validation(
                         format!(

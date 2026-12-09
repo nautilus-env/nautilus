@@ -32,6 +32,11 @@ pub struct ModelIr {
     /// Whether the model carries `@@ignore` — the table exists but Nautilus
     /// does not manage it. See [`SchemaIr::without_ignored`](super::SchemaIr::without_ignored).
     pub is_ignored: bool,
+    /// Whether the model carries `@@external` — the table belongs to another
+    /// system: Nautilus never emits DDL for it, but creates and compares the
+    /// foreign keys that managed models point at it. Like an ignored model it
+    /// is dropped by [`SchemaIr::without_ignored`](super::SchemaIr::without_ignored).
+    pub is_external: bool,
     /// Whether this block was declared as a `view`.
     ///
     /// A view is read-only: Nautilus queries it like a table but never emits

@@ -401,6 +401,7 @@ impl<'a> Parser<'a> {
                 })
             }
             "ignore" => Ok(ModelAttribute::Ignore { span: name.span }),
+            "external" => Ok(ModelAttribute::External { span: name.span }),
             "schema" => {
                 self.expect(TokenKind::LParen)?;
                 let schema_name = self.parse_string()?;

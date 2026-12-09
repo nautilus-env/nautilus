@@ -17,6 +17,35 @@
   has two new variants, `OptionalArray` and `NotNullArray`, and
   `FieldModifier::suffix` returns the modifier as written.
 
+- **Foreign keys into tables Nautilus does not manage.** `@@external` marks a
+  model whose table belongs to someone else, such as Supabase's `auth.users`.
+  Migrations never create, alter or drop it, and it is left out of generated
+  clients together with every relation field pointing at it (the foreign-key
+  columns stay). Relations from managed models into it are declared as usual,
+  and `db push` and `migrate` create and compare their foreign keys. On
+  PostgreSQL its `@@schema` may name a schema outside the datasource `schemas`
+  list, or be used without one: that schema is never inspected, so its other
+  tables are not dropped. The opposite relation field on the external model is
+  optional. Attributes that only produce DDL or client writes (`@default`,
+  `@updatedAt`, `@computed`, `@check`, `@store`, `@omit`, `@@index`,
+  `@@check`), relations that would put a foreign key on the external table and
+  implicit many-to-many relations with it are rejected. `db pull` writes an
+  `@@external` model, with the referenced columns marked `@unique`, for every
+  foreign key into a table it did not inspect.
+
+  For crates that read the schema: `nautilus_schema::ast::ModelAttribute` has a
+  new variant, `External`, and `nautilus_schema::ir::ModelIr` a new field,
+  `is_external`. `SchemaIr::without_ignored` also drops external models and the
+  relation fields that point at them.
+
+### Fixed
+
+- `db pull` no longer panics on a foreign key into a table it did not inspect
+  (another schema, or one left out of `schemas`).
+- Without a `schemas` list, the PostgreSQL inspector kept no schema on the
+  target of a foreign key, so a key into `auth.users` looked like one into the
+  inspected schema's `users` and the diff could not tell them apart.
+
 ## Version 2.0.0
 
 ### ⚠️ Breaking — how generated clients find the engine
