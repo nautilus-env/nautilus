@@ -24,10 +24,12 @@ pub(super) fn order_type_prerequisites(changes: &mut [Change]) {
 ///
 /// The plan prefers dropping foreign keys before destructive column/table
 /// changes, drops tables in reverse live dependency order, and defers foreign
-/// key creation until after structural changes complete. Renamed enum labels
-/// come first, so later changes see the new labels. A default of a column
-/// whose enum type is recreated waits for the new type: it may name a label
-/// only that type has.
+/// key creation until after structural changes complete. A policy is dropped
+/// or changed before columns and tables are dropped or retyped, so it can stop
+/// naming them, and created last, once every column and table it may name
+/// exists. Renamed enum labels come first, so later changes see the new
+/// labels. A default of a column whose enum type is recreated waits for the
+/// new type: it may name a label only that type has.
 pub fn order_changes_for_apply(changes: &[Change], live: &LiveSchema) -> Vec<Change> {
     use std::collections::{HashMap, HashSet};
 
@@ -56,6 +58,7 @@ pub fn order_changes_for_apply(changes: &[Change], live: &LiveSchema) -> Vec<Cha
     let mut new_tables = Vec::new();
     let mut added_columns = Vec::new();
     let mut foreign_key_drops = Vec::new();
+    let mut policy_drops_and_changes = Vec::new();
     let mut main_changes = Vec::new();
     let mut dropped_table_names = Vec::new();
     let mut dropped_tables: HashMap<TableName, Change> = HashMap::new();
@@ -63,6 +66,7 @@ pub fn order_changes_for_apply(changes: &[Change], live: &LiveSchema) -> Vec<Cha
     let mut foreign_key_adds = Vec::new();
     let mut post_type_changes = Vec::new();
     let mut recreated_type_defaults = Vec::new();
+    let mut policy_adds = Vec::new();
 
     for change in changes {
         match change {
@@ -95,6 +99,10 @@ pub fn order_changes_for_apply(changes: &[Change], live: &LiveSchema) -> Vec<Cha
             Change::NewTable(_) => new_tables.push(change.clone()),
             Change::AddedColumn { .. } => added_columns.push(change.clone()),
             Change::ForeignKeyDropped { .. } => foreign_key_drops.push(change.clone()),
+            Change::PolicyDropped { .. } | Change::PolicyChanged { .. } => {
+                policy_drops_and_changes.push(change.clone());
+            }
+            Change::PolicyAdded { .. } => policy_adds.push(change.clone()),
             Change::DroppedTable { name } => {
                 dropped_table_names.push(name.clone());
                 dropped_tables.insert(name.clone(), change.clone());
@@ -119,6 +127,7 @@ pub fn order_changes_for_apply(changes: &[Change], live: &LiveSchema) -> Vec<Cha
     ordered.extend(new_tables);
     ordered.extend(added_columns);
     ordered.extend(foreign_key_drops);
+    ordered.extend(policy_drops_and_changes);
     ordered.extend(main_changes);
 
     for name in order_dropped_live_tables(live, &dropped_table_names) {
@@ -136,6 +145,7 @@ pub fn order_changes_for_apply(changes: &[Change], live: &LiveSchema) -> Vec<Cha
     ordered.extend(foreign_key_adds);
     ordered.extend(post_type_changes);
     ordered.extend(recreated_type_defaults);
+    ordered.extend(policy_adds);
     ordered
 }
 

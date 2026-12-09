@@ -57,6 +57,10 @@ pub fn change_display_name(change: &Change) -> String {
             constraint_name,
         } => format!("{} (fk:{})", table, constraint_name),
         Change::RowLevelSecurityChanged { table, .. } => format!("{} (RLS)", table),
+        Change::PolicyAdded { table, policy } | Change::PolicyDropped { table, policy } => {
+            format!("{} (policy:{})", table, policy.name)
+        }
+        Change::PolicyChanged { table, to, .. } => format!("{} (policy:{})", table, to.name),
     }
 }
 

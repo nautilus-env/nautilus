@@ -209,6 +209,7 @@ For every table in the live DB that has no matching model in the target.
 - **Primary key changes**: PK columns compared in key order
 - **Index additions / drops**: target `@@index` and `@unique` sets vs live indexes, with columns and the direction of each (`@@index([createdAt(sort: Desc)])`) compared in key order
 - **Row-level security** (PostgreSQL): a model's `@@rls` vs `pg_class.relrowsecurity` / `relforcerowsecurity`; a model without `@@rls` is never compared
+- **Policies** (PostgreSQL): on a model with `@@rls`, its `@@policy` set vs `pg_policy` by name; the declared expressions are compared as PostgreSQL rewrites them (`SchemaInspector::with_target_policies`), and a model without `@@rls` is never compared
 
 **Continuing the example** — the live DB has `users` but not `posts`, and `users` is missing the `role` column:
 

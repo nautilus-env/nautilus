@@ -59,7 +59,8 @@ impl DdlGenerator {
     }
 
     /// Create managed tables in foreign-key dependency order, after their schemas,
-    /// types and extensions; emit each table before its secondary indexes.
+    /// types and extensions; emit each table before its secondary indexes, and
+    /// the row-level security policies once every table exists.
     pub fn generate_create_tables(&self, schema: &SchemaIr) -> Result<Vec<String>> {
         let mut statements = Vec::new();
         let strategy = ProviderStrategy::new(self.provider);
@@ -85,6 +86,20 @@ impl DdlGenerator {
             statements.push(self.generate_create_table(model, schema)?);
             statements.extend(self.generate_create_indexes_for_model(model, schema));
             statements.extend(self.generate_row_level_security(model));
+        }
+        if self.provider == DatabaseProvider::Postgres {
+            for model in &all_models {
+                if model.rls.is_none() {
+                    continue;
+                }
+                let table = model_table(model);
+                statements.extend(
+                    model
+                        .policies
+                        .iter()
+                        .map(|policy| strategy.create_policy_sql(&table, policy)),
+                );
+            }
         }
 
         Ok(statements)

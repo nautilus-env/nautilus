@@ -81,6 +81,34 @@
   `RowLevelSecurityChanged`, and `LiveSchema` a new field,
   `row_level_security`.
 
+- **Row-level security policies.** On PostgreSQL, `@@policy("name", as:,
+  for:, to: [roles], using: "…", check: "…")` declares a policy of a model's
+  table; `as:` (`Permissive`, `Restrictive`), `for:` (`All`, `Select`,
+  `Insert`, `Update`, `Delete`) and `to:` (default `public`) follow
+  PostgreSQL's defaults, and `using:` and `check:` are SQL text with the
+  database's column names. Only a model with `@@rls` declares policies, and
+  then its table has exactly those: `db push` and `migrate` create the missing
+  ones after every table and column of the plan, alter a changed one in place
+  (`ALTER POLICY`) or drop and create it when its command or kind changes, and
+  drop the undeclared ones, which counts as destructive and asks for
+  confirmation (`--accept-data-loss`). A model without `@@rls` keeps whatever
+  policies its table has. PostgreSQL rewrites stored expressions, so the
+  declared ones are rewritten the same way before the comparison: each becomes
+  a policy on a temporary copy of the table, inside a transaction that is
+  rolled back. Down migrations restore the previous policies, and `db pull`
+  writes them, with `@@rls(false)` for a table that has policies and
+  row-level security off. `@@policy` is rejected on MySQL and SQLite, on a
+  model without `@@rls`, on a `view`, an `@@external` or an `@@ignore` model,
+  twice with the same name, with `using:` on `for: Insert` and with `check:`
+  on `for: Select` or `for: Delete`; with `@@rls(false)` it is a warning.
+
+  For crates that read the schema: `nautilus_schema::ast::ModelAttribute` has a
+  new variant, `Policy`, and `nautilus_schema::ir::ModelIr` a new field,
+  `policies` (`PolicyIr`). In `nautilus-migrate`, `Change` has three new
+  variants, `PolicyAdded`, `PolicyDropped` and `PolicyChanged`, `LiveSchema`
+  two new fields, `policies` and `policy_expressions`, and `SchemaInspector`
+  a new method, `with_target_policies`.
+
 ### Changed
 
 - On MySQL, an index replaced by one with the same name (new direction,

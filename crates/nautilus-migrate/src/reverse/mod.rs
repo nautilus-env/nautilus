@@ -107,6 +107,15 @@ impl<'a> ChangeReverser<'a> {
                 .strategy
                 .row_level_security_sql(table, *to, *from)
                 .into(),
+            Change::PolicyAdded { table, policy } => {
+                vec![self.strategy.drop_policy_sql(table, &policy.name)].into()
+            }
+            Change::PolicyDropped { table, policy } => {
+                vec![self.strategy.create_policy_sql(table, policy)].into()
+            }
+            Change::PolicyChanged { table, from, to } => {
+                self.strategy.change_policy_sql(table, to, from).into()
+            }
 
             Change::CreateCompositeType { name } | Change::CreateEnum { name, .. } => {
                 self.reverse_user_type(|| vec![self.drop_type_sql(name)].into())

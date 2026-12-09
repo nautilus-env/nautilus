@@ -3,7 +3,7 @@
 
 use crate::span::Span;
 
-use super::{FieldAttribute, FieldType, Ident, ModelAttribute};
+use super::{FieldAttribute, FieldType, Ident, ModelAttribute, PolicyAttribute};
 
 /// A model or `view` block declaration.
 ///
@@ -90,6 +90,14 @@ impl ModelDecl {
     pub fn row_level_security(&self) -> Option<(bool, bool)> {
         self.attributes.iter().find_map(|attr| match attr {
             ModelAttribute::Rls { enabled, force, .. } => Some((*enabled, *force)),
+            _ => None,
+        })
+    }
+
+    /// The `@@policy` attributes, in declaration order.
+    pub fn policies(&self) -> impl Iterator<Item = &PolicyAttribute> {
+        self.attributes.iter().filter_map(|attr| match attr {
+            ModelAttribute::Policy(policy) => Some(policy),
             _ => None,
         })
     }

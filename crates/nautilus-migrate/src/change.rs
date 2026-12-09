@@ -1,7 +1,9 @@
 //! The individual schema changes a diff produces, their risk classification,
 //! and how they are described to the user.
 
-use nautilus_schema::ir::{FieldIr, IndexColumnOrder, IndexKind, ModelIr, RowLevelSecurity};
+use nautilus_schema::ir::{
+    FieldIr, IndexColumnOrder, IndexKind, ModelIr, PolicyIr, PolicyKind, RowLevelSecurity,
+};
 
 use nautilus_core::TableName;
 
@@ -162,6 +164,34 @@ pub enum Change {
         from: RowLevelSecurity,
         /// What the model declares.
         to: RowLevelSecurity,
+    },
+
+    /// A policy the model declares with `@@policy` is missing from its table.
+    PolicyAdded {
+        /// DB table name.
+        table: TableName,
+        /// The declared policy.
+        policy: PolicyIr,
+    },
+
+    /// A policy of a table whose model declares `@@rls` is not among the
+    /// model's `@@policy` attributes. Never emitted for a model without
+    /// `@@rls`.
+    PolicyDropped {
+        /// DB table name.
+        table: TableName,
+        /// The live policy, kept so a down migration can create it again.
+        policy: PolicyIr,
+    },
+
+    /// A declared policy differs from the table's policy of the same name.
+    PolicyChanged {
+        /// DB table name.
+        table: TableName,
+        /// The live policy.
+        from: PolicyIr,
+        /// The declared policy.
+        to: PolicyIr,
     },
 
     /// A PostgreSQL composite type exists in the target schema but not in the live
@@ -420,6 +450,9 @@ impl Change {
                     ChangeRisk::Safe
                 }
             }
+
+            Change::PolicyAdded { .. } | Change::PolicyChanged { .. } => ChangeRisk::Safe,
+            Change::PolicyDropped { .. } => ChangeRisk::Destructive,
         }
     }
 
@@ -720,6 +753,32 @@ impl Change {
                         "destructive — the table owner bypasses the policies"
                     }
                 ),
+            ),
+            Change::PolicyAdded { table, policy } => (
+                "+",
+                table.to_string(),
+                format!("CREATE POLICY {:?} (safe)", policy.name),
+            ),
+            Change::PolicyDropped { table, policy } => (
+                "-",
+                table.to_string(),
+                format!(
+                    "DROP POLICY {:?} (destructive — {})",
+                    policy.name,
+                    match policy.kind {
+                        PolicyKind::Permissive => "the roles lose the rows it grants",
+                        PolicyKind::Restrictive => "the rows it hides become visible",
+                    }
+                ),
+            ),
+            Change::PolicyChanged { table, from, to } => (
+                "~",
+                table.to_string(),
+                if crate::provider::policy_needs_recreate(from, to) {
+                    format!("DROP + CREATE POLICY {:?} (safe)", to.name)
+                } else {
+                    format!("ALTER POLICY {:?} (safe)", to.name)
+                },
             ),
         };
 

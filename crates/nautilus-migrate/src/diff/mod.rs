@@ -3,7 +3,8 @@
 //!
 //! The comparison is split by domain: `extensions` and `user_types` cover the
 //! objects a table may depend on, `tables`, `columns`, `indexes` and
-//! `foreign_keys` cover the tables themselves, `normalize` owns the rules that
+//! `foreign_keys` cover the tables themselves, `policies` their row-level
+//! security policies, `normalize` owns the rules that
 //! decide when two spellings mean the same thing, and `ordering` turns a set of
 //! changes into an executable sequence.
 
@@ -12,6 +13,7 @@ mod extensions;
 mod foreign_keys;
 mod indexes;
 mod ordering;
+mod policies;
 mod tables;
 mod user_types;
 
@@ -45,6 +47,7 @@ impl SchemaDiff {
         acc.diff_new_tables(live, target);
         acc.diff_dropped_tables(live, target);
         acc.diff_existing_tables(live, target);
+        acc.diff_policies(live, target);
         acc.finish()
     }
 }

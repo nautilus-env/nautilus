@@ -7,6 +7,7 @@ mod config;
 mod defaults;
 pub mod index;
 mod model;
+mod policy;
 mod provider;
 mod relations;
 mod types;
@@ -27,6 +28,7 @@ pub use model::{
     CompositeFieldIr, CompositeTypeIr, EnumIr, FieldIr, ModelIr, PrimaryKeyIr, RowLevelSecurity,
     UniqueConstraintIr,
 };
+pub use policy::{PUBLIC_ROLE, PolicyCommand, PolicyIr, PolicyKind};
 pub use provider::{
     ClientProvider, DatabaseProvider, ParseClientProviderError, ParseDatabaseProviderError,
 };

@@ -461,6 +461,7 @@ pub fn inspector_for(
     SchemaInspector::new(provider, database_url)
         .with_schemas(schemas)
         .with_target_enums(schema_ir.enums.values().map(|item| item.db_name.clone()))
+        .with_target_policies(schema_ir)
 }
 
 #[cfg(test)]

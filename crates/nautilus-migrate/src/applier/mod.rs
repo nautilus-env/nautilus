@@ -165,6 +165,15 @@ impl<'a> DiffApplier<'a> {
             Change::RowLevelSecurityChanged { table, from, to } => {
                 Ok(self.strategy().row_level_security_sql(table, *from, *to))
             }
+            Change::PolicyAdded { table, policy } => {
+                Ok(vec![self.strategy().create_policy_sql(table, policy)])
+            }
+            Change::PolicyDropped { table, policy } => {
+                Ok(vec![self.strategy().drop_policy_sql(table, &policy.name)])
+            }
+            Change::PolicyChanged { table, from, to } => {
+                Ok(self.strategy().change_policy_sql(table, from, to))
+            }
 
             Change::CreateSchema { name } => {
                 self.sql_for_user_type(|this| Ok(vec![this.strategy().create_schema_sql(name)]))

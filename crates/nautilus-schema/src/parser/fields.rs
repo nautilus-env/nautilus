@@ -415,6 +415,7 @@ impl<'a> Parser<'a> {
                     })
                 }
             }
+            "policy" => self.parse_policy_args(name.span),
             "schema" => {
                 self.expect(TokenKind::LParen)?;
                 let schema_name = self.parse_string()?;
@@ -500,6 +501,157 @@ impl<'a> Parser<'a> {
             force: force.unwrap_or(false),
             span,
         })
+    }
+
+    /// Parses the arguments of `@@policy`: the name, then `as:`, `for:`, `to:`,
+    /// `using:` and `check:` in any order.
+    fn parse_policy_args(&mut self, start: Span) -> Result<ModelAttribute> {
+        const VALID: &str = "as, for, to, using, check";
+        self.expect(TokenKind::LParen)?;
+        self.skip_newlines();
+        let name_span = self.current_span();
+        let name = match self.peek_kind() {
+            Some(TokenKind::String(_)) => self.parse_string()?,
+            _ => {
+                return Err(SchemaError::Parse(
+                    "@@policy starts with the policy name as a string: @@policy(\"owner reads\", …)"
+                        .to_string(),
+                    name_span,
+                ));
+            }
+        };
+        let mut policy = PolicyAttribute {
+            name,
+            name_span,
+            kind: None,
+            command: None,
+            roles: None,
+            using: None,
+            check: None,
+            span: start,
+        };
+
+        self.skip_newlines();
+        while self.check(TokenKind::Comma) {
+            self.advance();
+            self.skip_newlines();
+            if self.check(TokenKind::RParen) {
+                break;
+            }
+            let key = self.parse_ident()?;
+            self.skip_newlines();
+            self.expect(TokenKind::Colon)?;
+            self.skip_newlines();
+            let duplicate = match key.value.as_str() {
+                "as" => {
+                    let value = self.parse_ident()?;
+                    let Some(kind) = PolicyKind::from_schema_name(&value.value) else {
+                        return Err(SchemaError::Parse(
+                            format!(
+                                "Unknown policy kind '{}'. Valid options: Permissive, Restrictive",
+                                value.value
+                            ),
+                            value.span,
+                        ));
+                    };
+                    policy.kind.replace(kind).is_some()
+                }
+                "for" => {
+                    let value = self.parse_ident()?;
+                    let Some(command) = PolicyCommand::from_schema_name(&value.value) else {
+                        return Err(SchemaError::Parse(
+                            format!(
+                                "Unknown policy command '{}'. Valid options: All, Select, Insert, Update, Delete",
+                                value.value
+                            ),
+                            value.span,
+                        ));
+                    };
+                    policy.command.replace(command).is_some()
+                }
+                "to" => {
+                    let roles = self.parse_policy_roles()?;
+                    policy.roles.replace(roles).is_some()
+                }
+                "using" | "check" => {
+                    let span = self.current_span();
+                    let sql = self.parse_string().map_err(|_| {
+                        SchemaError::Parse(
+                            format!(
+                                "@@policy `{}:` takes the SQL expression as a string",
+                                key.value
+                            ),
+                            span,
+                        )
+                    })?;
+                    let slot = if key.value == "using" {
+                        &mut policy.using
+                    } else {
+                        &mut policy.check
+                    };
+                    slot.replace(PolicyExpr { sql, span }).is_some()
+                }
+                other => {
+                    return Err(SchemaError::Parse(
+                        format!("Unknown @@policy argument: '{other}'. Valid arguments: {VALID}"),
+                        key.span,
+                    ));
+                }
+            };
+            if duplicate {
+                return Err(SchemaError::Parse(
+                    format!("Duplicate @@policy argument '{}'", key.value),
+                    key.span,
+                ));
+            }
+            self.skip_newlines();
+        }
+
+        let end = self.expect(TokenKind::RParen)?.span;
+        policy.span = start.merge(end);
+        Ok(ModelAttribute::Policy(policy))
+    }
+
+    /// Parses the role list of `@@policy(to: […])`: identifiers, or strings
+    /// for names that are not.
+    fn parse_policy_roles(&mut self) -> Result<Vec<PolicyRole>> {
+        let open = self.expect(TokenKind::LBracket)?.span;
+        self.skip_newlines();
+        let mut roles = Vec::new();
+        while !self.check(TokenKind::RBracket) && !self.is_at_end() {
+            let span = self.current_span();
+            let role = if let Some(TokenKind::String(name)) = self.peek_kind() {
+                self.advance();
+                PolicyRole {
+                    name,
+                    quoted: true,
+                    span,
+                }
+            } else {
+                let ident = self.parse_ident()?;
+                PolicyRole {
+                    name: ident.value,
+                    quoted: false,
+                    span: ident.span,
+                }
+            };
+            roles.push(role);
+            self.skip_newlines();
+            if !self.check(TokenKind::Comma) {
+                break;
+            }
+            self.advance();
+            self.skip_newlines();
+        }
+        let close = self.expect(TokenKind::RBracket)?.span;
+        if roles.is_empty() {
+            return Err(SchemaError::Parse(
+                "@@policy `to:` needs at least one role; leave it out for every role (public)"
+                    .to_string(),
+                open.merge(close),
+            ));
+        }
+        Ok(roles)
     }
 
     fn peek_bool(&self) -> Option<bool> {

@@ -145,6 +145,7 @@ impl SchemaValidator<'_> {
             rls: model
                 .row_level_security()
                 .map(|(enabled, force)| RowLevelSecurity { enabled, force }),
+            policies: model.policies().map(PolicyIr::from_attribute).collect(),
             is_view: model.is_view,
             is_join_table: false,
             span: model.span,

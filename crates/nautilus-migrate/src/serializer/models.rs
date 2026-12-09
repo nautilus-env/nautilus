@@ -19,11 +19,16 @@ use super::types::{
 };
 use crate::live::{ComputedKind, LiveIndexKind, LiveSchema, LiveTable};
 use crate::normalize::defaults::normalize_pg_default;
+use crate::normalize::predicates::tidy_policy_expr;
 use crate::provider::DatabaseProvider;
 use crate::utils::default_index_name;
 use nautilus_core::TableName;
-use nautilus_schema::ast::{IndexFieldOrder, format_rls};
-use nautilus_schema::ir::{BasicIndexType, IndexColumnOrder, PgvectorIndexOptions, SortOrder};
+use nautilus_schema::Span;
+use nautilus_schema::ast::{IndexFieldOrder, PolicyAttribute, PolicyExpr, PolicyRole, format_rls};
+use nautilus_schema::ir::{
+    BasicIndexType, IndexColumnOrder, PgvectorIndexOptions, PolicyCommand, PolicyIr, PolicyKind,
+    SortOrder,
+};
 
 pub(super) fn render_composite_type_block(
     live: &LiveSchema,
@@ -101,6 +106,52 @@ pub(super) fn render_enum_block(
     lines.join("\n")
 }
 
+/// The `@@policy` that declares a live policy, with only the arguments that
+/// differ from PostgreSQL's defaults.
+fn policy_attribute(policy: &PolicyIr) -> PolicyAttribute {
+    let span = Span::new(0, 0);
+    let expr = |sql: &Option<String>| {
+        sql.as_deref().map(|sql| PolicyExpr {
+            sql: tidy_policy_expr(sql),
+            span,
+        })
+    };
+    PolicyAttribute {
+        name: policy.name.clone(),
+        name_span: span,
+        kind: (policy.kind != PolicyKind::Permissive).then_some(policy.kind),
+        command: (policy.command != PolicyCommand::All).then_some(policy.command),
+        roles: (!policy.is_public()).then(|| {
+            policy
+                .roles
+                .iter()
+                .map(|role| PolicyRole {
+                    name: role.clone(),
+                    quoted: !is_schema_identifier(role),
+                    span,
+                })
+                .collect()
+        }),
+        using: expr(&policy.using),
+        check: expr(&policy.check),
+        span,
+    }
+}
+
+/// Whether `name` can be written unquoted where the schema expects an
+/// identifier.
+fn is_schema_identifier(name: &str) -> bool {
+    let mut chars = name.chars();
+    chars
+        .next()
+        .is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
+        && chars.all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+        && !matches!(
+            name,
+            "datasource" | "generator" | "model" | "view" | "enum" | "true" | "false"
+        )
+}
+
 pub(super) fn render_model_block(
     live: &LiveSchema,
     provider: DatabaseProvider,
@@ -150,9 +201,17 @@ pub(super) fn render_model_block(
         lines.push("  @@ignore".to_string());
     } else {
         let rls = live.table_row_level_security(table_name);
+        let policies = live.table_policies(table_name);
         if rls.enabled {
             lines.push(format!("  {}", format_rls(true, rls.force)));
+        } else if !policies.is_empty() {
+            lines.push(format!("  {}", format_rls(false, false)));
         }
+        lines.extend(
+            policies
+                .iter()
+                .map(|policy| format!("  {}", policy_attribute(policy))),
+        );
     }
     let unmodellable = unmodellable_columns(live, provider, table);
     lines.extend(render_index_lines(

@@ -202,6 +202,21 @@ test("the arguments of @@rls", () => {
   expectScope(tokens, "true", "constant.language.boolean.nautilus");
 });
 
+test("the arguments of @@policy", () => {
+  const tokens = tokenize('  @@policy("owner", as: Restrictive, for: Select, to: [authenticated, "ops-team"], using: "user_id = 1")');
+  expectScope(tokens, "@@policy", "entity.name.function.nautilus");
+  expectScope(tokens, "owner", "string.quoted.double.nautilus");
+  expectScope(tokens, "as", "variable.parameter.nautilus");
+  expectScope(tokens, "Restrictive", "constant.language.nautilus");
+  expectScope(tokens, "for", "variable.parameter.nautilus");
+  expectScope(tokens, "Select", "constant.language.nautilus");
+  expectScope(tokens, "to", "variable.parameter.nautilus");
+  expectScope(tokens, "authenticated", "variable.other.property.nautilus");
+  expectScope(tokens, "ops-team", "string.quoted.double.nautilus");
+  expectScope(tokens, "using", "variable.parameter.nautilus");
+  expectScope(tokens, "user_id = 1", "string.quoted.double.nautilus");
+});
+
 test("the where: predicate of a partial index ends at the next argument", () => {
   const tokens = tokenize('  @@index([email], where: deleted_at = NULL AND active, map: "live_email")');
   expectScope(tokens, "where", "variable.parameter.nautilus");

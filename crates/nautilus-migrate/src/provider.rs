@@ -6,12 +6,14 @@ mod constraints;
 mod database;
 mod indexes;
 mod pgvector;
+mod policies;
 mod row_level_security;
 mod user_types;
 
 pub(crate) use constraints::{column_check_constraint_name, table_check_constraint_name};
 pub use database::DatabaseProvider;
 pub(crate) use indexes::CreateIndex;
+pub(crate) use policies::policy_needs_recreate;
 
 pub(crate) struct AlterColumnType<'a> {
     pub(crate) table: &'a TableName,

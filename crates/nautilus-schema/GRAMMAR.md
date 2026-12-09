@@ -915,8 +915,60 @@ removing `FORCE`, needs the same confirmation as a change that loses data
 (`--accept-data-loss`). On a new table it is turned on right after `CREATE TABLE`.
 `db pull` writes `@@rls` for a table that has it on.
 
+With `@@rls`, in any form, the table's policies belong to Nautilus too: see
+`@@policy`.
+
 PostgreSQL only. It is an error on a `view`, an `@@external` or an `@@ignore` model,
 written twice, or as `@@rls(false, force: true)`.
+
+#### @@policy
+Declares a PostgreSQL row-level security policy of the table (`CREATE POLICY`).
+
+```prisma
+model Post {
+  id     Int    @id
+  userId Uuid   @map("user_id")
+  status String
+
+  @@rls
+  @@policy("owner reads", for: Select, to: [authenticated], using: "auth.uid() = user_id")
+  @@policy("owner writes", for: Insert, to: [authenticated], check: "auth.uid() = user_id")
+  @@policy("published only", as: Restrictive, to: [anon], using: "status = 'published'")
+}
+```
+
+The first argument is the policy name. The others are optional and follow
+PostgreSQL's defaults:
+
+- `as:` — `Permissive` (default) or `Restrictive`.
+- `for:` — `All` (default), `Select`, `Insert`, `Update` or `Delete`.
+- `to:` — the roles. A name that is not an identifier is written as a string
+  (`to: ["ops-team"]`). Left out, the policy applies to `public`, every role.
+- `using:` — the rows a role may see, update or delete. Not with `for: Insert`.
+- `check:` — the rows a role may insert or update to. Not with `for: Select` or
+  `for: Delete`.
+
+`using:` and `check:` are SQL text and use the database's column names (`user_id`,
+not `userId`), like `dbgenerated(...)`. PostgreSQL rewrites them when it stores a
+policy, adding parentheses and casts; `db push` has PostgreSQL rewrite the declared
+text the same way, on a temporary copy of the table in a transaction it rolls back,
+and compares the results. When it cannot (a read-only connection), the declared
+text is compared as written, so a policy may show up as changed.
+
+Only a model with `@@rls` may declare policies, and on such a model the declared
+ones are all the policies the table has: `db push` drops the others, which needs
+the same confirmation as a change that loses data (`--accept-data-loss`). A model
+without `@@rls` keeps whatever policies the table has. A changed policy is altered
+in place (`ALTER POLICY`) when only its roles or expressions change, and dropped
+and created again otherwise. New policies are created after every table and column
+of the plan. `db pull` writes a policy with only the arguments that differ from the
+defaults, and `@@rls(false)` for a table that has policies with row-level security
+off.
+
+PostgreSQL only. It is an error on a model without `@@rls`, a `view`, an `@@external`
+or an `@@ignore` model, twice with the same name, with `using:` and `for: Insert`, or
+with `check:` and `for: Select` or `for: Delete`. With `@@rls(false)` it is a
+warning: the policies have no effect until row-level security is on.
 
 ## Expressions
 

@@ -320,6 +320,7 @@ fn build_join_model(
         is_ignored: false,
         is_external: false,
         rls: None,
+        policies: Vec::new(),
         is_view: false,
         is_join_table: true,
         span: pairing.span,

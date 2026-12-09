@@ -13,6 +13,7 @@ mod ir_builder;
 mod many_to_many;
 mod models;
 mod names;
+mod policy;
 mod relations;
 mod rls;
 mod views;
@@ -145,6 +146,7 @@ impl<'a> SchemaValidator<'a> {
         self.validate_views();
         self.validate_external_models();
         self.validate_row_level_security();
+        self.validate_policies();
         self.validate_relations();
         self.validate_back_relations();
         self.validate_defaults();

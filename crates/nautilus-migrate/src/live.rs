@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use nautilus_core::TableName;
 pub use nautilus_schema::ComputedKind;
 use nautilus_schema::ir::{
-    BasicIndexType, IndexColumnOrder, IndexKind, PgvectorIndex, RowLevelSecurity,
+    BasicIndexType, IndexColumnOrder, IndexKind, PgvectorIndex, PolicyIr, RowLevelSecurity,
 };
 
 /// The physical table a model owns, qualified by `@@schema("...")` when the
@@ -61,6 +61,16 @@ pub struct LiveSchema {
     /// (`pg_class.relrowsecurity`, `relforcerowsecurity`); a table missing here
     /// has both off. Empty for non-Postgres providers.
     pub row_level_security: HashMap<TableName, RowLevelSecurity>,
+    /// PostgreSQL row-level security policies of each table that has any,
+    /// ordered by name, with the expressions as `pg_get_expr` prints them.
+    /// Empty for non-Postgres providers.
+    pub policies: HashMap<TableName, Vec<PolicyIr>>,
+    /// The policy expressions the target schema declares on existing tables,
+    /// as PostgreSQL rewrites them: by table, then by the declared SQL text.
+    /// Filled when the inspector is given the target schema
+    /// ([`SchemaInspector::with_target_policies`](crate::SchemaInspector::with_target_policies));
+    /// an expression missing here compares as written.
+    pub policy_expressions: HashMap<TableName, HashMap<String, String>>,
     /// PostgreSQL UNIQUE constraints by table and backing index name.
     pub unique_constraint_names: HashMap<TableName, HashMap<String, String>>,
     /// MySQL index sizing information for the inspected database.
@@ -98,6 +108,27 @@ impl LiveSchema {
             .get(table)
             .copied()
             .unwrap_or_default()
+    }
+
+    /// The policies of a live table.
+    pub(crate) fn table_policies(&self, table: &TableName) -> &[PolicyIr] {
+        self.policies
+            .get(table)
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+    }
+
+    /// A declared policy expression as PostgreSQL stores it, or the declared
+    /// text when it was not rewritten.
+    pub(crate) fn stored_policy_expression<'a>(
+        &'a self,
+        table: &TableName,
+        declared: &'a str,
+    ) -> &'a str {
+        self.policy_expressions
+            .get(table)
+            .and_then(|rewritten| rewritten.get(declared))
+            .map_or(declared, String::as_str)
     }
 
     /// The database name of a table-level CHECK constraint, given the

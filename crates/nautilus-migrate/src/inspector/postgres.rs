@@ -13,7 +13,7 @@ use crate::normalize::predicates::{normalize_check_expr, normalize_pg_check_expr
 use crate::normalize::types::{normalize_pg_composite_field_type, normalize_pg_type};
 use crate::provider::{DatabaseProvider, column_check_constraint_name};
 use nautilus_core::TableName;
-use nautilus_schema::ir::RowLevelSecurity;
+use nautilus_schema::ir::{PolicyCommand, PolicyIr, PolicyKind, RowLevelSecurity};
 
 const TABLES_SQL: &str = "SELECT c.relname AS table_name, \
             c.relrowsecurity AS row_security, \
@@ -24,6 +24,34 @@ const TABLES_SQL: &str = "SELECT c.relname AS table_name, \
        AND c.relkind IN ('r', 'p') \
        AND c.relname !~ '^_nautilus_' \
      ORDER BY c.relname";
+
+/// The row-level security policies of one schema's tables, with the roles by
+/// name (`public` for the `0` that stands for every role) and the expressions
+/// as PostgreSQL prints them.
+const POLICIES_SQL: &str = "SELECT c.relname AS table_name, \
+            p.polname::text AS name, \
+            p.polcmd::text AS command, \
+            p.polpermissive AS permissive, \
+            ARRAY(SELECT CASE WHEN r = 0 THEN 'public' ELSE pg_get_userbyid(r)::text END \
+                  FROM unnest(p.polroles) AS r) AS roles, \
+            pg_get_expr(p.polqual, p.polrelid) AS using_expr, \
+            pg_get_expr(p.polwithcheck, p.polrelid) AS check_expr \
+     FROM pg_policy p \
+     JOIN pg_class c ON c.oid = p.polrelid \
+     JOIN pg_namespace n ON n.oid = c.relnamespace \
+     WHERE n.nspname = $1 \
+       AND c.relkind IN ('r', 'p') \
+       AND c.relname !~ '^_nautilus_' \
+     ORDER BY c.relname, p.polname";
+
+/// The probe policy [`rewrite_policy_expressions`] creates on a temporary copy
+/// of a table, read back by name.
+const PROBE_POLICY_SQL: &str = "SELECT pg_get_expr(p.polqual, p.polrelid) \
+     FROM pg_policy p \
+     JOIN pg_class c ON c.oid = p.polrelid \
+     WHERE c.relnamespace = pg_my_temp_schema() \
+       AND c.relname = $1 \
+       AND p.polname = 'nautilus_probe'";
 
 /// NOTE: plain views only (`relkind = 'v'`). A materialized view is absent from
 /// `information_schema.columns`, which is where [`COLUMNS_SQL`] reads column
@@ -204,6 +232,35 @@ impl SchemaInspector {
             for view_name in view_names {
                 let view = metadata.build_view(view_name, qualifier.clone())?;
                 live.views.insert(view.name.clone(), view);
+            }
+            load_policies(&pool, schema_name, qualifier, &mut live).await?;
+        }
+
+        for (table, expressions) in &self.target_policies {
+            let Some(existing) = live
+                .policies
+                .get(table)
+                .filter(|_| live.tables.contains_key(table))
+            else {
+                continue;
+            };
+            let stored: HashSet<&str> = existing
+                .iter()
+                .flat_map(|policy| [policy.using.as_deref(), policy.check.as_deref()])
+                .flatten()
+                .collect();
+            let pending: Vec<&str> = expressions
+                .iter()
+                .map(String::as_str)
+                .filter(|expr| !stored.contains(expr))
+                .collect();
+            if pending.is_empty() {
+                continue;
+            }
+            let rewritten =
+                rewrite_policy_expressions(&pool, &current_schema, table, &pending).await;
+            if !rewritten.is_empty() {
+                live.policy_expressions.insert(table.clone(), rewritten);
             }
         }
 
@@ -405,6 +462,129 @@ async fn fetch_tables(pool: &PgPool, schema_name: &str) -> Result<Vec<(String, R
             Ok((name, RowLevelSecurity { enabled, force }))
         })
         .collect()
+}
+
+/// Read the policies of one schema's tables into [`LiveSchema::policies`].
+async fn load_policies(
+    pool: &PgPool,
+    schema_name: &str,
+    qualifier: &Option<String>,
+    live: &mut LiveSchema,
+) -> Result<()> {
+    let rows = pg_query(POLICIES_SQL)
+        .bind(schema_name)
+        .fetch_all(pool)
+        .await
+        .map_err(|e| {
+            MigrationError::Database(format!(
+                "failed to list policies in PostgreSQL schema \"{schema_name}\": {e}"
+            ))
+        })?;
+
+    for row in &rows {
+        let context = || format!("policy metadata in PostgreSQL schema \"{schema_name}\"");
+        let table_name: String = read_column(row, "table_name", context)?;
+        let name: String = read_column(row, "name", context)?;
+        let command: String = read_column(row, "command", context)?;
+        let permissive: bool = read_column(row, "permissive", context)?;
+        let roles: Vec<String> = read_column(row, "roles", context)?;
+        let using: Option<String> = read_column(row, "using_expr", context)?;
+        let check: Option<String> = read_column(row, "check_expr", context)?;
+        let command = match command.as_str() {
+            "r" => PolicyCommand::Select,
+            "a" => PolicyCommand::Insert,
+            "w" => PolicyCommand::Update,
+            "d" => PolicyCommand::Delete,
+            _ => PolicyCommand::All,
+        };
+        let table = TableName::with_schema(qualifier.clone(), table_name.as_str());
+        live.policies.entry(table).or_default().push(PolicyIr {
+            name,
+            kind: if permissive {
+                PolicyKind::Permissive
+            } else {
+                PolicyKind::Restrictive
+            },
+            command,
+            roles: PolicyIr::canonical_roles(roles),
+            using,
+            check,
+        });
+    }
+    Ok(())
+}
+
+/// The declared policy expressions of `table` as PostgreSQL stores them, by
+/// declared text.
+///
+/// Each expression becomes the `USING` of a policy on a temporary copy of the
+/// table, named like it so that references to the table resolve the same way,
+/// and `pg_get_expr` prints it back; the transaction is rolled back. An
+/// expression PostgreSQL rejects there, or every expression when the
+/// connection may not create a temporary table (a read-only one), is left out.
+async fn rewrite_policy_expressions(
+    pool: &PgPool,
+    current_schema: &str,
+    table: &TableName,
+    expressions: &[&str],
+) -> HashMap<String, String> {
+    let mut rewritten = HashMap::new();
+    let Ok(mut tx) = pool.begin().await else {
+        return rewritten;
+    };
+    let source = nautilus_core::ident::quote_table_name(
+        &TableName::qualified(
+            table.schema().unwrap_or(current_schema),
+            table.name.as_str(),
+        ),
+        '"',
+    );
+    let copy = nautilus_core::ident::quote_ident(&table.name, '"');
+    let create_copy = format!("CREATE TEMP TABLE {copy} (LIKE {source})");
+    // The table names are quoted, and the probe runs only the expressions the
+    // schema itself declares, one prepared statement at a time.
+    if sqlx::query(sqlx::AssertSqlSafe(create_copy))
+        .persistent(false)
+        .execute(&mut *tx)
+        .await
+        .is_err()
+    {
+        return rewritten;
+    }
+
+    for expr in expressions {
+        if pg_query("SAVEPOINT nautilus_probe")
+            .execute(&mut *tx)
+            .await
+            .is_err()
+        {
+            break;
+        }
+        let create_policy =
+            format!("CREATE POLICY nautilus_probe ON pg_temp.{copy} USING ({expr})");
+        if sqlx::query(sqlx::AssertSqlSafe(create_policy))
+            .persistent(false)
+            .execute(&mut *tx)
+            .await
+            .is_ok()
+            && let Ok(Some(text)) = sqlx::query_scalar::<_, String>(PROBE_POLICY_SQL)
+                .persistent(false)
+                .bind(&table.name)
+                .fetch_optional(&mut *tx)
+                .await
+        {
+            rewritten.insert((*expr).to_string(), text);
+        }
+        if pg_query("ROLLBACK TO SAVEPOINT nautilus_probe")
+            .execute(&mut *tx)
+            .await
+            .is_err()
+        {
+            break;
+        }
+    }
+    let _ = tx.rollback().await;
+    rewritten
 }
 
 async fn fetch_relation_names(

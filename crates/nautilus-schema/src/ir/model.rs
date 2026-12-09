@@ -5,7 +5,7 @@ use crate::ast::{ComputedKind, StorageStrategy};
 use crate::span::Span;
 
 use super::index::IndexIr;
-use super::{DefaultValue, ResolvedFieldType, ScalarType};
+use super::{DefaultValue, PolicyIr, ResolvedFieldType, ScalarType};
 
 /// Validated model with fully resolved fields and metadata.
 #[derive(Debug, Clone, PartialEq)]
@@ -40,6 +40,10 @@ pub struct ModelIr {
     /// Row-level security from `@@rls` (PostgreSQL only). `None` when the model
     /// does not declare it: the table keeps whatever the database has.
     pub rls: Option<RowLevelSecurity>,
+    /// Row-level security policies from `@@policy` (PostgreSQL only). Only a
+    /// model with `@@rls` declares them, and then they are every policy the
+    /// table has: the database's others are dropped.
+    pub policies: Vec<PolicyIr>,
     /// Whether this block was declared as a `view`.
     ///
     /// A view is read-only: Nautilus queries it like a table but never emits

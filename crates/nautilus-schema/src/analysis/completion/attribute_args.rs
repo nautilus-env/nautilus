@@ -141,8 +141,52 @@ pub(super) fn attr_argument_completions(
             ));
             items
         }
+        "policy" if arg_index > 0 => policy_argument_completions(),
         _ => vec![],
     }
+}
+
+/// The named arguments of `@@policy("name", …)`.
+fn policy_argument_completions() -> Vec<CompletionItem> {
+    let mut items: Vec<CompletionItem> = crate::ast::PolicyCommand::ALL
+        .into_iter()
+        .map(|command| {
+            CompletionItem::new(
+                format!("for: {command}"),
+                CompletionKind::Keyword,
+                Some(format!(
+                    "The policy applies to {}",
+                    match command {
+                        crate::ast::PolicyCommand::All => "every command (default)".to_string(),
+                        other => other.sql_keyword().to_string(),
+                    }
+                )),
+            )
+        })
+        .collect();
+    items.extend([
+        CompletionItem::new(
+            "as: Restrictive",
+            CompletionKind::Keyword,
+            Some("Rows must pass this policy as well as a permissive one".to_string()),
+        ),
+        CompletionItem::new(
+            "to: []",
+            CompletionKind::FieldName,
+            Some("Roles the policy applies to (default: public, every role)".to_string()),
+        ),
+        CompletionItem::new(
+            "using: \"\"",
+            CompletionKind::FieldName,
+            Some("SQL expression: the rows a role may see or change".to_string()),
+        ),
+        CompletionItem::new(
+            "check: \"\"",
+            CompletionKind::FieldName,
+            Some("SQL expression: the rows a role may write".to_string()),
+        ),
+    ]);
+    items
 }
 
 /// Return argument completions for `@@index(…)`, filtered by DB provider when known.

@@ -344,6 +344,14 @@
     ],
     "description": "PostgreSQL row-level security for this table"
   },
+  "@@policy attribute": {
+    "prefix": "@@policy",
+    "scope": "nautilus",
+    "body": [
+      "@@policy(\"${1:name}\", for: ${2|Select,All,Insert,Update,Delete|}, to: [${3:authenticated}], using: \"${4:true}\")"
+    ],
+    "description": "A PostgreSQL row-level security policy of this table"
+  },
   "@@schema attribute": {
     "prefix": "@@schema",
     "scope": "nautilus",

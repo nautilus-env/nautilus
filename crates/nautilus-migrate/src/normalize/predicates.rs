@@ -12,6 +12,20 @@ use super::sql_text::{
     strip_numeric_paren_literals, unquote_numeric_cast_literals,
 };
 
+/// A policy expression with its whitespace collapsed outside literals and its
+/// outer parentheses removed: the form `db pull` writes, and the one the diff
+/// compares when PostgreSQL could not rewrite a declared expression.
+pub(crate) fn tidy_policy_expr(sql: &str) -> String {
+    let mut s = collapse_whitespace(sql);
+    loop {
+        let stripped = collapse_whitespace(&crate::utils::strip_sql_outer_parens(&s, false));
+        if stripped == s {
+            return s;
+        }
+        s = stripped;
+    }
+}
+
 /// Extract and normalise the expression body from a PostgreSQL CHECK constraint definition.
 pub(crate) fn normalize_pg_check_expr(constraint_def: &str) -> String {
     let s = constraint_def.trim();

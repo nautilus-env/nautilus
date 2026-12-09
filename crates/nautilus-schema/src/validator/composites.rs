@@ -127,6 +127,13 @@ impl SchemaValidator<'_> {
                     ),
                     *span,
                 )),
+                ModelAttribute::Policy(policy) => self.errors.push_back(SchemaError::Validation(
+                    format!(
+                        "@@policy is not allowed on a composite type (type '{}')",
+                        type_decl.name.value
+                    ),
+                    policy.span,
+                )),
                 ModelAttribute::Schema { span, .. } => {
                     self.errors.push_back(SchemaError::Validation(
                         format!(

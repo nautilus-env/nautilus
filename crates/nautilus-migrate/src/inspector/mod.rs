@@ -15,6 +15,7 @@ use crate::live::{LiveForeignKey, LiveSchema};
 use crate::normalize::predicates::normalize_sqlite_check_expr;
 use crate::normalize::sql_text::quoted_sql_prefix_len;
 use nautilus_core::TableName;
+use nautilus_schema::ir::SchemaIr;
 
 /// Inspects a live database and returns a snapshot of its current schema.
 pub struct SchemaInspector {
@@ -22,6 +23,7 @@ pub struct SchemaInspector {
     url: String,
     schemas: Vec<String>,
     target_enums: HashSet<String>,
+    target_policies: Vec<(TableName, Vec<String>)>,
 }
 
 impl SchemaInspector {
@@ -32,6 +34,7 @@ impl SchemaInspector {
             url: url.into(),
             schemas: Vec::new(),
             target_enums: HashSet::new(),
+            target_policies: Vec::new(),
         }
     }
 
@@ -54,6 +57,29 @@ impl SchemaInspector {
     #[must_use]
     pub fn with_target_enums(mut self, names: impl IntoIterator<Item = String>) -> Self {
         self.target_enums.extend(names);
+        self
+    }
+
+    /// The policies a target schema declares, so that PostgreSQL rewrites
+    /// their expressions into [`LiveSchema::policy_expressions`]: the form the
+    /// diff compares with the live policies.
+    #[must_use]
+    pub fn with_target_policies(mut self, target: &SchemaIr) -> Self {
+        for model in crate::ddl::managed_models(target) {
+            if model.rls.is_none() || model.policies.is_empty() {
+                continue;
+            }
+            let mut expressions: Vec<String> = model
+                .policies
+                .iter()
+                .flat_map(|policy| [policy.using.clone(), policy.check.clone()])
+                .flatten()
+                .collect();
+            expressions.sort();
+            expressions.dedup();
+            self.target_policies
+                .push((crate::live::model_table(model), expressions));
+        }
         self
     }
 
