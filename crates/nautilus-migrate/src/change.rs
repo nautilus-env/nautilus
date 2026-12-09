@@ -1,7 +1,7 @@
 //! The individual schema changes a diff produces, their risk classification,
 //! and how they are described to the user.
 
-use nautilus_schema::ir::{FieldIr, IndexColumnOrder, IndexKind, ModelIr};
+use nautilus_schema::ir::{FieldIr, IndexColumnOrder, IndexKind, ModelIr, RowLevelSecurity};
 
 use nautilus_core::TableName;
 
@@ -151,6 +151,17 @@ pub enum Change {
         from: Option<String>,
         /// New expression, or `None` if being dropped.
         to: Option<String>,
+    },
+
+    /// The PostgreSQL row-level security of an existing table differs from the
+    /// model's `@@rls`. Never emitted for a model without the attribute.
+    RowLevelSecurityChanged {
+        /// DB table name.
+        table: TableName,
+        /// What the live table has.
+        from: RowLevelSecurity,
+        /// What the model declares.
+        to: RowLevelSecurity,
     },
 
     /// A PostgreSQL composite type exists in the target schema but not in the live
@@ -401,6 +412,14 @@ impl Change {
 
             Change::ForeignKeyAdded { .. } => ChangeRisk::Destructive,
             Change::ForeignKeyDropped { .. } => ChangeRisk::Safe,
+
+            Change::RowLevelSecurityChanged { from, to, .. } => {
+                if from.is_weakened_by(*to) {
+                    ChangeRisk::Destructive
+                } else {
+                    ChangeRisk::Safe
+                }
+            }
         }
     }
 
@@ -410,7 +429,17 @@ impl Change {
     /// classified as [`ChangeRisk::Destructive`] says so, and explains why.
     pub fn describe(&self) -> ChangeDescription {
         let (sigil, subject, annotation) = match self {
-            Change::NewTable(model) => ("+", model.db_name.clone(), "CREATE TABLE (safe)".into()),
+            Change::NewTable(model) => (
+                "+",
+                model.db_name.clone(),
+                match model.rls {
+                    Some(rls) if rls.enabled => format!(
+                        "CREATE TABLE, {} (safe)",
+                        describe_row_level_security(RowLevelSecurity::default(), rls)
+                    ),
+                    _ => "CREATE TABLE (safe)".into(),
+                },
+            ),
             Change::DroppedTable { name } => (
                 "-",
                 name.to_string(),
@@ -677,6 +706,21 @@ impl Change {
                 table.to_string(),
                 format!("DROP FOREIGN KEY {} (safe)", constraint_name),
             ),
+            Change::RowLevelSecurityChanged { table, from, to } => (
+                "~",
+                table.to_string(),
+                format!(
+                    "{} ({})",
+                    describe_row_level_security(*from, *to),
+                    if !from.is_weakened_by(*to) {
+                        "safe"
+                    } else if !to.enabled {
+                        "destructive — policies stop filtering the rows"
+                    } else {
+                        "destructive — the table owner bypasses the policies"
+                    }
+                ),
+            ),
         };
 
         ChangeDescription {
@@ -685,6 +729,19 @@ impl Change {
             annotation,
         }
     }
+}
+
+/// `ENABLE, FORCE ROW LEVEL SECURITY`: the keywords of the statements that
+/// take a table from `from` to `to`.
+fn describe_row_level_security(from: RowLevelSecurity, to: RowLevelSecurity) -> String {
+    let mut words = Vec::new();
+    if from.enabled != to.enabled {
+        words.push(if to.enabled { "ENABLE" } else { "DISABLE" });
+    }
+    if from.force != to.force {
+        words.push(if to.force { "FORCE" } else { "NO FORCE" });
+    }
+    format!("{} ROW LEVEL SECURITY", words.join(", "))
 }
 
 fn describe_renames(renames: &[(String, String)]) -> String {

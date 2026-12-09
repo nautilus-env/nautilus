@@ -11,6 +11,7 @@ impl DiffApplier<'_> {
             self.ddl
                 .generate_create_indexes_for_model(model, self.schema),
         );
+        stmts.extend(self.ddl.generate_row_level_security(model));
         Ok(stmts)
     }
 

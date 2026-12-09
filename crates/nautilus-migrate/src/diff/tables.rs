@@ -7,6 +7,7 @@ use nautilus_schema::ir::{FieldIr, ModelIr, SchemaIr};
 use super::DiffAccumulator;
 use super::ordering::topo_sort_models;
 use crate::change::Change;
+use crate::ddl::DatabaseProvider;
 use crate::live::{LiveSchema, LiveTable};
 use crate::normalize::predicates::normalize_provider_check_expr;
 use nautilus_core::TableName;
@@ -79,6 +80,31 @@ impl DiffAccumulator {
             self.diff_primary_key(table_name, live_table, model);
             self.diff_foreign_keys(table_name, live_table, model, target, &unmanaged_columns);
             self.diff_indexes(table_name, live_table, model, target, &unmanaged_columns);
+            self.diff_row_level_security(table_name, live, model);
+        }
+    }
+
+    /// Compare the table's row-level security with the model's `@@rls`. A
+    /// model without the attribute leaves the table as it is.
+    fn diff_row_level_security(
+        &mut self,
+        table_name: &TableName,
+        live: &LiveSchema,
+        model: &ModelIr,
+    ) {
+        if self.provider != DatabaseProvider::Postgres {
+            return;
+        }
+        let Some(to) = model.rls else {
+            return;
+        };
+        let from = live.table_row_level_security(table_name);
+        if from != to {
+            self.changes.push(Change::RowLevelSecurityChanged {
+                table: table_name.clone(),
+                from,
+                to,
+            });
         }
     }
 

@@ -86,6 +86,14 @@ impl ModelDecl {
             .any(|attr| matches!(attr, ModelAttribute::External { .. }))
     }
 
+    /// The `(enabled, force)` flags of the first `@@rls`, if any.
+    pub fn row_level_security(&self) -> Option<(bool, bool)> {
+        self.attributes.iter().find_map(|attr| match attr {
+            ModelAttribute::Rls { enabled, force, .. } => Some((*enabled, *force)),
+            _ => None,
+        })
+    }
+
     /// Checks if this model has a composite primary key (@@id).
     pub fn has_composite_key(&self) -> bool {
         self.attributes

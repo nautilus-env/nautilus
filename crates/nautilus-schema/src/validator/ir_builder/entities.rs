@@ -142,6 +142,9 @@ impl SchemaValidator<'_> {
             check_constraints,
             is_ignored: model.is_ignored(),
             is_external: model.is_external(),
+            rls: model
+                .row_level_security()
+                .map(|(enabled, force)| RowLevelSecurity { enabled, force }),
             is_view: model.is_view,
             is_join_table: false,
             span: model.span,

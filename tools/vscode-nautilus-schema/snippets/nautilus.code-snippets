@@ -336,6 +336,14 @@
     ],
     "description": "A table another system owns, that foreign keys may point at"
   },
+  "@@rls attribute": {
+    "prefix": "@@rls",
+    "scope": "nautilus",
+    "body": [
+      "@@rls${1|,(force: true),(false)|}"
+    ],
+    "description": "PostgreSQL row-level security for this table"
+  },
   "@@schema attribute": {
     "prefix": "@@schema",
     "scope": "nautilus",

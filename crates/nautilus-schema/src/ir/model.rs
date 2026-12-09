@@ -37,6 +37,9 @@ pub struct ModelIr {
     /// foreign keys that managed models point at it. Like an ignored model it
     /// is dropped by [`SchemaIr::without_ignored`](super::SchemaIr::without_ignored).
     pub is_external: bool,
+    /// Row-level security from `@@rls` (PostgreSQL only). `None` when the model
+    /// does not declare it: the table keeps whatever the database has.
+    pub rls: Option<RowLevelSecurity>,
     /// Whether this block was declared as a `view`.
     ///
     /// A view is read-only: Nautilus queries it like a table but never emits
@@ -47,6 +50,25 @@ pub struct ModelIr {
     pub is_join_table: bool,
     /// Span of the model declaration.
     pub span: Span,
+}
+
+/// PostgreSQL row-level security of a table: `ENABLE` and `FORCE ROW LEVEL
+/// SECURITY`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct RowLevelSecurity {
+    /// Policies filter the rows of everyone but superusers, roles with
+    /// `BYPASSRLS` and, unless `force` is set, the table owner.
+    pub enabled: bool,
+    /// The table owner is subject to the policies too.
+    pub force: bool,
+}
+
+impl RowLevelSecurity {
+    /// Whether going from `self` to `to` leaves the table less protected:
+    /// row-level security turned off, or `FORCE` removed while it stays on.
+    pub fn is_weakened_by(self, to: RowLevelSecurity) -> bool {
+        self.enabled && (!to.enabled || (self.force && !to.force))
+    }
 }
 
 impl ModelIr {

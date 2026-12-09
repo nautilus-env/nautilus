@@ -24,7 +24,8 @@ pub use index::{
     PgvectorOpClass, SortOrder, parse_index_type_tag,
 };
 pub use model::{
-    CompositeFieldIr, CompositeTypeIr, EnumIr, FieldIr, ModelIr, PrimaryKeyIr, UniqueConstraintIr,
+    CompositeFieldIr, CompositeTypeIr, EnumIr, FieldIr, ModelIr, PrimaryKeyIr, RowLevelSecurity,
+    UniqueConstraintIr,
 };
 pub use provider::{
     ClientProvider, DatabaseProvider, ParseClientProviderError, ParseDatabaseProviderError,

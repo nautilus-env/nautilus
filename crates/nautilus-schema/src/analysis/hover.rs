@@ -3,7 +3,7 @@
 use super::{AnalysisResult, analyze, catalog, span_contains};
 use crate::ast::{
     ComputedKind, Declaration, FieldAttribute, FieldModifier, FieldType, ModelAttribute, Schema,
-    format_index_fields,
+    format_index_fields, format_rls,
 };
 use crate::span::Span;
 use crate::token::{Token, TokenKind};
@@ -503,6 +503,9 @@ fn model_hover_content(
             ModelAttribute::Check { expr, .. } => Some(format!("_@@check({})_", expr)),
             ModelAttribute::Ignore { .. } => Some("_@@ignore_".to_string()),
             ModelAttribute::External { .. } => Some("_@@external_".to_string()),
+            ModelAttribute::Rls { enabled, force, .. } => {
+                Some(format!("_{}_", format_rls(*enabled, *force)))
+            }
             ModelAttribute::Schema { name, .. } => Some(format!("_@@schema(\"{}\")_", name)),
         })
         .collect();

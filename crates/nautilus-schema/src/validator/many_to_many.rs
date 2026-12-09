@@ -319,6 +319,7 @@ fn build_join_model(
         check_constraints: Vec::new(),
         is_ignored: false,
         is_external: false,
+        rls: None,
         is_view: false,
         is_join_table: true,
         span: pairing.span,

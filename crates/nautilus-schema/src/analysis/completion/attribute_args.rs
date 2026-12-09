@@ -125,6 +125,22 @@ pub(super) fn attr_argument_completions(
             ],
         },
         "index" => index_argument_completions(provider),
+        "rls" => {
+            let mut items = Vec::new();
+            if arg_index == 0 {
+                items.push(CompletionItem::new(
+                    "false",
+                    CompletionKind::Keyword,
+                    Some("Turn row-level security off".to_string()),
+                ));
+            }
+            items.push(CompletionItem::new(
+                "force: true",
+                CompletionKind::FieldName,
+                Some("Apply the policies to the table owner too".to_string()),
+            ));
+            items
+        }
         _ => vec![],
     }
 }

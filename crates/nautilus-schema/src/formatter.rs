@@ -14,7 +14,7 @@
 use crate::ast::{
     ComputedKind, ConfigField, Declaration, Expr, FieldAttribute, FieldDecl, FieldModifier,
     FieldType, Ident, Literal, ModelAttribute, ReferentialAction, Schema, StorageStrategy,
-    format_index_fields,
+    format_index_fields, format_rls,
 };
 use crate::lexer::{Lexer, quote_schema_string};
 use crate::span::Span;
@@ -446,6 +446,7 @@ fn format_model_attr(attr: &ModelAttribute) -> String {
         ModelAttribute::Check { expr, .. } => format!("@@check({})", expr),
         ModelAttribute::Ignore { .. } => "@@ignore".to_string(),
         ModelAttribute::External { .. } => "@@external".to_string(),
+        ModelAttribute::Rls { enabled, force, .. } => format_rls(*enabled, *force),
         ModelAttribute::Schema { name, .. } => {
             format!("@@schema({})", quote_schema_string(name, '"'))
         }

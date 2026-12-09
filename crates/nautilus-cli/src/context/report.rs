@@ -56,6 +56,7 @@ pub fn change_display_name(change: &Change) -> String {
             table,
             constraint_name,
         } => format!("{} (fk:{})", table, constraint_name),
+        Change::RowLevelSecurityChanged { table, .. } => format!("{} (RLS)", table),
     }
 }
 

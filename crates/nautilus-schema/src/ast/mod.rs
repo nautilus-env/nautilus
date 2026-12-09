@@ -24,7 +24,7 @@ use crate::span::Span;
 
 pub use attributes::{
     FieldAttribute, IndexFieldOrder, ModelAttribute, NullsOrder, ReferentialAction, SortOrder,
-    format_index_fields,
+    format_index_fields, format_rls,
 };
 pub use config::{ConfigField, DatasourceDecl, GeneratorDecl, ImportDecl};
 pub use expr::{Expr, Ident, Literal};

@@ -199,6 +199,17 @@ pub fn format_index_fields(fields: &[Ident], orders: &[IndexFieldOrder]) -> Stri
         .join(", ")
 }
 
+/// Renders `@@rls` in its shortest form: `@@rls`, `@@rls(force: true)`,
+/// `@@rls(false)`.
+pub fn format_rls(enabled: bool, force: bool) -> String {
+    match (enabled, force) {
+        (true, false) => "@@rls".to_string(),
+        (true, true) => "@@rls(force: true)".to_string(),
+        (false, false) => "@@rls(false)".to_string(),
+        (false, true) => "@@rls(false, force: true)".to_string(),
+    }
+}
+
 /// A model-level attribute (@@map, @@id, etc.).
 #[derive(Debug, Clone, PartialEq)]
 pub enum ModelAttribute {
@@ -255,6 +266,17 @@ pub enum ModelAttribute {
     /// at it.
     External {
         /// Span covering `@@external`.
+        span: Span,
+    },
+    /// @@rls, @@rls(force: true), @@rls(false) — PostgreSQL row-level security
+    /// of the table. Without the attribute Nautilus leaves the table's setting
+    /// as the database has it.
+    Rls {
+        /// Whether row-level security is on (`false` only for `@@rls(false)`).
+        enabled: bool,
+        /// Whether it also applies to the table owner (`force: true`).
+        force: bool,
+        /// Span covering the whole attribute.
         span: Span,
     },
     /// @@schema("analytics") — the PostgreSQL schema that owns the table.

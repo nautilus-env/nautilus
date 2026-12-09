@@ -194,6 +194,14 @@ test("the key order of an @@index field", () => {
   expectScope(tokens, "Asc", "constant.language.nautilus");
 });
 
+test("the arguments of @@rls", () => {
+  const tokens = tokenize("  @@rls(false, force: true)");
+  expectScope(tokens, "@@rls", "entity.name.function.nautilus");
+  expectScope(tokens, "false", "constant.language.boolean.nautilus");
+  expectScope(tokens, "force", "variable.parameter.nautilus");
+  expectScope(tokens, "true", "constant.language.boolean.nautilus");
+});
+
 test("the where: predicate of a partial index ends at the next argument", () => {
   const tokens = tokenize('  @@index([email], where: deleted_at = NULL AND active, map: "live_email")');
   expectScope(tokens, "where", "variable.parameter.nautilus");

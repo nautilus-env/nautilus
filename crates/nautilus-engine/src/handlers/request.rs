@@ -80,6 +80,7 @@ mod tests {
             span: Span::new(0, 0),
             is_ignored: false,
             is_external: false,
+            rls: None,
             is_view: false,
             is_join_table: false,
         };

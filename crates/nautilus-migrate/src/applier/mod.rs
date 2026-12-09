@@ -162,6 +162,9 @@ impl<'a> DiffApplier<'a> {
                 table,
                 constraint_name,
             } => self.sql_drop_foreign_key(table, constraint_name),
+            Change::RowLevelSecurityChanged { table, from, to } => {
+                Ok(self.strategy().row_level_security_sql(table, *from, *to))
+            }
 
             Change::CreateSchema { name } => {
                 self.sql_for_user_type(|this| Ok(vec![this.strategy().create_schema_sql(name)]))

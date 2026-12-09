@@ -13,8 +13,11 @@ use crate::normalize::predicates::{normalize_check_expr, normalize_pg_check_expr
 use crate::normalize::types::{normalize_pg_composite_field_type, normalize_pg_type};
 use crate::provider::{DatabaseProvider, column_check_constraint_name};
 use nautilus_core::TableName;
+use nautilus_schema::ir::RowLevelSecurity;
 
-const TABLES_SQL: &str = "SELECT c.relname AS table_name \
+const TABLES_SQL: &str = "SELECT c.relname AS table_name, \
+            c.relrowsecurity AS row_security, \
+            c.relforcerowsecurity AS force_row_security \
      FROM pg_class c \
      JOIN pg_namespace n ON n.oid = c.relnamespace \
      WHERE n.nspname = $1 \
@@ -182,13 +185,16 @@ impl SchemaInspector {
         };
 
         for (schema_name, qualifier) in &scanned {
-            let table_names = fetch_relation_names(&pool, schema_name, TABLES_SQL).await?;
+            let tables = fetch_tables(&pool, schema_name).await?;
             let view_names = fetch_relation_names(&pool, schema_name, VIEWS_SQL).await?;
             let mut metadata = TableMetadata::fetch(&pool, schema_name).await?;
 
-            for table_name in table_names {
+            for (table_name, rls) in tables {
                 let (table, check_names) =
                     metadata.build_table(table_name, schema_name, qualifier.clone(), &mut live)?;
+                if rls != RowLevelSecurity::default() {
+                    live.row_level_security.insert(table.name.clone(), rls);
+                }
                 if !check_names.is_empty() {
                     live.check_constraint_names
                         .insert(table.name.clone(), check_names);
@@ -376,6 +382,29 @@ async fn fetch_current_schema(pool: &PgPool) -> Result<String> {
         "current PostgreSQL schema name".to_string()
     })?;
     Ok(schema_name.unwrap_or_else(|| "public".to_string()))
+}
+
+/// The tables of one schema, with their row-level security.
+async fn fetch_tables(pool: &PgPool, schema_name: &str) -> Result<Vec<(String, RowLevelSecurity)>> {
+    let rows = pg_query(TABLES_SQL)
+        .bind(schema_name)
+        .fetch_all(pool)
+        .await
+        .map_err(|e| {
+            MigrationError::Database(format!(
+                "failed to list tables in PostgreSQL schema \"{schema_name}\": {e}"
+            ))
+        })?;
+
+    rows.iter()
+        .map(|row| {
+            let context = || format!("table metadata in PostgreSQL schema \"{schema_name}\"");
+            let name: String = read_column(row, "table_name", context)?;
+            let enabled: bool = read_column(row, "row_security", context)?;
+            let force: bool = read_column(row, "force_row_security", context)?;
+            Ok((name, RowLevelSecurity { enabled, force }))
+        })
+        .collect()
 }
 
 async fn fetch_relation_names(

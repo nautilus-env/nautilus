@@ -103,6 +103,10 @@ impl<'a> ChangeReverser<'a> {
                 "DROP FOREIGN KEY {} on {}; restore manually",
                 constraint_name, table
             )),
+            Change::RowLevelSecurityChanged { table, from, to } => self
+                .strategy
+                .row_level_security_sql(table, *to, *from)
+                .into(),
 
             Change::CreateCompositeType { name } | Change::CreateEnum { name, .. } => {
                 self.reverse_user_type(|| vec![self.drop_type_sql(name)].into())

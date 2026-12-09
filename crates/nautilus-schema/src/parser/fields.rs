@@ -4,6 +4,7 @@
 
 use crate::ast::*;
 use crate::error::{Result, SchemaError};
+use crate::span::Span;
 use crate::token::TokenKind;
 
 use super::Parser;
@@ -403,6 +404,17 @@ impl<'a> Parser<'a> {
             }
             "ignore" => Ok(ModelAttribute::Ignore { span: name.span }),
             "external" => Ok(ModelAttribute::External { span: name.span }),
+            "rls" => {
+                if self.check(TokenKind::LParen) {
+                    self.parse_rls_args(name.span)
+                } else {
+                    Ok(ModelAttribute::Rls {
+                        enabled: true,
+                        force: false,
+                        span: name.span,
+                    })
+                }
+            }
             "schema" => {
                 self.expect(TokenKind::LParen)?;
                 let schema_name = self.parse_string()?;
@@ -416,6 +428,85 @@ impl<'a> Parser<'a> {
                 format!("Unknown model attribute: @@{}", name.value),
                 name.span,
             )),
+        }
+    }
+
+    /// Parses the arguments of `@@rls`: `(false)`, `(force: true)` or
+    /// `(true, force: true)`.
+    fn parse_rls_args(&mut self, start: Span) -> Result<ModelAttribute> {
+        self.expect(TokenKind::LParen)?;
+        self.skip_newlines();
+        let mut enabled: Option<bool> = None;
+        let mut force: Option<bool> = None;
+
+        while !self.check(TokenKind::RParen) && !self.is_at_end() {
+            if let Some(value) = self.peek_bool() {
+                if enabled.is_some() || force.is_some() {
+                    return Err(SchemaError::Parse(
+                        "@@rls takes one true/false, written before `force:`".to_string(),
+                        self.current_span(),
+                    ));
+                }
+                self.advance();
+                enabled = Some(value);
+            } else {
+                let key = self.parse_ident()?;
+                if key.value != "force" {
+                    return Err(SchemaError::Parse(
+                        format!(
+                            "Unknown @@rls argument: '{}'. Valid arguments: true, false, force",
+                            key.value
+                        ),
+                        key.span,
+                    ));
+                }
+                if force.is_some() {
+                    return Err(SchemaError::Parse(
+                        "Duplicate @@rls argument 'force'".to_string(),
+                        key.span,
+                    ));
+                }
+                self.skip_newlines();
+                self.expect(TokenKind::Colon)?;
+                self.skip_newlines();
+                let Some(value) = self.peek_bool() else {
+                    return Err(SchemaError::Parse(
+                        "@@rls `force:` must be true or false".to_string(),
+                        self.current_span(),
+                    ));
+                };
+                self.advance();
+                force = Some(value);
+            }
+            self.skip_newlines();
+            if !self.check(TokenKind::Comma) {
+                break;
+            }
+            self.advance();
+            self.skip_newlines();
+        }
+
+        let end = self.expect(TokenKind::RParen)?.span;
+        let span = start.merge(end);
+        if enabled.is_none() && force.is_none() {
+            return Err(SchemaError::Parse(
+                "@@rls() needs an argument: write @@rls, @@rls(false) or @@rls(force: true)"
+                    .to_string(),
+                span,
+            ));
+        }
+        Ok(ModelAttribute::Rls {
+            enabled: enabled.unwrap_or(true),
+            force: force.unwrap_or(false),
+            span,
+        })
+    }
+
+    fn peek_bool(&self) -> Option<bool> {
+        match self.peek_kind() {
+            Some(TokenKind::True) => Some(true),
+            Some(TokenKind::False) => Some(false),
+            _ => None,
         }
     }
 

@@ -2,7 +2,9 @@ use crate::error::Result;
 use crate::live::model_table;
 use crate::provider::ProviderStrategy;
 use nautilus_core::TableName;
-use nautilus_schema::ir::{DefaultValue, FieldIr, ModelIr, ResolvedFieldType, SchemaIr};
+use nautilus_schema::ir::{
+    DefaultValue, FieldIr, ModelIr, ResolvedFieldType, RowLevelSecurity, SchemaIr,
+};
 
 mod columns;
 mod defaults;
@@ -82,9 +84,23 @@ impl DdlGenerator {
         for model in crate::diff::topo_sort_models(&all_models) {
             statements.push(self.generate_create_table(model, schema)?);
             statements.extend(self.generate_create_indexes_for_model(model, schema));
+            statements.extend(self.generate_row_level_security(model));
         }
 
         Ok(statements)
+    }
+
+    /// The statements that turn on the row-level security a new table's model
+    /// declares with `@@rls`.
+    pub(crate) fn generate_row_level_security(&self, model: &ModelIr) -> Vec<String> {
+        let Some(rls) = model.rls else {
+            return Vec::new();
+        };
+        ProviderStrategy::new(self.provider).row_level_security_sql(
+            &model_table(model),
+            RowLevelSecurity::default(),
+            rls,
+        )
     }
 
     /// Generate DROP TABLE statements for all models (in reverse dependency order)

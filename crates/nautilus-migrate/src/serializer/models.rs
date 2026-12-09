@@ -22,7 +22,7 @@ use crate::normalize::defaults::normalize_pg_default;
 use crate::provider::DatabaseProvider;
 use crate::utils::default_index_name;
 use nautilus_core::TableName;
-use nautilus_schema::ast::IndexFieldOrder;
+use nautilus_schema::ast::{IndexFieldOrder, format_rls};
 use nautilus_schema::ir::{BasicIndexType, IndexColumnOrder, PgvectorIndexOptions, SortOrder};
 
 pub(super) fn render_composite_type_block(
@@ -148,6 +148,11 @@ pub(super) fn render_model_block(
     }
     if table_is_unmodellable(live, provider, table) {
         lines.push("  @@ignore".to_string());
+    } else {
+        let rls = live.table_row_level_security(table_name);
+        if rls.enabled {
+            lines.push(format!("  {}", format_rls(true, rls.force)));
+        }
     }
     let unmodellable = unmodellable_columns(live, provider, table);
     lines.extend(render_index_lines(

@@ -60,6 +60,27 @@
   are new. In `nautilus-migrate`, `LiveIndex`, `Change::IndexAdded` and
   `Change::IndexDropped` have a new field, `orders`.
 
+- **Row-level security.** On PostgreSQL, `@@rls` turns on row-level security
+  for a model's table, `@@rls(force: true)` also applies the policies to the
+  table owner (`FORCE ROW LEVEL SECURITY`), and `@@rls(false)` turns it off.
+  `db push` and `migrate` run `ALTER TABLE … ENABLE|DISABLE ROW LEVEL SECURITY`
+  and `FORCE|NO FORCE`, on a new table right after `CREATE TABLE`, and down
+  migrations restore the previous setting; `db pull` writes `@@rls` for a table
+  that has it on. The attribute owns both settings: `@@rls` without `force:`
+  removes a `FORCE` set on the database. A model without `@@rls` keeps whatever
+  the database has, so row-level security turned on elsewhere (such as the
+  Supabase dashboard) is never turned off; the same holds for the join tables
+  of implicit many-to-many relations. Turning it off or removing `FORCE` counts
+  as destructive and asks for confirmation (`--accept-data-loss`). `@@rls` is
+  rejected on MySQL and SQLite, on a `view`, an `@@external` or an `@@ignore`
+  model, twice on one model, and as `@@rls(false, force: true)`.
+
+  For crates that read the schema: `nautilus_schema::ast::ModelAttribute` has a
+  new variant, `Rls`, and `nautilus_schema::ir::ModelIr` a new field, `rls`
+  (`RowLevelSecurity`). In `nautilus-migrate`, `Change` has a new variant,
+  `RowLevelSecurityChanged`, and `LiveSchema` a new field,
+  `row_level_security`.
+
 ### Changed
 
 - On MySQL, an index replaced by one with the same name (new direction,

@@ -885,6 +885,39 @@ many-to-many with it. `@@external` cannot be combined with `@@ignore` or used on
 `view`. `db pull` writes an `@@external` model for every foreign key into a table
 it did not inspect, with the referenced columns marked `@unique`.
 
+#### @@rls
+Sets PostgreSQL row-level security on the table. `@@rls` turns it on (`ENABLE ROW
+LEVEL SECURITY`), `@@rls(force: true)` also applies the policies to the table owner
+(`FORCE ROW LEVEL SECURITY`), and `@@rls(false)` turns it off. `@@rls(true)` is the
+same as `@@rls`, and `format` writes it that way.
+
+```prisma
+model Post {
+  id       Int    @id
+  authorId String
+
+  @@rls
+}
+
+model Secret {
+  id Int @id
+
+  @@rls(force: true)
+}
+```
+
+The attribute owns both settings: `force:` defaults to `false`, so `@@rls` removes a
+`FORCE` the table has in the database. A model without `@@rls` keeps whatever the
+database has, so row-level security turned on elsewhere (the Supabase dashboard, a
+hand-written migration) is never turned off by `db push`; neither are the join
+tables of implicit many-to-many relations. Turning row-level security off, or
+removing `FORCE`, needs the same confirmation as a change that loses data
+(`--accept-data-loss`). On a new table it is turned on right after `CREATE TABLE`.
+`db pull` writes `@@rls` for a table that has it on.
+
+PostgreSQL only. It is an error on a `view`, an `@@external` or an `@@ignore` model,
+written twice, or as `@@rls(false, force: true)`.
+
 ## Expressions
 
 ```ebnf

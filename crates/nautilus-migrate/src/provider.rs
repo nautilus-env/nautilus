@@ -6,6 +6,7 @@ mod constraints;
 mod database;
 mod indexes;
 mod pgvector;
+mod row_level_security;
 mod user_types;
 
 pub(crate) use constraints::{column_check_constraint_name, table_check_constraint_name};

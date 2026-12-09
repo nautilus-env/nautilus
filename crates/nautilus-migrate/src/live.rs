@@ -4,7 +4,9 @@ use std::collections::HashMap;
 
 use nautilus_core::TableName;
 pub use nautilus_schema::ComputedKind;
-use nautilus_schema::ir::{BasicIndexType, IndexColumnOrder, IndexKind, PgvectorIndex};
+use nautilus_schema::ir::{
+    BasicIndexType, IndexColumnOrder, IndexKind, PgvectorIndex, RowLevelSecurity,
+};
 
 /// The physical table a model owns, qualified by `@@schema("...")` when the
 /// model declares one.
@@ -55,6 +57,10 @@ pub struct LiveSchema {
     /// created it: earlier releases named every table-level check
     /// `chk_<table>`. Empty for SQLite, whose checks are unnamed.
     pub check_constraint_names: HashMap<TableName, HashMap<String, String>>,
+    /// PostgreSQL row-level security of each table that has it on or forced
+    /// (`pg_class.relrowsecurity`, `relforcerowsecurity`); a table missing here
+    /// has both off. Empty for non-Postgres providers.
+    pub row_level_security: HashMap<TableName, RowLevelSecurity>,
     /// PostgreSQL UNIQUE constraints by table and backing index name.
     pub unique_constraint_names: HashMap<TableName, HashMap<String, String>>,
     /// MySQL index sizing information for the inspected database.
@@ -84,6 +90,14 @@ impl LiveSchema {
             .get(table)?
             .get(index)
             .map(String::as_str)
+    }
+
+    /// The row-level security a live table has.
+    pub(crate) fn table_row_level_security(&self, table: &TableName) -> RowLevelSecurity {
+        self.row_level_security
+            .get(table)
+            .copied()
+            .unwrap_or_default()
     }
 
     /// The database name of a table-level CHECK constraint, given the

@@ -14,6 +14,7 @@ mod many_to_many;
 mod models;
 mod names;
 mod relations;
+mod rls;
 mod views;
 
 use crate::ast::*;
@@ -143,6 +144,7 @@ impl<'a> SchemaValidator<'a> {
         self.validate_models();
         self.validate_views();
         self.validate_external_models();
+        self.validate_row_level_security();
         self.validate_relations();
         self.validate_back_relations();
         self.validate_defaults();
