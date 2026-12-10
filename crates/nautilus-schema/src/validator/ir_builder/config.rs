@@ -13,6 +13,7 @@ impl SchemaValidator<'_> {
         let extensions = Self::datasource_extensions_value(datasource);
         let preserve_extensions = Self::datasource_preserve_extensions_value(datasource)?;
         let schemas = Self::datasource_schemas_value(datasource);
+        let roles = Self::datasource_roles_value(datasource);
 
         Ok(DatasourceIr {
             name: datasource.name.value.clone(),
@@ -22,6 +23,7 @@ impl SchemaValidator<'_> {
             extensions,
             schemas,
             preserve_extensions,
+            roles,
             span: datasource.span,
         })
     }

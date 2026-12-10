@@ -54,6 +54,13 @@ pub struct DatasourceIr {
     /// changes. When `true`, Nautilus still creates declared missing
     /// extensions, but it does not propose dropping extra live extensions.
     pub preserve_extensions: bool,
+    /// PostgreSQL roles whose privileges Nautilus manages, from `roles`, in
+    /// declaration order.
+    ///
+    /// On every managed table these roles have exactly the privileges the
+    /// model's `@@grant`s give them; other roles are never touched. Empty means
+    /// privileges are not managed.
+    pub roles: Vec<String>,
     /// Span of the datasource block.
     pub span: Span,
 }

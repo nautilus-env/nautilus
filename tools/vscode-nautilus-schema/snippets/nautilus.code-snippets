@@ -352,6 +352,14 @@
     ],
     "description": "A PostgreSQL row-level security policy of this table"
   },
+  "@@grant attribute": {
+    "prefix": "@@grant",
+    "scope": "nautilus",
+    "body": [
+      "@@grant([${1|Select,Insert,Update,Delete,All|}], to: [${2:authenticated}])"
+    ],
+    "description": "PostgreSQL privileges on this table for roles of the datasource's roles"
+  },
   "@@schema attribute": {
     "prefix": "@@schema",
     "scope": "nautilus",

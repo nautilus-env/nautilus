@@ -416,6 +416,7 @@ impl<'a> Parser<'a> {
                 }
             }
             "policy" => self.parse_policy_args(name.span),
+            "grant" => self.parse_grant_args(name.span),
             "schema" => {
                 self.expect(TokenKind::LParen)?;
                 let schema_name = self.parse_string()?;
@@ -570,7 +571,15 @@ impl<'a> Parser<'a> {
                     policy.command.replace(command).is_some()
                 }
                 "to" => {
-                    let roles = self.parse_policy_roles()?;
+                    let open = self.current_span();
+                    let roles = self.parse_role_list()?;
+                    if roles.is_empty() {
+                        return Err(SchemaError::Parse(
+                            "@@policy `to:` needs at least one role; leave it out for every role (public)"
+                                .to_string(),
+                            open.merge(self.previous_span()),
+                        ));
+                    }
                     policy.roles.replace(roles).is_some()
                 }
                 "using" | "check" => {
@@ -612,24 +621,148 @@ impl<'a> Parser<'a> {
         Ok(ModelAttribute::Policy(policy))
     }
 
-    /// Parses the role list of `@@policy(to: […])`: identifiers, or strings
-    /// for names that are not.
-    fn parse_policy_roles(&mut self) -> Result<Vec<PolicyRole>> {
-        let open = self.expect(TokenKind::LBracket)?.span;
+    /// Parses the arguments of `@@grant`: the privilege list, then `to:` and
+    /// `fields:` in any order.
+    fn parse_grant_args(&mut self, start: Span) -> Result<ModelAttribute> {
+        const VALID: &str = "to, fields";
+        self.expect(TokenKind::LParen)?;
+        self.skip_newlines();
+        if !self.check(TokenKind::LBracket) {
+            return Err(SchemaError::Parse(
+                "@@grant starts with the list of privileges: @@grant([Select], to: [authenticated])"
+                    .to_string(),
+                self.current_span(),
+            ));
+        }
+        let open = self.current_span();
+        let privileges = self.parse_privilege_list()?;
+        if privileges.is_empty() {
+            return Err(SchemaError::Parse(
+                "@@grant needs at least one privilege".to_string(),
+                open.merge(self.previous_span()),
+            ));
+        }
+        let mut roles: Option<Vec<RoleName>> = None;
+        let mut fields: Option<Vec<Ident>> = None;
+
+        self.skip_newlines();
+        while self.check(TokenKind::Comma) {
+            self.advance();
+            self.skip_newlines();
+            if self.check(TokenKind::RParen) {
+                break;
+            }
+            let key = self.parse_ident()?;
+            self.skip_newlines();
+            self.expect(TokenKind::Colon)?;
+            self.skip_newlines();
+            let open = self.current_span();
+            let duplicate = match key.value.as_str() {
+                "to" => {
+                    let list = self.parse_role_list()?;
+                    if list.is_empty() {
+                        return Err(SchemaError::Parse(
+                            "@@grant `to:` needs at least one role".to_string(),
+                            open.merge(self.previous_span()),
+                        ));
+                    }
+                    roles.replace(list).is_some()
+                }
+                "fields" => {
+                    let list = self.parse_ident_array()?;
+                    if list.is_empty() {
+                        return Err(SchemaError::Parse(
+                            "@@grant `fields:` needs at least one field; leave it out for the whole table"
+                                .to_string(),
+                            open.merge(self.previous_span()),
+                        ));
+                    }
+                    fields.replace(list).is_some()
+                }
+                other => {
+                    return Err(SchemaError::Parse(
+                        format!("Unknown @@grant argument: '{other}'. Valid arguments: {VALID}"),
+                        key.span,
+                    ));
+                }
+            };
+            if duplicate {
+                return Err(SchemaError::Parse(
+                    format!("Duplicate @@grant argument '{}'", key.value),
+                    key.span,
+                ));
+            }
+            self.skip_newlines();
+        }
+
+        let end = self.expect(TokenKind::RParen)?.span;
+        let span = start.merge(end);
+        let Some(roles) = roles else {
+            return Err(SchemaError::Parse(
+                "@@grant needs the roles that receive the privileges: to: [authenticated]"
+                    .to_string(),
+                span,
+            ));
+        };
+        Ok(ModelAttribute::Grant(GrantAttribute {
+            privileges,
+            roles,
+            fields,
+            span,
+        }))
+    }
+
+    /// Parses the privilege list of `@@grant`: `[Select, Insert]`.
+    fn parse_privilege_list(&mut self) -> Result<Vec<GrantPrivilege>> {
+        self.expect(TokenKind::LBracket)?;
+        self.skip_newlines();
+        let mut privileges = Vec::new();
+        while !self.check(TokenKind::RBracket) && !self.is_at_end() {
+            let ident = self.parse_ident()?;
+            let Some(privilege) = Privilege::from_schema_name(&ident.value) else {
+                let valid: Vec<&str> = Privilege::ALL.iter().map(|p| p.as_str()).collect();
+                return Err(SchemaError::Parse(
+                    format!(
+                        "Unknown privilege '{}'. Valid options: {}",
+                        ident.value,
+                        valid.join(", ")
+                    ),
+                    ident.span,
+                ));
+            };
+            privileges.push(GrantPrivilege {
+                privilege,
+                span: ident.span,
+            });
+            self.skip_newlines();
+            if !self.check(TokenKind::Comma) {
+                break;
+            }
+            self.advance();
+            self.skip_newlines();
+        }
+        self.expect(TokenKind::RBracket)?;
+        Ok(privileges)
+    }
+
+    /// Parses a role list such as `to: […]` of `@@policy` and `@@grant`:
+    /// identifiers, or strings for names that are not.
+    fn parse_role_list(&mut self) -> Result<Vec<RoleName>> {
+        self.expect(TokenKind::LBracket)?;
         self.skip_newlines();
         let mut roles = Vec::new();
         while !self.check(TokenKind::RBracket) && !self.is_at_end() {
             let span = self.current_span();
             let role = if let Some(TokenKind::String(name)) = self.peek_kind() {
                 self.advance();
-                PolicyRole {
+                RoleName {
                     name,
                     quoted: true,
                     span,
                 }
             } else {
                 let ident = self.parse_ident()?;
-                PolicyRole {
+                RoleName {
                     name: ident.value,
                     quoted: false,
                     span: ident.span,
@@ -643,14 +776,7 @@ impl<'a> Parser<'a> {
             self.advance();
             self.skip_newlines();
         }
-        let close = self.expect(TokenKind::RBracket)?.span;
-        if roles.is_empty() {
-            return Err(SchemaError::Parse(
-                "@@policy `to:` needs at least one role; leave it out for every role (public)"
-                    .to_string(),
-                open.merge(close),
-            ));
-        }
+        self.expect(TokenKind::RBracket)?;
         Ok(roles)
     }
 

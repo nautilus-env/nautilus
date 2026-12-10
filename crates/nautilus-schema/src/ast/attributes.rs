@@ -5,7 +5,7 @@ use std::fmt;
 
 use crate::span::Span;
 
-use super::{ComputedKind, Expr, Ident, PolicyAttribute, StorageStrategy};
+use super::{ComputedKind, Expr, GrantAttribute, Ident, PolicyAttribute, StorageStrategy};
 
 /// A field-level attribute (@id, @unique, etc.).
 #[derive(Debug, Clone, PartialEq)]
@@ -283,6 +283,10 @@ pub enum ModelAttribute {
     /// a PostgreSQL row-level security policy of the table. Only a model with
     /// `@@rls` may declare it.
     Policy(PolicyAttribute),
+    /// @@grant([Select], to: [anon], fields: [title]) — PostgreSQL privileges
+    /// on the table, or on some of its columns, for roles the datasource's
+    /// `roles` lists.
+    Grant(GrantAttribute),
     /// @@schema("analytics") — the PostgreSQL schema that owns the table.
     Schema {
         /// Schema name, which must appear in the datasource's `schemas` list.

@@ -1,7 +1,7 @@
 //! Rendering of the blocks that describe a relation: models, views, enums and
 //! composite types, with their columns, indexes and relation fields.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use super::PullNamingOptions;
 use super::escape_schema_string;
@@ -20,14 +20,18 @@ use super::types::{
 use crate::live::{ComputedKind, LiveIndexKind, LiveSchema, LiveTable};
 use crate::normalize::defaults::normalize_pg_default;
 use crate::normalize::predicates::tidy_policy_expr;
+use crate::privileges::PgPrivilege;
 use crate::provider::DatabaseProvider;
 use crate::utils::default_index_name;
 use nautilus_core::TableName;
 use nautilus_schema::Span;
-use nautilus_schema::ast::{IndexFieldOrder, PolicyAttribute, PolicyExpr, PolicyRole, format_rls};
+use nautilus_schema::ast::{
+    GrantAttribute, GrantPrivilege, Ident, IndexFieldOrder, PolicyAttribute, PolicyExpr, RoleName,
+    format_rls,
+};
 use nautilus_schema::ir::{
     BasicIndexType, IndexColumnOrder, PgvectorIndexOptions, PolicyCommand, PolicyIr, PolicyKind,
-    SortOrder,
+    Privilege, SortOrder,
 };
 
 pub(super) fn render_composite_type_block(
@@ -121,26 +125,110 @@ fn policy_attribute(policy: &PolicyIr) -> PolicyAttribute {
         name_span: span,
         kind: (policy.kind != PolicyKind::Permissive).then_some(policy.kind),
         command: (policy.command != PolicyCommand::All).then_some(policy.command),
-        roles: (!policy.is_public()).then(|| {
-            policy
-                .roles
-                .iter()
-                .map(|role| PolicyRole {
-                    name: role.clone(),
-                    quoted: !is_schema_identifier(role),
-                    span,
-                })
-                .collect()
-        }),
+        roles: (!policy.is_public()).then(|| policy.roles.iter().map(|r| role_name(r)).collect()),
         using: expr(&policy.using),
         check: expr(&policy.check),
         span,
     }
 }
 
+fn role_name(name: &str) -> RoleName {
+    RoleName {
+        name: name.to_string(),
+        quoted: !is_schema_identifier(name),
+        span: Span::new(0, 0),
+    }
+}
+
+/// The `@@grant`s that give the datasource's `roles` what they hold on a live
+/// table: one per set of privileges, `All` for every privilege the server
+/// knows.
+fn grant_attributes(
+    live: &LiveSchema,
+    table_name: &TableName,
+    naming: &TableNamingContext,
+) -> Vec<GrantAttribute> {
+    let Some(privileges) = &live.privileges else {
+        return Vec::new();
+    };
+    let Some(table) = privileges.tables.get(table_name) else {
+        return Vec::new();
+    };
+    let declared = |held: &std::collections::BTreeSet<PgPrivilege>,
+                    all: std::collections::BTreeSet<PgPrivilege>|
+     -> Vec<Privilege> {
+        if *held == all {
+            vec![Privilege::All]
+        } else {
+            held.iter().filter_map(|p| p.declared()).collect()
+        }
+    };
+    let grant = |privileges: Vec<Privilege>, roles: &[String], fields: Option<&[String]>| {
+        let span = Span::new(0, 0);
+        GrantAttribute {
+            privileges: privileges
+                .into_iter()
+                .map(|privilege| GrantPrivilege { privilege, span })
+                .collect(),
+            roles: roles.iter().map(|role| role_name(role)).collect(),
+            fields: fields.map(|columns| {
+                columns
+                    .iter()
+                    .map(|column| Ident::new(logical_field_name(naming, column), span))
+                    .collect()
+            }),
+            span,
+        }
+    };
+
+    let mut on_table: BTreeMap<Vec<Privilege>, Vec<String>> = BTreeMap::new();
+    for role in &privileges.roles {
+        if let Some(held) = table.table.get(role).filter(|held| !held.is_empty()) {
+            on_table
+                .entry(declared(
+                    &held.granted,
+                    PgPrivilege::table_privileges(privileges.maintain),
+                ))
+                .or_default()
+                .push(role.clone());
+        }
+    }
+    let mut by_role: BTreeMap<(Vec<Privilege>, &String), Vec<String>> = BTreeMap::new();
+    for (column, roles) in &table.columns {
+        for role in &privileges.roles {
+            if let Some(held) = roles.get(role).filter(|held| !held.is_empty()) {
+                by_role
+                    .entry((
+                        declared(&held.granted, PgPrivilege::column_privileges()),
+                        role,
+                    ))
+                    .or_default()
+                    .push(column.clone());
+            }
+        }
+    }
+    let mut on_columns: BTreeMap<(Vec<Privilege>, Vec<String>), Vec<String>> = BTreeMap::new();
+    for ((privileges, role), columns) in by_role {
+        on_columns
+            .entry((privileges, columns))
+            .or_default()
+            .push(role.clone());
+    }
+
+    on_table
+        .into_iter()
+        .map(|(privileges, roles)| grant(privileges, &roles, None))
+        .chain(
+            on_columns
+                .into_iter()
+                .map(|((privileges, columns), roles)| grant(privileges, &roles, Some(&columns))),
+        )
+        .collect()
+}
+
 /// Whether `name` can be written unquoted where the schema expects an
 /// identifier.
-fn is_schema_identifier(name: &str) -> bool {
+pub(super) fn is_schema_identifier(name: &str) -> bool {
     let mut chars = name.chars();
     chars
         .next()
@@ -211,6 +299,11 @@ pub(super) fn render_model_block(
             policies
                 .iter()
                 .map(|policy| format!("  {}", policy_attribute(policy))),
+        );
+        lines.extend(
+            grant_attributes(live, table_name, naming)
+                .iter()
+                .map(|grant| format!("  {grant}")),
         );
     }
     let unmodellable = unmodellable_columns(live, provider, table);

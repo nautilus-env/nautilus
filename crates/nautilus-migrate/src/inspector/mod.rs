@@ -3,6 +3,7 @@
 mod mysql;
 mod postgres;
 mod postgres_indexes;
+mod postgres_privileges;
 mod sqlite;
 
 use std::collections::HashSet;
@@ -24,6 +25,7 @@ pub struct SchemaInspector {
     schemas: Vec<String>,
     target_enums: HashSet<String>,
     target_policies: Vec<(TableName, Vec<String>)>,
+    roles: Vec<String>,
 }
 
 impl SchemaInspector {
@@ -35,6 +37,7 @@ impl SchemaInspector {
             schemas: Vec::new(),
             target_enums: HashSet::new(),
             target_policies: Vec::new(),
+            roles: Vec::new(),
         }
     }
 
@@ -80,6 +83,15 @@ impl SchemaInspector {
             self.target_policies
                 .push((crate::live::model_table(model), expressions));
         }
+        self
+    }
+
+    /// The PostgreSQL roles whose privileges the datasource manages (its
+    /// `roles`), read into [`LiveSchema::privileges`]. Inspection fails when one
+    /// of them does not exist or owns an inspected table.
+    #[must_use]
+    pub fn with_roles(mut self, roles: impl IntoIterator<Item = String>) -> Self {
+        self.roles.extend(roles);
         self
     }
 

@@ -217,6 +217,19 @@ test("the arguments of @@policy", () => {
   expectScope(tokens, "user_id = 1", "string.quoted.double.nautilus");
 });
 
+test("the arguments of @@grant", () => {
+  const tokens = tokenize('  @@grant([Select, Update], to: [anon, "ops-team"], fields: [title, body])');
+  expectScope(tokens, "@@grant", "entity.name.function.nautilus");
+  expectScope(tokens, "Select", "constant.language.nautilus");
+  expectScope(tokens, "Update", "constant.language.nautilus");
+  expectScope(tokens, "to", "variable.parameter.nautilus");
+  expectScope(tokens, "anon", "variable.other.property.nautilus");
+  expectScope(tokens, "ops-team", "string.quoted.double.nautilus");
+  expectScope(tokens, "fields", "variable.parameter.nautilus");
+  expectScope(tokens, "title", "variable.other.property.nautilus");
+  expectScope(tokens, "body", "variable.other.property.nautilus");
+});
+
 test("the where: predicate of a partial index ends at the next argument", () => {
   const tokens = tokenize('  @@index([email], where: deleted_at = NULL AND active, map: "live_email")');
   expectScope(tokens, "where", "variable.parameter.nautilus");

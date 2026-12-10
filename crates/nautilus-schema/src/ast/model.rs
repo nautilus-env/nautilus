@@ -3,7 +3,7 @@
 
 use crate::span::Span;
 
-use super::{FieldAttribute, FieldType, Ident, ModelAttribute, PolicyAttribute};
+use super::{FieldAttribute, FieldType, GrantAttribute, Ident, ModelAttribute, PolicyAttribute};
 
 /// A model or `view` block declaration.
 ///
@@ -98,6 +98,14 @@ impl ModelDecl {
     pub fn policies(&self) -> impl Iterator<Item = &PolicyAttribute> {
         self.attributes.iter().filter_map(|attr| match attr {
             ModelAttribute::Policy(policy) => Some(policy),
+            _ => None,
+        })
+    }
+
+    /// The `@@grant` attributes, in declaration order.
+    pub fn grants(&self) -> impl Iterator<Item = &GrantAttribute> {
+        self.attributes.iter().filter_map(|attr| match attr {
+            ModelAttribute::Grant(grant) => Some(grant),
             _ => None,
         })
     }

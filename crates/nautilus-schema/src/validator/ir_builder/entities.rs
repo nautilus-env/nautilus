@@ -146,10 +146,39 @@ impl SchemaValidator<'_> {
                 .row_level_security()
                 .map(|(enabled, force)| RowLevelSecurity { enabled, force }),
             policies: model.policies().map(PolicyIr::from_attribute).collect(),
+            grants: model
+                .grants()
+                .map(|grant| self.build_grant_ir(model, grant))
+                .collect(),
             is_view: model.is_view,
             is_join_table: false,
             span: model.span,
         })
+    }
+
+    fn build_grant_ir(&self, model: &ModelDecl, grant: &GrantAttribute) -> GrantIr {
+        let mut roles: Vec<String> = grant.roles.iter().map(|role| role.name.clone()).collect();
+        roles.sort();
+        roles.dedup();
+        let mut columns: Vec<String> = grant
+            .fields
+            .iter()
+            .flatten()
+            .map(|field| {
+                model
+                    .find_field(&field.value)
+                    .map_or_else(|| field.value.clone(), |f| f.column_name().to_string())
+            })
+            .collect();
+        columns.sort();
+        columns.dedup();
+        GrantIr {
+            privileges: GrantIr::canonical_privileges(
+                grant.privileges.iter().map(|privilege| privilege.privilege),
+            ),
+            roles,
+            columns,
+        }
     }
 
     pub(in crate::validator) fn build_primary_key_ir(&self, model: &ModelDecl) -> PrimaryKeyIr {

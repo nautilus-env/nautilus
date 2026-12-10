@@ -27,8 +27,10 @@ pub async fn run(
         "Connecting & introspecting {}…",
         obfuscate_url(&database_url)
     ));
+    let (schemas, roles) = datasource_schemas_and_roles(schema_arg.as_deref(), &env);
     let live = SchemaInspector::new(provider, &database_url)
-        .with_schemas(datasource_schemas(schema_arg.as_deref(), &env))
+        .with_schemas(schemas)
+        .with_roles(roles)
         .inspect()
         .await
         .context("Failed to inspect live schema")?;
@@ -115,22 +117,26 @@ fn datasource_url_expression(schema_arg: Option<&str>, env: &CommandEnv) -> Stri
     }
 }
 
-/// The PostgreSQL schemas the existing schema file declares.
+/// The PostgreSQL schemas and roles the existing schema file declares.
 ///
-/// `db pull` has to be told which schemas to scan: the connection alone only
-/// names one. When there is no readable schema file the list is empty and the
-/// pull stays single-schema, exactly as before.
-fn datasource_schemas(schema_arg: Option<&str>, env: &CommandEnv) -> Vec<String> {
+/// `db pull` has to be told which schemas to scan, since the connection alone
+/// only names one, and which roles' privileges to write. When there is no
+/// readable schema file both lists are empty: the pull stays single-schema and
+/// writes no `@@grant`.
+fn datasource_schemas_and_roles(
+    schema_arg: Option<&str>,
+    env: &CommandEnv,
+) -> (Vec<String>, Vec<String>) {
     let Ok(Some(path)) = maybe_resolve_schema_path(schema_arg, env) else {
-        return Vec::new();
+        return Default::default();
     };
     let Ok(schema_ir) = parse_and_validate_schema(&path) else {
-        return Vec::new();
+        return Default::default();
     };
     schema_ir
         .datasource
         .as_ref()
-        .map(|ds| ds.schemas.clone())
+        .map(|ds| (ds.schemas.clone(), ds.roles.clone()))
         .unwrap_or_default()
 }
 

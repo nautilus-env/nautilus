@@ -7,6 +7,7 @@ mod database;
 mod indexes;
 mod pgvector;
 mod policies;
+mod privileges;
 mod row_level_security;
 mod user_types;
 

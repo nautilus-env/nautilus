@@ -7,6 +7,8 @@ use nautilus_schema::ir::{
 
 use nautilus_core::TableName;
 
+use crate::privileges::{TablePrivileges, describe_privileges, plan_privileges, takes_away};
+
 /// A single schema change between the live database and the target schema.
 #[derive(Debug, Clone)]
 pub enum Change {
@@ -192,6 +194,26 @@ pub enum Change {
         from: PolicyIr,
         /// The declared policy.
         to: PolicyIr,
+    },
+
+    /// What the datasource's `roles` hold on a table differs from the model's
+    /// `@@grant`s. Never emitted without `roles`.
+    PrivilegesChanged {
+        /// DB table name.
+        table: TableName,
+        /// What the live table gives the roles, cut down to the target's
+        /// columns and sequences; `None` for a table this plan creates.
+        from: Option<TablePrivileges>,
+        /// What the model declares.
+        to: TablePrivileges,
+    },
+
+    /// Roles that receive a privilege on a table cannot use its schema.
+    SchemaUsageGranted {
+        /// Schema name.
+        schema: String,
+        /// The roles, sorted.
+        roles: Vec<String>,
     },
 
     /// A PostgreSQL composite type exists in the target schema but not in the live
@@ -453,6 +475,15 @@ impl Change {
 
             Change::PolicyAdded { .. } | Change::PolicyChanged { .. } => ChangeRisk::Safe,
             Change::PolicyDropped { .. } => ChangeRisk::Destructive,
+
+            Change::PrivilegesChanged { from, to, .. } => {
+                if takes_away(&plan_privileges(from.as_ref(), to)) {
+                    ChangeRisk::Destructive
+                } else {
+                    ChangeRisk::Safe
+                }
+            }
+            Change::SchemaUsageGranted { .. } => ChangeRisk::Safe,
         }
     }
 
@@ -779,6 +810,24 @@ impl Change {
                 } else {
                     format!("ALTER POLICY {:?} (safe)", to.name)
                 },
+            ),
+            Change::PrivilegesChanged { table, from, to } => (
+                "~",
+                table.to_string(),
+                format!(
+                    "{} ({})",
+                    describe_privileges(from.as_ref(), to),
+                    if self.risk() == ChangeRisk::Destructive {
+                        "destructive — the roles lose these privileges"
+                    } else {
+                        "safe"
+                    }
+                ),
+            ),
+            Change::SchemaUsageGranted { schema, roles } => (
+                "+",
+                format!("schema:{schema}"),
+                format!("GRANT USAGE TO {} (safe)", roles.join(", ")),
             ),
         };
 

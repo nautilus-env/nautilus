@@ -174,6 +174,12 @@ impl<'a> DiffApplier<'a> {
             Change::PolicyChanged { table, from, to } => {
                 Ok(self.strategy().change_policy_sql(table, from, to))
             }
+            Change::PrivilegesChanged { table, from, to } => {
+                Ok(self.strategy().privileges_sql(table, from.as_ref(), to))
+            }
+            Change::SchemaUsageGranted { schema, roles } => {
+                Ok(vec![self.strategy().grant_schema_usage_sql(schema, roles)])
+            }
 
             Change::CreateSchema { name } => {
                 self.sql_for_user_type(|this| Ok(vec![this.strategy().create_schema_sql(name)]))

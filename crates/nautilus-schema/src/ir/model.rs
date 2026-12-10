@@ -5,7 +5,7 @@ use crate::ast::{ComputedKind, StorageStrategy};
 use crate::span::Span;
 
 use super::index::IndexIr;
-use super::{DefaultValue, PolicyIr, ResolvedFieldType, ScalarType};
+use super::{DefaultValue, GrantIr, PolicyIr, ResolvedFieldType, ScalarType};
 
 /// Validated model with fully resolved fields and metadata.
 #[derive(Debug, Clone, PartialEq)]
@@ -44,6 +44,11 @@ pub struct ModelIr {
     /// model with `@@rls` declares them, and then they are every policy the
     /// table has: the database's others are dropped.
     pub policies: Vec<PolicyIr>,
+    /// Privileges from `@@grant` (PostgreSQL only). When the datasource lists
+    /// `roles`, those roles have exactly these privileges on the table and
+    /// none other; the join table of an implicit many-to-many gets the table
+    /// privileges each role has on both sides.
+    pub grants: Vec<GrantIr>,
     /// Whether this block was declared as a `view`.
     ///
     /// A view is read-only: Nautilus queries it like a table but never emits

@@ -116,6 +116,13 @@ impl<'a> ChangeReverser<'a> {
             Change::PolicyChanged { table, from, to } => {
                 self.strategy.change_policy_sql(table, to, from).into()
             }
+            Change::PrivilegesChanged { table, from, to } => match from {
+                Some(from) => self.strategy.privileges_sql(table, Some(to), from).into(),
+                None => Vec::new().into(),
+            },
+            Change::SchemaUsageGranted { schema, roles } => {
+                vec![self.strategy.revoke_schema_usage_sql(schema, roles)].into()
+            }
 
             Change::CreateCompositeType { name } | Change::CreateEnum { name, .. } => {
                 self.reverse_user_type(|| vec![self.drop_type_sql(name)].into())

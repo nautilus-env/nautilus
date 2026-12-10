@@ -448,6 +448,7 @@ fn format_model_attr(attr: &ModelAttribute) -> String {
         ModelAttribute::External { .. } => "@@external".to_string(),
         ModelAttribute::Rls { enabled, force, .. } => format_rls(*enabled, *force),
         ModelAttribute::Policy(policy) => policy.to_string(),
+        ModelAttribute::Grant(grant) => grant.to_string(),
         ModelAttribute::Schema { name, .. } => {
             format!("@@schema({})", quote_schema_string(name, '"'))
         }

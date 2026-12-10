@@ -142,6 +142,7 @@ pub(super) fn attr_argument_completions(
             items
         }
         "policy" if arg_index > 0 => policy_argument_completions(),
+        "grant" => grant_argument_completions(arg_index),
         _ => vec![],
     }
 }
@@ -187,6 +188,37 @@ fn policy_argument_completions() -> Vec<CompletionItem> {
         ),
     ]);
     items
+}
+
+/// The privileges, then the named arguments, of `@@grant([…], …)`.
+fn grant_argument_completions(arg_index: usize) -> Vec<CompletionItem> {
+    if arg_index == 0 {
+        return crate::ast::Privilege::ALL
+            .into_iter()
+            .map(|privilege| {
+                CompletionItem::new(
+                    privilege.as_str(),
+                    CompletionKind::Keyword,
+                    Some(match privilege {
+                        crate::ast::Privilege::All => "Every privilege".to_string(),
+                        other => other.sql_keyword().to_string(),
+                    }),
+                )
+            })
+            .collect();
+    }
+    vec![
+        CompletionItem::new(
+            "to: []",
+            CompletionKind::FieldName,
+            Some("Roles that receive the privileges, from the datasource's roles".to_string()),
+        ),
+        CompletionItem::new(
+            "fields: []",
+            CompletionKind::FieldName,
+            Some("Fields whose columns receive them (default: the whole table)".to_string()),
+        ),
+    ]
 }
 
 /// Return argument completions for `@@index(…)`, filtered by DB provider when known.

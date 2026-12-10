@@ -1,5 +1,5 @@
-//! Rendering of the `datasource` block: provider, url, declared schemas and
-//! PostgreSQL extensions.
+//! Rendering of the `datasource` block: provider, url, declared schemas,
+//! PostgreSQL extensions and the roles whose privileges are managed.
 
 use super::escape_schema_string;
 use crate::ddl::DatabaseProvider;
@@ -53,6 +53,21 @@ pub(super) fn render_datasource_block(
                     .join(", ")
             ),
         ));
+    }
+
+    if let Some(privileges) = live.privileges.as_ref().filter(|p| !p.roles.is_empty()) {
+        let roles: Vec<String> = privileges
+            .roles
+            .iter()
+            .map(|role| {
+                if super::models::is_schema_identifier(role) {
+                    role.clone()
+                } else {
+                    format!("\"{}\"", escape_schema_string(role))
+                }
+            })
+            .collect();
+        fields.push(("roles".to_string(), format!("[{}]", roles.join(", "))));
     }
 
     let max_key = fields.iter().map(|(key, _)| key.len()).max().unwrap_or(0);

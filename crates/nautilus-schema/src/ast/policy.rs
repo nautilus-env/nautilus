@@ -5,6 +5,8 @@ use std::fmt;
 use crate::lexer::quote_schema_string;
 use crate::span::Span;
 
+use super::RoleName;
+
 /// Whether a policy grants rows or restricts them: `as:` in `@@policy`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum PolicyKind {
@@ -123,27 +125,6 @@ impl fmt::Display for PolicyCommand {
     }
 }
 
-/// A role named in `to:`, as written: `authenticated` or `"my-role"`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PolicyRole {
-    /// The role name; `public` stands for every role.
-    pub name: String,
-    /// Whether it was written as a string.
-    pub quoted: bool,
-    /// Span of the name.
-    pub span: Span,
-}
-
-impl fmt::Display for PolicyRole {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if self.quoted {
-            f.write_str(&quote_schema_string(&self.name, '"'))
-        } else {
-            f.write_str(&self.name)
-        }
-    }
-}
-
 /// A SQL expression written as a string argument of `@@policy`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PolicyExpr {
@@ -166,7 +147,7 @@ pub struct PolicyAttribute {
     /// `for:` argument.
     pub command: Option<PolicyCommand>,
     /// `to:` argument.
-    pub roles: Option<Vec<PolicyRole>>,
+    pub roles: Option<Vec<RoleName>>,
     /// `using:` argument: the rows the policy lets a role see or change.
     pub using: Option<PolicyExpr>,
     /// `check:` argument: the rows a role may write.

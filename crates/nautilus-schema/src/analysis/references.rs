@@ -353,6 +353,11 @@ impl Collector<'_> {
                 let tokens = parenthesized(self.tokens, *span);
                 self.predicate(owner, tokens);
             }
+            ModelAttribute::Grant(grant) => {
+                for ident in grant.fields.iter().flatten() {
+                    self.field_mention(owner, &ident.value, ident.span);
+                }
+            }
             _ => {}
         }
     }

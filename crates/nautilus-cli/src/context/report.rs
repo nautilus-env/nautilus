@@ -61,6 +61,8 @@ pub fn change_display_name(change: &Change) -> String {
             format!("{} (policy:{})", table, policy.name)
         }
         Change::PolicyChanged { table, to, .. } => format!("{} (policy:{})", table, to.name),
+        Change::PrivilegesChanged { table, .. } => format!("{} (privileges)", table),
+        Change::SchemaUsageGranted { schema, .. } => format!("schema:{} (usage)", schema),
     }
 }
 

@@ -109,6 +109,42 @@
   two new fields, `policies` and `policy_expressions`, and `SchemaInspector`
   a new method, `with_target_policies`.
 
+- **Privileges.** On PostgreSQL, the datasource's `roles = [anon,
+  authenticated]` lists the roles whose table privileges belong to the schema,
+  and `@@grant([Select, Insert], to: [authenticated])` gives them privileges on
+  a model's table, or on some of its columns with `fields: [title, body]`
+  (`Select`, `Insert`, `Update`, `Delete`, `Truncate`, `References`,
+  `Trigger`, `Maintain` and `All`; columns take `Select`, `Insert`, `Update`,
+  `References` and `All`). On every managed table the listed roles then have
+  exactly the declared privileges: `db push` and `migrate` grant the missing
+  ones and revoke the others, including what default privileges hand out to a
+  new table (Supabase gives `anon` and `authenticated` everything), so a model
+  without `@@grant` gives them nothing. Revoking, a grant option included,
+  counts as destructive and asks for confirmation (`--accept-data-loss`).
+  Privileges are compared as PostgreSQL applies them, so a column privilege
+  the role holds on the whole table is not a difference. A role with `Insert`
+  gets `USAGE` on the sequences of the table's `autoincrement()` columns, a
+  role with any privilege gets `USAGE` on the table's schema when it lacks it
+  (never revoked), and the join table of an implicit many-to-many gives each
+  role the table privileges both sides give it. Roles not in the list are never
+  touched, and without `roles` nothing changes. A listed role that does not
+  exist, or owns one of the tables, stops `db push` and `db pull`. Down
+  migrations restore the previous privileges, and `db pull` reads the `roles`
+  of the schema it rewrites and writes their `@@grant`s. `roles` and `@@grant`
+  are rejected on MySQL and SQLite, and `@@grant` without `roles`, with a role
+  `roles` does not list, and on a `view`, an `@@external` or an `@@ignore`
+  model.
+
+  For crates that read the schema: `nautilus_schema::ast::ModelAttribute` has a
+  new variant, `Grant` (`GrantAttribute`, `GrantPrivilege`, `Privilege`), the
+  roles of `@@policy` and `@@grant` are `RoleName`s,
+  `nautilus_schema::ir::ModelIr` has a new field, `grants` (`GrantIr`), and
+  `DatasourceIr` a new field, `roles`. In `nautilus-migrate`, `Change` has two
+  new variants, `PrivilegesChanged` and `SchemaUsageGranted`, `LiveSchema` a
+  new field, `privileges` (`LivePrivileges`, `TablePrivileges`,
+  `SequencePrivileges`, `RolePrivileges`, `PgPrivilege`), and
+  `SchemaInspector` a new method, `with_roles`.
+
 ### Changed
 
 - On MySQL, an index replaced by one with the same name (new direction,

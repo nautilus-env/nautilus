@@ -64,6 +64,102 @@ impl SchemaValidator<'_> {
         self.validate_datasource_extensions(datasource);
         self.validate_datasource_preserve_extensions(datasource);
         self.validate_datasource_schemas(datasource);
+        self.validate_datasource_roles(datasource);
+    }
+
+    /// `roles = [anon, authenticated]` — the PostgreSQL roles whose privileges
+    /// on the managed tables are exactly the declared `@@grant`s.
+    pub(in crate::validator) fn validate_datasource_roles(&mut self, datasource: &DatasourceDecl) {
+        let Some(field) = datasource.find_field("roles") else {
+            return;
+        };
+
+        let provider_is_postgres = Self::datasource_provider_value(datasource)
+            .ok()
+            .and_then(|p| p.parse::<DatabaseProvider>().ok())
+            .is_some_and(|p| p == DatabaseProvider::Postgres);
+        if !provider_is_postgres {
+            self.errors.push_back(SchemaError::Validation(
+                "Datasource field 'roles' is only supported for the 'postgresql' provider"
+                    .to_string(),
+                field.span,
+            ));
+            return;
+        }
+
+        let Expr::Array { elements, .. } = &field.value else {
+            self.errors.push_back(SchemaError::Validation(
+                "Datasource 'roles' must be an array of role names (e.g. [anon, authenticated])"
+                    .to_string(),
+                field.span,
+            ));
+            return;
+        };
+        if elements.is_empty() {
+            self.errors.push_back(SchemaError::Validation(
+                "Datasource 'roles' must list at least one role; leave it out to manage no \
+                 privileges"
+                    .to_string(),
+                field.span,
+            ));
+            return;
+        }
+
+        let mut seen: HashSet<String> = HashSet::new();
+        for element in elements {
+            let (name, span) = match element {
+                Expr::Ident(ident) => (ident.value.clone(), ident.span),
+                Expr::Literal(Literal::String(name, span)) => (name.clone(), *span),
+                other => {
+                    self.errors.push_back(SchemaError::Validation(
+                        "Datasource 'roles' entries must be identifiers, or strings for names \
+                         that are not"
+                            .to_string(),
+                        other.span(),
+                    ));
+                    continue;
+                }
+            };
+            if name.is_empty() {
+                self.errors.push_back(SchemaError::Validation(
+                    "Datasource 'roles' entries must not be empty".to_string(),
+                    span,
+                ));
+            } else if name.len() > 63 {
+                self.errors.push_back(SchemaError::Validation(
+                    format!("PostgreSQL role name {name:?} exceeds the 63-byte identifier limit"),
+                    span,
+                ));
+            } else if !seen.insert(name.clone()) {
+                self.errors.push_back(SchemaError::Validation(
+                    format!("Duplicate role '{name}' in datasource 'roles'"),
+                    span,
+                ));
+            }
+        }
+    }
+
+    /// The declared role list, in declaration order and deduplicated.
+    ///
+    /// Assumes [`validate_datasource_roles`](Self::validate_datasource_roles)
+    /// has already reported structural problems: malformed entries are skipped.
+    pub(in crate::validator) fn datasource_roles_value(datasource: &DatasourceDecl) -> Vec<String> {
+        let Some(Expr::Array { elements, .. }) = datasource.find_field("roles").map(|f| &f.value)
+        else {
+            return Vec::new();
+        };
+        let mut roles: Vec<String> = Vec::new();
+        for element in elements {
+            let name = match element {
+                Expr::Ident(ident) => &ident.value,
+                Expr::Literal(Literal::String(name, _)) => name,
+                _ => continue,
+            };
+            if !name.is_empty() && !roles.contains(name) {
+                roles.push(name.clone());
+            }
+        }
+        roles
     }
 
     /// `schemas = ["public", "analytics"]` — the PostgreSQL schemas the

@@ -291,6 +291,16 @@ impl SchemaInspector {
         if !self.schemas.is_empty() {
             load_schemas(&pool, &mut live).await?;
         }
+        if !self.roles.is_empty() {
+            super::postgres_privileges::load_privileges(
+                &pool,
+                &scanned,
+                &current_schema,
+                &self.roles,
+                &mut live,
+            )
+            .await?;
+        }
 
         Ok(live)
     }
@@ -835,7 +845,11 @@ async fn load_extensions(pool: &PgPool, live: &mut LiveSchema) -> Result<()> {
     Ok(())
 }
 
-fn read_column<'r, T>(row: &'r PgRow, column: &str, describe: impl FnOnce() -> String) -> Result<T>
+pub(super) fn read_column<'r, T>(
+    row: &'r PgRow,
+    column: &str,
+    describe: impl FnOnce() -> String,
+) -> Result<T>
 where
     T: sqlx::Decode<'r, sqlx::Postgres> + sqlx::Type<sqlx::Postgres>,
 {
@@ -864,7 +878,7 @@ fn split_pg_rows_by_table(
     Ok(grouped)
 }
 
-fn pg_query(
+pub(super) fn pg_query(
     sql: &'static str,
 ) -> sqlx::query::Query<'static, sqlx::Postgres, sqlx::postgres::PgArguments> {
     // PgBouncer transaction pooling and similar proxies can reject named

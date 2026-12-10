@@ -134,6 +134,13 @@ impl SchemaValidator<'_> {
                     ),
                     policy.span,
                 )),
+                ModelAttribute::Grant(grant) => self.errors.push_back(SchemaError::Validation(
+                    format!(
+                        "@@grant is not allowed on a composite type (type '{}')",
+                        type_decl.name.value
+                    ),
+                    grant.span,
+                )),
                 ModelAttribute::Schema { span, .. } => {
                     self.errors.push_back(SchemaError::Validation(
                         format!(

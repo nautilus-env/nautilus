@@ -71,6 +71,11 @@ pub struct LiveSchema {
     /// ([`SchemaInspector::with_target_policies`](crate::SchemaInspector::with_target_policies));
     /// an expression missing here compares as written.
     pub policy_expressions: HashMap<TableName, HashMap<String, String>>,
+    /// What the datasource's `roles` hold on the inspected tables and schemas.
+    /// `None` when the inspector was given no roles
+    /// ([`SchemaInspector::with_roles`](crate::SchemaInspector::with_roles)),
+    /// and for non-Postgres providers.
+    pub privileges: Option<crate::privileges::LivePrivileges>,
     /// PostgreSQL UNIQUE constraints by table and backing index name.
     pub unique_constraint_names: HashMap<TableName, HashMap<String, String>>,
     /// MySQL index sizing information for the inspected database.

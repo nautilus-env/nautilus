@@ -507,6 +507,7 @@ fn model_hover_content(
                 Some(format!("_{}_", format_rls(*enabled, *force)))
             }
             ModelAttribute::Policy(policy) => Some(format!("_{policy}_")),
+            ModelAttribute::Grant(grant) => Some(format!("_{grant}_")),
             ModelAttribute::Schema { name, .. } => Some(format!("_@@schema(\"{}\")_", name)),
         })
         .collect();

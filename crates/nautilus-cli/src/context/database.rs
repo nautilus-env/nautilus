@@ -444,7 +444,8 @@ pub fn obfuscate_url(url: &str) -> String {
     shown
 }
 
-/// An inspector that scans exactly the schemas the datasource declares.
+/// An inspector that scans exactly the schemas the datasource declares, and
+/// reads the privileges of the roles it lists.
 ///
 /// Without the list the inspector reads `current_schema()` alone and leaves
 /// every table unqualified, which is what a single-schema datasource wants.
@@ -453,13 +454,14 @@ pub fn inspector_for(
     database_url: &str,
     schema_ir: &SchemaIr,
 ) -> SchemaInspector {
-    let schemas = schema_ir
+    let (schemas, roles) = schema_ir
         .datasource
         .as_ref()
-        .map(|ds| ds.schemas.clone())
+        .map(|ds| (ds.schemas.clone(), ds.roles.clone()))
         .unwrap_or_default();
     SchemaInspector::new(provider, database_url)
         .with_schemas(schemas)
+        .with_roles(roles)
         .with_target_enums(schema_ir.enums.values().map(|item| item.db_name.clone()))
         .with_target_policies(schema_ir)
 }

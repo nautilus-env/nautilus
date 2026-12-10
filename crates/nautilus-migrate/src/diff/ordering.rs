@@ -27,7 +27,8 @@ pub(super) fn order_type_prerequisites(changes: &mut [Change]) {
 /// key creation until after structural changes complete. A policy is dropped
 /// or changed before columns and tables are dropped or retyped, so it can stop
 /// naming them, and created last, once every column and table it may name
-/// exists. Renamed enum labels come first, so later changes see the new
+/// exists; privileges and schema `USAGE` come last too, once every table,
+/// column and sequence they name exists. Renamed enum labels come first, so later changes see the new
 /// labels. A default of a column whose enum type is recreated waits for the
 /// new type: it may name a label only that type has.
 pub fn order_changes_for_apply(changes: &[Change], live: &LiveSchema) -> Vec<Change> {
@@ -102,7 +103,9 @@ pub fn order_changes_for_apply(changes: &[Change], live: &LiveSchema) -> Vec<Cha
             Change::PolicyDropped { .. } | Change::PolicyChanged { .. } => {
                 policy_drops_and_changes.push(change.clone());
             }
-            Change::PolicyAdded { .. } => policy_adds.push(change.clone()),
+            Change::PolicyAdded { .. }
+            | Change::PrivilegesChanged { .. }
+            | Change::SchemaUsageGranted { .. } => policy_adds.push(change.clone()),
             Change::DroppedTable { name } => {
                 dropped_table_names.push(name.clone());
                 dropped_tables.insert(name.clone(), change.clone());

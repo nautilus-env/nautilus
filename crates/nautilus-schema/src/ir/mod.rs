@@ -5,6 +5,7 @@
 //! and both logical and physical names are stored explicitly.
 mod config;
 mod defaults;
+mod grant;
 pub mod index;
 mod model;
 mod policy;
@@ -19,6 +20,7 @@ pub use config::{
     DatasourceIr, GeneratorIr, InterfaceKind, JavaGenerationMode, PostgresExtensionIr,
 };
 pub use defaults::{DefaultValue, FunctionCall, IdGenerator};
+pub use grant::{GrantIr, Privilege};
 pub use index::{
     ALL_INDEX_TYPE_NAMES, BasicIndexType, IndexColumnOrder, IndexIr, IndexKind, IndexTypeTag,
     NullsOrder, ParseBasicIndexTypeError, PgvectorIndex, PgvectorIndexOptions, PgvectorMethod,

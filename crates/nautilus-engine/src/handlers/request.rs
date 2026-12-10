@@ -82,6 +82,7 @@ mod tests {
             is_external: false,
             rls: None,
             policies: Vec::new(),
+            grants: Vec::new(),
             is_view: false,
             is_join_table: false,
         };

@@ -26,6 +26,7 @@ mod migration;
 mod mysql_keys;
 mod normalize;
 mod plan;
+mod privileges;
 mod provider;
 mod reverse;
 mod serializer;
@@ -59,6 +60,9 @@ pub use mysql_keys::check_mysql_key_widths;
 pub use plan::{
     ApplyPlan, ChangeSqlPlan, PlannedChange, PlannedPhase, ReversalPlan, RollbackBehavior,
     TransactionRequirement,
+};
+pub use privileges::{
+    LivePrivileges, PgPrivilege, RolePrivileges, SequencePrivileges, TablePrivileges,
 };
 pub use serializer::{
     PullNameCase, PullNamingOptions, serialize_live_schema, serialize_live_schema_with_options,

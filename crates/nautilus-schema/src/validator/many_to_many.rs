@@ -321,10 +321,49 @@ fn build_join_model(
         is_external: false,
         rls: None,
         policies: Vec::new(),
+        grants: join_table_grants(
+            expect_model(ir, &pairing.first.model),
+            expect_model(ir, &pairing.second.model),
+        ),
         is_view: false,
         is_join_table: true,
         span: pairing.span,
     })
+}
+
+/// The table privileges each role has on both sides of the relation.
+fn join_table_grants(first: &ModelIr, second: &ModelIr) -> Vec<GrantIr> {
+    let mut roles: Vec<&str> = first
+        .grants
+        .iter()
+        .filter(|grant| grant.columns.is_empty())
+        .flat_map(|grant| grant.roles.iter().map(String::as_str))
+        .collect();
+    roles.sort_unstable();
+    roles.dedup();
+
+    let mut by_privileges: std::collections::BTreeMap<Vec<Privilege>, Vec<String>> =
+        std::collections::BTreeMap::new();
+    for role in roles {
+        let common = GrantIr::common_privileges(
+            &GrantIr::table_privileges(&first.grants, role),
+            &GrantIr::table_privileges(&second.grants, role),
+        );
+        if !common.is_empty() {
+            by_privileges
+                .entry(common)
+                .or_default()
+                .push(role.to_string());
+        }
+    }
+    by_privileges
+        .into_iter()
+        .map(|(privileges, roles)| GrantIr {
+            privileges,
+            roles,
+            columns: Vec::new(),
+        })
+        .collect()
 }
 
 /// A join-table key column, typed after the primary key it points at.

@@ -60,7 +60,8 @@ impl DdlGenerator {
 
     /// Create managed tables in foreign-key dependency order, after their schemas,
     /// types and extensions; emit each table before its secondary indexes, and
-    /// the row-level security policies once every table exists.
+    /// the row-level security policies and the privileges of the datasource's
+    /// `roles` once every table exists.
     pub fn generate_create_tables(&self, schema: &SchemaIr) -> Result<Vec<String>> {
         let mut statements = Vec::new();
         let strategy = ProviderStrategy::new(self.provider);
@@ -100,9 +101,47 @@ impl DdlGenerator {
                         .map(|policy| strategy.create_policy_sql(&table, policy)),
                 );
             }
+            statements.extend(self.generate_privileges(schema, &all_models));
         }
 
         Ok(statements)
+    }
+
+    /// The privileges the datasource's `roles` get on new tables, and `USAGE`
+    /// on the declared schemas those tables live in.
+    fn generate_privileges(&self, schema: &SchemaIr, models: &[&ModelIr]) -> Vec<String> {
+        let roles = schema
+            .datasource
+            .as_ref()
+            .map(|datasource| datasource.roles.as_slice())
+            .unwrap_or_default();
+        if roles.is_empty() {
+            return Vec::new();
+        }
+        let strategy = ProviderStrategy::new(self.provider);
+        let mut models = models.to_vec();
+        models.sort_by_key(|model| model_table(model));
+        let mut statements = Vec::new();
+        let mut usage: std::collections::BTreeMap<&str, Vec<String>> = Default::default();
+        for model in models {
+            let declared = crate::privileges::declared_privileges(model, roles, false, None);
+            statements.extend(strategy.privileges_sql(&model_table(model), None, &declared));
+            if let Some(name) = &model.schema {
+                let users = usage.entry(name).or_default();
+                for role in roles.iter().filter(|role| declared.any_privilege(role)) {
+                    if !users.contains(role) {
+                        users.push(role.clone());
+                    }
+                }
+            }
+        }
+        for (name, mut roles) in usage {
+            if !roles.is_empty() {
+                roles.sort();
+                statements.push(strategy.grant_schema_usage_sql(name, &roles));
+            }
+        }
+        statements
     }
 
     /// The statements that turn on the row-level security a new table's model

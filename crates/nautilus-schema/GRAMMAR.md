@@ -143,6 +143,7 @@ datasource db {
 | `direct_url` | — | string literal or `env("VAR")` | — | Direct admin/introspection URL |
 | `extensions` | — | array of identifiers/string literals | `[]` | PostgreSQL-only extensions to install via `CREATE EXTENSION IF NOT EXISTS` before type/table DDL |
 | `preserve_extensions` | — | boolean literal | `false` | PostgreSQL-only; preserve live extensions that are not listed in `extensions` instead of diffing them as drops |
+| `roles` | — | non-empty array of identifiers/string literals | — | PostgreSQL-only; the roles whose table privileges Nautilus manages, see `@@grant` |
 
 The `extensions` field is only valid when `provider = "postgresql"`. It accepts
 both bare identifiers such as `pg_trgm` and quoted names such as `"uuid-ossp"`.
@@ -969,6 +970,62 @@ PostgreSQL only. It is an error on a model without `@@rls`, a `view`, an `@@exte
 or an `@@ignore` model, twice with the same name, with `using:` and `for: Insert`, or
 with `check:` and `for: Select` or `for: Delete`. With `@@rls(false)` it is a
 warning: the policies have no effect until row-level security is on.
+
+#### @@grant
+Grants PostgreSQL privileges on the table to roles of the datasource's `roles`
+list.
+
+```prisma
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+  roles    = [anon, authenticated]
+}
+
+model Post {
+  id    Int    @id @default(autoincrement())
+  title String
+  body  String
+
+  @@grant([Select], to: [anon, authenticated])
+  @@grant([Insert, Delete], to: [authenticated])
+  @@grant([Update], to: [authenticated], fields: [title, body])
+}
+```
+
+The first argument lists the privileges: `Select`, `Insert`, `Update`, `Delete`,
+`Truncate`, `References`, `Trigger`, `Maintain` (PostgreSQL 17) or `All`. `to:`
+lists the roles that receive them; a name that is not an identifier is written as
+a string (`"ops-team"`), and `public` stands for every role. With `fields:` the
+privileges apply to those columns only, and only `Select`, `Insert`, `Update`,
+`References` and `All` are allowed.
+
+`roles` makes the privileges of the listed roles part of the schema: on every
+table Nautilus manages, those roles have exactly what the model's `@@grant`s give
+them. A model without `@@grant` gives them nothing, and `db push` revokes the rest,
+including what PostgreSQL's default privileges hand out to a new table (Supabase
+gives `anon` and `authenticated` everything); a new table loses them in the same
+plan that creates it. Roles not in the list are never touched. Without `roles`,
+Nautilus leaves privileges alone.
+
+Privileges are compared as PostgreSQL applies them: a column privilege that the
+role also holds on the whole table changes nothing. A role with `Insert` gets
+`USAGE` on the sequences of the table's `autoincrement()` columns, and the other
+listed roles get no privilege on them. A role with a privilege on a table gets
+`USAGE` on the table's schema when it lacks it; Nautilus never revokes that. The
+join table of an implicit many-to-many gives each role the table privileges both
+sides give it. Granting is safe; revoking, a grant option included, needs the
+same confirmation as a change that loses data (`--accept-data-loss`). `db pull`
+reads the `roles` of the schema it rewrites, like `schemas`, and writes the
+`@@grant`s of those roles.
+
+PostgreSQL only. It is an error without `roles` in the datasource, with a role
+that `roles` does not list, on a `view`, an `@@external` or an `@@ignore` model,
+with a privilege other than `Select`, `Insert`, `Update`, `References` or `All`
+and `fields:`, and with a relation field in `fields:`. A role in `roles` that does
+not exist, or owns one of the tables, stops `db push` and `db pull`. A privilege
+or field listed twice, `All` with other privileges, and a column privilege the
+table grant already gives are warnings.
 
 ## Expressions
 

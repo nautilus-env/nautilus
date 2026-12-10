@@ -13,6 +13,7 @@
     { "include": "#expression-attributes" },
     { "include": "#index-predicate" },
     { "include": "#storage-strategies" },
+    { "include": "#grant-privileges" },
     { "include": "#default-enum-values" },
     { "include": "#model-attributes" },
     { "include": "#field-attributes" },
@@ -283,6 +284,30 @@
         "2": { "name": "punctuation.definition.parameters.begin.nautilus" },
         "3": { "name": "constant.language.nautilus" }
       }
+    },
+    "grant-privileges": {
+      "comment": "The privileges of @@grant: @@grant([Select, Insert], ...)",
+      "begin": "(@@grant)\\s*(\\()\\s*(\\[)",
+      "beginCaptures": {
+        "1": { "name": "entity.name.function.nautilus" },
+        "2": { "name": "punctuation.definition.parameters.begin.nautilus" },
+        "3": { "name": "punctuation.definition.array.begin.nautilus" }
+      },
+      "end": "\\]",
+      "endCaptures": {
+        "0": { "name": "punctuation.definition.array.end.nautilus" }
+      },
+      "patterns": [
+        { "include": "#comments" },
+        {
+          "match": "\\b[A-Za-z_][A-Za-z0-9_]*\\b",
+          "name": "constant.language.nautilus"
+        },
+        {
+          "match": ",",
+          "name": "punctuation.separator.comma.nautilus"
+        }
+      ]
     },
     "default-enum-values": {
       "comment": "An enum variant as the whole argument of @default, in any case: @default(ACTIVE), @default(Buy), @default(red)",

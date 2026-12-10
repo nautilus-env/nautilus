@@ -17,8 +17,10 @@
 mod attributes;
 mod config;
 mod expr;
+mod grant;
 mod model;
 mod policy;
+mod role;
 mod types;
 
 use crate::span::Span;
@@ -29,8 +31,10 @@ pub use attributes::{
 };
 pub use config::{ConfigField, DatasourceDecl, GeneratorDecl, ImportDecl};
 pub use expr::{Expr, Ident, Literal};
+pub use grant::{GrantAttribute, GrantPrivilege, Privilege};
 pub use model::{EnumDecl, EnumVariant, FieldDecl, FieldModifier, ModelDecl, TypeDecl};
-pub use policy::{PolicyAttribute, PolicyCommand, PolicyExpr, PolicyKind, PolicyRole};
+pub use policy::{PolicyAttribute, PolicyCommand, PolicyExpr, PolicyKind};
+pub use role::RoleName;
 pub use types::{ComputedKind, FieldType, StorageStrategy};
 
 /// Top-level schema document containing all declarations.
