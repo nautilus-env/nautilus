@@ -113,7 +113,8 @@ pub fn rename_with_analysis(
     offset: usize,
     new_name: &str,
 ) -> Result<Vec<RenameEdit>, RenameError> {
-    let nothing_here = || RenameError::new("There is no model, enum, type, field or variant here");
+    let nothing_here =
+        || RenameError::new("There is no model, enum, type, field, variant or function here");
     let ast = result.ast.as_ref().ok_or_else(nothing_here)?;
     let occurrences = occurrences(ast, &result.tokens);
     let symbol = occurrence_at(&occurrences, offset)
@@ -278,6 +279,7 @@ fn keep_database_name(
                 }
             })
         }
+        Symbol::Function(_) => None,
     }
 }
 

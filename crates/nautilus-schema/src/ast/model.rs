@@ -3,7 +3,10 @@
 
 use crate::span::Span;
 
-use super::{FieldAttribute, FieldType, GrantAttribute, Ident, ModelAttribute, PolicyAttribute};
+use super::{
+    FieldAttribute, FieldType, GrantAttribute, Ident, ModelAttribute, PolicyAttribute,
+    TriggerAttribute,
+};
 
 /// A model or `view` block declaration.
 ///
@@ -106,6 +109,14 @@ impl ModelDecl {
     pub fn grants(&self) -> impl Iterator<Item = &GrantAttribute> {
         self.attributes.iter().filter_map(|attr| match attr {
             ModelAttribute::Grant(grant) => Some(grant),
+            _ => None,
+        })
+    }
+
+    /// The `@@trigger` attributes, in declaration order.
+    pub fn triggers(&self) -> impl Iterator<Item = &TriggerAttribute> {
+        self.attributes.iter().filter_map(|attr| match attr {
+            ModelAttribute::Trigger(trigger) => Some(trigger),
             _ => None,
         })
     }

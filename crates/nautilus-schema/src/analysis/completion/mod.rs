@@ -5,6 +5,7 @@ use super::{AnalysisResult, analyze, catalog, span_contains};
 mod attribute_args;
 mod context;
 mod function;
+mod trigger;
 
 use crate::ast::Declaration;
 use crate::token::Token;
@@ -131,6 +132,9 @@ pub fn completion_with_analysis(
     let provider = provider.as_deref();
 
     if let Some(items) = function::routine_completions_at(tokens, offset, provider) {
+        return items;
+    }
+    if let Some(items) = trigger::trigger_completions_at(tokens, offset) {
         return items;
     }
     if let Some(items) = attribute_completions_at(tokens, offset, provider) {

@@ -141,6 +141,13 @@ impl SchemaValidator<'_> {
                     ),
                     grant.span,
                 )),
+                ModelAttribute::Trigger(trigger) => self.errors.push_back(SchemaError::Validation(
+                    format!(
+                        "@@trigger is not allowed on a composite type (type '{}')",
+                        type_decl.name.value
+                    ),
+                    trigger.span,
+                )),
                 ModelAttribute::Schema { span, .. } => {
                     self.errors.push_back(SchemaError::Validation(
                         format!(

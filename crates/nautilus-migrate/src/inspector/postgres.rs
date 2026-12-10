@@ -236,11 +236,21 @@ impl SchemaInspector {
             load_policies(&pool, schema_name, qualifier, &mut live).await?;
             super::postgres_functions::load_functions(&pool, schema_name, qualifier, &mut live)
                 .await?;
+            super::postgres_triggers::load_triggers(&pool, schema_name, qualifier, &mut live)
+                .await?;
         }
         if !self.target_functions.is_empty() {
             super::postgres_functions::probe_signatures(&pool, &self.target_functions, &mut live)
                 .await;
         }
+
+        super::postgres_triggers::probe_conditions(
+            &pool,
+            &current_schema,
+            &self.target_triggers,
+            &mut live,
+        )
+        .await;
 
         for (table, expressions) in &self.target_policies {
             let Some(existing) = live

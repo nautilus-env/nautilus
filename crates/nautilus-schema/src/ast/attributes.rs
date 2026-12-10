@@ -5,7 +5,9 @@ use std::fmt;
 
 use crate::span::Span;
 
-use super::{ComputedKind, Expr, GrantAttribute, Ident, PolicyAttribute, StorageStrategy};
+use super::{
+    ComputedKind, Expr, GrantAttribute, Ident, PolicyAttribute, StorageStrategy, TriggerAttribute,
+};
 
 /// A field-level attribute (@id, @unique, etc.).
 #[derive(Debug, Clone, PartialEq)]
@@ -287,6 +289,9 @@ pub enum ModelAttribute {
     /// on the table, or on some of its columns, for roles the datasource's
     /// `roles` lists.
     Grant(GrantAttribute),
+    /// @@trigger("touch", before: [Update], execute: touch_updated_at) — a
+    /// PostgreSQL trigger on the table.
+    Trigger(TriggerAttribute),
     /// @@schema("analytics") — the PostgreSQL schema that owns the table.
     Schema {
         /// Schema name, which must appear in the datasource's `schemas` list.

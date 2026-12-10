@@ -61,6 +61,13 @@ pub fn change_display_name(change: &Change) -> String {
             format!("{} (policy:{})", table, policy.name)
         }
         Change::PolicyChanged { table, to, .. } => format!("{} (policy:{})", table, to.name),
+        Change::TriggerAdded { table, trigger }
+        | Change::TriggerChanged {
+            table, to: trigger, ..
+        } => format!("{} (trigger:{})", table, trigger.name),
+        Change::TriggerDropped { table, trigger } => {
+            format!("{} (trigger:{})", table, trigger.trigger.name)
+        }
         Change::PrivilegesChanged { table, .. } => format!("{} (privileges)", table),
         Change::SchemaUsageGranted { schema, .. } => format!("schema:{} (usage)", schema),
         Change::FunctionCreated { function } | Change::FunctionReplaced { to: function, .. } => {

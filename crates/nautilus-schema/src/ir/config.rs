@@ -66,6 +66,11 @@ pub struct DatasourceIr {
     /// others, except those of extensions. When `false`, only the declared
     /// ones are created and updated.
     pub manage_functions: bool,
+    /// Whether the triggers of the managed tables are exactly the declared ones
+    /// (`manage_triggers = true`): `db push` drops the others, except the
+    /// internal triggers of foreign keys. When `false`, only the declared ones
+    /// are created and updated.
+    pub manage_triggers: bool,
     /// Span of the datasource block.
     pub span: Span,
 }

@@ -5,6 +5,7 @@ mod postgres;
 mod postgres_functions;
 mod postgres_indexes;
 mod postgres_privileges;
+mod postgres_triggers;
 mod sqlite;
 
 use std::collections::HashSet;
@@ -27,6 +28,7 @@ pub struct SchemaInspector {
     target_enums: HashSet<String>,
     target_policies: Vec<(TableName, Vec<String>)>,
     target_functions: Vec<nautilus_schema::ir::FunctionIr>,
+    target_triggers: Vec<(TableName, Vec<nautilus_schema::ir::TriggerIr>)>,
     roles: Vec<String>,
 }
 
@@ -40,6 +42,7 @@ impl SchemaInspector {
             target_enums: HashSet::new(),
             target_policies: Vec::new(),
             target_functions: Vec::new(),
+            target_triggers: Vec::new(),
             roles: Vec::new(),
         }
     }
@@ -97,6 +100,27 @@ impl SchemaInspector {
     pub fn with_target_functions(mut self, target: &SchemaIr) -> Self {
         self.target_functions
             .extend(target.functions.iter().cloned());
+        self
+    }
+
+    /// The triggers a target schema declares with a `when:` condition, so
+    /// that PostgreSQL rewrites the conditions into
+    /// [`LiveSchema::trigger_conditions`]: the form the diff compares with the
+    /// live triggers.
+    #[must_use]
+    pub fn with_target_triggers(mut self, target: &SchemaIr) -> Self {
+        for model in crate::ddl::managed_models(target) {
+            let triggers: Vec<nautilus_schema::ir::TriggerIr> = model
+                .triggers
+                .iter()
+                .filter(|trigger| trigger.condition.is_some())
+                .cloned()
+                .collect();
+            if !triggers.is_empty() {
+                self.target_triggers
+                    .push((crate::live::model_table(model), triggers));
+            }
+        }
         self
     }
 

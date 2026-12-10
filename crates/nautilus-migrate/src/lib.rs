@@ -32,6 +32,7 @@ mod provider;
 mod reverse;
 mod serializer;
 mod tracker;
+mod triggers;
 mod utils;
 
 pub mod diff;
@@ -70,4 +71,5 @@ pub use serializer::{
     PullNameCase, PullNamingOptions, serialize_live_schema, serialize_live_schema_with_options,
 };
 pub use tracker::{MigrationDrift, MigrationTracker};
+pub use triggers::{LiveTrigger, TriggerMode};
 pub use utils::requires_own_transaction;

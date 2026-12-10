@@ -417,6 +417,7 @@ impl<'a> Parser<'a> {
             }
             "policy" => self.parse_policy_args(name.span),
             "grant" => self.parse_grant_args(name.span),
+            "trigger" => self.parse_trigger_args(name.span),
             "schema" => {
                 self.expect(TokenKind::LParen)?;
                 let schema_name = self.parse_string()?;

@@ -150,10 +150,53 @@ impl SchemaValidator<'_> {
                 .grants()
                 .map(|grant| self.build_grant_ir(model, grant))
                 .collect(),
+            triggers: model
+                .triggers()
+                .map(|trigger| self.build_trigger_ir(model, trigger))
+                .collect(),
             is_view: model.is_view,
             is_join_table: false,
             span: model.span,
         })
+    }
+
+    fn build_trigger_ir(&self, model: &ModelDecl, trigger: &TriggerAttribute) -> TriggerIr {
+        let mut columns: Vec<String> = Vec::new();
+        for field in trigger.columns.iter().flatten() {
+            let column = model
+                .find_field(&field.value)
+                .map_or_else(|| field.value.clone(), |f| f.column_name().to_string());
+            if !columns.contains(&column) {
+                columns.push(column);
+            }
+        }
+        let function = match &trigger.function {
+            TriggerFunctionRef::Declared(ident) => TriggerFunctionIr {
+                schema: self
+                    .schema
+                    .functions()
+                    .find(|function| function.name.value == ident.value && function.is_trigger())
+                    .and_then(|function| function.schema_name().map(str::to_string)),
+                name: ident.value.clone(),
+            },
+            TriggerFunctionRef::External { name, .. } => TriggerFunctionIr::parse(name),
+        };
+        TriggerIr {
+            name: trigger.name.clone(),
+            timing: trigger.timing,
+            events: TriggerIr::canonical_events(trigger.events.iter().map(|name| name.event)),
+            columns,
+            level: trigger.level.unwrap_or_default(),
+            condition: trigger.condition.as_ref().map(|text| text.value.clone()),
+            function,
+            args: trigger
+                .args
+                .iter()
+                .flatten()
+                .map(|arg| arg.value.clone())
+                .collect(),
+            enabled: trigger.enabled.unwrap_or(true),
+        }
     }
 
     fn build_grant_ir(&self, model: &ModelDecl, grant: &GrantAttribute) -> GrantIr {

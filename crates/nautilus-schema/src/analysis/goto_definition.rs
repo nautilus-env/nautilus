@@ -81,6 +81,10 @@ fn declaration_span(ast: &Schema, symbol: &Symbol) -> Option<Span> {
             .iter()
             .find(|variant| &variant.name.value == name)
             .map(|variant| variant.span),
+        Symbol::Function(name) => ast
+            .functions()
+            .find(|function| &function.name.value == name)
+            .map(|function| function.span),
     }
 }
 

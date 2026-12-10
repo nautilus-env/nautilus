@@ -27,11 +27,11 @@ use nautilus_core::TableName;
 use nautilus_schema::Span;
 use nautilus_schema::ast::{
     GrantAttribute, GrantPrivilege, Ident, IndexFieldOrder, PolicyAttribute, PolicyExpr, RoleName,
-    format_rls,
+    TriggerAttribute, TriggerEventName, TriggerFunctionRef, TriggerText, format_rls,
 };
 use nautilus_schema::ir::{
     BasicIndexType, IndexColumnOrder, PgvectorIndexOptions, PolicyCommand, PolicyIr, PolicyKind,
-    Privilege, SortOrder,
+    Privilege, SortOrder, TriggerIr, TriggerLevel,
 };
 
 pub(super) fn render_composite_type_block(
@@ -226,6 +226,93 @@ fn grant_attributes(
         .collect()
 }
 
+/// The `@@trigger` lines of a live table: an attribute for each trigger a
+/// schema can declare, with only the arguments that differ from the defaults,
+/// and a comment naming each one it cannot, with the reason.
+fn trigger_lines(
+    live: &LiveSchema,
+    table_name: &TableName,
+    naming: &TableNamingContext,
+    table_naming: &HashMap<TableName, TableNamingContext>,
+) -> Vec<String> {
+    live.table_triggers(table_name)
+        .iter()
+        .map(|current| match current.undeclarable_reason() {
+            Some(reason) => format!(
+                "  // @@trigger(\"{}\") is not written: {reason}",
+                escape_schema_string(&current.trigger.name)
+            ),
+            None => format!(
+                "  {}",
+                trigger_attribute(live, &current.trigger, naming, table_naming)
+            ),
+        })
+        .collect()
+}
+
+fn trigger_attribute(
+    live: &LiveSchema,
+    trigger: &TriggerIr,
+    naming: &TableNamingContext,
+    table_naming: &HashMap<TableName, TableNamingContext>,
+) -> TriggerAttribute {
+    let span = Span::new(0, 0);
+    let target = &trigger.function;
+    let declared = live.functions.iter().any(|function| {
+        function.schema == target.schema
+            && function.name == target.name
+            && function.args.is_empty()
+            && function.result.as_deref() == Some("trigger")
+            && super::functions::writes_function_block(live, table_naming, function)
+    });
+    let function = if declared {
+        TriggerFunctionRef::Declared(Ident::new(target.name.clone(), span))
+    } else {
+        TriggerFunctionRef::External {
+            name: target.to_string(),
+            span,
+        }
+    };
+    TriggerAttribute {
+        name: trigger.name.clone(),
+        name_span: span,
+        timing: trigger.timing,
+        events: trigger
+            .events
+            .iter()
+            .map(|event| TriggerEventName {
+                event: *event,
+                span,
+            })
+            .collect(),
+        columns: (!trigger.columns.is_empty()).then(|| {
+            trigger
+                .columns
+                .iter()
+                .map(|column| Ident::new(logical_field_name(naming, column), span))
+                .collect()
+        }),
+        level: (trigger.level == TriggerLevel::Statement).then_some(TriggerLevel::Statement),
+        condition: trigger.condition.as_deref().map(|condition| TriggerText {
+            value: tidy_policy_expr(condition),
+            span,
+        }),
+        function,
+        args: (!trigger.args.is_empty()).then(|| {
+            trigger
+                .args
+                .iter()
+                .map(|arg| TriggerText {
+                    value: arg.clone(),
+                    span,
+                })
+                .collect()
+        }),
+        enabled: (!trigger.enabled).then_some(false),
+        span,
+    }
+}
+
 /// Whether `name` can be written unquoted where the schema expects an
 /// identifier.
 pub(super) fn is_schema_identifier(name: &str) -> bool {
@@ -305,6 +392,7 @@ pub(super) fn render_model_block(
                 .iter()
                 .map(|grant| format!("  {grant}")),
         );
+        lines.extend(trigger_lines(live, table_name, naming, table_naming));
     }
     let unmodellable = unmodellable_columns(live, provider, table);
     lines.extend(render_index_lines(

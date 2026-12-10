@@ -18,6 +18,7 @@ mod ordering;
 mod policies;
 mod privileges;
 mod tables;
+mod triggers;
 mod user_types;
 
 use nautilus_schema::ir::SchemaIr;
@@ -53,6 +54,7 @@ impl SchemaDiff {
         acc.diff_policies(live, target);
         acc.diff_privileges(live, target);
         acc.diff_functions(live, target);
+        acc.diff_triggers(live, target);
         acc.finish()
     }
 }

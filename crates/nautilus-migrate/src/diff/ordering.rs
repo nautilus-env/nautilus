@@ -29,7 +29,9 @@ pub(super) fn order_type_prerequisites(changes: &mut [Change]) {
 /// or changed before columns and tables are dropped or retyped, so it can stop
 /// naming them, and created last, once every column and table it may name
 /// exists; privileges and schema `USAGE` come last too, once every table,
-/// column and sequence they name exists. Renamed enum labels come first, so later changes see the new
+/// column and sequence they name exists. A trigger is dropped or changed with
+/// the policies, and created with them; a function a trigger runs is created
+/// before the tables. Renamed enum labels come first, so later changes see the new
 /// labels. A default of a column whose enum type is recreated waits for the
 /// new type: it may name a label only that type has.
 pub fn order_changes_for_apply(changes: &[Change], live: &LiveSchema) -> Vec<Change> {
@@ -103,10 +105,14 @@ pub fn order_changes_for_apply(changes: &[Change], live: &LiveSchema) -> Vec<Cha
             Change::NewTable(_) => new_tables.push(change.clone()),
             Change::AddedColumn { .. } => added_columns.push(change.clone()),
             Change::ForeignKeyDropped { .. } => foreign_key_drops.push(change.clone()),
-            Change::PolicyDropped { .. } | Change::PolicyChanged { .. } => {
+            Change::PolicyDropped { .. }
+            | Change::PolicyChanged { .. }
+            | Change::TriggerDropped { .. }
+            | Change::TriggerChanged { .. } => {
                 policy_drops_and_changes.push(change.clone());
             }
             Change::PolicyAdded { .. }
+            | Change::TriggerAdded { .. }
             | Change::PrivilegesChanged { .. }
             | Change::SchemaUsageGranted { .. }
             | Change::FunctionPrivilegesChanged { .. } => policy_adds.push(change.clone()),
@@ -171,7 +177,8 @@ pub fn order_changes_for_apply(changes: &[Change], live: &LiveSchema) -> Vec<Cha
 }
 
 /// The SQL expressions the changes write: defaults, checks, computed
-/// columns, index predicates and policies, where a routine may be called.
+/// columns, index predicates, policies and triggers, where a routine may be
+/// called; a trigger names the function it runs.
 fn change_expressions(changes: &[Change]) -> Vec<String> {
     let mut expressions = Vec::new();
     for change in changes {
@@ -189,6 +196,10 @@ fn change_expressions(changes: &[Change]) -> Vec<String> {
             Change::PolicyAdded { policy, .. } | Change::PolicyChanged { to: policy, .. } => {
                 expressions.extend(policy.using.clone());
                 expressions.extend(policy.check.clone());
+            }
+            Change::TriggerAdded { trigger, .. } | Change::TriggerChanged { to: trigger, .. } => {
+                expressions.extend(trigger.condition.clone());
+                expressions.push(trigger.function.name.clone());
             }
             _ => {}
         }

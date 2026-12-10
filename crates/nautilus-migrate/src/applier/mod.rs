@@ -174,6 +174,23 @@ impl<'a> DiffApplier<'a> {
             Change::PolicyChanged { table, from, to } => {
                 Ok(self.strategy().change_policy_sql(table, from, to))
             }
+            Change::TriggerAdded { table, trigger } => {
+                Ok(crate::triggers::create_trigger_sql(table, trigger))
+            }
+            Change::TriggerDropped { table, trigger } => {
+                Ok(vec![crate::triggers::drop_trigger_sql(
+                    table,
+                    &trigger.trigger.name,
+                )])
+            }
+            Change::TriggerChanged {
+                table,
+                from,
+                to,
+                recreate,
+            } => Ok(crate::triggers::change_trigger_sql(
+                table, from, to, *recreate,
+            )),
             Change::PrivilegesChanged { table, from, to } => {
                 Ok(self.strategy().privileges_sql(table, from.as_ref(), to))
             }

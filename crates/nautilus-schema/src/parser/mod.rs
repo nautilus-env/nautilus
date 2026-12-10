@@ -30,6 +30,7 @@ mod expressions;
 mod fields;
 mod functions;
 mod tokens;
+mod triggers;
 
 use crate::ast::*;
 use crate::error::{Result, SchemaError};

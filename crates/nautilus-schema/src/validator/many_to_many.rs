@@ -325,6 +325,7 @@ fn build_join_model(
             expect_model(ir, &pairing.first.model),
             expect_model(ir, &pairing.second.model),
         ),
+        triggers: Vec::new(),
         is_view: false,
         is_join_table: true,
         span: pairing.span,

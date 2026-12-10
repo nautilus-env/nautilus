@@ -230,6 +230,29 @@ test("the arguments of @@grant", () => {
   expectScope(tokens, "body", "variable.other.property.nautilus");
 });
 
+test("the arguments of @@trigger", () => {
+  const tokens = tokenize(
+    '  @@trigger("touch", before: [Insert, Update], of: [status], each: Statement, when: "OLD.status <> NEW.status", execute: touch_updated_at, args: ["a"], enabled: false)',
+  );
+  expectScope(tokens, "@@trigger", "entity.name.function.nautilus");
+  expectScope(tokens, "touch", "string.quoted.double.nautilus");
+  expectScope(tokens, "before", "variable.parameter.nautilus");
+  expectScope(tokens, "Insert", "constant.language.nautilus");
+  expectScope(tokens, "Update", "constant.language.nautilus");
+  expectScope(tokens, "of", "variable.parameter.nautilus");
+  expectScope(tokens, "status", "variable.other.property.nautilus");
+  expectScope(tokens, "Statement", "constant.language.nautilus");
+  expectScope(tokens, "OLD.status <> NEW.status", "string.quoted.double.nautilus");
+  expectScope(tokens, "execute", "variable.parameter.nautilus");
+  expectScope(tokens, "touch_updated_at", "entity.name.function.nautilus");
+  expectScope(tokens, "false", "constant.language.boolean.nautilus");
+
+  const external = tokenize('  @@trigger("t", after: [Delete], execute: "extensions.moddatetime")');
+  expectScope(external, "after", "variable.parameter.nautilus");
+  expectScope(external, "Delete", "constant.language.nautilus");
+  expectScope(external, "extensions.moddatetime", "string.quoted.double.nautilus");
+});
+
 test("the where: predicate of a partial index ends at the next argument", () => {
   const tokens = tokenize('  @@index([email], where: deleted_at = NULL AND active, map: "live_email")');
   expectScope(tokens, "where", "variable.parameter.nautilus");
@@ -329,10 +352,13 @@ test("a \"\"\" string outside a routine", () => {
   expectScope(tokens, "@@rls", "entity.name.function.nautilus");
 });
 
-test("the datasource keys of roles and functions", () => {
-  const tokens = tokenize(["datasource db {", "  roles = [anon]", "  manage_functions = true", "}"].join("\n"));
+test("the datasource keys of roles, functions and triggers", () => {
+  const tokens = tokenize(
+    ["datasource db {", "  roles = [anon]", "  manage_functions = true", "  manage_triggers = true", "}"].join("\n"),
+  );
   expectScope(tokens, "roles", "support.type.property-name.nautilus");
   expectScope(tokens, "manage_functions", "support.type.property-name.nautilus");
+  expectScope(tokens, "manage_triggers", "support.type.property-name.nautilus");
 });
 
 test("comments", () => {

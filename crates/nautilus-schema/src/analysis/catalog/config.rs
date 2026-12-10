@@ -155,6 +155,18 @@ pub(in crate::analysis) const CONFIG_FIELDS: &[ConfigFieldDoc] = &[
         values: &[],
     },
     ConfigFieldDoc {
+        key: "manage_triggers",
+        datasource_detail: Some("Drop PostgreSQL triggers the schema does not declare"),
+        generator_detail: None,
+        documentation: &[
+            "**manage_triggers**  \n",
+            "Optional PostgreSQL-only boolean.  \n\n",
+            "When `true`, the triggers of the managed tables are exactly the models' `@@trigger` attributes: `db push` drops the others, asking for the same confirmation as a change that loses data (`--accept-data-loss`). The internal triggers of foreign keys are left alone.  \n\n",
+            "Default: `false`, which creates and updates the declared triggers and leaves the rest.",
+        ],
+        values: &[],
+    },
+    ConfigFieldDoc {
         key: "schemas",
         datasource_detail: Some("PostgreSQL schemas this datasource spans"),
         generator_detail: None,

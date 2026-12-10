@@ -5,12 +5,12 @@
 //! one index of occurrences. A name counts only once it resolves: a field type
 //! naming nothing, or `fields: [missing]`, is a diagnostic, not a reference.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use super::{AnalysisResult, analyze};
 use crate::ast::{
     Declaration, EnumDecl, Expr, FieldAttribute, FieldDecl, FieldType, Ident, ModelAttribute,
-    Schema, SignatureType,
+    Schema, SignatureType, TriggerFunctionRef,
 };
 use crate::span::Span;
 use crate::token::{Token, TokenKind};
@@ -38,13 +38,18 @@ pub enum Symbol {
         /// The variant name.
         name: String,
     },
+    /// A `function` or `procedure` name, with every overload of it.
+    Function(String),
 }
 
 impl Symbol {
     /// The name as written in the schema.
     pub fn name(&self) -> &str {
         match self {
-            Symbol::Model(name) | Symbol::Enum(name) | Symbol::CompositeType(name) => name,
+            Symbol::Model(name)
+            | Symbol::Enum(name)
+            | Symbol::CompositeType(name)
+            | Symbol::Function(name) => name,
             Symbol::Field { name, .. } | Symbol::EnumVariant { name, .. } => name,
         }
     }
@@ -114,6 +119,7 @@ pub(crate) fn occurrences(ast: &Schema, tokens: &[Token]) -> Vec<Occurrence> {
         tokens,
         found: Vec::new(),
     };
+    let mut routines: HashSet<&str> = HashSet::new();
     for decl in &ast.declarations {
         match decl {
             Declaration::Model(model) => {
@@ -143,6 +149,12 @@ pub(crate) fn occurrences(ast: &Schema, tokens: &[Token]) -> Vec<Occurrence> {
                 }
             }
             Declaration::Function(function) => {
+                let symbol = Symbol::Function(function.name.value.clone());
+                if routines.insert(function.name.value.as_str()) {
+                    collector.declare(&function.name, symbol);
+                } else {
+                    collector.mention(function.name.span, symbol);
+                }
                 let types = function
                     .params
                     .iter()
@@ -164,6 +176,7 @@ struct Names<'a> {
     models: HashMap<&'a str, &'a [FieldDecl]>,
     types: HashMap<&'a str, &'a [FieldDecl]>,
     enums: HashMap<&'a str, &'a EnumDecl>,
+    functions: HashSet<&'a str>,
 }
 
 impl<'a> Names<'a> {
@@ -178,6 +191,7 @@ impl<'a> Names<'a> {
                 .map(|t| (t.name.value.as_str(), t.fields.as_slice()))
                 .collect(),
             enums: ast.enums().map(|e| (e.name.value.as_str(), e)).collect(),
+            functions: ast.functions().map(|f| f.name.value.as_str()).collect(),
         }
     }
 
@@ -387,6 +401,16 @@ impl Collector<'_> {
             ModelAttribute::Grant(grant) => {
                 for ident in grant.fields.iter().flatten() {
                     self.field_mention(owner, &ident.value, ident.span);
+                }
+            }
+            ModelAttribute::Trigger(trigger) => {
+                for ident in trigger.columns.iter().flatten() {
+                    self.field_mention(owner, &ident.value, ident.span);
+                }
+                if let TriggerFunctionRef::Declared(ident) = &trigger.function
+                    && self.names.functions.contains(ident.value.as_str())
+                {
+                    self.mention(ident.span, Symbol::Function(ident.value.clone()));
                 }
             }
             _ => {}

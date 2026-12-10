@@ -60,9 +60,10 @@ impl DdlGenerator {
 
     /// Create managed tables in foreign-key dependency order, after their schemas,
     /// types and extensions; emit each table before its secondary indexes, and
-    /// the row-level security policies and the privileges of the datasource's
-    /// `roles` once every table exists. A function or procedure comes before
-    /// the tables when an expression of theirs names it, after them otherwise.
+    /// the row-level security policies, the triggers and the privileges of the
+    /// datasource's `roles` once every table exists. A function or procedure
+    /// comes before the tables when an expression of theirs names it, after
+    /// them otherwise.
     pub fn generate_create_tables(&self, schema: &SchemaIr) -> Result<Vec<String>> {
         let mut statements = Vec::new();
         let strategy = ProviderStrategy::new(self.provider);
@@ -114,6 +115,12 @@ impl DdlGenerator {
                         .iter()
                         .map(|policy| strategy.create_policy_sql(&table, policy)),
                 );
+            }
+            for model in &all_models {
+                let table = model_table(model);
+                for trigger in &model.triggers {
+                    statements.extend(crate::triggers::create_trigger_sql(&table, trigger));
+                }
             }
             statements.extend(self.generate_privileges(schema, &all_models));
         }

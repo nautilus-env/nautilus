@@ -18,6 +18,7 @@ mod names;
 mod policy;
 mod relations;
 mod rls;
+mod trigger;
 mod views;
 
 use crate::ast::*;
@@ -35,6 +36,7 @@ const KNOWN_DATASOURCE_FIELDS: &[&str] = &[
     "schemas",
     "roles",
     "manage_functions",
+    "manage_triggers",
 ];
 
 /// Curated whitelist of PostgreSQL extensions that Nautilus knows about.
@@ -153,6 +155,7 @@ impl<'a> SchemaValidator<'a> {
         self.validate_policies();
         self.validate_grants();
         self.validate_functions();
+        self.validate_triggers();
         self.validate_relations();
         self.validate_back_relations();
         self.validate_defaults();

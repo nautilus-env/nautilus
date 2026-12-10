@@ -308,6 +308,7 @@ model Post {
             rls: None,
             policies: Vec::new(),
             grants: Vec::new(),
+            triggers: Vec::new(),
             is_view: false,
             is_join_table: false,
         };
@@ -343,6 +344,7 @@ model Post {
             rls: None,
             policies: Vec::new(),
             grants: Vec::new(),
+            triggers: Vec::new(),
             is_view: false,
             is_join_table: false,
         };
@@ -367,6 +369,7 @@ model Post {
             rls: None,
             policies: Vec::new(),
             grants: Vec::new(),
+            triggers: Vec::new(),
             is_view: false,
             is_join_table: false,
         };

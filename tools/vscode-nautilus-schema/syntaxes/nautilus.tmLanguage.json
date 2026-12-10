@@ -16,6 +16,7 @@
     { "include": "#index-predicate" },
     { "include": "#storage-strategies" },
     { "include": "#grant-privileges" },
+    { "include": "#trigger-arguments" },
     { "include": "#default-enum-values" },
     { "include": "#model-attributes" },
     { "include": "#field-attributes" },
@@ -341,7 +342,7 @@
           }
         },
         {
-          "match": "^\\s+(provider|url|direct_url|extensions|preserve_extensions|schemas|roles|manage_functions|output|interface|recursive_type_depth|package|group_id|artifact_id|mode)(?=\\s*=)",
+          "match": "^\\s+(provider|url|direct_url|extensions|preserve_extensions|schemas|roles|manage_functions|manage_triggers|output|interface|recursive_type_depth|package|group_id|artifact_id|mode)(?=\\s*=)",
           "captures": {
             "1": { "name": "support.type.property-name.nautilus" }
           }
@@ -523,6 +524,43 @@
         {
           "match": ",",
           "name": "punctuation.separator.comma.nautilus"
+        }
+      ]
+    },
+    "trigger-arguments": {
+      "patterns": [
+        {
+          "comment": "The events of @@trigger: before: [Insert, Update], after: [Delete]",
+          "begin": "\\b(before|after)\\s*(:)\\s*(\\[)",
+          "beginCaptures": {
+            "1": { "name": "variable.parameter.nautilus" },
+            "2": { "name": "punctuation.separator.colon.nautilus" },
+            "3": { "name": "punctuation.definition.array.begin.nautilus" }
+          },
+          "end": "\\]",
+          "endCaptures": {
+            "0": { "name": "punctuation.definition.array.end.nautilus" }
+          },
+          "patterns": [
+            { "include": "#comments" },
+            {
+              "match": "\\b[A-Za-z_][A-Za-z0-9_]*\\b",
+              "name": "constant.language.nautilus"
+            },
+            {
+              "match": ",",
+              "name": "punctuation.separator.comma.nautilus"
+            }
+          ]
+        },
+        {
+          "comment": "The function of @@trigger: execute: touch_updated_at",
+          "match": "\\b(execute)\\s*(:)\\s*([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": { "name": "variable.parameter.nautilus" },
+            "2": { "name": "punctuation.separator.colon.nautilus" },
+            "3": { "name": "entity.name.function.nautilus" }
+          }
         }
       ]
     },

@@ -116,6 +116,28 @@ impl<'a> ChangeReverser<'a> {
             Change::PolicyChanged { table, from, to } => {
                 self.strategy.change_policy_sql(table, to, from).into()
             }
+            Change::TriggerAdded { table, trigger } => {
+                vec![crate::triggers::drop_trigger_sql(table, &trigger.name)].into()
+            }
+            Change::TriggerDropped { table, trigger } => {
+                crate::triggers::restore_trigger_sql(table, trigger).into()
+            }
+            Change::TriggerChanged {
+                table,
+                from,
+                to,
+                recreate: false,
+            } => vec![crate::triggers::mode_sql(table, &to.name, from.mode)].into(),
+            Change::TriggerChanged {
+                table,
+                from,
+                to,
+                recreate: true,
+            } => {
+                let mut statements = vec![crate::triggers::drop_trigger_sql(table, &to.name)];
+                statements.extend(crate::triggers::restore_trigger_sql(table, from));
+                statements.into()
+            }
             Change::PrivilegesChanged { table, from, to } => match from {
                 Some(from) => self.strategy.privileges_sql(table, Some(to), from).into(),
                 None => Vec::new().into(),

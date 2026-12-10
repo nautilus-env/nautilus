@@ -12,6 +12,7 @@ mod model;
 mod policy;
 mod provider;
 mod relations;
+mod trigger;
 mod types;
 
 pub use crate::ast::ComputedKind;
@@ -37,6 +38,7 @@ pub use provider::{
     ClientProvider, DatabaseProvider, ParseClientProviderError, ParseDatabaseProviderError,
 };
 pub use relations::{ManyToManyJoinIr, RelationIr};
+pub use trigger::{TriggerEvent, TriggerFunctionIr, TriggerIr, TriggerLevel, TriggerTiming};
 pub use types::{ResolvedFieldType, ScalarType};
 
 /// Validated intermediate representation of a complete schema.

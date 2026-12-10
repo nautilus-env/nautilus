@@ -5,7 +5,7 @@ use crate::ast::{ComputedKind, StorageStrategy};
 use crate::span::Span;
 
 use super::index::IndexIr;
-use super::{DefaultValue, GrantIr, PolicyIr, ResolvedFieldType, ScalarType};
+use super::{DefaultValue, GrantIr, PolicyIr, ResolvedFieldType, ScalarType, TriggerIr};
 
 /// Validated model with fully resolved fields and metadata.
 #[derive(Debug, Clone, PartialEq)]
@@ -49,6 +49,10 @@ pub struct ModelIr {
     /// none other; the join table of an implicit many-to-many gets the table
     /// privileges each role has on both sides.
     pub grants: Vec<GrantIr>,
+    /// Triggers from `@@trigger` (PostgreSQL only). They are every trigger the
+    /// table has only when the datasource sets `manage_triggers`; otherwise
+    /// the database's others are left alone.
+    pub triggers: Vec<TriggerIr>,
     /// Whether this block was declared as a `view`.
     ///
     /// A view is read-only: Nautilus queries it like a table but never emits

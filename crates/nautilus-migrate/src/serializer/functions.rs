@@ -47,6 +47,15 @@ pub(super) fn render_function_blocks(
     blocks
 }
 
+/// Whether `db pull` writes a block for `function`.
+pub(super) fn writes_function_block(
+    live: &LiveSchema,
+    table_naming: &HashMap<TableName, TableNamingContext>,
+    function: &LiveFunction,
+) -> bool {
+    render_function_block(live, table_naming, function).is_ok()
+}
+
 fn render_function_block(
     live: &LiveSchema,
     table_naming: &HashMap<TableName, TableNamingContext>,

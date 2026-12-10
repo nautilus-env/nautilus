@@ -58,6 +58,9 @@ pub(super) fn render_datasource_block(
     if provider == DatabaseProvider::Postgres && live.manage_functions {
         fields.push(("manage_functions".to_string(), "true".to_string()));
     }
+    if provider == DatabaseProvider::Postgres && live.manage_triggers {
+        fields.push(("manage_triggers".to_string(), "true".to_string()));
+    }
 
     if let Some(privileges) = live.privileges.as_ref().filter(|p| !p.roles.is_empty()) {
         let roles: Vec<String> = privileges
@@ -97,7 +100,8 @@ fn render_datasource_url(url: &str) -> String {
     format!("\"{}\"", escape_schema_string(url))
 }
 
-/// The schemas the introspected relations live in, in sorted order.
+/// The schemas the introspected relations and routines live in, in sorted
+/// order.
 ///
 /// Non-empty only when the inspector was given a schema list: a single-schema
 /// pull leaves every table unqualified, and emitting `schemas = [...]` for it
@@ -108,6 +112,11 @@ fn declared_schemas(live: &LiveSchema) -> Vec<&str> {
         .keys()
         .chain(live.views.keys())
         .filter_map(TableName::schema)
+        .chain(
+            live.functions
+                .iter()
+                .filter_map(|function| function.schema.as_deref()),
+        )
         .collect();
     schemas.sort_unstable();
     schemas.dedup();

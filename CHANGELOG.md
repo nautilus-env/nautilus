@@ -189,6 +189,46 @@
   (`ProbedSignature`) and `manage_functions`. `RoutineRef` and
   `normalize_body` are new, and so is `SchemaInspector::with_target_functions`.
 
+- **Triggers.** On PostgreSQL, `@@trigger("name", before: [Insert, Update],
+  execute: touch_updated_at)` declares a trigger on a model's table: `before:`
+  or `after:` with the events (`Insert`, `Update`, `Delete`, `Truncate`),
+  `of: [fields]` for updates of some columns, `each: Row|Statement` (default
+  `Row`), `when: "…"` as SQL text with the database's column names,
+  `args: ["…"]` for `TG_ARGV` and `enabled: false` for a trigger turned off.
+  `execute:` names a `function … () Trigger` block of the schema, or a function
+  the schema does not declare as a string (`"extensions.moddatetime"`). A
+  declared trigger owns the table's trigger of its name: `db push` and
+  `migrate` create it after every table, column and function of the plan, drop
+  and create it again when its definition changes, before columns are dropped
+  or change type, and turn it back on when it was turned off by hand. Turning
+  it off counts as destructive and asks for confirmation
+  (`--accept-data-loss`). Other triggers are left alone, and so is the trigger
+  of a removed `@@trigger`. With `manage_triggers = true` in the datasource,
+  the managed tables hold exactly the declared triggers and the others are
+  dropped, which asks for confirmation too; the internal triggers of foreign
+  keys never count. PostgreSQL rewrites stored conditions, so the declared ones
+  are rewritten the same way before the comparison, on a temporary copy of the
+  table inside a transaction that is rolled back. Down migrations restore the
+  previous triggers and their state. `db pull` writes the triggers, with a
+  comment and the reason for one the language cannot declare (constraint
+  triggers, transition tables, triggers that fire in replica sessions), and
+  keeps `manage_triggers`. MySQL and SQLite reject `@@trigger`, and so do
+  views, `@@external` and `@@ignore` models. The language server completes the
+  arguments, events, fields and trigger functions, and goes to, finds and
+  renames the functions that `execute:` names.
+
+  For crates that read the schema: `nautilus_schema::ast::ModelAttribute` has a
+  new variant, `Trigger` (`TriggerAttribute`, `TriggerTiming`, `TriggerEvent`,
+  `TriggerEventName`, `TriggerLevel`, `TriggerFunctionRef`, `TriggerText`),
+  `nautilus_schema::ir::ModelIr` a new field, `triggers` (`TriggerIr`,
+  `TriggerFunctionIr`), `DatasourceIr` a new field, `manage_triggers`, and
+  `nautilus_schema::analysis::Symbol` a new variant, `Function`. In
+  `nautilus-migrate`, `Change` has three new variants, `TriggerAdded`,
+  `TriggerDropped` and `TriggerChanged`, `LiveSchema` three new fields,
+  `triggers` (`LiveTrigger`, `TriggerMode`), `trigger_conditions` and
+  `manage_triggers`, and `SchemaInspector` a new method,
+  `with_target_triggers`.
+
 ### Changed
 
 - On MySQL, an index replaced by one with the same name (new direction,

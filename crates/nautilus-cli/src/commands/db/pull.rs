@@ -27,7 +27,7 @@ pub async fn run(
         "Connecting & introspecting {}…",
         obfuscate_url(&database_url)
     ));
-    let (schemas, roles, manage_functions) =
+    let (schemas, roles, manage_functions, manage_triggers) =
         datasource_schemas_and_roles(schema_arg.as_deref(), &env);
     let mut live = SchemaInspector::new(provider, &database_url)
         .with_schemas(schemas)
@@ -36,6 +36,7 @@ pub async fn run(
         .await
         .context("Failed to inspect live schema")?;
     live.manage_functions = manage_functions;
+    live.manage_triggers = manage_triggers;
     tui::spinner_ok(
         sp,
         &format!(
@@ -120,17 +121,17 @@ fn datasource_url_expression(schema_arg: Option<&str>, env: &CommandEnv) -> Stri
 }
 
 /// The PostgreSQL schemas and roles the existing schema file declares, and
-/// whether it sets `manage_functions`.
+/// whether it sets `manage_functions` and `manage_triggers`.
 ///
 /// `db pull` has to be told which schemas to scan, since the connection alone
 /// only names one, which roles' privileges to write, and whether to write
-/// `manage_functions` back. When there is no readable schema file both lists
-/// are empty and the flag is off: the pull stays single-schema and writes no
-/// `@@grant`.
+/// `manage_functions` and `manage_triggers` back. When there is no readable
+/// schema file both lists are empty and the flags are off: the pull stays
+/// single-schema and writes no `@@grant`.
 fn datasource_schemas_and_roles(
     schema_arg: Option<&str>,
     env: &CommandEnv,
-) -> (Vec<String>, Vec<String>, bool) {
+) -> (Vec<String>, Vec<String>, bool, bool) {
     let Ok(Some(path)) = maybe_resolve_schema_path(schema_arg, env) else {
         return Default::default();
     };
@@ -140,7 +141,14 @@ fn datasource_schemas_and_roles(
     schema_ir
         .datasource
         .as_ref()
-        .map(|ds| (ds.schemas.clone(), ds.roles.clone(), ds.manage_functions))
+        .map(|ds| {
+            (
+                ds.schemas.clone(),
+                ds.roles.clone(),
+                ds.manage_functions,
+                ds.manage_triggers,
+            )
+        })
         .unwrap_or_default()
 }
 

@@ -146,6 +146,7 @@ datasource db {
 | `preserve_extensions` | — | boolean literal | `false` | PostgreSQL-only; preserve live extensions that are not listed in `extensions` instead of diffing them as drops |
 | `roles` | — | non-empty array of identifiers/string literals | — | PostgreSQL-only; the roles whose privileges Nautilus manages, see `@@grant` and `#[execute]` |
 | `manage_functions` | — | boolean literal | `false` | PostgreSQL-only; the managed schemas hold exactly the declared functions and procedures, see [Function and Procedure](#function-and-procedure) |
+| `manage_triggers` | — | boolean literal | `false` | PostgreSQL-only; the managed tables hold exactly the declared triggers, see [@@trigger](#trigger) |
 
 The `extensions` field is only valid when `provider = "postgresql"`. It accepts
 both bare identifiers such as `pg_trgm` and quoted names such as `"uuid-ossp"`.
@@ -385,7 +386,8 @@ scalar becomes its PostgreSQL type without length or precision, because
 PostgreSQL ignores them in a signature: `Int` is `integer`, `String` is `text`,
 `DateTime` is `timestamp without time zone`. Any other type is written as a SQL
 string, such as `"tsvector"`. As a return type, `Post[]` returns `SETOF` rows,
-`Trigger` makes a trigger function and `Void` returns nothing. A function
+`Trigger` makes a trigger function, which `@@trigger` runs, and `Void` returns
+nothing. A function
 without a return type returns `Void`. A procedure has no return type.
 
 An argument default is a literal or `dbgenerated("sql")`. Every argument after
@@ -1150,6 +1152,86 @@ and `fields:`, and with a relation field in `fields:`. A role in `roles` that do
 not exist, or owns one of the tables, stops `db push` and `db pull`. A privilege
 or field listed twice, `All` with other privileges, and a column privilege the
 table grant already gives are warnings.
+
+#### @@trigger
+Declares a PostgreSQL trigger on the table (`CREATE TRIGGER`).
+
+```prisma
+model Post {
+  id        Int      @id
+  status    String
+  updatedAt DateTime @map("updated_at")
+
+  @@trigger("touch", before: [Insert, Update], execute: touch_updated_at)
+  @@trigger("status log", after: [Update], of: [status], when: "OLD.status IS DISTINCT FROM NEW.status", execute: log_change, args: ["status"])
+  @@trigger("wipe", after: [Truncate], each: Statement, execute: "audit.log_truncate")
+}
+
+#[language(plpgsql)]
+function touch_updated_at() Trigger {
+  """
+  BEGIN
+    NEW.updated_at := now();
+    RETURN NEW;
+  END;
+  """
+}
+```
+
+The first argument is the trigger name, unique within the table. Then:
+
+- `before:` or `after:` — when it fires, and on which events: `Insert`, `Update`,
+  `Delete`, `Truncate`. One of the two is required.
+- `of:` — fires on an update of these fields only. Needs `Update` among the events.
+- `each:` — `Row` (default), once per row, or `Statement`, once per statement.
+- `when:` — a condition, as SQL text with the database's column names and `OLD`
+  and `NEW` for the row, like the expressions of `@@policy`.
+- `execute:` — the function it runs: the name of a `function … () Trigger` block of
+  the schema, or a string for a function the schema does not declare, such as
+  `"extensions.moddatetime"`. A string without a schema is left to the
+  `search_path`.
+- `args:` — strings the function receives in `TG_ARGV`.
+- `enabled:` — `false` declares the trigger turned off (`DISABLE TRIGGER`).
+
+A declared trigger owns the table's trigger of that name: `db push` creates it,
+drops and creates it again when its definition changes, and turns it back on when
+it was turned off by hand. Turning it off with `enabled: false` needs the same
+confirmation as a change that loses data (`--accept-data-loss`). The table's other
+triggers are left alone, and removing an `@@trigger` leaves its trigger in the
+database. With `manage_triggers = true` in the datasource, the managed tables hold
+exactly the declared triggers: `db push` drops the others, which needs
+`--accept-data-loss`. The internal triggers of foreign keys never count, and the
+join tables of implicit many-to-many relations are never touched.
+
+PostgreSQL rewrites a `when:` condition when it stores the trigger; `db push` has
+it rewrite the declared one the same way, on a temporary copy of the table in a
+transaction it rolls back, as for `@@policy`. Triggers that change or go are
+handled before columns are dropped or change type; new triggers are created after
+every table, column and function of the plan.
+
+`db pull` writes a trigger with only the arguments that differ from the defaults,
+and `execute:` as an identifier when it writes the function's block. A trigger
+the language cannot declare becomes a `//` comment that gives the reason: a
+constraint trigger, transition tables (`REFERENCING`), or a trigger that fires
+in replica sessions (`ENABLE REPLICA`, `ENABLE ALWAYS`). It keeps
+`manage_triggers` from the schema it rewrites.
+
+PostgreSQL only. These are errors:
+
+- `@@trigger` on MySQL or SQLite, on a `view`, an `@@external` or an `@@ignore`
+  model, or in a composite type;
+- an empty name, a name longer than 63 bytes, or the same name twice in a model;
+- both `before:` and `after:`, or neither, or no events;
+- `of:` without `Update` among the events, or naming a relation field or a field
+  the model lacks;
+- `Truncate` without `each: Statement`;
+- an empty `when:`;
+- an `execute:` identifier that no `function` block declares, or that names a
+  procedure, a function with arguments or one that does not return `Trigger`, or
+  a name declared in more than one schema;
+- an `execute:` string other than `"name"` or `"schema.name"`.
+
+An event or a field listed twice is a warning.
 
 ## Expressions
 

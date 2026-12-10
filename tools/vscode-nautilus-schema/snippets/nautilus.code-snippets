@@ -360,6 +360,14 @@
     ],
     "description": "PostgreSQL privileges on this table for roles of the datasource's roles"
   },
+  "@@trigger attribute": {
+    "prefix": "@@trigger",
+    "scope": "nautilus",
+    "body": [
+      "@@trigger(\"${1:name}\", ${2|before,after|}: [${3|Insert,Update,Delete|}], execute: ${4:function})"
+    ],
+    "description": "A PostgreSQL trigger on this table"
+  },
   "Function block": {
     "prefix": "function",
     "scope": "nautilus",

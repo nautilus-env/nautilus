@@ -675,3 +675,18 @@ fn pull_keeps_manage_functions() {
     live.manage_functions = true;
     assert!(pulled(&live).contains("manage_functions = true"));
 }
+
+#[test]
+fn pull_lists_the_schemas_that_hold_only_routines() {
+    let mut live = LiveSchema::default();
+    let mut posts = posts_table();
+    posts.name = TableName::qualified("app", "posts");
+    live.tables.insert(posts.name.clone(), posts);
+    let mut helper = other_routine("helper", vec![]);
+    helper.schema = Some("util".to_string());
+    live.functions.push(helper);
+
+    let out = pulled(&live);
+    assert!(out.contains(r#"schemas  = ["app", "util"]"#), "{out}");
+    common::parse(&out).expect(&out);
+}

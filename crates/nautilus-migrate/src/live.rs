@@ -95,6 +95,19 @@ pub struct LiveSchema {
     /// Whether the datasource sets `manage_functions`, for `db pull` to write
     /// back. The inspector never sets it.
     pub manage_functions: bool,
+    /// PostgreSQL triggers of each table that has any, other than the
+    /// internal ones of foreign keys, ordered by name. Empty for non-Postgres
+    /// providers.
+    pub triggers: HashMap<TableName, Vec<crate::triggers::LiveTrigger>>,
+    /// The `when:` conditions the target schema declares on existing tables,
+    /// as PostgreSQL rewrites them: by table, then by the declared SQL text.
+    /// Filled when the inspector is given the target schema
+    /// ([`SchemaInspector::with_target_triggers`](crate::SchemaInspector::with_target_triggers));
+    /// a condition missing here compares as written.
+    pub trigger_conditions: HashMap<TableName, HashMap<String, String>>,
+    /// Whether the datasource sets `manage_triggers`, for `db pull` to write
+    /// back. The inspector never sets it.
+    pub manage_triggers: bool,
 }
 
 /// Character widths and key sizes reported by MySQL for index preflight.
@@ -144,6 +157,27 @@ impl LiveSchema {
         declared: &'a str,
     ) -> &'a str {
         self.policy_expressions
+            .get(table)
+            .and_then(|rewritten| rewritten.get(declared))
+            .map_or(declared, String::as_str)
+    }
+
+    /// The triggers of a live table.
+    pub(crate) fn table_triggers(&self, table: &TableName) -> &[crate::triggers::LiveTrigger] {
+        self.triggers
+            .get(table)
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+    }
+
+    /// A declared `when:` condition as PostgreSQL stores it, or the declared
+    /// text when it was not rewritten.
+    pub(crate) fn stored_trigger_condition<'a>(
+        &'a self,
+        table: &TableName,
+        declared: &'a str,
+    ) -> &'a str {
+        self.trigger_conditions
             .get(table)
             .and_then(|rewritten| rewritten.get(declared))
             .map_or(declared, String::as_str)

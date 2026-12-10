@@ -3,13 +3,14 @@
 
 use nautilus_schema::ir::{
     FieldIr, FunctionIr, IndexColumnOrder, IndexKind, ModelIr, PolicyIr, PolicyKind,
-    RowLevelSecurity,
+    RowLevelSecurity, TriggerIr,
 };
 
 use nautilus_core::TableName;
 
 use crate::functions::{LiveFunction, RoutineRef};
 use crate::privileges::{TablePrivileges, describe_privileges, plan_privileges, takes_away};
+use crate::triggers::{LiveTrigger, TriggerMode};
 
 /// A single schema change between the live database and the target schema.
 #[derive(Debug, Clone)]
@@ -196,6 +197,37 @@ pub enum Change {
         from: PolicyIr,
         /// The declared policy.
         to: PolicyIr,
+    },
+
+    /// A trigger the model declares with `@@trigger` is missing from its
+    /// table.
+    TriggerAdded {
+        /// DB table name.
+        table: TableName,
+        /// The declared trigger.
+        trigger: TriggerIr,
+    },
+
+    /// A trigger of a managed table that no `@@trigger` declares. Emitted only
+    /// when the datasource sets `manage_triggers`.
+    TriggerDropped {
+        /// DB table name.
+        table: TableName,
+        /// The live trigger, kept so a down migration can create it again.
+        trigger: LiveTrigger,
+    },
+
+    /// A declared trigger differs from the table's trigger of the same name.
+    TriggerChanged {
+        /// DB table name.
+        table: TableName,
+        /// The live trigger, kept so a down migration can put it back.
+        from: LiveTrigger,
+        /// The declared trigger.
+        to: TriggerIr,
+        /// Whether it is dropped and created again; otherwise only whether it
+        /// fires changes.
+        recreate: bool,
     },
 
     /// What the datasource's `roles` hold on a table differs from the model's
@@ -518,6 +550,15 @@ impl Change {
 
             Change::PolicyAdded { .. } | Change::PolicyChanged { .. } => ChangeRisk::Safe,
             Change::PolicyDropped { .. } => ChangeRisk::Destructive,
+            Change::TriggerAdded { .. } => ChangeRisk::Safe,
+            Change::TriggerDropped { .. } => ChangeRisk::Destructive,
+            Change::TriggerChanged { from, to, .. } => {
+                if from.mode != TriggerMode::Disabled && !to.enabled {
+                    ChangeRisk::Destructive
+                } else {
+                    ChangeRisk::Safe
+                }
+            }
 
             Change::PrivilegesChanged { from, to, .. } => {
                 if takes_away(&plan_privileges(from.as_ref(), to)) {
@@ -870,6 +911,50 @@ impl Change {
                     format!("ALTER POLICY {:?} (safe)", to.name)
                 },
             ),
+            Change::TriggerAdded { table, trigger } => (
+                "+",
+                table.to_string(),
+                if trigger.enabled {
+                    format!("CREATE TRIGGER {:?} (safe)", trigger.name)
+                } else {
+                    format!("CREATE TRIGGER {:?}, DISABLE TRIGGER (safe)", trigger.name)
+                },
+            ),
+            Change::TriggerDropped { table, trigger } => (
+                "-",
+                table.to_string(),
+                format!(
+                    "DROP TRIGGER {:?} (destructive — the schema does not declare it and manage_triggers is on)",
+                    trigger.trigger.name
+                ),
+            ),
+            Change::TriggerChanged {
+                table,
+                from,
+                to,
+                recreate,
+            } => {
+                let action = if *recreate {
+                    if to.enabled {
+                        format!("DROP + CREATE TRIGGER {:?}", to.name)
+                    } else {
+                        format!("DROP + CREATE TRIGGER {:?}, DISABLE TRIGGER", to.name)
+                    }
+                } else if to.enabled {
+                    format!("ENABLE TRIGGER {:?}", to.name)
+                } else {
+                    format!("DISABLE TRIGGER {:?}", to.name)
+                };
+                (
+                    "~",
+                    table.to_string(),
+                    if from.mode != TriggerMode::Disabled && !to.enabled {
+                        format!("{action} (destructive — the trigger stops firing)")
+                    } else {
+                        format!("{action} (safe)")
+                    },
+                )
+            }
             Change::PrivilegesChanged { table, from, to } => (
                 "~",
                 table.to_string(),

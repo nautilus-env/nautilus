@@ -64,6 +64,7 @@ impl SchemaValidator<'_> {
         self.validate_datasource_extensions(datasource);
         self.validate_datasource_postgres_flag(datasource, "preserve_extensions");
         self.validate_datasource_postgres_flag(datasource, "manage_functions");
+        self.validate_datasource_postgres_flag(datasource, "manage_triggers");
         self.validate_datasource_schemas(datasource);
         self.validate_datasource_roles(datasource);
     }
@@ -425,7 +426,7 @@ impl SchemaValidator<'_> {
     }
 
     /// A PostgreSQL-only boolean field: `preserve_extensions`,
-    /// `manage_functions`.
+    /// `manage_functions`, `manage_triggers`.
     pub(in crate::validator) fn validate_datasource_postgres_flag(
         &mut self,
         datasource: &DatasourceDecl,

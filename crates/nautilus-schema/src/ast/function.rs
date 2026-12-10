@@ -365,6 +365,14 @@ impl FunctionDecl {
         })
     }
 
+    /// Whether this is a trigger function: a function that returns `Trigger`
+    /// and takes no arguments, which `@@trigger` can run.
+    pub fn is_trigger(&self) -> bool {
+        self.kind == RoutineKind::Function
+            && matches!(self.returns, Some(SignatureType::Trigger(_)))
+            && self.params.is_empty()
+    }
+
     /// The signature as `name(Type, Type)`, for messages.
     pub fn signature(&self) -> String {
         format!(
