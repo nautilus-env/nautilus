@@ -28,6 +28,7 @@ Declaration ::= ImportDecl
               | TypeDecl
               | EnumDecl
               | RoutineDecl
+              | JobDecl
 
 Newline ::= '\n' | '\r\n'
 ```
@@ -147,6 +148,7 @@ datasource db {
 | `roles` | — | non-empty array of identifiers/string literals | — | PostgreSQL-only; the roles whose privileges Nautilus manages, see `@@grant` and `#[execute]` |
 | `manage_functions` | — | boolean literal | `false` | PostgreSQL-only; the managed schemas hold exactly the declared functions and procedures, see [Function and Procedure](#function-and-procedure) |
 | `manage_triggers` | — | boolean literal | `false` | PostgreSQL-only; the managed tables hold exactly the declared triggers, see [@@trigger](#trigger) |
+| `manage_jobs` | — | boolean literal | `false` | PostgreSQL-only, needs `pg_cron` in `extensions`; the role's named pg_cron jobs are exactly the declared ones, see [Job](#job) |
 
 The `extensions` field is only valid when `provider = "postgresql"`. It accepts
 both bare identifiers such as `pg_trgm` and quoted names such as `"uuid-ossp"`.
@@ -448,6 +450,100 @@ PostgreSQL only. These are errors:
 
 A length or precision in a signature type and a role listed twice in
 `#[execute]` are warnings.
+
+### Job
+
+```ebnf
+JobDecl ::= JobAttribute* 'job' ( Ident | String )
+            '{' Newline* String Newline* '}' Newline*
+
+JobAttribute ::= '#' '[' ( 'schedule' '(' String ')' | 'active' '(' Boolean ')' ) ']' Newline*
+```
+
+A `job` block declares a [pg_cron](https://github.com/citusdata/pg_cron) job:
+SQL that the database runs on a schedule. The name is an identifier, or a
+string for a name that is not one. The body is the SQL command, as a string;
+Nautilus passes it to pg_cron unchanged. `job` starts a block only at the top
+level, so it remains a valid field and model name.
+
+**Example:**
+```prisma
+datasource db {
+  provider   = "postgresql"
+  url        = env("DATABASE_URL")
+  extensions = [pg_cron]
+}
+
+#[schedule("0 3 * * *")]
+job nightly_cleanup {
+  """
+  DELETE FROM sessions
+  WHERE expires_at < now()
+  """
+}
+
+#[schedule("*/5 * * * *")]
+#[active(false)]
+job "refresh-stats" {
+  "CALL refresh_stats()"
+}
+```
+
+**Attributes:**
+
+| Attribute | Description |
+|-----------|-------------|
+| `#[schedule("…")]` | Required. When the job runs, in pg_cron's syntax |
+| `#[active(false)]` | Declares the job paused: pg_cron keeps it but does not run it. Default `true` |
+
+A schedule is one of:
+
+- five cron fields: minute (0-59), hour (0-23), day of the month (1-31), month
+  (1-12) and day of the week (0-7, 0 and 7 being Sunday). A field is `*`, a
+  number, a range `a-b`, a step `*/n` or `a-b/n`, or a comma-separated list of
+  these. Months and days can be written as three-letter names (`jan`, `mon`),
+  and `$` alone in the day of the month is its last day;
+- a macro: `@yearly`, `@annually`, `@monthly`, `@weekly`, `@daily`, `@midnight`,
+  `@hourly`, `@reboot` or `@restart`;
+- an interval of 1 to 59 seconds: `"30 seconds"`, `"1 second"`.
+
+pg_cron reads the fields in GMT, unless the server sets `cron.timezone`.
+
+pg_cron keeps one job per name and role. Nautilus reads the jobs of the role it
+connects with that run in the database it connects to; a declared job owns the
+one of its name. `db push` schedules it (`cron.schedule`), gives it the declared
+schedule and command when they differ, and resumes or pauses it as `#[active]`
+says, so a declared job paused by hand runs again. These changes are safe. The
+role's other jobs are left alone, and removing a `job` block leaves its job in
+pg_cron. With `manage_jobs = true` in the datasource, the role's named jobs are
+exactly the declared ones: `db push` unschedules the others
+(`cron.unschedule`), which needs `--accept-data-loss`. Jobs without a name,
+jobs of other roles and jobs that run in other databases are never touched. A
+declared job whose name the role already uses in another database stops
+`db push` and `migrate generate`: scheduling it would change that one.
+
+The schedule is compared as pg_cron stores it, the command without line
+endings, trailing whitespace and shared indentation. Jobs are scheduled after
+everything else in the plan. A down migration unschedules a new job and puts a
+changed or unscheduled one back as it was. `db reset` and `db drop` leave the
+jobs alone; `db reset` then schedules the declared ones again.
+
+`db pull` writes the role's named jobs. A job the language cannot declare
+becomes a `//` comment that gives the reason: no name, or a schedule these
+rules reject. It keeps `manage_jobs` from the schema it rewrites. When the role
+may not read `cron.job`, Nautilus sees no jobs.
+
+PostgreSQL only, with `pg_cron` in the datasource `extensions`. These are
+errors:
+
+- a job on MySQL or SQLite, or without `pg_cron` among the extensions;
+- `manage_jobs` without `pg_cron` among the extensions;
+- a missing `#[schedule]`, or an attribute written twice;
+- a schedule outside these rules: a value out of range, a range that runs
+  backwards, a step without `*` or a range before it, or text after the last
+  field or a macro;
+- an empty name, a name longer than 63 bytes, or the same name twice;
+- an empty command.
 
 ## Types
 
@@ -1378,6 +1474,7 @@ Each grammar production maps to a node type in the [AST module](src/ast/mod.rs).
 | `ModelDecl` | [`ModelDecl`](src/ast/model.rs) |
 | `EnumDecl` | [`EnumDecl`](src/ast/model.rs) |
 | `RoutineDecl` | [`FunctionDecl`](src/ast/function.rs) |
+| `JobDecl` | [`JobDecl`](src/ast/job.rs) |
 | `FieldDecl` | [`FieldDecl`](src/ast/model.rs) |
 | `FieldType` | [`FieldType`](src/ast/types.rs) enum |
 | `FieldAttribute` | [`FieldAttribute`](src/ast/attributes.rs) enum |
@@ -1515,7 +1612,6 @@ The [parser module](src/parser/mod.rs) implements recursive descent parsing with
 Grammar features planned for future phases:
 
 - View declarations
-- Trigger definitions
 - Advanced constraint syntax
 - Custom type definitions
 - Native database types (`@db.VarChar(255)`)

@@ -165,8 +165,9 @@ impl<'a> Parser<'a> {
 
     /// Recovers to the next declaration (for error recovery).
     ///
-    /// A routine starts with `#[` or with `function` / `procedure`, which are
-    /// keywords only at the start of a line, before a name and `(`.
+    /// A routine or a job starts with `#[` or with `function` / `procedure`,
+    /// which are keywords only at the start of a line, before a name and `(`,
+    /// or `job`, before a name or a string at the start of a line.
     pub(super) fn recover_to_next_declaration(&mut self) {
         while !self.is_at_end() {
             match self.peek_kind() {
@@ -188,6 +189,16 @@ impl<'a> Parser<'a> {
                         && self.at_line_start()
                         && matches!(self.peek_kind_at(1), Some(TokenKind::Ident(_)))
                         && self.peek_kind_at(2) == Some(TokenKind::LParen) =>
+                {
+                    break;
+                }
+                Some(ref kind)
+                    if super::jobs::is_job_keyword(kind)
+                        && self.at_line_start()
+                        && matches!(
+                            self.peek_kind_at(1),
+                            Some(TokenKind::Ident(_) | TokenKind::String(_))
+                        ) =>
                 {
                     break;
                 }

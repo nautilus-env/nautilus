@@ -33,6 +33,8 @@ pub enum DocumentSymbolKind {
     Procedure,
     /// An argument of a function or procedure.
     Argument,
+    /// A `job` block.
+    Job,
 }
 
 /// One entry of the outline.
@@ -61,6 +63,14 @@ pub fn document_symbols(ast: &Schema) -> Vec<DocumentSymbol> {
         .filter_map(|decl| match decl {
             Declaration::Import(_) => None,
             Declaration::Function(function) => Some(routine(function)),
+            Declaration::Job(job) => Some(DocumentSymbol {
+                name: job.name.name.clone(),
+                detail: job.schedule().map(|(schedule, _)| schedule.to_string()),
+                kind: DocumentSymbolKind::Job,
+                span: job.span,
+                name_span: job.name.span,
+                children: Vec::new(),
+            }),
             Declaration::Datasource(ds) => Some(DocumentSymbol {
                 name: ds.name.value.clone(),
                 detail: ds.provider().map(str::to_string),

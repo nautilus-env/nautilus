@@ -71,6 +71,11 @@ pub struct DatasourceIr {
     /// internal triggers of foreign keys. When `false`, only the declared ones
     /// are created and updated.
     pub manage_triggers: bool,
+    /// Whether the named pg_cron jobs of the connection's role in its
+    /// database are exactly the declared ones (`manage_jobs = true`): `db push`
+    /// unschedules the others. When `false`, only the declared ones are
+    /// scheduled and updated. Jobs without a name are never touched.
+    pub manage_jobs: bool,
     /// Span of the datasource block.
     pub span: Span,
 }

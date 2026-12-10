@@ -7,6 +7,7 @@
     { "include": "#comments" },
     { "include": "#routine-attributes" },
     { "include": "#routine" },
+    { "include": "#job" },
     { "include": "#strings" },
     { "include": "#block-keywords" },
     { "include": "#config-keys" },
@@ -88,7 +89,7 @@
       }
     },
     "routine-attributes": {
-      "comment": "The attributes above a function or procedure: #[language(plpgsql)], #[volatility(Stable)], #[execute(to: [authenticated])]",
+      "comment": "The attributes above a function, procedure or job: #[language(plpgsql)], #[volatility(Stable)], #[execute(to: [authenticated])], #[schedule(\"0 3 * * *\")], #[active(false)]",
       "begin": "(#)(\\[)",
       "beginCaptures": {
         "1": { "name": "punctuation.definition.attribute.nautilus" },
@@ -101,7 +102,7 @@
       "patterns": [
         { "include": "#comments" },
         {
-          "match": "\\b(language|volatility|security|strict|search_path|schema|execute)\\b",
+          "match": "\\b(language|volatility|security|strict|search_path|schema|execute|schedule|active)\\b",
           "name": "entity.name.function.nautilus"
         },
         { "include": "#routine-attribute-arguments" }
@@ -149,6 +150,7 @@
             "2": { "name": "punctuation.separator.colon.nautilus" }
           }
         },
+        { "include": "#boolean-literals" },
         {
           "comment": "A language, a volatility, a security mode or a schema of the search path",
           "match": "\\b[A-Za-z_][A-Za-z0-9_]*\\b",
@@ -182,6 +184,18 @@
         { "include": "#strings" },
         { "include": "#routine-body" }
       ]
+    },
+    "job": {
+      "name": "meta.job.nautilus",
+      "comment": "A pg_cron job: its name, then its command as SQL. Not a field named job, which no brace follows",
+      "begin": "^\\s*(job)\\s+(?:([A-Za-z_][A-Za-z0-9_]*)|(\"(?:[^\"\\\\]|\\\\.)*\"))(?=\\s*\\{)",
+      "beginCaptures": {
+        "1": { "name": "keyword.control.nautilus" },
+        "2": { "name": "entity.name.function.nautilus" },
+        "3": { "name": "string.quoted.double.nautilus entity.name.function.nautilus" }
+      },
+      "end": "(?<=\\})",
+      "patterns": [{ "include": "#comments" }, { "include": "#routine-body" }]
     },
     "routine-parameters": {
       "begin": "\\(",
@@ -342,7 +356,7 @@
           }
         },
         {
-          "match": "^\\s+(provider|url|direct_url|extensions|preserve_extensions|schemas|roles|manage_functions|manage_triggers|output|interface|recursive_type_depth|package|group_id|artifact_id|mode)(?=\\s*=)",
+          "match": "^\\s+(provider|url|direct_url|extensions|preserve_extensions|schemas|roles|manage_functions|manage_triggers|manage_jobs|output|interface|recursive_type_depth|package|group_id|artifact_id|mode)(?=\\s*=)",
           "captures": {
             "1": { "name": "support.type.property-name.nautilus" }
           }

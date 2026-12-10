@@ -191,6 +191,11 @@ impl<'a> DiffApplier<'a> {
             } => Ok(crate::triggers::change_trigger_sql(
                 table, from, to, *recreate,
             )),
+            Change::JobAdded { job } => Ok(vec![crate::jobs::create_job_sql(job)]),
+            Change::JobDropped { job } => Ok(vec![crate::jobs::unschedule_sql(
+                job.name.as_deref().unwrap_or_default(),
+            )]),
+            Change::JobChanged { from, to } => Ok(vec![crate::jobs::change_job_sql(from, to)]),
             Change::PrivilegesChanged { table, from, to } => {
                 Ok(self.strategy().privileges_sql(table, from.as_ref(), to))
             }

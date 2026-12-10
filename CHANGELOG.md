@@ -229,6 +229,38 @@
   `manage_triggers`, and `SchemaInspector` a new method,
   `with_target_triggers`.
 
+- **pg_cron jobs.** On PostgreSQL with `pg_cron` in the datasource
+  `extensions`, a `job` block declares a job that the database runs on a
+  schedule: `#[schedule("0 3 * * *")]` (required) and `#[active(false)]` for a
+  paused job go above it, the name is an identifier or a string
+  (`job "refresh-stats"`), and the body is the SQL command, as a string. A
+  schedule is five cron fields, a macro such as `@daily`, or an interval of 1
+  to 59 seconds (`"30 seconds"`); one that pg_cron would reject, or would take
+  but never run (a value out of range, a range that runs backwards), is an
+  error. A declared job owns the role's job of its name in the database
+  Nautilus connects to: `db push` and `migrate` schedule it after everything
+  else in the plan (`cron.schedule`), change its schedule or command, and pause
+  or resume it as declared, so a job paused by hand runs again. The role's
+  other jobs are left alone, and so is the job of a removed block. With
+  `manage_jobs = true` in the datasource, the role's named jobs are exactly the
+  declared ones, and the others are unscheduled, which asks for confirmation
+  (`--accept-data-loss`). Jobs without a name, jobs of other roles and jobs
+  that run in other databases are never touched, and a declared name that the
+  role uses in another database stops `db push` and `migrate generate`. Down
+  migrations restore the previous jobs. `db pull` writes the named jobs, with a
+  comment for one the language cannot declare, and keeps `manage_jobs`.
+  `db reset` and `db drop` leave the jobs alone. MySQL and SQLite reject
+  `job`. The language server completes the attributes and schedules and shows
+  hovers and outline entries for jobs.
+
+  For crates that read the schema: `nautilus_schema::ast::Declaration` has a
+  new variant, `Job` (`JobDecl`, `JobAttribute`), `nautilus_schema::ir::SchemaIr`
+  a new field, `jobs` (`JobIr`), `DatasourceIr` a new field, `manage_jobs`, and
+  `DocumentSymbolKind` a new variant, `Job`. `check_pg_cron_schedule` is new.
+  In `nautilus-migrate`, `Change` has three new variants, `JobAdded`,
+  `JobDropped` and `JobChanged`, and `LiveSchema` two new fields, `jobs`
+  (`LiveJob`) and `manage_jobs`. `check_pg_cron_jobs` is new.
+
 ### Changed
 
 - On MySQL, an index replaced by one with the same name (new direction,

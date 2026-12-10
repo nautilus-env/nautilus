@@ -108,6 +108,14 @@ pub struct LiveSchema {
     /// Whether the datasource sets `manage_triggers`, for `db pull` to write
     /// back. The inspector never sets it.
     pub manage_triggers: bool,
+    /// The pg_cron jobs of the role the inspector connected with, in every
+    /// database, ordered by name with the unnamed ones last. Empty without
+    /// pg_cron, when the role cannot read `cron.job`, and for non-Postgres
+    /// providers.
+    pub jobs: Vec<crate::jobs::LiveJob>,
+    /// Whether the datasource sets `manage_jobs`, for `db pull` to write back.
+    /// The inspector never sets it.
+    pub manage_jobs: bool,
 }
 
 /// Character widths and key sizes reported by MySQL for index preflight.

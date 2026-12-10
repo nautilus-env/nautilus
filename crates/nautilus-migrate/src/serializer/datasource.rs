@@ -61,6 +61,9 @@ pub(super) fn render_datasource_block(
     if provider == DatabaseProvider::Postgres && live.manage_triggers {
         fields.push(("manage_triggers".to_string(), "true".to_string()));
     }
+    if provider == DatabaseProvider::Postgres && live.manage_jobs {
+        fields.push(("manage_jobs".to_string(), "true".to_string()));
+    }
 
     if let Some(privileges) = live.privileges.as_ref().filter(|p| !p.roles.is_empty()) {
         let roles: Vec<String> = privileges

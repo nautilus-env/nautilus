@@ -55,8 +55,8 @@ pub use parser::Parser;
 pub use schema_set::{SchemaSet, discover_schema_roots};
 pub use span::{LineIndex, Position, Span};
 pub use token::{Token, TokenKind};
-pub use validator::validate_schema;
 use validator::validate_schema_ref;
+pub use validator::{check_pg_cron_schedule, validate_schema};
 
 /// Parsed schema plus any non-fatal parse errors recovered during parsing.
 #[derive(Debug, Clone)]

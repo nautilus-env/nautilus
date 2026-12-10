@@ -293,6 +293,7 @@ pub fn symbol_kind(kind: DocumentSymbolKind) -> SymbolKind {
         DocumentSymbolKind::EnumVariant => SymbolKind::ENUM_MEMBER,
         DocumentSymbolKind::Function | DocumentSymbolKind::Procedure => SymbolKind::FUNCTION,
         DocumentSymbolKind::Argument => SymbolKind::VARIABLE,
+        DocumentSymbolKind::Job => SymbolKind::EVENT,
     }
 }
 

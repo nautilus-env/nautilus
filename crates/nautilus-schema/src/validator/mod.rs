@@ -12,6 +12,7 @@ mod functions;
 mod grant;
 mod index;
 mod ir_builder;
+mod jobs;
 mod many_to_many;
 mod models;
 mod names;
@@ -20,6 +21,8 @@ mod relations;
 mod rls;
 mod trigger;
 mod views;
+
+pub use jobs::check_pg_cron_schedule;
 
 use crate::ast::*;
 use crate::error::{Result, SchemaError};
@@ -37,6 +40,7 @@ const KNOWN_DATASOURCE_FIELDS: &[&str] = &[
     "roles",
     "manage_functions",
     "manage_triggers",
+    "manage_jobs",
 ];
 
 /// Curated whitelist of PostgreSQL extensions that Nautilus knows about.
@@ -51,6 +55,7 @@ pub(crate) const KNOWN_POSTGRES_EXTENSIONS: &[&str] = &[
     "hstore",
     "intarray",
     "ltree",
+    "pg_cron",
     "pgcrypto",
     "pg_trgm",
     "postgis",
@@ -156,6 +161,7 @@ impl<'a> SchemaValidator<'a> {
         self.validate_grants();
         self.validate_functions();
         self.validate_triggers();
+        self.validate_jobs();
         self.validate_relations();
         self.validate_back_relations();
         self.validate_defaults();

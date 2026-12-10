@@ -167,6 +167,18 @@ pub(in crate::analysis) const CONFIG_FIELDS: &[ConfigFieldDoc] = &[
         values: &[],
     },
     ConfigFieldDoc {
+        key: "manage_jobs",
+        datasource_detail: Some("Unschedule pg_cron jobs the schema does not declare"),
+        generator_detail: None,
+        documentation: &[
+            "**manage_jobs**  \n",
+            "Optional PostgreSQL-only boolean; needs `pg_cron` among the `extensions`.  \n\n",
+            "When `true`, the named pg_cron jobs of the role `db push` connects with, in its database, are exactly the schema's `job` blocks: `db push` unschedules the others, asking for the same confirmation as a change that loses data (`--accept-data-loss`). Jobs without a name are left alone.  \n\n",
+            "Default: `false`, which schedules and updates the declared jobs and leaves the rest.",
+        ],
+        values: &[],
+    },
+    ConfigFieldDoc {
         key: "schemas",
         datasource_detail: Some("PostgreSQL schemas this datasource spans"),
         generator_detail: None,

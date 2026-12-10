@@ -4,6 +4,7 @@ mod mysql;
 mod postgres;
 mod postgres_functions;
 mod postgres_indexes;
+mod postgres_jobs;
 mod postgres_privileges;
 mod postgres_triggers;
 mod sqlite;

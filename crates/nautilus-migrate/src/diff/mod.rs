@@ -5,7 +5,8 @@
 //! objects a table may depend on, `tables`, `columns`, `indexes` and
 //! `foreign_keys` cover the tables themselves, `policies` their row-level
 //! security policies, `privileges` what the datasource's roles may do with
-//! them, `normalize` owns the rules that
+//! them, `functions`, `triggers` and `jobs` the PostgreSQL objects with a
+//! body, `normalize` owns the rules that
 //! decide when two spellings mean the same thing, and `ordering` turns a set of
 //! changes into an executable sequence.
 
@@ -14,6 +15,7 @@ mod extensions;
 mod foreign_keys;
 mod functions;
 mod indexes;
+mod jobs;
 mod ordering;
 mod policies;
 mod privileges;
@@ -55,6 +57,7 @@ impl SchemaDiff {
         acc.diff_privileges(live, target);
         acc.diff_functions(live, target);
         acc.diff_triggers(live, target);
+        acc.diff_jobs(live, target);
         acc.finish()
     }
 }

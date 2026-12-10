@@ -315,6 +315,27 @@ jobs:
           DATABASE_URL: ${{ env.NAUTILUS_TEST_POSTGRES_URL }}
         run: cargo test --locked -p nautilus-orm-connector --test integration_pg test_vector_column_round_trips_through_the_binary_protocol -- --exact --ignored --nocapture
 
+      - name: Start PostgreSQL with pg_cron
+        run: |
+          docker build -t nautilus-pg-cron - <<'EOF'
+          FROM postgres:16
+          RUN apt-get update && apt-get install -y --no-install-recommends postgresql-16-cron && rm -rf /var/lib/apt/lists/*
+          EOF
+          docker run -d --name pg-cron -p 5433:5432 \
+            -e POSTGRES_USER=nautilus -e POSTGRES_PASSWORD=nautilus -e POSTGRES_DB=nautilus_cron_test \
+            nautilus-pg-cron -c shared_preload_libraries=pg_cron -c cron.database_name=nautilus_cron_test
+          for attempt in $(seq 1 30); do
+            docker exec pg-cron pg_isready -h 127.0.0.1 -U nautilus -d nautilus_cron_test && exit 0
+            sleep 2
+          done
+          docker logs pg-cron
+          exit 1
+
+      - name: Run pg_cron migration tests
+        env:
+          NAUTILUS_TEST_PG_CRON_URL: postgres://nautilus:nautilus@localhost:5433/nautilus_cron_test
+        run: cargo test --locked -p nautilus-orm-migrate --test jobs_e2e -- --ignored --test-threads=1 --nocapture
+
   integration:
     name: Integration tests (Postgres + MySQL + SQLite)
     runs-on: ubuntu-latest

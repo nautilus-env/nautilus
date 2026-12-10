@@ -29,6 +29,7 @@ mod declarations;
 mod expressions;
 mod fields;
 mod functions;
+mod jobs;
 mod tokens;
 mod triggers;
 
@@ -133,10 +134,19 @@ impl<'a> Parser<'a> {
             Some(TokenKind::View) => Ok(Declaration::Model(self.parse_view()?)),
             Some(TokenKind::Enum) => Ok(Declaration::Enum(self.parse_enum()?)),
             Some(TokenKind::Type) => Ok(Declaration::Type(self.parse_type_decl()?)),
+            Some(TokenKind::Hash)
+                if self
+                    .keyword_after_attributes()
+                    .as_ref()
+                    .is_some_and(jobs::is_job_keyword) =>
+            {
+                Ok(Declaration::Job(self.parse_job()?))
+            }
             Some(TokenKind::Hash) => Ok(Declaration::Function(self.parse_routine()?)),
             Some(ref kind) if functions::routine_keyword(kind).is_some() => {
                 Ok(Declaration::Function(self.parse_routine()?))
             }
+            Some(ref kind) if jobs::is_job_keyword(kind) => Ok(Declaration::Job(self.parse_job()?)),
             Some(kind) => Err(SchemaError::Parse(
                 format!("Expected declaration, found {:?}", kind),
                 self.current_span(),

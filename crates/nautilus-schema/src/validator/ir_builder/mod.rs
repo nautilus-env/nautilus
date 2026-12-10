@@ -48,6 +48,11 @@ impl SchemaValidator<'_> {
             .functions()
             .map(|function| self.build_function_ir(function))
             .collect();
+        ir.jobs = self
+            .schema
+            .jobs()
+            .map(|job| self.build_job_ir(job))
+            .collect();
 
         Ok(ir)
     }

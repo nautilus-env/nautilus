@@ -37,7 +37,7 @@ pub enum CompletionKind {
     EnumName,
     /// A field name inside a model or datasource.
     FieldName,
-    /// A `#[...]` attribute of a function or procedure.
+    /// A `#[...]` attribute of a function, procedure or job.
     FunctionAttribute,
     /// A value an attribute or an argument takes, such as `Stable`, a role or
     /// a schema.
@@ -179,7 +179,9 @@ pub fn completion_with_analysis(
 
         Some(Declaration::Enum(_)) => Vec::new(),
 
-        Some(Declaration::Import(_)) | Some(Declaration::Function(_)) => Vec::new(),
+        Some(Declaration::Import(_))
+        | Some(Declaration::Function(_))
+        | Some(Declaration::Job(_)) => Vec::new(),
         Some(Declaration::Model(_)) => model_body_completions(provider, &user_types),
         Some(Declaration::Type(_)) => type_body_completions(provider, &user_types),
     }
@@ -373,6 +375,7 @@ fn top_level_completions(provider: Option<&str>) -> Vec<CompletionItem> {
     ];
     if provider.is_none_or(|provider| provider == "postgresql") {
         items.extend(function::routine_snippets());
+        items.push(function::job_snippet());
     }
     items
 }

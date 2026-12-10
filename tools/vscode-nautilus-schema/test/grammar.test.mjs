@@ -344,6 +344,40 @@ test("a routine signature, its SQL body, and what follows it", () => {
   expectScope(tokens, "function", "variable.other.property.nautilus", 3);
 });
 
+test("a job, its attributes and its SQL command", () => {
+  const tokens = tokenize(
+    [
+      '#[schedule("0 3 * * *")]',
+      "#[active(false)]",
+      "job nightly_cleanup {",
+      '  """',
+      "  DELETE FROM sessions",
+      '  """',
+      "}",
+      'job "refresh-stats" {',
+      '  "CALL refresh_stats()"',
+      "}",
+      "model Account {",
+      "  job String",
+      "}",
+    ].join("\n"),
+  );
+  expectScope(tokens, "schedule", "entity.name.function.nautilus");
+  expectScope(tokens, "0 3 * * *", "string.quoted.double.nautilus");
+  expectScope(tokens, "active", "entity.name.function.nautilus");
+  expectScope(tokens, "false", "constant.language.boolean.nautilus");
+  expectScope(tokens, "job", "keyword.control.nautilus");
+  expectScope(tokens, "nightly_cleanup", "entity.name.function.nautilus");
+  const sql = tokens.filter((token) => token.line === 4);
+  assert.ok(sql.length > 0 && sql.every((token) => token.scopes.includes("meta.embedded.block.sql")));
+  expectScope(tokens, "job", "keyword.control.nautilus", 1);
+  const name = tokens.find((token) => token.line === 7 && token.text.includes("refresh-stats"));
+  assert.ok(name.scopes.includes("entity.name.function.nautilus"), name.scopes.join(", "));
+  const command = tokens.find((token) => token.line === 8 && token.text.includes("CALL"));
+  assert.ok(command.scopes.includes("meta.embedded.block.sql"), command.scopes.join(", "));
+  expectScope(tokens, "job", "variable.other.property.nautilus", 2);
+});
+
 test("a \"\"\" string outside a routine", () => {
   const tokens = tokenize(
     ['  @@policy("own", using: """', "    user_id = auth.uid()", '  """)', "  @@rls"].join("\n"),
@@ -352,13 +386,21 @@ test("a \"\"\" string outside a routine", () => {
   expectScope(tokens, "@@rls", "entity.name.function.nautilus");
 });
 
-test("the datasource keys of roles, functions and triggers", () => {
+test("the datasource keys of roles, functions, triggers and jobs", () => {
   const tokens = tokenize(
-    ["datasource db {", "  roles = [anon]", "  manage_functions = true", "  manage_triggers = true", "}"].join("\n"),
+    [
+      "datasource db {",
+      "  roles = [anon]",
+      "  manage_functions = true",
+      "  manage_triggers = true",
+      "  manage_jobs = true",
+      "}",
+    ].join("\n"),
   );
   expectScope(tokens, "roles", "support.type.property-name.nautilus");
   expectScope(tokens, "manage_functions", "support.type.property-name.nautilus");
   expectScope(tokens, "manage_triggers", "support.type.property-name.nautilus");
+  expectScope(tokens, "manage_jobs", "support.type.property-name.nautilus");
 });
 
 test("comments", () => {

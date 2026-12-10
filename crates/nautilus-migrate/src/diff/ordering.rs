@@ -31,7 +31,8 @@ pub(super) fn order_type_prerequisites(changes: &mut [Change]) {
 /// exists; privileges and schema `USAGE` come last too, once every table,
 /// column and sequence they name exists. A trigger is dropped or changed with
 /// the policies, and created with them; a function a trigger runs is created
-/// before the tables. Renamed enum labels come first, so later changes see the new
+/// before the tables. pg_cron jobs come last, once everything their commands
+/// may name exists. Renamed enum labels come first, so later changes see the new
 /// labels. A default of a column whose enum type is recreated waits for the
 /// new type: it may name a label only that type has.
 pub fn order_changes_for_apply(changes: &[Change], live: &LiveSchema) -> Vec<Change> {
@@ -73,6 +74,7 @@ pub fn order_changes_for_apply(changes: &[Change], live: &LiveSchema) -> Vec<Cha
     let mut policy_adds = Vec::new();
     let mut routines = Vec::new();
     let mut routine_drops = Vec::new();
+    let mut jobs = Vec::new();
 
     for change in changes {
         match change {
@@ -120,6 +122,9 @@ pub fn order_changes_for_apply(changes: &[Change], live: &LiveSchema) -> Vec<Cha
                 routines.push(change.clone());
             }
             Change::FunctionDropped { .. } => routine_drops.push(change.clone()),
+            Change::JobAdded { .. } | Change::JobChanged { .. } | Change::JobDropped { .. } => {
+                jobs.push(change.clone());
+            }
             Change::DroppedTable { name } => {
                 dropped_table_names.push(name.clone());
                 dropped_tables.insert(name.clone(), change.clone());
@@ -173,6 +178,7 @@ pub fn order_changes_for_apply(changes: &[Change], live: &LiveSchema) -> Vec<Cha
     ordered.extend(post_type_changes);
     ordered.extend(recreated_type_defaults);
     ordered.extend(policy_adds);
+    ordered.extend(jobs);
     ordered
 }
 

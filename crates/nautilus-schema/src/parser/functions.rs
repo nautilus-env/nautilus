@@ -30,8 +30,8 @@ impl<'a> Parser<'a> {
         let keyword_span = self.current_span();
         let Some(kind) = self.peek_kind().as_ref().and_then(routine_keyword) else {
             return Err(SchemaError::Parse(
-                "#[...] attributes belong to a function or procedure: expected `function` or \
-                 `procedure` after them"
+                "#[...] attributes belong to a function, procedure or job: expected `function`, \
+                 `procedure` or `job` after them"
                     .to_string(),
                 keyword_span,
             ));

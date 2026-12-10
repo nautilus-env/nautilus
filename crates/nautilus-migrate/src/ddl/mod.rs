@@ -63,7 +63,7 @@ impl DdlGenerator {
     /// the row-level security policies, the triggers and the privileges of the
     /// datasource's `roles` once every table exists. A function or procedure
     /// comes before the tables when an expression of theirs names it, after
-    /// them otherwise.
+    /// them otherwise. The pg_cron jobs come last.
     pub fn generate_create_tables(&self, schema: &SchemaIr) -> Result<Vec<String>> {
         let mut statements = Vec::new();
         let strategy = ProviderStrategy::new(self.provider);
@@ -123,6 +123,7 @@ impl DdlGenerator {
                 }
             }
             statements.extend(self.generate_privileges(schema, &all_models));
+            statements.extend(schema.jobs.iter().map(crate::jobs::create_job_sql));
         }
 
         Ok(statements)

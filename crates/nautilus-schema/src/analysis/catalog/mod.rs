@@ -14,6 +14,7 @@
 mod attributes;
 mod config;
 mod functions;
+mod jobs;
 mod types;
 
 pub(super) use attributes::{
@@ -26,4 +27,5 @@ pub(super) use functions::{
     VOLATILITY_VALUES, ValueDoc, function_attribute, function_attribute_value, routine_keyword_doc,
     special_return_type,
 };
+pub(super) use jobs::{JOB_ATTRIBUTES, JOB_KEYWORD_DOC, SCHEDULE_EXAMPLES, job_attribute};
 pub(super) use types::{SCALAR_TYPES, scalar_doc};

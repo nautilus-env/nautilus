@@ -22,6 +22,7 @@ mod error;
 mod executor;
 mod file_store;
 mod functions;
+mod jobs;
 mod lock;
 mod migration;
 mod mysql_keys;
@@ -54,6 +55,7 @@ pub use executor::{MigrationExecutor, MigrationSession};
 pub use file_store::MigrationFileStore;
 pub use functions::{LiveFunction, LiveFunctionArg, ProbedSignature, RoutineRef, normalize_body};
 pub use inspector::SchemaInspector;
+pub use jobs::{LiveJob, check_pg_cron_jobs};
 pub use live::{
     LiveColumn, LiveCompositeField, LiveCompositeType, LiveExtension, LiveIndex, LiveSchema,
     LiveTable, model_table,

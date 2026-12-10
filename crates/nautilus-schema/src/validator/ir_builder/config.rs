@@ -16,6 +16,7 @@ impl SchemaValidator<'_> {
         let roles = Self::datasource_roles_value(datasource);
         let manage_functions = Self::datasource_bool_value(datasource, "manage_functions")?;
         let manage_triggers = Self::datasource_bool_value(datasource, "manage_triggers")?;
+        let manage_jobs = Self::datasource_bool_value(datasource, "manage_jobs")?;
 
         Ok(DatasourceIr {
             name: datasource.name.value.clone(),
@@ -28,6 +29,7 @@ impl SchemaValidator<'_> {
             roles,
             manage_functions,
             manage_triggers,
+            manage_jobs,
             span: datasource.span,
         })
     }

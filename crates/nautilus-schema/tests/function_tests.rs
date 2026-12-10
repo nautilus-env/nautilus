@@ -281,7 +281,7 @@ fn the_grammar_rejects_what_a_routine_cannot_be() {
         ),
         (
             "#[language(sql)]\nmodel X {\n  id Int @id\n}\n",
-            "#[...] attributes belong to a function or procedure",
+            "#[...] attributes belong to a function, procedure or job",
         ),
         (
             "#[language(sql)]\nfunction f() Int {\n  SELECT 1\n}\n",

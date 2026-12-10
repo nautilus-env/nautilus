@@ -8,6 +8,7 @@ mod defaults;
 mod function;
 mod grant;
 pub mod index;
+mod job;
 mod model;
 mod policy;
 mod provider;
@@ -29,6 +30,7 @@ pub use index::{
     NullsOrder, ParseBasicIndexTypeError, PgvectorIndex, PgvectorIndexOptions, PgvectorMethod,
     PgvectorOpClass, SortOrder, parse_index_type_tag,
 };
+pub use job::JobIr;
 pub use model::{
     CompositeFieldIr, CompositeTypeIr, EnumIr, FieldIr, ModelIr, PrimaryKeyIr, RowLevelSecurity,
     UniqueConstraintIr,
@@ -56,6 +58,8 @@ pub struct SchemaIr {
     pub composite_types: HashMap<String, CompositeTypeIr>,
     /// The `function` and `procedure` blocks, in declaration order.
     pub functions: Vec<FunctionIr>,
+    /// The `job` blocks, in declaration order.
+    pub jobs: Vec<JobIr>,
 }
 
 impl SchemaIr {
@@ -68,6 +72,7 @@ impl SchemaIr {
             enums: HashMap::new(),
             composite_types: HashMap::new(),
             functions: Vec::new(),
+            jobs: Vec::new(),
         }
     }
 
@@ -111,6 +116,7 @@ impl SchemaIr {
             enums: self.enums.clone(),
             composite_types: self.composite_types.clone(),
             functions: self.functions.clone(),
+            jobs: self.jobs.clone(),
         }
     }
 
@@ -135,6 +141,7 @@ impl SchemaIr {
             enums: self.enums.clone(),
             composite_types: self.composite_types.clone(),
             functions: self.functions.clone(),
+            jobs: self.jobs.clone(),
         }
     }
 

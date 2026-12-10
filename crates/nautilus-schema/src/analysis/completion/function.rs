@@ -1,12 +1,13 @@
-//! Completion inside `function` and `procedure` blocks and the `#[...]`
-//! attributes above them.
+//! Completion inside `function`, `procedure` and `job` blocks and the
+//! `#[...]` attributes above them.
 //!
 //! The position is read from the tokens, like the rest of completion: a
 //! routine being typed rarely parses. Each position offers what the grammar
 //! takes there and nothing else: attribute names after `#[`, the values of
 //! the attribute whose parentheses hold the cursor, types after an argument
 //! name and after the closing parenthesis, defaults after `=`, and nothing in
-//! the body string.
+//! the body string. The attributes offered are those of the block the lines
+//! below lead to, or of the one the attributes already written belong to.
 
 use super::{CompletionItem, CompletionKind, attribute_item};
 use crate::analysis::catalog;
@@ -54,21 +55,26 @@ pub(super) fn routine_completions_at(
 
     match scan.spot {
         Spot::Outside if !scan.pending.is_empty() && scan.at_line_start => {
-            Some(routine_header_snippets(&scan.pending))
+            Some(header_snippets(&scan.pending))
         }
         Spot::Outside | Spot::Other(_) => None,
         Spot::AttrOpen => Some(attribute_name_items(
             &attributes_in_use(&scan.pending, tokens, offset),
-            following_routine(tokens, offset),
+            following_block(tokens, offset),
             true,
         )),
         Spot::AttrName => Some(attribute_name_items(
             &attributes_in_use(&scan.pending, tokens, offset),
-            following_routine(tokens, offset),
+            following_block(tokens, offset),
             false,
         )),
         Spot::AttrArgs { name, args } => Some(context.attribute_values(&name, &args)),
-        Spot::AttrAfterName | Spot::AttrClosed | Spot::Name | Spot::AfterName => Some(Vec::new()),
+        Spot::AttrAfterName
+        | Spot::AttrClosed
+        | Spot::Name
+        | Spot::AfterName
+        | Spot::JobName
+        | Spot::JobAfterName => Some(Vec::new()),
         Spot::Param { depth, .. } if depth > 0 => Some(Vec::new()),
         Spot::Param {
             stage: ParamStage::Type,
@@ -109,9 +115,59 @@ pub(super) fn routine_snippets() -> Vec<CompletionItem> {
     ]
 }
 
-/// The routine headers offered on the line after its attributes: a procedure
+/// The top-level snippet that declares a job, its schedule included.
+pub(super) fn job_snippet() -> CompletionItem {
+    CompletionItem::with_snippet(
+        "job",
+        "#[schedule(\"${1:0 3 * * *}\")]\njob ${2:name} {\n  \"\"\"\n  $0\n  \"\"\"\n}",
+        CompletionKind::Keyword,
+        Some("Define a pg_cron job".to_string()),
+    )
+}
+
+/// The block a declaration opened by `word` declares.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Block {
+    Routine(RoutineKind),
+    Job,
+}
+
+fn block(word: &str) -> Option<Block> {
+    match word {
+        "job" => Some(Block::Job),
+        _ => routine(word).map(Block::Routine),
+    }
+}
+
+/// The block the attributes `written` belong to, when one of them says.
+fn block_of_attributes(written: &[String]) -> Option<Block> {
+    if written
+        .iter()
+        .any(|name| catalog::job_attribute(name).is_some())
+    {
+        Some(Block::Job)
+    } else if written
+        .iter()
+        .any(|name| catalog::function_attribute(name).is_some())
+    {
+        Some(Block::Routine(RoutineKind::Function))
+    } else {
+        None
+    }
+}
+
+/// The headers offered on the line after the attributes: a job after job
+/// attributes, a function or a procedure after routine ones, a procedure
 /// only when no attribute already written rules it out.
-fn routine_header_snippets(pending: &[String]) -> Vec<CompletionItem> {
+fn header_snippets(pending: &[String]) -> Vec<CompletionItem> {
+    if block_of_attributes(pending) == Some(Block::Job) {
+        return vec![CompletionItem::with_snippet(
+            "job",
+            "job ${1:name} {\n  \"\"\"\n  $0\n  \"\"\"\n}",
+            CompletionKind::Keyword,
+            Some("Declare the job these attributes describe".to_string()),
+        )];
+    }
     let mut items = vec![CompletionItem::with_snippet(
         "function",
         "function ${1:name}($2) ${3:Int} {\n  \"\"\"\n  $0\n  \"\"\"\n}",
@@ -132,18 +188,29 @@ fn routine_header_snippets(pending: &[String]) -> Vec<CompletionItem> {
     items
 }
 
-/// The attributes not yet written on this routine; after a bare `#`, each
-/// inserted with its brackets.
+/// The attributes not yet written on this block; after a bare `#`, each
+/// inserted with its brackets. The block is the one the lines below declare,
+/// or the one the attributes written belong to; when neither says, both
+/// kinds are offered.
 fn attribute_name_items(
     used: &[String],
-    routine: Option<RoutineKind>,
+    following: Option<Block>,
     with_brackets: bool,
 ) -> Vec<CompletionItem> {
-    catalog::FUNCTION_ATTRIBUTES
-        .iter()
+    let block = following.or_else(|| block_of_attributes(used));
+    let docs: Vec<&catalog::AttributeDoc> = match block {
+        Some(Block::Job) => catalog::JOB_ATTRIBUTES.iter().collect(),
+        Some(Block::Routine(_)) => catalog::FUNCTION_ATTRIBUTES.iter().collect(),
+        None => catalog::FUNCTION_ATTRIBUTES
+            .iter()
+            .chain(catalog::JOB_ATTRIBUTES)
+            .collect(),
+    };
+    docs.into_iter()
         .filter(|doc| !used.iter().any(|name| name == doc.name))
         .filter(|doc| {
-            routine != Some(RoutineKind::Procedure) || !matches!(doc.name, "volatility" | "strict")
+            block != Some(Block::Routine(RoutineKind::Procedure))
+                || !matches!(doc.name, "volatility" | "strict")
         })
         .map(|doc| {
             let mut item = attribute_item(doc, CompletionKind::FunctionAttribute);
@@ -334,6 +401,29 @@ impl Context {
             "schema" => self.schema_names(true),
             "search_path" => self.search_path_values(args),
             "execute" => self.execute_values(args),
+            "schedule" => catalog::SCHEDULE_EXAMPLES
+                .iter()
+                .map(|doc| {
+                    CompletionItem::with_insert(
+                        format!("\"{}\"", doc.value),
+                        format!("\"{}\"", doc.value),
+                        CompletionKind::Value,
+                        Some(doc.detail.to_string()),
+                    )
+                })
+                .collect(),
+            "active" => vec![
+                CompletionItem::new(
+                    "false",
+                    CompletionKind::Value,
+                    Some("Pause the job".to_string()),
+                ),
+                CompletionItem::new(
+                    "true",
+                    CompletionKind::Value,
+                    Some("The job runs (the default)".to_string()),
+                ),
+            ],
             _ => Vec::new(),
         }
     }
@@ -457,6 +547,10 @@ enum Spot {
     Name,
     /// After the routine's name.
     AfterName,
+    /// After `job`.
+    JobName,
+    /// After the job's name.
+    JobAfterName,
     /// Inside the argument list.
     Param {
         kind: RoutineKind,
@@ -509,6 +603,9 @@ impl Scan {
                     kind = routine(word).unwrap_or(RoutineKind::Function);
                     Spot::Name
                 }
+                (Spot::Outside, TokenKind::Ident(word)) if line_start && word == "job" => {
+                    Spot::JobName
+                }
                 (Spot::Outside, TokenKind::LBrace) => {
                     scan.pending.clear();
                     Spot::Other(1)
@@ -556,6 +653,12 @@ impl Scan {
                     depth: 0,
                 },
                 (Spot::Name | Spot::AfterName, _) => Spot::Outside,
+
+                (Spot::JobName, TokenKind::String(_)) => Spot::JobAfterName,
+                (Spot::JobName, word) if is_word(word) => Spot::JobAfterName,
+                (Spot::JobAfterName, TokenKind::Newline) => Spot::JobAfterName,
+                (Spot::JobAfterName, TokenKind::LBrace) => Spot::Body { has_string: false },
+                (Spot::JobName | Spot::JobAfterName, _) => Spot::Outside,
 
                 (Spot::Param { kind, stage, depth }, token_kind) => {
                     param_step(kind, stage, depth, token_kind)
@@ -654,8 +757,8 @@ fn is_plain_identifier(name: &str) -> bool {
         && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
 }
 
-/// The attributes this routine already has: the ones above the cursor and the
-/// ones on the lines between it and the routine's keyword.
+/// The attributes this block already has: the ones above the cursor and the
+/// ones on the lines between it and the block's keyword.
 fn attributes_in_use(pending: &[String], tokens: &[Token], offset: usize) -> Vec<String> {
     let mut used = pending.to_vec();
     let after = following_lines(tokens, offset);
@@ -668,7 +771,7 @@ fn attributes_in_use(pending: &[String], tokens: &[Token], offset: usize) -> Vec
             used.push(word_text(&after[i + 2].kind));
             i += 3;
         } else if let TokenKind::Ident(word) = &after[i].kind
-            && routine(word).is_some()
+            && block(word).is_some()
         {
             break;
         } else {
@@ -678,8 +781,8 @@ fn attributes_in_use(pending: &[String], tokens: &[Token], offset: usize) -> Vec
     used
 }
 
-/// The kind of the routine the attribute lines after `offset` lead to.
-fn following_routine(tokens: &[Token], offset: usize) -> Option<RoutineKind> {
+/// The block the attribute lines after `offset` lead to.
+fn following_block(tokens: &[Token], offset: usize) -> Option<Block> {
     let after = following_lines(tokens, offset);
     let mut line_start = true;
     for token in after {
@@ -688,12 +791,7 @@ fn following_routine(tokens: &[Token], offset: usize) -> Option<RoutineKind> {
                 line_start = true;
                 continue;
             }
-            TokenKind::Ident(word) if line_start => {
-                if let Some(kind) = routine(word) {
-                    return Some(kind);
-                }
-                return None;
-            }
+            TokenKind::Ident(word) if line_start => return block(word),
             TokenKind::Hash if line_start => {}
             _ if line_start => return None,
             _ => {}

@@ -138,6 +138,11 @@ impl<'a> ChangeReverser<'a> {
                 statements.extend(crate::triggers::restore_trigger_sql(table, from));
                 statements.into()
             }
+            Change::JobAdded { job } => vec![crate::jobs::unschedule_sql(&job.name)].into(),
+            Change::JobDropped { job } => vec![crate::jobs::restore_job_sql(job, None)].into(),
+            Change::JobChanged { from, to } => {
+                vec![crate::jobs::restore_job_sql(from, Some(to.active))].into()
+            }
             Change::PrivilegesChanged { table, from, to } => match from {
                 Some(from) => self.strategy.privileges_sql(table, Some(to), from).into(),
                 None => Vec::new().into(),

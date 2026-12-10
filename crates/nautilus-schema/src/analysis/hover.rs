@@ -53,6 +53,9 @@ pub fn hover_with_analysis(
             Declaration::Function(function) => {
                 return super::routine_hover::routine_hover(ast, function, &result.tokens, offset);
             }
+            Declaration::Job(job) => {
+                return super::routine_hover::job_hover(job, &result.tokens, offset);
+            }
             Declaration::Model(model) => {
                 for field in &model.fields {
                     if span_contains(field.span, offset) {

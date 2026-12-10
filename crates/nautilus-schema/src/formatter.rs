@@ -13,8 +13,8 @@
 
 use crate::ast::{
     ComputedKind, ConfigField, Declaration, Expr, FieldAttribute, FieldDecl, FieldModifier,
-    FieldType, FunctionAttribute, FunctionDecl, Ident, Literal, ModelAttribute, ReferentialAction,
-    Schema, StorageStrategy, format_index_fields, format_rls,
+    FieldType, FunctionDecl, Ident, JobDecl, Literal, ModelAttribute, ReferentialAction, Schema,
+    StorageStrategy, format_index_fields, format_rls,
 };
 use crate::lexer::{Lexer, quote_schema_string};
 use crate::span::Span;
@@ -108,6 +108,9 @@ pub fn format_schema(schema: &Schema, source: &str) -> String {
             }
             Declaration::Function(function) => {
                 out.push_str(&comments.format_function(function));
+            }
+            Declaration::Job(job) => {
+                out.push_str(&comments.format_job(job));
             }
         }
         previous_end = span.end;
@@ -290,39 +293,61 @@ impl<'a> Comments<'a> {
         lines.join("\n")
     }
 
-    /// A `function` or `procedure`: its attributes in a fixed order, each with
-    /// the comments written above it, then the comments of the block, the
-    /// header, and the body as a `"""` string.
-    fn format_function(&self, function: &FunctionDecl) -> String {
-        let mut attributes: Vec<(&FunctionAttribute, Vec<String>)> = Vec::new();
-        let mut previous_end = function.span.start;
-        for attribute in &function.attributes {
-            let span = attribute.span();
+    /// The `#[...]` attributes of a routine or a job in their fixed order,
+    /// each with the comments written above it, then the comments of the
+    /// block. Each attribute is its span, its text and its position in the
+    /// order.
+    fn attribute_lines(
+        &self,
+        attributes: &[(Span, String, usize)],
+        start: usize,
+        header_start: usize,
+        end: usize,
+    ) -> Vec<String> {
+        let mut collected: Vec<(usize, Vec<String>)> = Vec::new();
+        let mut previous_end = start;
+        for (span, text, order) in attributes {
             let mut lines: Vec<String> = self
                 .comment_lines(previous_end, span.start)
                 .into_iter()
                 .filter(|line| !line.is_empty())
                 .map(str::to_string)
                 .collect();
-            let mut line = attribute.to_string();
-            let next = function
-                .attributes
+            let mut line = text.clone();
+            let next = attributes
                 .iter()
-                .map(FunctionAttribute::span)
+                .map(|(next, _, _)| *next)
                 .find(|next| next.start > span.start)
-                .map_or(function.header_span.start, |next| next.start);
+                .map_or(header_start, |next| next.start);
             previous_end = self.push_inline(&mut line, span.end, next);
             lines.push(line);
-            attributes.push((attribute, lines));
+            collected.push((*order, lines));
         }
-        attributes.sort_by_key(|(attribute, _)| attribute.order());
+        collected.sort_by_key(|(order, _)| *order);
 
-        let mut lines: Vec<String> = attributes.into_iter().flat_map(|(_, l)| l).collect();
+        let mut lines: Vec<String> = collected.into_iter().flat_map(|(_, l)| l).collect();
         lines.extend(
-            self.comment_lines(previous_end, function.span.end)
+            self.comment_lines(previous_end, end)
                 .into_iter()
                 .filter(|line| !line.is_empty())
                 .map(str::to_string),
+        );
+        lines
+    }
+
+    /// A `function` or `procedure`: its attributes, the header, and the body
+    /// as a `"""` string.
+    fn format_function(&self, function: &FunctionDecl) -> String {
+        let attributes: Vec<(Span, String, usize)> = function
+            .attributes
+            .iter()
+            .map(|attribute| (attribute.span(), attribute.to_string(), attribute.order()))
+            .collect();
+        let mut lines = self.attribute_lines(
+            &attributes,
+            function.span.start,
+            function.header_span.start,
+            function.span.end,
         );
 
         let returns = function
@@ -352,6 +377,28 @@ impl<'a> Comments<'a> {
         lines.push(format!(
             "  {}",
             crate::lexer::schema_string_literal(&function.body, "  ")
+        ));
+        lines.push("}".to_string());
+        lines.join("\n")
+    }
+
+    /// A `job`: its attributes, the name, and the command as a string.
+    fn format_job(&self, job: &JobDecl) -> String {
+        let attributes: Vec<(Span, String, usize)> = job
+            .attributes
+            .iter()
+            .map(|attribute| (attribute.span(), attribute.to_string(), attribute.order()))
+            .collect();
+        let mut lines = self.attribute_lines(
+            &attributes,
+            job.span.start,
+            job.header_span.start,
+            job.span.end,
+        );
+        lines.push(format!("job {} {{", job.name));
+        lines.push(format!(
+            "  {}",
+            crate::lexer::schema_string_literal(&job.command, "  ")
         ));
         lines.push("}".to_string());
         lines.join("\n")

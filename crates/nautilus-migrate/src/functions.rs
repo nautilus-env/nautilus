@@ -358,7 +358,7 @@ fn is_plain_identifier(name: &str) -> bool {
 }
 
 /// A dollar-quote tag the body does not contain.
-fn dollar_tag(body: &str) -> String {
+pub(crate) fn dollar_tag(body: &str) -> String {
     let mut tag = "$nautilus$".to_string();
     let mut n = 1;
     while body.contains(&tag) {

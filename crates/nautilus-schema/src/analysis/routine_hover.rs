@@ -1,8 +1,10 @@
-//! Hover inside `function` and `procedure` blocks.
+//! Hover inside `function`, `procedure` and `job` blocks.
 
 use super::hover::HoverInfo;
 use super::{catalog, span_contains};
-use crate::ast::{FieldType, FunctionAttribute, FunctionDecl, RoutineKind, Schema, SignatureType};
+use crate::ast::{
+    FieldType, FunctionAttribute, FunctionDecl, JobDecl, RoutineKind, Schema, SignatureType,
+};
 use crate::span::Span;
 use crate::token::{Token, TokenKind};
 
@@ -69,6 +71,47 @@ pub(super) fn routine_hover(
     Some(HoverInfo {
         content: summary(ast, function),
         span: Some(function.name.span),
+    })
+}
+
+/// What to show for `offset` inside `job`: the attribute or keyword under it,
+/// or the job's summary.
+pub(super) fn job_hover(job: &JobDecl, tokens: &[Token], offset: usize) -> Option<HoverInfo> {
+    for attribute in &job.attributes {
+        if span_contains(attribute.span(), offset) {
+            return Some(HoverInfo {
+                content: catalog::job_attribute(attribute.name())
+                    .map(|doc| doc.documentation())
+                    .unwrap_or_else(|| format!("**#[{}]**", attribute.name())),
+                span: Some(attribute.span()),
+            });
+        }
+    }
+    if span_contains(job.command_span, offset) {
+        return None;
+    }
+    if let Some(keyword) = tokens
+        .iter()
+        .find(|t| t.span.start == job.header_span.start)
+        .filter(|t| span_contains(t.span, offset))
+    {
+        return Some(HoverInfo {
+            content: catalog::JOB_KEYWORD_DOC.to_string(),
+            span: Some(keyword.span),
+        });
+    }
+    let mut lines = vec![format!("**job** `{}`", job.name.name)];
+    if let Some((schedule, _)) = job.schedule() {
+        lines.push(format!(
+            "**Schedule:** `{schedule}`, in GMT unless the server sets `cron.timezone`"
+        ));
+    }
+    if !job.active() {
+        lines.push("Paused: pg_cron keeps it but does not run it.".to_string());
+    }
+    Some(HoverInfo {
+        content: lines.join("  \n"),
+        span: Some(job.name.span),
     })
 }
 

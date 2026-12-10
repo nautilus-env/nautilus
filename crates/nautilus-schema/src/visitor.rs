@@ -103,6 +103,11 @@ pub trait Visitor: Sized {
     fn visit_function(&mut self, _function: &FunctionDecl) -> Result<()> {
         Ok(())
     }
+
+    /// Visit a `job` declaration.
+    fn visit_job(&mut self, _job: &JobDecl) -> Result<()> {
+        Ok(())
+    }
 }
 
 /// Walk through a schema, visiting all declarations.
@@ -123,6 +128,7 @@ pub fn walk_declaration<V: Visitor>(visitor: &mut V, decl: &Declaration) -> Resu
         Declaration::Enum(enum_decl) => visitor.visit_enum(enum_decl),
         Declaration::Type(type_decl) => visitor.visit_type_decl(type_decl),
         Declaration::Function(function) => visitor.visit_function(function),
+        Declaration::Job(job) => visitor.visit_job(job),
     }
 }
 

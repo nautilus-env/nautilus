@@ -1,5 +1,6 @@
 //! PostgreSQL role names, as `@@policy`, `@@grant` and the datasource's `roles`
-//! write them.
+//! write them; the same spelling names the schemas of `#[search_path]` and a
+//! `job`.
 
 use std::fmt;
 

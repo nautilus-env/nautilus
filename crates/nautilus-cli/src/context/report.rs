@@ -68,6 +68,10 @@ pub fn change_display_name(change: &Change) -> String {
         Change::TriggerDropped { table, trigger } => {
             format!("{} (trigger:{})", table, trigger.trigger.name)
         }
+        Change::JobAdded { job } | Change::JobChanged { to: job, .. } => {
+            format!("job:{}", job.name)
+        }
+        Change::JobDropped { job } => format!("job:{}", job.name.as_deref().unwrap_or_default()),
         Change::PrivilegesChanged { table, .. } => format!("{} (privileges)", table),
         Change::SchemaUsageGranted { schema, .. } => format!("schema:{} (usage)", schema),
         Change::FunctionCreated { function } | Change::FunctionReplaced { to: function, .. } => {

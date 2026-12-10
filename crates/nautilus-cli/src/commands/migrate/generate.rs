@@ -1,7 +1,8 @@
 use anyhow::{Context, ensure};
 use nautilus_migrate::{
     Change, EnumLabelRename, LiveSchema, Migration, MigrationFileStore, MigrationSession,
-    RenameDestination, SchemaDiff, check_mysql_key_widths, validate_enum_label_renames,
+    RenameDestination, SchemaDiff, check_mysql_key_widths, check_pg_cron_jobs,
+    validate_enum_label_renames,
 };
 
 use crate::context::MigrateContext;
@@ -59,6 +60,7 @@ pub async fn run(
             ),
         );
         check_mysql_key_widths(&live, &ctx.schema_ir, false)?;
+        check_pg_cron_jobs(&live, &ctx.schema_ir)?;
         session
             .check_required_composite_fields(&live, &ctx.schema_ir)
             .await?;

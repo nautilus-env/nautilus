@@ -2,13 +2,14 @@
 //! and how they are described to the user.
 
 use nautilus_schema::ir::{
-    FieldIr, FunctionIr, IndexColumnOrder, IndexKind, ModelIr, PolicyIr, PolicyKind,
+    FieldIr, FunctionIr, IndexColumnOrder, IndexKind, JobIr, ModelIr, PolicyIr, PolicyKind,
     RowLevelSecurity, TriggerIr,
 };
 
 use nautilus_core::TableName;
 
-use crate::functions::{LiveFunction, RoutineRef};
+use crate::functions::{LiveFunction, RoutineRef, normalize_body};
+use crate::jobs::LiveJob;
 use crate::privileges::{TablePrivileges, describe_privileges, plan_privileges, takes_away};
 use crate::triggers::{LiveTrigger, TriggerMode};
 
@@ -228,6 +229,27 @@ pub enum Change {
         /// Whether it is dropped and created again; otherwise only whether it
         /// fires changes.
         recreate: bool,
+    },
+
+    /// A job the schema declares with a `job` block is missing from pg_cron.
+    JobAdded {
+        /// The declared job.
+        job: JobIr,
+    },
+
+    /// A named pg_cron job of the role, in its database, that no `job` block
+    /// declares. Emitted only when the datasource sets `manage_jobs`.
+    JobDropped {
+        /// The live job, kept so a down migration can schedule it again.
+        job: LiveJob,
+    },
+
+    /// A declared job differs from the pg_cron job of the same name.
+    JobChanged {
+        /// The live job, kept so a down migration can put it back.
+        from: LiveJob,
+        /// The declared job.
+        to: JobIr,
     },
 
     /// What the datasource's `roles` hold on a table differs from the model's
@@ -552,6 +574,8 @@ impl Change {
             Change::PolicyDropped { .. } => ChangeRisk::Destructive,
             Change::TriggerAdded { .. } => ChangeRisk::Safe,
             Change::TriggerDropped { .. } => ChangeRisk::Destructive,
+            Change::JobAdded { .. } | Change::JobChanged { .. } => ChangeRisk::Safe,
+            Change::JobDropped { .. } => ChangeRisk::Destructive,
             Change::TriggerChanged { from, to, .. } => {
                 if from.mode != TriggerMode::Disabled && !to.enabled {
                     ChangeRisk::Destructive
@@ -953,6 +977,42 @@ impl Change {
                     } else {
                         format!("{action} (safe)")
                     },
+                )
+            }
+            Change::JobAdded { job } => (
+                "+",
+                format!("job:{}", job.name),
+                if job.active {
+                    "cron.schedule (safe)".to_string()
+                } else {
+                    "cron.schedule, paused (safe)".to_string()
+                },
+            ),
+            Change::JobDropped { job } => (
+                "-",
+                format!("job:{}", job.name.as_deref().unwrap_or_default()),
+                "cron.unschedule (destructive — the schema does not declare it and manage_jobs is on)".to_string(),
+            ),
+            Change::JobChanged { from, to } => {
+                let mut parts = Vec::new();
+                if from.schedule != to.schedule {
+                    parts.push(format!("schedule {:?} -> {:?}", from.schedule, to.schedule));
+                }
+                if normalize_body(&from.command) != normalize_body(&to.command) {
+                    parts.push("command".to_string());
+                }
+                let call = if parts.is_empty() {
+                    "cron.alter_job"
+                } else {
+                    "cron.schedule"
+                };
+                if from.active != to.active {
+                    parts.push(if to.active { "resume" } else { "pause" }.to_string());
+                }
+                (
+                    "~",
+                    format!("job:{}", to.name),
+                    format!("{call}: {} (safe)", parts.join(", ")),
                 )
             }
             Change::PrivilegesChanged { table, from, to } => (

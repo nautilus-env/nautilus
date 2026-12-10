@@ -164,7 +164,10 @@ pub(crate) fn occurrences(ast: &Schema, tokens: &[Token]) -> Vec<Occurrence> {
                     collector.signature_type(ty);
                 }
             }
-            Declaration::Import(_) | Declaration::Datasource(_) | Declaration::Generator(_) => {}
+            Declaration::Import(_)
+            | Declaration::Datasource(_)
+            | Declaration::Generator(_)
+            | Declaration::Job(_) => {}
         }
     }
     collector.found.sort_by_key(|o| o.span.start);

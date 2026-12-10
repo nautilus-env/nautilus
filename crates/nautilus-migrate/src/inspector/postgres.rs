@@ -304,6 +304,7 @@ impl SchemaInspector {
             load_composite_types(&pool, schema_name, &mut live).await?;
         }
         load_extensions(&pool, &mut live).await?;
+        super::postgres_jobs::load_jobs(&pool, &mut live).await?;
         if !self.schemas.is_empty() {
             load_schemas(&pool, &mut live).await?;
         }

@@ -19,6 +19,7 @@ mod config;
 mod expr;
 mod function;
 mod grant;
+mod job;
 mod model;
 mod policy;
 mod role;
@@ -38,6 +39,7 @@ pub use function::{
     Volatility,
 };
 pub use grant::{GrantAttribute, GrantPrivilege, Privilege};
+pub use job::{JobAttribute, JobDecl};
 pub use model::{EnumDecl, EnumVariant, FieldDecl, FieldModifier, ModelDecl, TypeDecl};
 pub use policy::{PolicyAttribute, PolicyCommand, PolicyExpr, PolicyKind};
 pub use role::RoleName;
@@ -103,6 +105,14 @@ impl Schema {
         })
     }
 
+    /// Finds all `job` declarations in the schema.
+    pub fn jobs(&self) -> impl Iterator<Item = &JobDecl> {
+        self.declarations.iter().filter_map(|d| match d {
+            Declaration::Job(j) => Some(j),
+            _ => None,
+        })
+    }
+
     /// Finds all import statements in the schema.
     pub fn imports(&self) -> impl Iterator<Item = &ImportDecl> {
         self.declarations.iter().filter_map(|d| match d {
@@ -145,6 +155,8 @@ pub enum Declaration {
     Type(TypeDecl),
     /// A `function` or `procedure` block.
     Function(FunctionDecl),
+    /// A `job` block: a pg_cron job.
+    Job(JobDecl),
 }
 
 impl Declaration {
@@ -158,6 +170,7 @@ impl Declaration {
             Declaration::Enum(e) => e.span,
             Declaration::Type(t) => t.span,
             Declaration::Function(f) => f.span,
+            Declaration::Job(j) => j.span,
         }
     }
 
@@ -171,6 +184,7 @@ impl Declaration {
             Declaration::Enum(e) => &e.name.value,
             Declaration::Type(t) => &t.name.value,
             Declaration::Function(f) => &f.name.value,
+            Declaration::Job(j) => &j.name.name,
         }
     }
 }

@@ -27,16 +27,16 @@ pub async fn run(
         "Connecting & introspecting {}…",
         obfuscate_url(&database_url)
     ));
-    let (schemas, roles, manage_functions, manage_triggers) =
-        datasource_schemas_and_roles(schema_arg.as_deref(), &env);
+    let existing = existing_datasource(schema_arg.as_deref(), &env);
     let mut live = SchemaInspector::new(provider, &database_url)
-        .with_schemas(schemas)
-        .with_roles(roles)
+        .with_schemas(existing.schemas)
+        .with_roles(existing.roles)
         .inspect()
         .await
         .context("Failed to inspect live schema")?;
-    live.manage_functions = manage_functions;
-    live.manage_triggers = manage_triggers;
+    live.manage_functions = existing.manage_functions;
+    live.manage_triggers = existing.manage_triggers;
+    live.manage_jobs = existing.manage_jobs;
     tui::spinner_ok(
         sp,
         &format!(
@@ -120,34 +120,39 @@ fn datasource_url_expression(schema_arg: Option<&str>, env: &CommandEnv) -> Stri
     }
 }
 
+/// What `db pull` keeps from the datasource of the existing schema file.
+#[derive(Default)]
+struct ExistingDatasource {
+    schemas: Vec<String>,
+    roles: Vec<String>,
+    manage_functions: bool,
+    manage_triggers: bool,
+    manage_jobs: bool,
+}
+
 /// The PostgreSQL schemas and roles the existing schema file declares, and
-/// whether it sets `manage_functions` and `manage_triggers`.
+/// whether it sets `manage_functions`, `manage_triggers` and `manage_jobs`.
 ///
 /// `db pull` has to be told which schemas to scan, since the connection alone
-/// only names one, which roles' privileges to write, and whether to write
-/// `manage_functions` and `manage_triggers` back. When there is no readable
-/// schema file both lists are empty and the flags are off: the pull stays
-/// single-schema and writes no `@@grant`.
-fn datasource_schemas_and_roles(
-    schema_arg: Option<&str>,
-    env: &CommandEnv,
-) -> (Vec<String>, Vec<String>, bool, bool) {
+/// only names one, which roles' privileges to write, and which flags to write
+/// back. When there is no readable schema file both lists are empty and the
+/// flags are off: the pull stays single-schema and writes no `@@grant`.
+fn existing_datasource(schema_arg: Option<&str>, env: &CommandEnv) -> ExistingDatasource {
     let Ok(Some(path)) = maybe_resolve_schema_path(schema_arg, env) else {
-        return Default::default();
+        return ExistingDatasource::default();
     };
     let Ok(schema_ir) = parse_and_validate_schema(&path) else {
-        return Default::default();
+        return ExistingDatasource::default();
     };
     schema_ir
         .datasource
         .as_ref()
-        .map(|ds| {
-            (
-                ds.schemas.clone(),
-                ds.roles.clone(),
-                ds.manage_functions,
-                ds.manage_triggers,
-            )
+        .map(|ds| ExistingDatasource {
+            schemas: ds.schemas.clone(),
+            roles: ds.roles.clone(),
+            manage_functions: ds.manage_functions,
+            manage_triggers: ds.manage_triggers,
+            manage_jobs: ds.manage_jobs,
         })
         .unwrap_or_default()
 }

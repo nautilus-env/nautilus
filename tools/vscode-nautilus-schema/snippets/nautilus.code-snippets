@@ -444,6 +444,35 @@
     ],
     "description": "The roles of the datasource's roles that may call the routine"
   },
+  "Job block": {
+    "prefix": "job",
+    "scope": "nautilus",
+    "body": [
+      "#[schedule(\"${1:0 3 * * *}\")]",
+      "job ${2:name} {",
+      "  \"\"\"",
+      "  $0",
+      "  \"\"\"",
+      "}"
+    ],
+    "description": "A pg_cron job: needs pg_cron in the datasource's extensions"
+  },
+  "#[schedule] attribute": {
+    "prefix": "#[schedule",
+    "scope": "nautilus",
+    "body": [
+      "#[schedule(\"${1:0 3 * * *}\")]"
+    ],
+    "description": "When the job runs: five cron fields, \"N seconds\" or a macro such as @daily (GMT)"
+  },
+  "#[active] attribute": {
+    "prefix": "#[active",
+    "scope": "nautilus",
+    "body": [
+      "#[active(false)]"
+    ],
+    "description": "Pause the job without removing it"
+  },
   "@@schema attribute": {
     "prefix": "@@schema",
     "scope": "nautilus",
