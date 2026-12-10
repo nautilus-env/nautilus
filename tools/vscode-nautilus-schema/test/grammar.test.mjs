@@ -244,6 +244,97 @@ test("single-quoted strings take a doubled quote and end at the end of the line"
   assert.ok(unterminated.scopes.includes("string.quoted.single.nautilus"));
 });
 
+test("the attributes of a routine", () => {
+  const tokens = tokenize(
+    [
+      "#[language(plpgsql)]",
+      "#[volatility(Stable)]",
+      "#[security(Definer)]",
+      "#[strict]",
+      '#[search_path("")]',
+      "#[schema(\"app\")]",
+      '#[execute(to: [anon, "ops-team"])]',
+    ].join("\n"),
+  );
+  expectScope(tokens, "#", "punctuation.definition.attribute.nautilus");
+  expectScope(tokens, "language", "entity.name.function.nautilus");
+  expectScope(tokens, "plpgsql", "constant.language.nautilus");
+  expectScope(tokens, "Stable", "constant.language.nautilus");
+  expectScope(tokens, "Definer", "constant.language.nautilus");
+  expectScope(tokens, "strict", "entity.name.function.nautilus");
+  expectScope(tokens, "search_path", "entity.name.function.nautilus");
+  expectScope(tokens, "app", "string.quoted.double.nautilus");
+  expectScope(tokens, "execute", "entity.name.function.nautilus");
+  expectScope(tokens, "to", "variable.parameter.nautilus");
+  expectScope(tokens, "anon", "variable.other.property.nautilus");
+  expectScope(tokens, "ops-team", "string.quoted.double.nautilus");
+});
+
+test("a routine signature, its SQL body, and what follows it", () => {
+  const tokens = tokenize(
+    [
+      'function posts_by_mood(wanted Mood, max_rows Int = 10, label String = dbgenerated("\'x\'")) Post[] {',
+      '  """',
+      "  SELECT * FROM posts",
+      '  """',
+      "}",
+      "procedure archive(",
+      "  before DateTime,",
+      "  keep Boolean = true",
+      ") {",
+      '  "DELETE FROM posts WHERE \\"at\\" < before"',
+      "}",
+      "function shout() Trigger {",
+      '  "SELECT 1"',
+      "}",
+      "function latest() Account {",
+      '  "SELECT 1"',
+      "}",
+      "model Account {",
+      "  function String",
+      "}",
+    ].join("\n"),
+  );
+  expectScope(tokens, "function", "keyword.control.nautilus");
+  expectScope(tokens, "posts_by_mood", "entity.name.function.nautilus");
+  expectScope(tokens, "wanted", "variable.parameter.nautilus");
+  expectScope(tokens, "Mood", "constant.language.nautilus");
+  expectScope(tokens, "max_rows", "variable.parameter.nautilus");
+  expectScope(tokens, "Int", "support.type.primitive.nautilus");
+  expectScope(tokens, "10", "constant.numeric.nautilus");
+  expectScope(tokens, "dbgenerated", "support.function.nautilus");
+  expectScope(tokens, "Post", "constant.language.nautilus");
+  expectScope(tokens, "[]", "storage.modifier.array.nautilus");
+  const sql = tokens.filter((token) => token.line === 2);
+  assert.ok(sql.length > 0 && sql.every((token) => token.scopes.includes("meta.embedded.block.sql")));
+  expectScope(tokens, '"""', "punctuation.definition.string.end.nautilus", 1);
+  expectScope(tokens, "procedure", "keyword.control.nautilus");
+  expectScope(tokens, "before", "variable.parameter.nautilus");
+  expectScope(tokens, "keep", "variable.parameter.nautilus");
+  expectScope(tokens, "true", "constant.language.boolean.nautilus");
+  const oneLine = tokens.find((token) => token.line === 9 && token.text.includes("DELETE"));
+  assert.ok(oneLine.scopes.includes("meta.embedded.block.sql"), oneLine.scopes.join(", "));
+  expectScope(tokens, "Trigger", "support.type.primitive.nautilus");
+  expectScope(tokens, "Account", "constant.language.nautilus");
+  expectScope(tokens, "model", "keyword.control.nautilus");
+  expectScope(tokens, "Account", "entity.name.type.nautilus", 1);
+  expectScope(tokens, "function", "variable.other.property.nautilus", 3);
+});
+
+test("a \"\"\" string outside a routine", () => {
+  const tokens = tokenize(
+    ['  @@policy("own", using: """', "    user_id = auth.uid()", '  """)', "  @@rls"].join("\n"),
+  );
+  expectScope(tokens, "user_id = auth.uid()", "string.quoted.triple.nautilus");
+  expectScope(tokens, "@@rls", "entity.name.function.nautilus");
+});
+
+test("the datasource keys of roles and functions", () => {
+  const tokens = tokenize(["datasource db {", "  roles = [anon]", "  manage_functions = true", "}"].join("\n"));
+  expectScope(tokens, "roles", "support.type.property-name.nautilus");
+  expectScope(tokens, "manage_functions", "support.type.property-name.nautilus");
+});
+
 test("comments", () => {
   const tokens = tokenize(["// line comment", "/* block", "comment */ model A {}"].join("\n"));
   expectScope(tokens, "// line comment", "comment.line.double-slash.nautilus");

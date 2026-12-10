@@ -27,6 +27,7 @@ Declaration ::= ImportDecl
               | ViewDecl
               | TypeDecl
               | EnumDecl
+              | RoutineDecl
 
 Newline ::= '\n' | '\r\n'
 ```
@@ -143,7 +144,8 @@ datasource db {
 | `direct_url` | — | string literal or `env("VAR")` | — | Direct admin/introspection URL |
 | `extensions` | — | array of identifiers/string literals | `[]` | PostgreSQL-only extensions to install via `CREATE EXTENSION IF NOT EXISTS` before type/table DDL |
 | `preserve_extensions` | — | boolean literal | `false` | PostgreSQL-only; preserve live extensions that are not listed in `extensions` instead of diffing them as drops |
-| `roles` | — | non-empty array of identifiers/string literals | — | PostgreSQL-only; the roles whose table privileges Nautilus manages, see `@@grant` |
+| `roles` | — | non-empty array of identifiers/string literals | — | PostgreSQL-only; the roles whose privileges Nautilus manages, see `@@grant` and `#[execute]` |
+| `manage_functions` | — | boolean literal | `false` | PostgreSQL-only; the managed schemas hold exactly the declared functions and procedures, see [Function and Procedure](#function-and-procedure) |
 
 The `extensions` field is only valid when `provider = "postgresql"`. It accepts
 both bare identifiers such as `pg_trgm` and quoted names such as `"uuid-ossp"`.
@@ -322,6 +324,128 @@ schema names and the effective database labels must be unique within the enum.
 PostgreSQL and MySQL introspection recover native enum labels. SQLite reports
 its enum columns as text. MySQL native enum labels containing a backslash use
 the standard MySQL string escaping mode (`NO_BACKSLASH_ESCAPES` disabled).
+
+### Function and Procedure
+
+```ebnf
+RoutineDecl ::= RoutineAttribute* ( 'function' | 'procedure' ) Ident
+                '(' ( Param ( ',' Param )* ','? )? ')' SignatureType?
+                '{' Newline* String Newline* '}' Newline*
+
+RoutineAttribute ::= '#' '[' Ident ( '(' AttributeArgs? ')' )? ']' Newline*
+
+Param ::= Ident SignatureType ( '=' Expr )?
+
+SignatureType ::= Ident ( '[' ']' )? | String
+```
+
+A `function` or `procedure` block declares a PostgreSQL routine. `function` and
+`procedure` start a block only at the top level, so they remain valid field and
+model names.
+
+**Example:**
+```prisma
+#[language(plpgsql)]
+#[volatility(Stable)]
+#[security(Definer)]
+#[search_path("")]
+#[execute(to: [authenticated])]
+function posts_by_author(author Int, max_rows Int = 20) Post[] {
+  """
+  BEGIN
+    RETURN QUERY
+      SELECT * FROM public.posts p
+      WHERE p.author_id = author
+      LIMIT max_rows;
+  END;
+  """
+}
+
+#[language(sql)]
+procedure archive_posts(before DateTime) {
+  "DELETE FROM posts WHERE created_at < before"
+}
+```
+
+**Attributes:**
+
+| Attribute | Applies to | Description |
+|-----------|------------|-------------|
+| `#[language(name)]` | both, required | The language: `sql`, `plpgsql` or any installed one |
+| `#[volatility(Volatile \| Stable \| Immutable)]` | functions | Default `Volatile` |
+| `#[security(Invoker \| Definer)]` | both | Whose privileges it runs with; default `Invoker` |
+| `#[strict]` | functions | Returns NULL when an argument is NULL |
+| `#[search_path(a, b)]`, `#[search_path("")]` | both | Sets `search_path` while it runs; `""` is the empty path |
+| `#[schema("name")]` | both | Its schema, from the datasource `schemas` list |
+| `#[execute(to: [role, ...])]` | both | The roles of the datasource `roles` that may call it |
+
+An argument or return type is a scalar, an enum, a composite type, a model or a
+view, the last two standing for their row type, with `[]` for an array. A
+scalar becomes its PostgreSQL type without length or precision, because
+PostgreSQL ignores them in a signature: `Int` is `integer`, `String` is `text`,
+`DateTime` is `timestamp without time zone`. Any other type is written as a SQL
+string, such as `"tsvector"`. As a return type, `Post[]` returns `SETOF` rows,
+`Trigger` makes a trigger function and `Void` returns nothing. A function
+without a return type returns `Void`. A procedure has no return type.
+
+An argument default is a literal or `dbgenerated("sql")`. Every argument after
+one with a default needs a default. The body is the string inside the braces,
+usually a `"""` string (see [Tokens](#tokens)). Nautilus passes it to
+PostgreSQL unchanged, inside a dollar-quoted string.
+
+A declared name owns every routine with that name in its schema. `db push`:
+
+- creates the declared routines;
+- runs `CREATE OR REPLACE` when the body, the defaults or an attribute differ;
+- drops and creates again a routine whose kind, return type or argument names
+  change, or that loses a default; PostgreSQL refuses this while a trigger,
+  policy, default or view uses the routine;
+- drops the other overloads of the name.
+
+With `manage_functions = true` in the datasource, the managed schemas hold
+exactly the declared routines. `db push` drops any other routine outside an
+extension, and that drop needs `--accept-data-loss`.
+
+Routines are compared with the catalog, with types as PostgreSQL spells them.
+Line endings, trailing whitespace and shared indentation in a body do not count.
+
+A new routine loses the `EXECUTE` that PostgreSQL gives `PUBLIC`. The roles of
+the datasource `roles` get exactly what `#[execute]` gives them. With `roles`,
+`db push` keeps their `EXECUTE` in line, and revoking it needs
+`--accept-data-loss`. Roles outside the list are never touched, and a routine
+that is created again gets their grants back.
+
+Order in the plan:
+
+- A routine that a default, computed column, check, index predicate or policy
+  calls is created before the tables.
+- A routine that uses a table's row type is created after them.
+- A routine comes after the routines its body names.
+
+`db pull` writes the routines outside extensions. It keeps `manage_functions`
+from the schema it rewrites. A routine the language cannot declare becomes a
+`//` comment that gives the reason: OUT, INOUT or TABLE arguments, VARIADIC, a
+SQL-standard body, unnamed arguments, or a setting other than `search_path`.
+`db reset` and `db drop` drop the inspected routines.
+
+PostgreSQL only. These are errors:
+
+- a routine on MySQL or SQLite;
+- a missing `#[language]`, or an attribute written twice;
+- `#[volatility]` or `#[strict]` on a procedure;
+- an unknown type, or `Trigger` or `Void` as an argument type;
+- a SQL function that returns `Trigger`, or a trigger function with arguments;
+- the same name and argument types declared twice, or an argument declared
+  twice;
+- a missing default after an argument with one, or a default that is neither a
+  literal nor `dbgenerated`;
+- `#[execute]` without `roles`, or with a role `roles` does not list;
+- `#[schema]` breaking the rules of `@@schema`;
+- `#[search_path("")]` listed with schemas;
+- a name longer than 63 bytes.
+
+A length or precision in a signature type and a role listed twice in
+`#[execute]` are warnings.
 
 ## Types
 
@@ -1126,6 +1250,7 @@ Keyword ::= 'datasource' | 'generator' | 'model' | 'view' | 'enum'
 Ident ::= [a-zA-Z_][a-zA-Z0-9_]*
 
 String ::= '"' StringChar* '"'
+         | '"""' [ \t]* Newline RawChar* '"""'
 StringChar ::= [^"\\\n] | EscapeSeq
 EscapeSeq ::= '\\' ( '"' | 'n' | 't' | 'r' | '\\' )
 
@@ -1135,7 +1260,7 @@ Digit ::= [0-9]
 Punctuation ::= '{' | '}' | '[' | ']' | '(' | ')'
               | ',' | ':' | '=' | '?' | '!'
               | '*' | '+' | '-' | '/' | '%'
-              | '<' | '>' | '|' | '||'
+              | '<' | '>' | '|' | '||' | '#'
 
 Attribute ::= '@' | '@@'
 
@@ -1143,6 +1268,12 @@ Comment ::= LineComment | BlockComment
 LineComment ::= '//' [^\n]* '\n'
 BlockComment ::= '/*' ( [^*] | '*' [^/] )* '*/'
 ```
+
+A `"""` string is raw text: escapes are not processed. It starts on the line
+after its opening quotes and ends at the closing quotes. Line breaks become
+`\n`, trailing whitespace is dropped, and the indentation that the non-blank
+lines share is removed. When the closing quotes stand on their own line, that
+line is not part of the value. It can be used wherever a string can.
 
 ### Whitespace
 
@@ -1164,6 +1295,7 @@ Each grammar production maps to a node type in the [AST module](src/ast/mod.rs).
 | `GeneratorDecl` | [`GeneratorDecl`](src/ast/config.rs) |
 | `ModelDecl` | [`ModelDecl`](src/ast/model.rs) |
 | `EnumDecl` | [`EnumDecl`](src/ast/model.rs) |
+| `RoutineDecl` | [`FunctionDecl`](src/ast/function.rs) |
 | `FieldDecl` | [`FieldDecl`](src/ast/model.rs) |
 | `FieldType` | [`FieldType`](src/ast/types.rs) enum |
 | `FieldAttribute` | [`FieldAttribute`](src/ast/attributes.rs) enum |
@@ -1301,7 +1433,6 @@ The [parser module](src/parser/mod.rs) implements recursive descent parsing with
 Grammar features planned for future phases:
 
 - View declarations
-- Function declarations
 - Trigger definitions
 - Advanced constraint syntax
 - Custom type definitions

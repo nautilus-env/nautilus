@@ -457,6 +457,11 @@ jobs:
           NAUTILUS_REQUIRE_E2E: '1'
         run: cargo test --locked -p nautilus-orm-migrate --test privileges_e2e -- --ignored --test-threads=1 --nocapture
 
+      - name: Run push and pull tests of functions and procedures
+        env:
+          NAUTILUS_REQUIRE_E2E: '1'
+        run: cargo test --locked -p nautilus-orm-migrate --test functions_e2e -- --ignored --test-threads=1 --nocapture
+
       - name: Run push and pull tests of dbgenerated and generated-id defaults
         env:
           NAUTILUS_REQUIRE_E2E: '1'

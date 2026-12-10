@@ -157,6 +157,33 @@ impl<'a> ChangeReverser<'a> {
                 list,
                 renames,
             } => self.reverse_relabel_enum_column(table, column, *list, renames),
+
+            Change::FunctionCreated { function } => vec![crate::functions::drop_sql(
+                &crate::functions::RoutineRef::declared(function),
+            )]
+            .into(),
+            Change::FunctionReplaced {
+                from,
+                recreate: false,
+                ..
+            } => vec![from.definition.trim_end().to_string()].into(),
+            Change::FunctionReplaced {
+                from,
+                to,
+                recreate: true,
+            } => {
+                let mut statements = vec![crate::functions::drop_sql(
+                    &crate::functions::RoutineRef::declared(to),
+                )];
+                statements.extend(crate::functions::restore_sql(from));
+                statements.into()
+            }
+            Change::FunctionDropped { function, .. } => {
+                crate::functions::restore_sql(function).into()
+            }
+            Change::FunctionPrivilegesChanged { routine, from, to } => {
+                crate::functions::execute_privileges_sql(routine, to, from).into()
+            }
         }
     }
 

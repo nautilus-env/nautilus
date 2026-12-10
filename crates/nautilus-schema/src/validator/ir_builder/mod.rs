@@ -8,6 +8,8 @@ mod config;
 mod entities;
 mod fields;
 
+pub(in crate::validator) use fields::scalar_type_of;
+
 use crate::validator::*;
 
 impl SchemaValidator<'_> {
@@ -40,6 +42,12 @@ impl SchemaValidator<'_> {
         }
 
         crate::validator::many_to_many::link_implicit_many_to_many(&mut ir)?;
+
+        ir.functions = self
+            .schema
+            .functions()
+            .map(|function| self.build_function_ir(function))
+            .collect();
 
         Ok(ir)
     }

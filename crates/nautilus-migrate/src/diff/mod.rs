@@ -12,6 +12,7 @@
 mod columns;
 mod extensions;
 mod foreign_keys;
+mod functions;
 mod indexes;
 mod ordering;
 mod policies;
@@ -51,6 +52,7 @@ impl SchemaDiff {
         acc.diff_existing_tables(live, target);
         acc.diff_policies(live, target);
         acc.diff_privileges(live, target);
+        acc.diff_functions(live, target);
         acc.finish()
     }
 }

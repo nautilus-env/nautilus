@@ -449,7 +449,12 @@ impl LanguageServer for Backend {
                 let members = block
                     .children
                     .iter()
-                    .filter(|member| member.kind != DocumentSymbolKind::ConfigField)
+                    .filter(|member| {
+                        !matches!(
+                            member.kind,
+                            DocumentSymbolKind::ConfigField | DocumentSymbolKind::Argument
+                        )
+                    })
                     .map(|member| (member, Some(block.name.as_str())));
                 for (symbol, container) in std::iter::once((&block, None)).chain(members) {
                     if !matches_query(&symbol.name, &params.query) {

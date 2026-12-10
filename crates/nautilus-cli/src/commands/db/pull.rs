@@ -27,13 +27,15 @@ pub async fn run(
         "Connecting & introspecting {}…",
         obfuscate_url(&database_url)
     ));
-    let (schemas, roles) = datasource_schemas_and_roles(schema_arg.as_deref(), &env);
-    let live = SchemaInspector::new(provider, &database_url)
+    let (schemas, roles, manage_functions) =
+        datasource_schemas_and_roles(schema_arg.as_deref(), &env);
+    let mut live = SchemaInspector::new(provider, &database_url)
         .with_schemas(schemas)
         .with_roles(roles)
         .inspect()
         .await
         .context("Failed to inspect live schema")?;
+    live.manage_functions = manage_functions;
     tui::spinner_ok(
         sp,
         &format!(
@@ -117,16 +119,18 @@ fn datasource_url_expression(schema_arg: Option<&str>, env: &CommandEnv) -> Stri
     }
 }
 
-/// The PostgreSQL schemas and roles the existing schema file declares.
+/// The PostgreSQL schemas and roles the existing schema file declares, and
+/// whether it sets `manage_functions`.
 ///
 /// `db pull` has to be told which schemas to scan, since the connection alone
-/// only names one, and which roles' privileges to write. When there is no
-/// readable schema file both lists are empty: the pull stays single-schema and
-/// writes no `@@grant`.
+/// only names one, which roles' privileges to write, and whether to write
+/// `manage_functions` back. When there is no readable schema file both lists
+/// are empty and the flag is off: the pull stays single-schema and writes no
+/// `@@grant`.
 fn datasource_schemas_and_roles(
     schema_arg: Option<&str>,
     env: &CommandEnv,
-) -> (Vec<String>, Vec<String>) {
+) -> (Vec<String>, Vec<String>, bool) {
     let Ok(Some(path)) = maybe_resolve_schema_path(schema_arg, env) else {
         return Default::default();
     };
@@ -136,7 +140,7 @@ fn datasource_schemas_and_roles(
     schema_ir
         .datasource
         .as_ref()
-        .map(|ds| (ds.schemas.clone(), ds.roles.clone()))
+        .map(|ds| (ds.schemas.clone(), ds.roles.clone(), ds.manage_functions))
         .unwrap_or_default()
 }
 

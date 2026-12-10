@@ -150,6 +150,8 @@ pub fn nautilus_completion_to_lsp_with_index(
         CompletionKind::ModelName => CompletionItemKind::STRUCT,
         CompletionKind::EnumName => CompletionItemKind::ENUM,
         CompletionKind::FieldName => CompletionItemKind::FIELD,
+        CompletionKind::FunctionAttribute => CompletionItemKind::PROPERTY,
+        CompletionKind::Value => CompletionItemKind::ENUM_MEMBER,
     };
     let (new_text, range) = completion_text_edit(source, line_index, tokens, offset, item);
     ls_types::CompletionItem {
@@ -289,6 +291,8 @@ pub fn symbol_kind(kind: DocumentSymbolKind) -> SymbolKind {
         DocumentSymbolKind::Enum => SymbolKind::ENUM,
         DocumentSymbolKind::Field => SymbolKind::FIELD,
         DocumentSymbolKind::EnumVariant => SymbolKind::ENUM_MEMBER,
+        DocumentSymbolKind::Function | DocumentSymbolKind::Procedure => SymbolKind::FUNCTION,
+        DocumentSymbolKind::Argument => SymbolKind::VARIABLE,
     }
 }
 

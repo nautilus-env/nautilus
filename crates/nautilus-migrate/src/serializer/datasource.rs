@@ -55,6 +55,10 @@ pub(super) fn render_datasource_block(
         ));
     }
 
+    if provider == DatabaseProvider::Postgres && live.manage_functions {
+        fields.push(("manage_functions".to_string(), "true".to_string()));
+    }
+
     if let Some(privileges) = live.privileges.as_ref().filter(|p| !p.roles.is_empty()) {
         let roles: Vec<String> = privileges
             .roles

@@ -13,8 +13,8 @@
 
 use crate::ast::{
     ComputedKind, ConfigField, Declaration, Expr, FieldAttribute, FieldDecl, FieldModifier,
-    FieldType, Ident, Literal, ModelAttribute, ReferentialAction, Schema, StorageStrategy,
-    format_index_fields, format_rls,
+    FieldType, FunctionAttribute, FunctionDecl, Ident, Literal, ModelAttribute, ReferentialAction,
+    Schema, StorageStrategy, format_index_fields, format_rls,
 };
 use crate::lexer::{Lexer, quote_schema_string};
 use crate::span::Span;
@@ -105,6 +105,9 @@ pub fn format_schema(schema: &Schema, source: &str) -> String {
                     span.end.saturating_sub(1),
                 );
                 out.push_str(&comments.format_block("type", &composite.name, span, &items));
+            }
+            Declaration::Function(function) => {
+                out.push_str(&comments.format_function(function));
             }
         }
         previous_end = span.end;
@@ -287,6 +290,73 @@ impl<'a> Comments<'a> {
         lines.join("\n")
     }
 
+    /// A `function` or `procedure`: its attributes in a fixed order, each with
+    /// the comments written above it, then the comments of the block, the
+    /// header, and the body as a `"""` string.
+    fn format_function(&self, function: &FunctionDecl) -> String {
+        let mut attributes: Vec<(&FunctionAttribute, Vec<String>)> = Vec::new();
+        let mut previous_end = function.span.start;
+        for attribute in &function.attributes {
+            let span = attribute.span();
+            let mut lines: Vec<String> = self
+                .comment_lines(previous_end, span.start)
+                .into_iter()
+                .filter(|line| !line.is_empty())
+                .map(str::to_string)
+                .collect();
+            let mut line = attribute.to_string();
+            let next = function
+                .attributes
+                .iter()
+                .map(FunctionAttribute::span)
+                .find(|next| next.start > span.start)
+                .map_or(function.header_span.start, |next| next.start);
+            previous_end = self.push_inline(&mut line, span.end, next);
+            lines.push(line);
+            attributes.push((attribute, lines));
+        }
+        attributes.sort_by_key(|(attribute, _)| attribute.order());
+
+        let mut lines: Vec<String> = attributes.into_iter().flat_map(|(_, l)| l).collect();
+        lines.extend(
+            self.comment_lines(previous_end, function.span.end)
+                .into_iter()
+                .filter(|line| !line.is_empty())
+                .map(str::to_string),
+        );
+
+        let returns = function
+            .returns
+            .as_ref()
+            .map(|returns| format!(" {returns}"))
+            .unwrap_or_default();
+        let params: Vec<String> = function.params.iter().map(ToString::to_string).collect();
+        let header = format!(
+            "{} {}({}){returns} {{",
+            function.kind.keyword(),
+            function.name.value,
+            params.join(", ")
+        );
+        if header.len() <= MAX_HEADER_WIDTH || params.is_empty() {
+            lines.push(header);
+        } else {
+            lines.push(format!(
+                "{} {}(",
+                function.kind.keyword(),
+                function.name.value
+            ));
+            lines.extend(params.iter().map(|param| format!("  {param},")));
+            lines.push(format!("){returns} {{"));
+        }
+
+        lines.push(format!(
+            "  {}",
+            crate::lexer::schema_string_literal(&function.body, "  ")
+        ));
+        lines.push("}".to_string());
+        lines.join("\n")
+    }
+
     fn push_inline(&self, line: &mut String, from: usize, to: usize) -> usize {
         let mut end = from;
         for span in self.within(from, to) {
@@ -304,6 +374,10 @@ impl<'a> Comments<'a> {
     }
 }
 
+/// The widest `function` header kept on one line.
+const MAX_HEADER_WIDTH: usize = 100;
+
+/// A routine body as source: a `"""` string unless one cannot hold it.
 fn indent_comment(comment: &str) -> String {
     if comment.is_empty() {
         String::new()
@@ -496,7 +570,7 @@ pub(crate) fn format_expr(expr: &Expr) -> String {
 /// Format a [`Literal`] to its source representation.
 fn format_literal(lit: &Literal) -> String {
     match lit {
-        Literal::String(s, _) => quote_schema_string(s, '"'),
+        Literal::String(s, _) => crate::lexer::schema_string_literal(s, "    "),
         Literal::Number(n, _) => n.clone(),
         Literal::Boolean(b, _) => b.to_string(),
     }

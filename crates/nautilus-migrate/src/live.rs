@@ -82,6 +82,19 @@ pub struct LiveSchema {
     pub mysql_key_limits: Option<MysqlKeyLimits>,
     /// Names reserved by SQLite indexes whose keys the schema cannot represent.
     pub sqlite_expression_indexes: std::collections::HashSet<String>,
+    /// PostgreSQL functions and procedures of the inspected schemas, outside
+    /// any extension, ordered by schema, name and arguments. Empty for
+    /// non-Postgres providers.
+    pub functions: Vec<crate::functions::LiveFunction>,
+    /// The signatures the target schema's routines declare, as PostgreSQL
+    /// spells them, by declared header. Filled when the inspector is given the
+    /// target schema
+    /// ([`SchemaInspector::with_target_functions`](crate::SchemaInspector::with_target_functions));
+    /// a routine missing here is compared as Nautilus spells it.
+    pub function_signatures: HashMap<String, crate::functions::ProbedSignature>,
+    /// Whether the datasource sets `manage_functions`, for `db pull` to write
+    /// back. The inspector never sets it.
+    pub manage_functions: bool,
 }
 
 /// Character widths and key sizes reported by MySQL for index preflight.

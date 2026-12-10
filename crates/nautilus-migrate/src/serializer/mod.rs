@@ -11,6 +11,7 @@
 mod datasource;
 mod expressions;
 mod external;
+mod functions;
 mod models;
 mod naming;
 mod relations;
@@ -184,6 +185,8 @@ pub fn serialize_live_schema_with_options(
     for view_name in &view_names {
         parts.push(render_view_block(live, provider, view_name, &table_naming));
     }
+
+    parts.extend(functions::render_function_blocks(live, &table_naming));
 
     let mut out = parts.join("\n\n");
     if !out.ends_with('\n') {

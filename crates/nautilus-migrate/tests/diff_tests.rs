@@ -78,6 +78,7 @@ fn detects_dropped_table() {
         models: HashMap::new(),
         enums: HashMap::new(),
         composite_types: HashMap::new(),
+        functions: Vec::new(),
     };
     let live = common::make_live_schema(vec![LiveTable {
         name: TableName::new("OldTable".to_string()),
@@ -1786,6 +1787,7 @@ fn order_changes_drops_tables_in_reverse_live_dependency_order() {
         models: HashMap::new(),
         enums: HashMap::new(),
         composite_types: HashMap::new(),
+        functions: Vec::new(),
     };
     let live = common::make_live_schema(vec![
         LiveTable {

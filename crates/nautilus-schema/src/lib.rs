@@ -50,7 +50,7 @@ pub use ast::ComputedKind;
 pub use diagnostic::{Diagnostic, Severity};
 pub use error::{Result, SchemaError};
 pub use formatter::format_schema;
-pub use lexer::Lexer;
+pub use lexer::{Lexer, multiline_string_literal, schema_string_literal};
 pub use parser::Parser;
 pub use schema_set::{SchemaSet, discover_schema_roots};
 pub use span::{LineIndex, Position, Span};

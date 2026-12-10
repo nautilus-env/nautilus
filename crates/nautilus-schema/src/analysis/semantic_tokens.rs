@@ -4,7 +4,7 @@
 //! every `UserType` field reference to either a model or an enum, using
 //! the parsed token stream to recover the exact source span.
 
-use crate::ast::{Declaration, FieldType, Schema};
+use crate::ast::{Declaration, FieldType, Schema, SignatureType};
 use crate::span::Span;
 use crate::token::{Token, TokenKind};
 use std::collections::HashSet;
@@ -61,6 +61,41 @@ pub fn semantic_tokens(ast: &Schema, tokens: &[Token]) -> Vec<SemanticToken> {
                     &type_names,
                     &mut result,
                 );
+            }
+            Declaration::Function(function) => {
+                let types = function
+                    .params
+                    .iter()
+                    .map(|param| &param.ty)
+                    .chain(function.returns.as_ref());
+                for ty in types {
+                    let SignatureType::Field {
+                        ty: FieldType::UserType(name),
+                        span,
+                        ..
+                    } = ty
+                    else {
+                        continue;
+                    };
+                    let kind = if type_names.contains(name.as_str()) {
+                        SemanticKind::CompositeTypeRef
+                    } else if model_names.contains(name.as_str()) {
+                        SemanticKind::ModelRef
+                    } else if enum_names.contains(name.as_str()) {
+                        SemanticKind::EnumRef
+                    } else {
+                        continue;
+                    };
+                    if let Some(token) = tokens.iter().find(|t| {
+                        t.span.start == span.start
+                            && matches!(&t.kind, TokenKind::Ident(ident) if ident == name)
+                    }) {
+                        result.push(SemanticToken {
+                            span: token.span,
+                            kind,
+                        });
+                    }
+                }
             }
             _ => {}
         }

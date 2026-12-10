@@ -2,11 +2,13 @@
 //! and how they are described to the user.
 
 use nautilus_schema::ir::{
-    FieldIr, IndexColumnOrder, IndexKind, ModelIr, PolicyIr, PolicyKind, RowLevelSecurity,
+    FieldIr, FunctionIr, IndexColumnOrder, IndexKind, ModelIr, PolicyIr, PolicyKind,
+    RowLevelSecurity,
 };
 
 use nautilus_core::TableName;
 
+use crate::functions::{LiveFunction, RoutineRef};
 use crate::privileges::{TablePrivileges, describe_privileges, plan_privileges, takes_away};
 
 /// A single schema change between the live database and the target schema.
@@ -351,6 +353,47 @@ pub enum Change {
         /// Live constraint name to drop.
         constraint_name: String,
     },
+
+    /// A function or procedure the schema declares is missing from the
+    /// database.
+    FunctionCreated {
+        /// The declared routine.
+        function: FunctionIr,
+    },
+
+    /// A declared routine differs from the live one with its name and
+    /// argument types.
+    FunctionReplaced {
+        /// The live routine, kept so a down migration can create it again.
+        from: LiveFunction,
+        /// The declared routine.
+        to: FunctionIr,
+        /// Whether it is dropped and created again, which a different kind,
+        /// return type or argument name, or a removed default, requires; then
+        /// its privileges are set again too.
+        recreate: bool,
+    },
+
+    /// A live routine the schema does not declare: another overload of a
+    /// declared name, or with `manage_functions`, any routine of a managed
+    /// schema.
+    FunctionDropped {
+        /// The live routine, kept so a down migration can create it again.
+        function: LiveFunction,
+        /// The schema declares the name with other arguments.
+        replaced: bool,
+    },
+
+    /// The datasource's roles that may call a routine differ from its
+    /// `#[execute]`. Never emitted without `roles`.
+    FunctionPrivilegesChanged {
+        /// The routine.
+        routine: RoutineRef,
+        /// The managed roles that may call it, sorted.
+        from: Vec<String>,
+        /// The roles `#[execute]` names, sorted.
+        to: Vec<String>,
+    },
 }
 
 /// Risk classification for a schema [`Change`].
@@ -484,6 +527,22 @@ impl Change {
                 }
             }
             Change::SchemaUsageGranted { .. } => ChangeRisk::Safe,
+
+            Change::FunctionCreated { .. } | Change::FunctionReplaced { .. } => ChangeRisk::Safe,
+            Change::FunctionDropped { replaced, .. } => {
+                if *replaced {
+                    ChangeRisk::Safe
+                } else {
+                    ChangeRisk::Destructive
+                }
+            }
+            Change::FunctionPrivilegesChanged { from, to, .. } => {
+                if from.iter().any(|role| !to.contains(role)) {
+                    ChangeRisk::Destructive
+                } else {
+                    ChangeRisk::Safe
+                }
+            }
         }
     }
 
@@ -829,6 +888,71 @@ impl Change {
                 format!("schema:{schema}"),
                 format!("GRANT USAGE TO {} (safe)", roles.join(", ")),
             ),
+            Change::FunctionCreated { function } => (
+                "+",
+                RoutineRef::declared(function).to_string(),
+                format!("CREATE {} (safe)", function.kind.sql_keyword()),
+            ),
+            Change::FunctionReplaced { to, recreate, .. } => (
+                "~",
+                RoutineRef::declared(to).to_string(),
+                if *recreate {
+                    format!(
+                        "DROP + CREATE {} (safe — fails while a trigger, policy, default or view uses it)",
+                        to.kind.sql_keyword()
+                    )
+                } else {
+                    format!("CREATE OR REPLACE {} (safe)", to.kind.sql_keyword())
+                },
+            ),
+            Change::FunctionDropped { function, replaced } => (
+                "-",
+                RoutineRef::live(function).to_string(),
+                if *replaced {
+                    format!(
+                        "DROP {} (safe — the schema declares {} with other arguments)",
+                        function.kind.sql_keyword(),
+                        function.name
+                    )
+                } else {
+                    format!(
+                        "DROP {} (destructive — the schema does not declare it and manage_functions is on)",
+                        function.kind.sql_keyword()
+                    )
+                },
+            ),
+            Change::FunctionPrivilegesChanged { routine, from, to } => {
+                let granted: Vec<&str> = to
+                    .iter()
+                    .filter(|role| !from.contains(role))
+                    .map(String::as_str)
+                    .collect();
+                let revoked: Vec<&str> = from
+                    .iter()
+                    .filter(|role| !to.contains(role))
+                    .map(String::as_str)
+                    .collect();
+                let mut parts = Vec::new();
+                if !granted.is_empty() {
+                    parts.push(format!("GRANT EXECUTE TO {}", granted.join(", ")));
+                }
+                if !revoked.is_empty() {
+                    parts.push(format!("REVOKE EXECUTE FROM {}", revoked.join(", ")));
+                }
+                (
+                    "~",
+                    routine.to_string(),
+                    format!(
+                        "{} ({})",
+                        parts.join(", "),
+                        if revoked.is_empty() {
+                            "safe"
+                        } else {
+                            "destructive — the roles can no longer call it"
+                        }
+                    ),
+                )
+            }
         };
 
         ChangeDescription {

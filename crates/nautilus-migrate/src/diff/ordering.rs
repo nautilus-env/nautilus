@@ -7,6 +7,7 @@
 use nautilus_schema::ir::{ModelIr, ResolvedFieldType};
 
 use crate::change::Change;
+use crate::functions::{field_expressions, mentions, model_expressions};
 use crate::live::LiveSchema;
 use nautilus_core::TableName;
 
@@ -68,6 +69,8 @@ pub fn order_changes_for_apply(changes: &[Change], live: &LiveSchema) -> Vec<Cha
     let mut post_type_changes = Vec::new();
     let mut recreated_type_defaults = Vec::new();
     let mut policy_adds = Vec::new();
+    let mut routines = Vec::new();
+    let mut routine_drops = Vec::new();
 
     for change in changes {
         match change {
@@ -105,7 +108,12 @@ pub fn order_changes_for_apply(changes: &[Change], live: &LiveSchema) -> Vec<Cha
             }
             Change::PolicyAdded { .. }
             | Change::PrivilegesChanged { .. }
-            | Change::SchemaUsageGranted { .. } => policy_adds.push(change.clone()),
+            | Change::SchemaUsageGranted { .. }
+            | Change::FunctionPrivilegesChanged { .. } => policy_adds.push(change.clone()),
+            Change::FunctionCreated { .. } | Change::FunctionReplaced { .. } => {
+                routines.push(change.clone());
+            }
+            Change::FunctionDropped { .. } => routine_drops.push(change.clone()),
             Change::DroppedTable { name } => {
                 dropped_table_names.push(name.clone());
                 dropped_tables.insert(name.clone(), change.clone());
@@ -124,14 +132,23 @@ pub fn order_changes_for_apply(changes: &[Change], live: &LiveSchema) -> Vec<Cha
         }
     }
 
+    let expressions = change_expressions(changes);
+    let (early_routines, late_routines): (Vec<Change>, Vec<Change>) =
+        order_routines(routines).into_iter().partition(|change| {
+            routine_name(change)
+                .is_some_and(|name| expressions.iter().any(|expr| mentions(expr, name)))
+        });
+
     order_type_prerequisites(&mut pre_type_changes);
     let mut ordered = Vec::with_capacity(changes.len());
     ordered.extend(pre_type_changes);
+    ordered.extend(early_routines);
     ordered.extend(new_tables);
     ordered.extend(added_columns);
     ordered.extend(foreign_key_drops);
     ordered.extend(policy_drops_and_changes);
     ordered.extend(main_changes);
+    ordered.extend(late_routines);
 
     for name in order_dropped_live_tables(live, &dropped_table_names) {
         if let Some(change) = dropped_tables.remove(&name) {
@@ -146,10 +163,81 @@ pub fn order_changes_for_apply(changes: &[Change], live: &LiveSchema) -> Vec<Cha
 
     ordered.extend(index_adds);
     ordered.extend(foreign_key_adds);
+    ordered.extend(routine_drops);
     ordered.extend(post_type_changes);
     ordered.extend(recreated_type_defaults);
     ordered.extend(policy_adds);
     ordered
+}
+
+/// The SQL expressions the changes write: defaults, checks, computed
+/// columns, index predicates and policies, where a routine may be called.
+fn change_expressions(changes: &[Change]) -> Vec<String> {
+    let mut expressions = Vec::new();
+    for change in changes {
+        match change {
+            Change::NewTable(model) => {
+                expressions.extend(model_expressions(model).into_iter().map(str::to_string));
+            }
+            Change::AddedColumn { field, .. } | Change::ComputedExprChanged { field, .. } => {
+                expressions.extend(field_expressions(field).into_iter().map(str::to_string));
+            }
+            Change::DefaultChanged { to, .. } | Change::CheckChanged { to, .. } => {
+                expressions.extend(to.clone());
+            }
+            Change::IndexAdded { predicate, .. } => expressions.extend(predicate.clone()),
+            Change::PolicyAdded { policy, .. } | Change::PolicyChanged { to: policy, .. } => {
+                expressions.extend(policy.using.clone());
+                expressions.extend(policy.check.clone());
+            }
+            _ => {}
+        }
+    }
+    expressions
+}
+
+fn routine_name(change: &Change) -> Option<&str> {
+    match change {
+        Change::FunctionCreated { function } | Change::FunctionReplaced { to: function, .. } => {
+            Some(&function.name)
+        }
+        _ => None,
+    }
+}
+
+/// The created and replaced routines, a routine after those its body names.
+fn order_routines(routines: Vec<Change>) -> Vec<Change> {
+    let bodies: Vec<(&str, &str)> = routines
+        .iter()
+        .filter_map(|change| match change {
+            Change::FunctionCreated { function }
+            | Change::FunctionReplaced { to: function, .. } => {
+                Some((function.name.as_str(), function.body.as_str()))
+            }
+            _ => None,
+        })
+        .collect();
+    let mut placed = vec![false; bodies.len()];
+    let mut order = Vec::with_capacity(bodies.len());
+    while order.len() < bodies.len() {
+        let ready = (0..bodies.len()).find(|&i| {
+            !placed[i]
+                && (0..bodies.len()).all(|j| {
+                    placed[j]
+                        || j == i
+                        || bodies[j].0 == bodies[i].0
+                        || !mentions(bodies[i].1, bodies[j].0)
+                })
+        });
+        let next = ready.unwrap_or_else(|| (0..bodies.len()).find(|&i| !placed[i]).unwrap_or(0));
+        placed[next] = true;
+        order.push(next);
+    }
+    let mut routines: Vec<Option<Change>> = routines.into_iter().map(Some).collect();
+    order
+        .into_iter()
+        .filter_map(|index| routines[index].take())
+        .collect()
 }
 
 fn order_dropped_live_tables(live: &LiveSchema, dropped_tables: &[TableName]) -> Vec<TableName> {

@@ -61,7 +61,8 @@ impl DdlGenerator {
     /// Create managed tables in foreign-key dependency order, after their schemas,
     /// types and extensions; emit each table before its secondary indexes, and
     /// the row-level security policies and the privileges of the datasource's
-    /// `roles` once every table exists.
+    /// `roles` once every table exists. A function or procedure comes before
+    /// the tables when an expression of theirs names it, after them otherwise.
     pub fn generate_create_tables(&self, schema: &SchemaIr) -> Result<Vec<String>> {
         let mut statements = Vec::new();
         let strategy = ProviderStrategy::new(self.provider);
@@ -83,12 +84,25 @@ impl DdlGenerator {
             }
         }
         let all_models = managed_models(schema);
+        let expressions: Vec<&str> = all_models
+            .iter()
+            .flat_map(|model| crate::functions::model_expressions(model))
+            .collect();
+        let (early, late): (Vec<_>, Vec<_>) = schema.functions.iter().partition(|function| {
+            expressions
+                .iter()
+                .any(|expr| crate::functions::mentions(expr, &function.name))
+        });
+        if self.provider == DatabaseProvider::Postgres {
+            statements.extend(self.generate_routines(schema, &early));
+        }
         for model in crate::diff::topo_sort_models(&all_models) {
             statements.push(self.generate_create_table(model, schema)?);
             statements.extend(self.generate_create_indexes_for_model(model, schema));
             statements.extend(self.generate_row_level_security(model));
         }
         if self.provider == DatabaseProvider::Postgres {
+            statements.extend(self.generate_routines(schema, &late));
             for model in &all_models {
                 if model.rls.is_none() {
                     continue;
@@ -105,6 +119,42 @@ impl DdlGenerator {
         }
 
         Ok(statements)
+    }
+
+    /// `CREATE` for each routine, a routine after those its body names, with the
+    /// privileges it starts with.
+    fn generate_routines(
+        &self,
+        schema: &SchemaIr,
+        routines: &[&nautilus_schema::ir::FunctionIr],
+    ) -> Vec<String> {
+        let managed = schema
+            .datasource
+            .as_ref()
+            .map(|datasource| datasource.roles.as_slice())
+            .unwrap_or_default();
+        let mut pending: Vec<&nautilus_schema::ir::FunctionIr> = routines.to_vec();
+        let mut statements = Vec::new();
+        while !pending.is_empty() {
+            let next = pending
+                .iter()
+                .position(|function| {
+                    !pending.iter().any(|other| {
+                        other.name != function.name
+                            && crate::functions::mentions(&function.body, &other.name)
+                    })
+                })
+                .unwrap_or(0);
+            let function = pending.remove(next);
+            statements.push(crate::functions::create_sql(function, false));
+            statements.extend(crate::functions::creation_privileges_sql(
+                &crate::functions::RoutineRef::declared(function),
+                managed,
+                &function.execute,
+                &[],
+            ));
+        }
+        statements
     }
 
     /// The privileges the datasource's `roles` get on new tables, and `USAGE`

@@ -171,10 +171,18 @@ impl fmt::Display for PolicyAttribute {
             write!(f, ", to: [{}]", roles.join(", "))?;
         }
         if let Some(using) = &self.using {
-            write!(f, ", using: {}", quote_schema_string(&using.sql, '"'))?;
+            write!(
+                f,
+                ", using: {}",
+                crate::lexer::schema_string_literal(&using.sql, "    ")
+            )?;
         }
         if let Some(check) = &self.check {
-            write!(f, ", check: {}", quote_schema_string(&check.sql, '"'))?;
+            write!(
+                f,
+                ", check: {}",
+                crate::lexer::schema_string_literal(&check.sql, "    ")
+            )?;
         }
         f.write_str(")")
     }

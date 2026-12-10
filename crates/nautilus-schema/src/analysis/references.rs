@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use super::{AnalysisResult, analyze};
 use crate::ast::{
     Declaration, EnumDecl, Expr, FieldAttribute, FieldDecl, FieldType, Ident, ModelAttribute,
-    Schema,
+    Schema, SignatureType,
 };
 use crate::span::Span;
 use crate::token::{Token, TokenKind};
@@ -140,6 +140,16 @@ pub(crate) fn occurrences(ast: &Schema, tokens: &[Token]) -> Vec<Occurrence> {
                             name: variant.name.value.clone(),
                         },
                     );
+                }
+            }
+            Declaration::Function(function) => {
+                let types = function
+                    .params
+                    .iter()
+                    .map(|param| &param.ty)
+                    .chain(function.returns.as_ref());
+                for ty in types {
+                    collector.signature_type(ty);
                 }
             }
             Declaration::Import(_) | Declaration::Datasource(_) | Declaration::Generator(_) => {}
@@ -279,6 +289,27 @@ impl Collector<'_> {
             for attr in &field.attributes {
                 self.field_attribute(owner, field, attr);
             }
+        }
+    }
+
+    /// A mention of the model, enum or composite type a signature names.
+    fn signature_type(&mut self, ty: &SignatureType) {
+        let SignatureType::Field {
+            ty: FieldType::UserType(name),
+            span,
+            ..
+        } = ty
+        else {
+            return;
+        };
+        let Some(symbol) = self.names.type_symbol(name) else {
+            return;
+        };
+        let first = self.tokens.partition_point(|t| t.span.start < span.start);
+        if let Some(token) = self.tokens.get(first)
+            && token_name(&token.kind).as_deref() == Some(name.as_str())
+        {
+            self.mention(token.span, symbol);
         }
     }
 

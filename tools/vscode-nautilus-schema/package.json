@@ -82,7 +82,10 @@
       {
         "language": "nautilus",
         "scopeName": "source.nautilus",
-        "path": "./syntaxes/nautilus.tmLanguage.json"
+        "path": "./syntaxes/nautilus.tmLanguage.json",
+        "embeddedLanguages": {
+          "meta.embedded.block.sql": "sql"
+        }
       }
     ],
     "snippets": [

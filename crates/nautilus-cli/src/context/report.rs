@@ -6,7 +6,7 @@
 
 use nautilus_migrate::{
     ApplyOutcome, ApplyPlan, Change, ChangeRisk, DatabaseProvider, DiffApplier, GroupStatus,
-    LiveSchema,
+    LiveSchema, RoutineRef,
 };
 
 use crate::tui;
@@ -63,6 +63,11 @@ pub fn change_display_name(change: &Change) -> String {
         Change::PolicyChanged { table, to, .. } => format!("{} (policy:{})", table, to.name),
         Change::PrivilegesChanged { table, .. } => format!("{} (privileges)", table),
         Change::SchemaUsageGranted { schema, .. } => format!("schema:{} (usage)", schema),
+        Change::FunctionCreated { function } | Change::FunctionReplaced { to: function, .. } => {
+            RoutineRef::declared(function).to_string()
+        }
+        Change::FunctionDropped { function, .. } => RoutineRef::live(function).to_string(),
+        Change::FunctionPrivilegesChanged { routine, .. } => format!("{routine} (execute)"),
     }
 }
 

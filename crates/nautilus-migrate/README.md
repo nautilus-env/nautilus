@@ -211,6 +211,7 @@ For every table in the live DB that has no matching model in the target.
 - **Row-level security** (PostgreSQL): a model's `@@rls` vs `pg_class.relrowsecurity` / `relforcerowsecurity`; a model without `@@rls` is never compared
 - **Policies** (PostgreSQL): on a model with `@@rls`, its `@@policy` set vs `pg_policy` by name; the declared expressions are compared as PostgreSQL rewrites them (`SchemaInspector::with_target_policies`), and a model without `@@rls` is never compared
 - **Privileges** (PostgreSQL): with the datasource's `roles`, what those roles hold on every managed table, its columns and its `autoincrement()` sequences (`aclexplode` of `relacl` / `attacl`) vs what the model's `@@grant`s give them, as effective privileges; also the schema `USAGE` they lack (`SchemaInspector::with_roles`)
+- **Functions and procedures** (PostgreSQL): the declared `function` and `procedure` blocks vs `pg_proc` outside extensions, matched by schema, name and argument types. Before the comparison, `SchemaInspector::with_target_functions` creates each declared signature as a temporary routine in a rolled-back transaction, to read back how PostgreSQL spells its types and defaults. A difference in the body (compared without layout), the defaults or the attributes gives `FunctionReplaced` (`CREATE OR REPLACE`). A different kind, return type or argument name, or a default that goes, gives `FunctionReplaced { recreate: true }` (`DROP` + `CREATE`). Another overload of a declared name gives a safe `FunctionDropped`. With `manage_functions`, any undeclared routine gives a destructive `FunctionDropped`. With `roles`, the listed roles' `EXECUTE` is compared to `#[execute]` (`FunctionPrivilegesChanged`).
 
 **Continuing the example** — the live DB has `users` but not `posts`, and `users` is missing the `role` column:
 
@@ -498,6 +499,7 @@ down migration before rolling back across the baseline.
 | **Add index** (`IndexAdded`) | ✅ | ✅ | ✅ | `DROP INDEX IF EXISTS` |
 | **Drop index** (`IndexDropped`) | ✅ | ✅ | ✅ | `CREATE [UNIQUE] INDEX` reconstructed from live snapshot |
 | **Enum label rename** (`RenameEnumLabels`, `RelabelEnumColumn`) | ✅ | ✅ | ✅ | Renames the labels back; MySQL restores the old `ENUM` |
+| **Functions and procedures** (`FunctionCreated`, `FunctionReplaced`, `FunctionDropped`, `FunctionPrivilegesChanged`) | ✅ | — | — | `DROP` of a new routine; the `pg_get_functiondef` definition and the old `EXECUTE` grants of a replaced or dropped one |
 
 Changes marked ❌ emit a `-- Cannot auto-reverse` comment in the down file so you can identify exactly what needs to be filled in manually.
 

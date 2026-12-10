@@ -464,6 +464,7 @@ pub fn inspector_for(
         .with_roles(roles)
         .with_target_enums(schema_ir.enums.values().map(|item| item.db_name.clone()))
         .with_target_policies(schema_ir)
+        .with_target_functions(schema_ir)
 }
 
 #[cfg(test)]

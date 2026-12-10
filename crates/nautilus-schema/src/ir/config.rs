@@ -61,6 +61,11 @@ pub struct DatasourceIr {
     /// model's `@@grant`s give them; other roles are never touched. Empty means
     /// privileges are not managed.
     pub roles: Vec<String>,
+    /// Whether the functions and procedures of the managed schemas are exactly
+    /// the declared ones (`manage_functions = true`): `db push` drops the
+    /// others, except those of extensions. When `false`, only the declared
+    /// ones are created and updated.
+    pub manage_functions: bool,
     /// Span of the datasource block.
     pub span: Span,
 }

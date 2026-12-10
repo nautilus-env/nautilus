@@ -62,7 +62,8 @@ impl SchemaValidator<'_> {
         }
 
         self.validate_datasource_extensions(datasource);
-        self.validate_datasource_preserve_extensions(datasource);
+        self.validate_datasource_postgres_flag(datasource, "preserve_extensions");
+        self.validate_datasource_postgres_flag(datasource, "manage_functions");
         self.validate_datasource_schemas(datasource);
         self.validate_datasource_roles(datasource);
     }
@@ -423,11 +424,14 @@ impl SchemaValidator<'_> {
         }
     }
 
-    pub(in crate::validator) fn validate_datasource_preserve_extensions(
+    /// A PostgreSQL-only boolean field: `preserve_extensions`,
+    /// `manage_functions`.
+    pub(in crate::validator) fn validate_datasource_postgres_flag(
         &mut self,
         datasource: &DatasourceDecl,
+        key: &str,
     ) {
-        let Some(field) = datasource.find_field("preserve_extensions") else {
+        let Some(field) = datasource.find_field(key) else {
             return;
         };
 
@@ -438,9 +442,7 @@ impl SchemaValidator<'_> {
 
         if !provider_is_postgres {
             self.errors.push_back(SchemaError::Validation(
-                "Datasource field 'preserve_extensions' is only supported for the \
-                 'postgresql' provider"
-                    .to_string(),
+                format!("Datasource field '{key}' is only supported for the 'postgresql' provider"),
                 field.span,
             ));
             return;
@@ -448,7 +450,7 @@ impl SchemaValidator<'_> {
 
         if !matches!(field.value, Expr::Literal(Literal::Boolean(_, _))) {
             self.errors.push_back(SchemaError::Validation(
-                "Datasource 'preserve_extensions' must be a boolean literal".to_string(),
+                format!("Datasource '{key}' must be a boolean literal"),
                 field.span,
             ));
         }
@@ -504,17 +506,19 @@ impl SchemaValidator<'_> {
         Self::datasource_optional_url_value(datasource, "direct_url")
     }
 
-    pub(in crate::validator) fn datasource_preserve_extensions_value(
+    /// A boolean field's value, `false` when absent.
+    pub(in crate::validator) fn datasource_bool_value(
         datasource: &DatasourceDecl,
+        key: &str,
     ) -> Result<bool> {
-        let Some(field) = datasource.find_field("preserve_extensions") else {
+        let Some(field) = datasource.find_field(key) else {
             return Ok(false);
         };
 
         match &field.value {
             Expr::Literal(Literal::Boolean(value, _)) => Ok(*value),
             _ => Err(SchemaError::Validation(
-                "Datasource 'preserve_extensions' must be a boolean literal".to_string(),
+                format!("Datasource '{key}' must be a boolean literal"),
                 field.span,
             )),
         }

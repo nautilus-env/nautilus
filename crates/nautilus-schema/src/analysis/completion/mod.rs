@@ -4,6 +4,7 @@ use super::{AnalysisResult, analyze, catalog, span_contains};
 
 mod attribute_args;
 mod context;
+mod function;
 
 use crate::ast::Declaration;
 use crate::token::Token;
@@ -35,6 +36,11 @@ pub enum CompletionKind {
     EnumName,
     /// A field name inside a model or datasource.
     FieldName,
+    /// A `#[...]` attribute of a function or procedure.
+    FunctionAttribute,
+    /// A value an attribute or an argument takes, such as `Stable`, a role or
+    /// a schema.
+    Value,
 }
 
 /// A single completion suggestion.
@@ -124,6 +130,9 @@ pub fn completion_with_analysis(
     let provider: Option<String> = extract_provider_from_tokens(tokens);
     let provider = provider.as_deref();
 
+    if let Some(items) = function::routine_completions_at(tokens, offset, provider) {
+        return items;
+    }
     if let Some(items) = attribute_completions_at(tokens, offset, provider) {
         return items;
     }
@@ -140,7 +149,7 @@ pub fn completion_with_analysis(
                 type_body_completions(provider, &UserTypes::from_tokens(tokens))
             }
             DeclarationContext::Enum => Vec::new(),
-            DeclarationContext::Other => top_level_completions(),
+            DeclarationContext::Other => top_level_completions(provider),
         };
     };
 
@@ -158,7 +167,7 @@ pub fn completion_with_analysis(
             DeclarationContext::Model => model_body_completions(provider, &user_types),
             DeclarationContext::Type => type_body_completions(provider, &user_types),
             DeclarationContext::Enum => Vec::new(),
-            DeclarationContext::Other => top_level_completions(),
+            DeclarationContext::Other => top_level_completions(provider),
         },
 
         Some(Declaration::Datasource(_)) => datasource_field_completions(),
@@ -166,7 +175,7 @@ pub fn completion_with_analysis(
 
         Some(Declaration::Enum(_)) => Vec::new(),
 
-        Some(Declaration::Import(_)) => Vec::new(),
+        Some(Declaration::Import(_)) | Some(Declaration::Function(_)) => Vec::new(),
         Some(Declaration::Model(_)) => model_body_completions(provider, &user_types),
         Some(Declaration::Type(_)) => type_body_completions(provider, &user_types),
     }
@@ -319,8 +328,8 @@ fn push_references(
     );
 }
 
-fn top_level_completions() -> Vec<CompletionItem> {
-    vec![
+fn top_level_completions(provider: Option<&str>) -> Vec<CompletionItem> {
+    let mut items = vec![
         CompletionItem::new(
             "model",
             CompletionKind::Keyword,
@@ -357,7 +366,11 @@ fn top_level_completions() -> Vec<CompletionItem> {
             CompletionKind::Keyword,
             Some("Join another schema file to this one".to_string()),
         ),
-    ]
+    ];
+    if provider.is_none_or(|provider| provider == "postgresql") {
+        items.extend(function::routine_snippets());
+    }
+    items
 }
 
 fn scalar_type_completions(provider: Option<&str>) -> Vec<CompletionItem> {

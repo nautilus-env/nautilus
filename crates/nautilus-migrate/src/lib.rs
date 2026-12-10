@@ -21,6 +21,7 @@ mod enum_labels;
 mod error;
 mod executor;
 mod file_store;
+mod functions;
 mod lock;
 mod migration;
 mod mysql_keys;
@@ -50,6 +51,7 @@ pub use enum_labels::{
 pub use error::{MigrationError, Result};
 pub use executor::{MigrationExecutor, MigrationSession};
 pub use file_store::MigrationFileStore;
+pub use functions::{LiveFunction, LiveFunctionArg, ProbedSignature, RoutineRef, normalize_body};
 pub use inspector::SchemaInspector;
 pub use live::{
     LiveColumn, LiveCompositeField, LiveCompositeType, LiveExtension, LiveIndex, LiveSchema,

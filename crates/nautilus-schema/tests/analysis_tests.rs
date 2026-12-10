@@ -63,7 +63,7 @@ fn analyze_exposes_ir_models() {
 
 #[test]
 fn analyze_lex_error_populates_diagnostics() {
-    let src = "model User { id # Int @id }";
+    let src = "model User { id $ Int @id }";
     let r = analyze(src);
     assert!(!r.diagnostics.is_empty());
     assert_eq!(r.diagnostics[0].severity, Severity::Error);

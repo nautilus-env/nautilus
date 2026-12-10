@@ -1,6 +1,8 @@
 //! The outline of a schema file: its blocks and what each one declares.
 
-use crate::ast::{ConfigField, Declaration, FieldDecl, ModelAttribute, Schema};
+use crate::ast::{
+    ConfigField, Declaration, FieldDecl, FunctionDecl, ModelAttribute, RoutineKind, Schema,
+};
 use crate::formatter::format_expr;
 use crate::span::Span;
 
@@ -25,6 +27,12 @@ pub enum DocumentSymbolKind {
     Field,
     /// A variant of an enum.
     EnumVariant,
+    /// A `function` block.
+    Function,
+    /// A `procedure` block.
+    Procedure,
+    /// An argument of a function or procedure.
+    Argument,
 }
 
 /// One entry of the outline.
@@ -52,6 +60,7 @@ pub fn document_symbols(ast: &Schema) -> Vec<DocumentSymbol> {
         .iter()
         .filter_map(|decl| match decl {
             Declaration::Import(_) => None,
+            Declaration::Function(function) => Some(routine(function)),
             Declaration::Datasource(ds) => Some(DocumentSymbol {
                 name: ds.name.value.clone(),
                 detail: ds.provider().map(str::to_string),
@@ -112,6 +121,42 @@ pub fn document_symbols(ast: &Schema) -> Vec<DocumentSymbol> {
             }),
         })
         .collect()
+}
+
+/// A routine, its signature as the detail and its arguments as children.
+fn routine(function: &FunctionDecl) -> DocumentSymbol {
+    let types: Vec<String> = function
+        .params
+        .iter()
+        .map(|param| param.ty.to_string())
+        .collect();
+    let mut detail = format!("({})", types.join(", "));
+    if let Some(returns) = &function.returns {
+        detail.push(' ');
+        detail.push_str(&returns.to_string());
+    }
+    DocumentSymbol {
+        name: function.name.value.clone(),
+        detail: Some(detail),
+        kind: match function.kind {
+            RoutineKind::Function => DocumentSymbolKind::Function,
+            RoutineKind::Procedure => DocumentSymbolKind::Procedure,
+        },
+        span: function.span,
+        name_span: function.name.span,
+        children: function
+            .params
+            .iter()
+            .map(|param| DocumentSymbol {
+                name: param.name.value.clone(),
+                detail: Some(param.ty.to_string()),
+                kind: DocumentSymbolKind::Argument,
+                span: param.span,
+                name_span: param.name.span,
+                children: Vec::new(),
+            })
+            .collect(),
+    }
 }
 
 fn config_fields(fields: &[ConfigField]) -> Vec<DocumentSymbol> {

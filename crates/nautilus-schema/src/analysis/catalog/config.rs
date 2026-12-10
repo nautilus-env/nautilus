@@ -143,6 +143,18 @@ pub(in crate::analysis) const CONFIG_FIELDS: &[ConfigFieldDoc] = &[
         values: &[],
     },
     ConfigFieldDoc {
+        key: "manage_functions",
+        datasource_detail: Some("Drop PostgreSQL functions the schema does not declare"),
+        generator_detail: None,
+        documentation: &[
+            "**manage_functions**  \n",
+            "Optional PostgreSQL-only boolean.  \n\n",
+            "When `true`, the functions and procedures of the managed schemas are exactly the ones the schema declares: `db push` drops the others, asking for the same confirmation as a change that loses data (`--accept-data-loss`). Routines that belong to an extension are left alone.  \n\n",
+            "Default: `false`, which creates and updates the declared routines and leaves the rest.",
+        ],
+        values: &[],
+    },
+    ConfigFieldDoc {
         key: "schemas",
         datasource_detail: Some("PostgreSQL schemas this datasource spans"),
         generator_detail: None,

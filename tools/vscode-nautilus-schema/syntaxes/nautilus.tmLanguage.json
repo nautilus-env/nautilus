@@ -5,6 +5,8 @@
   "fileTypes": [".nautilus"],
   "patterns": [
     { "include": "#comments" },
+    { "include": "#routine-attributes" },
+    { "include": "#routine" },
     { "include": "#strings" },
     { "include": "#block-keywords" },
     { "include": "#config-keys" },
@@ -48,8 +50,9 @@
       ]
     },
     "strings": {
-      "comment": "The lexer reads both quote styles and ends a string at the end of its line",
+      "comment": "The lexer reads both quote styles and ends a string at the end of its line; a \"\"\" string spans lines",
       "patterns": [
+        { "include": "#string-triple" },
         { "include": "#string-double" },
         { "include": "#string-single" }
       ]
@@ -68,6 +71,220 @@
         {
           "name": "constant.character.escape.nautilus",
           "match": "\\\\."
+        }
+      ]
+    },
+    "string-triple": {
+      "comment": "A raw multi-line string: escapes are not processed",
+      "name": "string.quoted.triple.nautilus",
+      "begin": "\"\"\"",
+      "end": "\"\"\"",
+      "beginCaptures": {
+        "0": { "name": "punctuation.definition.string.begin.nautilus" }
+      },
+      "endCaptures": {
+        "0": { "name": "punctuation.definition.string.end.nautilus" }
+      }
+    },
+    "routine-attributes": {
+      "comment": "The attributes above a function or procedure: #[language(plpgsql)], #[volatility(Stable)], #[execute(to: [authenticated])]",
+      "begin": "(#)(\\[)",
+      "beginCaptures": {
+        "1": { "name": "punctuation.definition.attribute.nautilus" },
+        "2": { "name": "punctuation.definition.attribute.begin.nautilus" }
+      },
+      "end": "\\]",
+      "endCaptures": {
+        "0": { "name": "punctuation.definition.attribute.end.nautilus" }
+      },
+      "patterns": [
+        { "include": "#comments" },
+        {
+          "match": "\\b(language|volatility|security|strict|search_path|schema|execute)\\b",
+          "name": "entity.name.function.nautilus"
+        },
+        { "include": "#routine-attribute-arguments" }
+      ]
+    },
+    "routine-attribute-arguments": {
+      "begin": "\\(",
+      "beginCaptures": {
+        "0": { "name": "punctuation.definition.parameters.begin.nautilus" }
+      },
+      "end": "\\)",
+      "endCaptures": {
+        "0": { "name": "punctuation.definition.parameters.end.nautilus" }
+      },
+      "patterns": [
+        { "include": "#comments" },
+        { "include": "#strings" },
+        {
+          "comment": "The roles of #[execute(to: [...])]",
+          "begin": "\\[",
+          "beginCaptures": {
+            "0": { "name": "punctuation.definition.array.begin.nautilus" }
+          },
+          "end": "\\]",
+          "endCaptures": {
+            "0": { "name": "punctuation.definition.array.end.nautilus" }
+          },
+          "patterns": [
+            { "include": "#comments" },
+            { "include": "#strings" },
+            {
+              "match": "\\b[A-Za-z_][A-Za-z0-9_]*\\b",
+              "name": "variable.other.property.nautilus"
+            },
+            {
+              "match": ",",
+              "name": "punctuation.separator.comma.nautilus"
+            }
+          ]
+        },
+        {
+          "match": "\\b(to)\\s*(:)",
+          "captures": {
+            "1": { "name": "variable.parameter.nautilus" },
+            "2": { "name": "punctuation.separator.colon.nautilus" }
+          }
+        },
+        {
+          "comment": "A language, a volatility, a security mode or a schema of the search path",
+          "match": "\\b[A-Za-z_][A-Za-z0-9_]*\\b",
+          "name": "constant.language.nautilus"
+        },
+        {
+          "match": ",",
+          "name": "punctuation.separator.comma.nautilus"
+        }
+      ]
+    },
+    "routine": {
+      "name": "meta.routine.nautilus",
+      "comment": "A function or procedure: its signature, then its body as SQL. Not a field named function, whose type takes no parentheses unless it is a scalar",
+      "begin": "^\\s*(function|procedure)\\s+(?!(?:Decimal|Char|VarChar|Vector)\\b)([A-Za-z_][A-Za-z0-9_]*)(?=\\s*\\()",
+      "beginCaptures": {
+        "1": { "name": "keyword.control.nautilus" },
+        "2": { "name": "entity.name.function.nautilus" }
+      },
+      "end": "(?<=\\})",
+      "patterns": [
+        { "include": "#comments" },
+        { "include": "#routine-parameters" },
+        {
+          "match": "\\b(Trigger|Void)\\b",
+          "name": "support.type.primitive.nautilus"
+        },
+        { "include": "#scalar-types" },
+        { "include": "#routine-type-refs" },
+        { "include": "#modifiers" },
+        { "include": "#strings" },
+        { "include": "#routine-body" }
+      ]
+    },
+    "routine-parameters": {
+      "begin": "\\(",
+      "beginCaptures": {
+        "0": { "name": "punctuation.definition.parameters.begin.nautilus" }
+      },
+      "end": "\\)",
+      "endCaptures": {
+        "0": { "name": "punctuation.definition.parameters.end.nautilus" }
+      },
+      "patterns": [
+        { "include": "#comments" },
+        {
+          "comment": "dbgenerated(\"sql\") as a default",
+          "begin": "\\b(dbgenerated)\\s*(\\()",
+          "beginCaptures": {
+            "1": { "name": "support.function.nautilus" },
+            "2": { "name": "punctuation.definition.parameters.begin.nautilus" }
+          },
+          "end": "\\)",
+          "endCaptures": {
+            "0": { "name": "punctuation.definition.parameters.end.nautilus" }
+          },
+          "patterns": [
+            { "include": "#strings" }
+          ]
+        },
+        { "include": "#strings" },
+        {
+          "comment": "An argument name: the first word after ( or , or at the start of a line",
+          "match": "(?:(?<=\\(|,)|^)\\s*([A-Za-z_][A-Za-z0-9_]*)(?=\\s+[A-Za-z\"])",
+          "captures": {
+            "1": { "name": "variable.parameter.nautilus" }
+          }
+        },
+        { "include": "#scalar-types" },
+        { "include": "#routine-type-refs" },
+        { "include": "#boolean-literals" },
+        { "include": "#numeric-literals" },
+        { "include": "#modifiers" },
+        {
+          "match": "=",
+          "name": "keyword.operator.assignment.nautilus"
+        },
+        {
+          "match": ",",
+          "name": "punctuation.separator.comma.nautilus"
+        }
+      ]
+    },
+    "routine-type-refs": {
+      "comment": "An enum, a composite type, a model or a view in a signature, also right before the body",
+      "match": "\\b[A-Z][A-Za-z0-9_]*\\b",
+      "name": "constant.language.nautilus"
+    },
+    "routine-body": {
+      "name": "meta.routine.body.nautilus",
+      "comment": "The body of a routine, a string of SQL or of the routine's language",
+      "begin": "\\{",
+      "beginCaptures": {
+        "0": { "name": "punctuation.section.block.begin.nautilus" }
+      },
+      "end": "\\}",
+      "endCaptures": {
+        "0": { "name": "punctuation.section.block.end.nautilus" }
+      },
+      "patterns": [
+        { "include": "#comments" },
+        {
+          "contentName": "meta.embedded.block.sql",
+          "begin": "\"\"\"",
+          "end": "\"\"\"",
+          "beginCaptures": {
+            "0": { "name": "string.quoted.triple.nautilus punctuation.definition.string.begin.nautilus" }
+          },
+          "endCaptures": {
+            "0": { "name": "string.quoted.triple.nautilus punctuation.definition.string.end.nautilus" }
+          },
+          "patterns": [
+            { "include": "source.sql" },
+            {
+              "comment": "Kept for when no SQL grammar is installed: a rule that includes only a missing grammar is dropped",
+              "name": "comment.line.double-dash.sql",
+              "match": "--.*$"
+            }
+          ]
+        },
+        {
+          "contentName": "meta.embedded.block.sql",
+          "begin": "\"",
+          "end": "\"|$",
+          "beginCaptures": {
+            "0": { "name": "string.quoted.double.nautilus punctuation.definition.string.begin.nautilus" }
+          },
+          "endCaptures": {
+            "0": { "name": "string.quoted.double.nautilus punctuation.definition.string.end.nautilus" }
+          },
+          "patterns": [
+            {
+              "name": "constant.character.escape.nautilus",
+              "match": "\\\\."
+            },
+            { "include": "source.sql" }
+          ]
         }
       ]
     },
@@ -124,7 +341,7 @@
           }
         },
         {
-          "match": "^\\s+(provider|url|direct_url|extensions|preserve_extensions|schemas|output|interface|recursive_type_depth|package|group_id|artifact_id|mode)(?=\\s*=)",
+          "match": "^\\s+(provider|url|direct_url|extensions|preserve_extensions|schemas|roles|manage_functions|output|interface|recursive_type_depth|package|group_id|artifact_id|mode)(?=\\s*=)",
           "captures": {
             "1": { "name": "support.type.property-name.nautilus" }
           }

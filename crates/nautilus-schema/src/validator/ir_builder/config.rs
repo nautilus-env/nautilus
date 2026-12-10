@@ -11,9 +11,10 @@ impl SchemaValidator<'_> {
         let url = Self::datasource_url_value(datasource)?;
         let direct_url = Self::datasource_direct_url_value(datasource)?;
         let extensions = Self::datasource_extensions_value(datasource);
-        let preserve_extensions = Self::datasource_preserve_extensions_value(datasource)?;
+        let preserve_extensions = Self::datasource_bool_value(datasource, "preserve_extensions")?;
         let schemas = Self::datasource_schemas_value(datasource);
         let roles = Self::datasource_roles_value(datasource);
+        let manage_functions = Self::datasource_bool_value(datasource, "manage_functions")?;
 
         Ok(DatasourceIr {
             name: datasource.name.value.clone(),
@@ -24,6 +25,7 @@ impl SchemaValidator<'_> {
             schemas,
             preserve_extensions,
             roles,
+            manage_functions,
             span: datasource.span,
         })
     }

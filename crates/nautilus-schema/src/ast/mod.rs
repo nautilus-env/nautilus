@@ -17,6 +17,7 @@
 mod attributes;
 mod config;
 mod expr;
+mod function;
 mod grant;
 mod model;
 mod policy;
@@ -31,6 +32,10 @@ pub use attributes::{
 };
 pub use config::{ConfigField, DatasourceDecl, GeneratorDecl, ImportDecl};
 pub use expr::{Expr, Ident, Literal};
+pub use function::{
+    FunctionAttribute, FunctionDecl, FunctionParam, RoutineKind, Security, SignatureType,
+    Volatility,
+};
 pub use grant::{GrantAttribute, GrantPrivilege, Privilege};
 pub use model::{EnumDecl, EnumVariant, FieldDecl, FieldModifier, ModelDecl, TypeDecl};
 pub use policy::{PolicyAttribute, PolicyCommand, PolicyExpr, PolicyKind};
@@ -85,6 +90,14 @@ impl Schema {
         })
     }
 
+    /// Finds all `function` and `procedure` declarations in the schema.
+    pub fn functions(&self) -> impl Iterator<Item = &FunctionDecl> {
+        self.declarations.iter().filter_map(|d| match d {
+            Declaration::Function(f) => Some(f),
+            _ => None,
+        })
+    }
+
     /// Finds all import statements in the schema.
     pub fn imports(&self) -> impl Iterator<Item = &ImportDecl> {
         self.declarations.iter().filter_map(|d| match d {
@@ -125,6 +138,8 @@ pub enum Declaration {
     Enum(EnumDecl),
     /// A composite type block.
     Type(TypeDecl),
+    /// A `function` or `procedure` block.
+    Function(FunctionDecl),
 }
 
 impl Declaration {
@@ -137,6 +152,7 @@ impl Declaration {
             Declaration::Model(m) => m.span,
             Declaration::Enum(e) => e.span,
             Declaration::Type(t) => t.span,
+            Declaration::Function(f) => f.span,
         }
     }
 
@@ -149,6 +165,7 @@ impl Declaration {
             Declaration::Model(m) => &m.name.value,
             Declaration::Enum(e) => &e.name.value,
             Declaration::Type(t) => &t.name.value,
+            Declaration::Function(f) => &f.name.value,
         }
     }
 }

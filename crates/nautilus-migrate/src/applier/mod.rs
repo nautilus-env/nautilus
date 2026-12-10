@@ -245,7 +245,55 @@ impl<'a> DiffApplier<'a> {
             Change::DropExtension { name } => {
                 self.sql_for_user_type(|this| Ok(vec![this.ddl.generate_drop_extension(name)]))
             }
+
+            Change::FunctionCreated { function } => Ok(self.sql_create_routine(function, &[])),
+            Change::FunctionReplaced {
+                to,
+                recreate: false,
+                ..
+            } => Ok(vec![crate::functions::create_sql(to, true)]),
+            Change::FunctionReplaced {
+                from,
+                to,
+                recreate: true,
+            } => {
+                let mut statements = vec![crate::functions::drop_sql(
+                    &crate::functions::RoutineRef::live(from),
+                )];
+                statements.extend(self.sql_create_routine(to, &from.executors));
+                Ok(statements)
+            }
+            Change::FunctionDropped { function, .. } => Ok(vec![crate::functions::drop_sql(
+                &crate::functions::RoutineRef::live(function),
+            )]),
+            Change::FunctionPrivilegesChanged { routine, from, to } => {
+                Ok(crate::functions::execute_privileges_sql(routine, from, to))
+            }
         }
+    }
+
+    /// `CREATE` for `function` and the privileges it starts with: `EXECUTE`
+    /// for its `#[execute]` roles, and for the roles in `restore` the
+    /// datasource does not manage.
+    fn sql_create_routine(
+        &self,
+        function: &nautilus_schema::ir::FunctionIr,
+        restore: &[String],
+    ) -> Vec<String> {
+        let managed = self
+            .schema
+            .datasource
+            .as_ref()
+            .map(|datasource| datasource.roles.as_slice())
+            .unwrap_or_default();
+        let mut statements = vec![crate::functions::create_sql(function, false)];
+        statements.extend(crate::functions::creation_privileges_sql(
+            &crate::functions::RoutineRef::declared(function),
+            managed,
+            &function.execute,
+            restore,
+        ));
+        statements
     }
 
     /// Run `build` only when the provider supports user-defined types and

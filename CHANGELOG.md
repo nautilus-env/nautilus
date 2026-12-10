@@ -145,6 +145,50 @@
   `SequencePrivileges`, `RolePrivileges`, `PgPrivilege`), and
   `SchemaInspector` a new method, `with_roles`.
 
+- **Functions and procedures.** On PostgreSQL, a `function` or `procedure`
+  block declares a routine. Its attributes go above it: `#[language(sql)]`
+  (required), `#[volatility(Stable)]`, `#[security(Definer)]`, `#[strict]`,
+  `#[search_path("")]`, `#[schema("app")]` and `#[execute(to: [roles])]`. Its
+  signature uses the field types: `Post[]` as a return type is `SETOF`, and
+  `Trigger` and `Void` are return types. A default is a literal or
+  `dbgenerated(...)`, and any other type is written as a SQL string. The body
+  is the string inside the braces, usually a new `"""` string: raw, multi-line,
+  with its shared indentation removed. `db push` and `migrate` create the
+  routines with `PUBLIC` losing `EXECUTE`, and give it to the `#[execute]`
+  roles. A changed body, default or attribute is applied with
+  `CREATE OR REPLACE`. A new kind, return type or argument name, or a removed
+  default, is applied by dropping and creating the routine again, and the grants
+  of roles outside `roles` are restored. A declared name owns every overload in
+  its schema, and the undeclared overloads are dropped. With
+  `manage_functions = true` in the datasource, any other routine outside an
+  extension is dropped, which asks for confirmation (`--accept-data-loss`), as
+  revoking `EXECUTE` does. Signatures are compared as PostgreSQL spells them:
+  each one is created once as a temporary routine inside a transaction that is
+  rolled back. Bodies are compared without their layout. A routine that a
+  default, check, index predicate or policy calls is created before the tables,
+  and one that uses a row type after them. Down migrations restore the previous
+  definition and grants. `db pull` writes the routines, or a comment with the
+  reason for one the language cannot declare (OUT or VARIADIC arguments, a
+  SQL-standard body, other settings), and keeps `manage_functions`. `db reset`
+  drops them. MySQL and SQLite reject routines. The language server completes
+  attributes, their values, types and the datasource's roles and schemas, and
+  shows hovers and outline entries for routines, arguments and attributes.
+
+  For crates that read the schema: `nautilus_schema::ast::Declaration` has a
+  new variant, `Function` (`FunctionDecl`, `FunctionAttribute`,
+  `FunctionParam`, `SignatureType`, `RoutineKind`, `Volatility`, `Security`),
+  `TokenKind` a new variant, `Hash`, and `nautilus_schema::ir::SchemaIr` a new
+  field, `functions` (`FunctionIr`, `FunctionArgIr`, `FunctionTypeIr`).
+  `DatasourceIr` has a new field, `manage_functions`. `schema_string_literal`
+  and `multiline_string_literal` are new. `CompletionKind` has two new
+  variants, `FunctionAttribute` and `Value`, and `DocumentSymbolKind` three,
+  `Function`, `Procedure` and `Argument`. In `nautilus-migrate`, `Change` has
+  four new variants: `FunctionCreated`, `FunctionReplaced`, `FunctionDropped`
+  and `FunctionPrivilegesChanged`. `LiveSchema` has three new fields:
+  `functions` (`LiveFunction`, `LiveFunctionArg`), `function_signatures`
+  (`ProbedSignature`) and `manage_functions`. `RoutineRef` and
+  `normalize_body` are new, and so is `SchemaInspector::with_target_functions`.
+
 ### Changed
 
 - On MySQL, an index replaced by one with the same name (new direction,

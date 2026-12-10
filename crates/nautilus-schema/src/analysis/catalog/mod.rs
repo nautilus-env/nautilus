@@ -13,6 +13,7 @@
 
 mod attributes;
 mod config;
+mod functions;
 mod types;
 
 pub(super) use attributes::{
@@ -20,4 +21,9 @@ pub(super) use attributes::{
     type_attribute_map,
 };
 pub(super) use config::{CONFIG_FIELDS, ConfigBlock, config_field};
+pub(super) use functions::{
+    BUILTIN_LANGUAGES, FUNCTION_ATTRIBUTES, SECURITY_VALUES, SPECIAL_RETURN_TYPES,
+    VOLATILITY_VALUES, ValueDoc, function_attribute, function_attribute_value, routine_keyword_doc,
+    special_return_type,
+};
 pub(super) use types::{SCALAR_TYPES, scalar_doc};

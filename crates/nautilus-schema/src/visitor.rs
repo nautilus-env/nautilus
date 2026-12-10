@@ -98,6 +98,11 @@ pub trait Visitor: Sized {
     fn visit_type_decl(&mut self, type_decl: &TypeDecl) -> Result<()> {
         walk_type_decl(self, type_decl)
     }
+
+    /// Visit a `function` or `procedure` declaration.
+    fn visit_function(&mut self, _function: &FunctionDecl) -> Result<()> {
+        Ok(())
+    }
 }
 
 /// Walk through a schema, visiting all declarations.
@@ -117,6 +122,7 @@ pub fn walk_declaration<V: Visitor>(visitor: &mut V, decl: &Declaration) -> Resu
         Declaration::Model(model) => visitor.visit_model(model),
         Declaration::Enum(enum_decl) => visitor.visit_enum(enum_decl),
         Declaration::Type(type_decl) => visitor.visit_type_decl(type_decl),
+        Declaration::Function(function) => visitor.visit_function(function),
     }
 }
 

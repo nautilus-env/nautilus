@@ -48,13 +48,15 @@ impl DdlGenerator {
     ///
     /// PostgreSQL uses CASCADE; MySQL disables foreign-key checks around the
     /// drops. SQLite defers checks until commit because `PRAGMA foreign_keys`
-    /// cannot change enforcement inside the transaction. Managed enum/composite
-    /// types are dropped after the tables.
+    /// cannot change enforcement inside the transaction. The inspected
+    /// PostgreSQL functions and procedures and the managed enum/composite types
+    /// are dropped after the tables.
     pub fn generate_drop_live_tables(&self, live: &crate::live::LiveSchema) -> Vec<String> {
         let mut statements: Vec<String> = Vec::new();
         let strategy = ProviderStrategy::new(self.provider);
 
         if live.tables.is_empty()
+            && live.functions.is_empty()
             && (!strategy.supports_user_defined_types()
                 || (live.enums.is_empty() && live.composite_types.is_empty()))
         {
@@ -82,6 +84,17 @@ impl DdlGenerator {
                 for name in &names {
                     statements.push(strategy.drop_table_sql(name, false));
                 }
+            }
+        }
+
+        if self.provider == DatabaseProvider::Postgres {
+            for function in &live.functions {
+                let routine = crate::functions::RoutineRef::live(function);
+                statements.push(format!(
+                    "DROP {} IF EXISTS {} CASCADE",
+                    routine.kind.sql_keyword(),
+                    routine.sql()
+                ));
             }
         }
 

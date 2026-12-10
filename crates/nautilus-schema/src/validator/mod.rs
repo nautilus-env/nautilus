@@ -8,6 +8,7 @@ mod declarations;
 mod defaults;
 mod external;
 mod fields;
+mod functions;
 mod grant;
 mod index;
 mod ir_builder;
@@ -33,6 +34,7 @@ const KNOWN_DATASOURCE_FIELDS: &[&str] = &[
     "preserve_extensions",
     "schemas",
     "roles",
+    "manage_functions",
 ];
 
 /// Curated whitelist of PostgreSQL extensions that Nautilus knows about.
@@ -150,6 +152,7 @@ impl<'a> SchemaValidator<'a> {
         self.validate_row_level_security();
         self.validate_policies();
         self.validate_grants();
+        self.validate_functions();
         self.validate_relations();
         self.validate_back_relations();
         self.validate_defaults();

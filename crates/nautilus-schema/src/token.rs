@@ -83,6 +83,8 @@ pub enum TokenKind {
     Bang,
     /// `.` symbol (for method calls).
     Dot,
+    /// `#` symbol (opens a function attribute, `#[...]`).
+    Hash,
 
     /// `*` operator.
     Star,
@@ -178,6 +180,7 @@ impl fmt::Display for TokenKind {
             TokenKind::Question => write!(f, "?"),
             TokenKind::Bang => write!(f, "!"),
             TokenKind::Dot => write!(f, "."),
+            TokenKind::Hash => write!(f, "#"),
             TokenKind::Star => write!(f, "*"),
             TokenKind::Plus => write!(f, "+"),
             TokenKind::Minus => write!(f, "-"),

@@ -2,6 +2,7 @@
 
 mod mysql;
 mod postgres;
+mod postgres_functions;
 mod postgres_indexes;
 mod postgres_privileges;
 mod sqlite;
@@ -25,6 +26,7 @@ pub struct SchemaInspector {
     schemas: Vec<String>,
     target_enums: HashSet<String>,
     target_policies: Vec<(TableName, Vec<String>)>,
+    target_functions: Vec<nautilus_schema::ir::FunctionIr>,
     roles: Vec<String>,
 }
 
@@ -37,6 +39,7 @@ impl SchemaInspector {
             schemas: Vec::new(),
             target_enums: HashSet::new(),
             target_policies: Vec::new(),
+            target_functions: Vec::new(),
             roles: Vec::new(),
         }
     }
@@ -83,6 +86,17 @@ impl SchemaInspector {
             self.target_policies
                 .push((crate::live::model_table(model), expressions));
         }
+        self
+    }
+
+    /// The functions and procedures a target schema declares, so that
+    /// PostgreSQL spells their signatures into
+    /// [`LiveSchema::function_signatures`]: the form the diff compares with the
+    /// live routines.
+    #[must_use]
+    pub fn with_target_functions(mut self, target: &SchemaIr) -> Self {
+        self.target_functions
+            .extend(target.functions.iter().cloned());
         self
     }
 

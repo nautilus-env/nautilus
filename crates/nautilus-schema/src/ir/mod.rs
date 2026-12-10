@@ -5,6 +5,7 @@
 //! and both logical and physical names are stored explicitly.
 mod config;
 mod defaults;
+mod function;
 mod grant;
 pub mod index;
 mod model;
@@ -20,6 +21,7 @@ pub use config::{
     DatasourceIr, GeneratorIr, InterfaceKind, JavaGenerationMode, PostgresExtensionIr,
 };
 pub use defaults::{DefaultValue, FunctionCall, IdGenerator};
+pub use function::{FunctionArgIr, FunctionIr, FunctionTypeIr, RoutineKind, Security, Volatility};
 pub use grant::{GrantIr, Privilege};
 pub use index::{
     ALL_INDEX_TYPE_NAMES, BasicIndexType, IndexColumnOrder, IndexIr, IndexKind, IndexTypeTag,
@@ -50,6 +52,8 @@ pub struct SchemaIr {
     pub enums: HashMap<String, EnumIr>,
     /// All composite types in the schema, indexed by logical name.
     pub composite_types: HashMap<String, CompositeTypeIr>,
+    /// The `function` and `procedure` blocks, in declaration order.
+    pub functions: Vec<FunctionIr>,
 }
 
 impl SchemaIr {
@@ -61,6 +65,7 @@ impl SchemaIr {
             models: HashMap::new(),
             enums: HashMap::new(),
             composite_types: HashMap::new(),
+            functions: Vec::new(),
         }
     }
 
@@ -103,6 +108,7 @@ impl SchemaIr {
                 .collect(),
             enums: self.enums.clone(),
             composite_types: self.composite_types.clone(),
+            functions: self.functions.clone(),
         }
     }
 
@@ -126,6 +132,7 @@ impl SchemaIr {
                 .collect(),
             enums: self.enums.clone(),
             composite_types: self.composite_types.clone(),
+            functions: self.functions.clone(),
         }
     }
 

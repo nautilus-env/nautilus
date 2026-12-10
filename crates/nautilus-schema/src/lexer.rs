@@ -23,6 +23,76 @@ pub(crate) fn quote_schema_string(value: &str, quote: char) -> String {
     result
 }
 
+/// The value of a `"""` string, given the text between the line after its
+/// opening quotes and its closing quotes.
+///
+/// Line breaks become `\n`, trailing whitespace goes, and the indentation the
+/// non-blank lines share is removed. When the closing quotes stand on their
+/// own line, that line and the line break before it are not part of the value.
+fn multiline_string_value(raw: &str) -> String {
+    let normalized = raw.replace("\r\n", "\n");
+    let mut lines: Vec<&str> = normalized.split('\n').collect();
+    let closing = lines.pop().unwrap_or_default();
+    let closing_on_own_line = closing.trim().is_empty();
+    if !closing_on_own_line {
+        lines.push(closing);
+    }
+    let indentation = |line: &str| line.len() - line.trim_start_matches([' ', '\t']).len();
+    let shared = lines
+        .iter()
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| indentation(line))
+        .min()
+        .unwrap_or(0);
+    lines
+        .iter()
+        .map(|line| {
+            let line = line.trim_end_matches([' ', '\t']);
+            if line.is_empty() {
+                ""
+            } else {
+                &line[shared.min(indentation(line))..]
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// `value` as a `"""` string whose lines start with `indent`, or `None` when a
+/// `"""` string cannot hold it: it contains `"""` or a carriage return, or a
+/// line ends in whitespace.
+pub fn multiline_string_literal(value: &str, indent: &str) -> Option<String> {
+    if value.contains("\"\"\"")
+        || value.contains('\r')
+        || value.split('\n').any(|line| line.ends_with([' ', '\t']))
+    {
+        return None;
+    }
+    let mut out = String::from("\"\"\"\n");
+    for line in value.split('\n') {
+        if !line.is_empty() {
+            out.push_str(indent);
+            out.push_str(line);
+        }
+        out.push('\n');
+    }
+    out.push_str(indent);
+    out.push_str("\"\"\"");
+    Some(out)
+}
+
+/// `value` as schema source: a `"""` string when it spans several lines and
+/// one can hold it, a quoted string otherwise. The lines of a `"""` string
+/// start with `indent`.
+pub fn schema_string_literal(value: &str, indent: &str) -> String {
+    if value.contains('\n')
+        && let Some(literal) = multiline_string_literal(value, indent)
+    {
+        return literal;
+    }
+    quote_schema_string(value, '"')
+}
+
 /// Lexer for tokenizing schema source code.
 pub struct Lexer<'a> {
     /// Source text being lexed.
@@ -84,6 +154,10 @@ impl<'a> Lexer<'a> {
                 self.advance();
             }
             return Ok(Token::new(TokenKind::Newline, Span::new(start, self.pos)));
+        }
+
+        if ch == '"' && self.peek_n(1) == Some('"') && self.peek_n(2) == Some('"') {
+            return self.lex_multiline_string(start);
         }
 
         if ch == '"' || ch == '\'' {
@@ -160,6 +234,10 @@ impl<'a> Lexer<'a> {
             '.' => {
                 self.advance();
                 TokenKind::Dot
+            }
+            '#' => {
+                self.advance();
+                TokenKind::Hash
             }
             '*' => {
                 self.advance();
@@ -282,6 +360,57 @@ impl<'a> Lexer<'a> {
             }
         }
 
+        Ok(Token::new(
+            TokenKind::String(value),
+            Span::new(start, self.pos),
+        ))
+    }
+
+    /// Lex a `"""` string: raw text, escapes included, that starts on the line
+    /// after the opening quotes and runs to the closing ones.
+    fn lex_multiline_string(&mut self, start: usize) -> Result<Token> {
+        for _ in 0..3 {
+            self.advance();
+        }
+        while matches!(self.peek(), Some(' ' | '\t')) {
+            self.advance();
+        }
+        match self.peek() {
+            Some('\n') => {
+                self.advance();
+            }
+            Some('\r') => {
+                self.advance();
+                if self.peek() == Some('\n') {
+                    self.advance();
+                }
+            }
+            None => {
+                return Err(SchemaError::UnterminatedString(Span::new(start, self.pos)));
+            }
+            Some(_) => {
+                return Err(SchemaError::Lexer(
+                    "A \"\"\" string starts on the line after its opening quotes".to_string(),
+                    Span::new(start, start + 3),
+                ));
+            }
+        }
+        let content_start = self.pos;
+        loop {
+            match self.peek() {
+                None => {
+                    return Err(SchemaError::UnterminatedString(Span::new(start, self.pos)));
+                }
+                Some('"') if self.peek_n(1) == Some('"') && self.peek_n(2) == Some('"') => break,
+                Some(_) => {
+                    self.advance();
+                }
+            }
+        }
+        let value = multiline_string_value(&self.source[content_start..self.pos]);
+        for _ in 0..3 {
+            self.advance();
+        }
         Ok(Token::new(
             TokenKind::String(value),
             Span::new(start, self.pos),
@@ -620,10 +749,10 @@ mod tests {
 
     #[test]
     fn test_unexpected_character() {
-        let result = tokenize("model #");
+        let result = tokenize("model $");
         assert!(result.is_err());
         match result.unwrap_err() {
-            SchemaError::UnexpectedCharacter('#', _) => {}
+            SchemaError::UnexpectedCharacter('$', _) => {}
             _ => panic!("Expected UnexpectedCharacter error"),
         }
     }

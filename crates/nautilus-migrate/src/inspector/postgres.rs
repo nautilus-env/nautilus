@@ -234,6 +234,12 @@ impl SchemaInspector {
                 live.views.insert(view.name.clone(), view);
             }
             load_policies(&pool, schema_name, qualifier, &mut live).await?;
+            super::postgres_functions::load_functions(&pool, schema_name, qualifier, &mut live)
+                .await?;
+        }
+        if !self.target_functions.is_empty() {
+            super::postgres_functions::probe_signatures(&pool, &self.target_functions, &mut live)
+                .await;
         }
 
         for (table, expressions) in &self.target_policies {

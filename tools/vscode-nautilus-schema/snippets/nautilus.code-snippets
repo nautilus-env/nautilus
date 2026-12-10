@@ -360,6 +360,82 @@
     ],
     "description": "PostgreSQL privileges on this table for roles of the datasource's roles"
   },
+  "Function block": {
+    "prefix": "function",
+    "scope": "nautilus",
+    "body": [
+      "#[language(${1|plpgsql,sql|})]",
+      "function ${2:name}($3) ${4:Int} {",
+      "  \"\"\"",
+      "  $0",
+      "  \"\"\"",
+      "}"
+    ],
+    "description": "A PostgreSQL function, its body a string of SQL or PL/pgSQL"
+  },
+  "Trigger function block": {
+    "prefix": "function-trigger",
+    "scope": "nautilus",
+    "body": [
+      "#[language(plpgsql)]",
+      "function ${1:name}() Trigger {",
+      "  \"\"\"",
+      "  BEGIN",
+      "    $0",
+      "    RETURN NEW;",
+      "  END;",
+      "  \"\"\"",
+      "}"
+    ],
+    "description": "A PostgreSQL trigger function in PL/pgSQL"
+  },
+  "Procedure block": {
+    "prefix": "procedure",
+    "scope": "nautilus",
+    "body": [
+      "#[language(plpgsql)]",
+      "procedure ${1:name}($2) {",
+      "  \"\"\"",
+      "  BEGIN",
+      "    $0",
+      "  END;",
+      "  \"\"\"",
+      "}"
+    ],
+    "description": "A PostgreSQL procedure, called with CALL"
+  },
+  "#[volatility] attribute": {
+    "prefix": "#[volatility",
+    "scope": "nautilus",
+    "body": [
+      "#[volatility(${1|Stable,Immutable,Volatile|})]"
+    ],
+    "description": "How a function's result may change: Volatile (default), Stable within a statement, Immutable for the same arguments"
+  },
+  "#[security] attribute": {
+    "prefix": "#[security",
+    "scope": "nautilus",
+    "body": [
+      "#[security(${1|Definer,Invoker|})]"
+    ],
+    "description": "Whose privileges the routine runs with; pair Definer with #[search_path(\"\")]"
+  },
+  "#[search_path] attribute": {
+    "prefix": "#[search_path",
+    "scope": "nautilus",
+    "body": [
+      "#[search_path(${1:\"\"})]"
+    ],
+    "description": "The search_path the routine runs with; \"\" is the empty path"
+  },
+  "#[execute] attribute": {
+    "prefix": "#[execute",
+    "scope": "nautilus",
+    "body": [
+      "#[execute(to: [${1:authenticated}])]"
+    ],
+    "description": "The roles of the datasource's roles that may call the routine"
+  },
   "@@schema attribute": {
     "prefix": "@@schema",
     "scope": "nautilus",

@@ -50,6 +50,9 @@ pub fn hover_with_analysis(
 
         match decl {
             Declaration::Import(_) => {}
+            Declaration::Function(function) => {
+                return super::routine_hover::routine_hover(ast, function, &result.tokens, offset);
+            }
             Declaration::Model(model) => {
                 for field in &model.fields {
                     if span_contains(field.span, offset) {

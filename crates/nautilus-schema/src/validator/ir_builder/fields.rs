@@ -232,46 +232,10 @@ impl SchemaValidator<'_> {
         &self,
         field: &FieldDecl,
     ) -> Result<ResolvedFieldType> {
+        if let Some(scalar) = scalar_type_of(&field.field_type) {
+            return Ok(ResolvedFieldType::Scalar(scalar));
+        }
         match &field.field_type {
-            FieldType::String => Ok(ResolvedFieldType::Scalar(ScalarType::String)),
-            FieldType::Boolean => Ok(ResolvedFieldType::Scalar(ScalarType::Boolean)),
-            FieldType::Int => Ok(ResolvedFieldType::Scalar(ScalarType::Int)),
-            FieldType::BigInt => Ok(ResolvedFieldType::Scalar(ScalarType::BigInt)),
-            FieldType::SmallInt => Ok(ResolvedFieldType::Scalar(ScalarType::SmallInt)),
-            FieldType::Float => Ok(ResolvedFieldType::Scalar(ScalarType::Float)),
-            FieldType::Float4 => Ok(ResolvedFieldType::Scalar(ScalarType::Float4)),
-            FieldType::Decimal { precision, scale } => {
-                Ok(ResolvedFieldType::Scalar(ScalarType::Decimal {
-                    precision: *precision,
-                    scale: *scale,
-                }))
-            }
-            FieldType::DateTime => Ok(ResolvedFieldType::Scalar(ScalarType::DateTime)),
-            FieldType::DateTimeTz => Ok(ResolvedFieldType::Scalar(ScalarType::DateTimeTz)),
-            FieldType::Date => Ok(ResolvedFieldType::Scalar(ScalarType::Date)),
-            FieldType::Time => Ok(ResolvedFieldType::Scalar(ScalarType::Time)),
-            FieldType::Interval => Ok(ResolvedFieldType::Scalar(ScalarType::Interval)),
-            FieldType::Bytes => Ok(ResolvedFieldType::Scalar(ScalarType::Bytes)),
-            FieldType::Json => Ok(ResolvedFieldType::Scalar(ScalarType::Json)),
-            FieldType::Uuid => Ok(ResolvedFieldType::Scalar(ScalarType::Uuid)),
-            FieldType::Citext => Ok(ResolvedFieldType::Scalar(ScalarType::Citext)),
-            FieldType::Hstore => Ok(ResolvedFieldType::Scalar(ScalarType::Hstore)),
-            FieldType::Ltree => Ok(ResolvedFieldType::Scalar(ScalarType::Ltree)),
-            FieldType::Geometry => Ok(ResolvedFieldType::Scalar(ScalarType::Geometry)),
-            FieldType::Geography => Ok(ResolvedFieldType::Scalar(ScalarType::Geography)),
-            FieldType::Vector { dimension } => Ok(ResolvedFieldType::Scalar(ScalarType::Vector {
-                dimension: *dimension,
-            })),
-            FieldType::Jsonb => Ok(ResolvedFieldType::Scalar(ScalarType::Jsonb)),
-            FieldType::Xml => Ok(ResolvedFieldType::Scalar(ScalarType::Xml)),
-            FieldType::Inet => Ok(ResolvedFieldType::Scalar(ScalarType::Inet)),
-            FieldType::Cidr => Ok(ResolvedFieldType::Scalar(ScalarType::Cidr)),
-            FieldType::Char { length } => Ok(ResolvedFieldType::Scalar(ScalarType::Char {
-                length: *length,
-            })),
-            FieldType::VarChar { length } => Ok(ResolvedFieldType::Scalar(ScalarType::VarChar {
-                length: *length,
-            })),
             FieldType::UserType(type_name) => {
                 if let Some(decl) = self
                     .schema
@@ -345,6 +309,7 @@ impl SchemaValidator<'_> {
                     field.span,
                 ))
             }
+            _ => unreachable!("every other field type is a scalar"),
         }
     }
 
@@ -390,4 +355,44 @@ impl SchemaValidator<'_> {
             )),
         }
     }
+}
+
+/// The scalar a field type names, `None` for a reference to a declaration.
+pub(in crate::validator) fn scalar_type_of(field_type: &FieldType) -> Option<ScalarType> {
+    Some(match field_type {
+        FieldType::String => ScalarType::String,
+        FieldType::Boolean => ScalarType::Boolean,
+        FieldType::Int => ScalarType::Int,
+        FieldType::BigInt => ScalarType::BigInt,
+        FieldType::SmallInt => ScalarType::SmallInt,
+        FieldType::Float => ScalarType::Float,
+        FieldType::Float4 => ScalarType::Float4,
+        FieldType::Decimal { precision, scale } => ScalarType::Decimal {
+            precision: *precision,
+            scale: *scale,
+        },
+        FieldType::DateTime => ScalarType::DateTime,
+        FieldType::DateTimeTz => ScalarType::DateTimeTz,
+        FieldType::Date => ScalarType::Date,
+        FieldType::Time => ScalarType::Time,
+        FieldType::Interval => ScalarType::Interval,
+        FieldType::Bytes => ScalarType::Bytes,
+        FieldType::Json => ScalarType::Json,
+        FieldType::Uuid => ScalarType::Uuid,
+        FieldType::Citext => ScalarType::Citext,
+        FieldType::Hstore => ScalarType::Hstore,
+        FieldType::Ltree => ScalarType::Ltree,
+        FieldType::Geometry => ScalarType::Geometry,
+        FieldType::Geography => ScalarType::Geography,
+        FieldType::Vector { dimension } => ScalarType::Vector {
+            dimension: *dimension,
+        },
+        FieldType::Jsonb => ScalarType::Jsonb,
+        FieldType::Xml => ScalarType::Xml,
+        FieldType::Inet => ScalarType::Inet,
+        FieldType::Cidr => ScalarType::Cidr,
+        FieldType::Char { length } => ScalarType::Char { length: *length },
+        FieldType::VarChar { length } => ScalarType::VarChar { length: *length },
+        FieldType::UserType(_) => return None,
+    })
 }

@@ -164,6 +164,9 @@ impl<'a> Parser<'a> {
     }
 
     /// Recovers to the next declaration (for error recovery).
+    ///
+    /// A routine starts with `#[` or with `function` / `procedure`, which are
+    /// keywords only at the start of a line, before a name and `(`.
     pub(super) fn recover_to_next_declaration(&mut self) {
         while !self.is_at_end() {
             match self.peek_kind() {
@@ -174,10 +177,33 @@ impl<'a> Parser<'a> {
                 | Some(TokenKind::View)
                 | Some(TokenKind::Enum)
                 | Some(TokenKind::Type) => break,
+                Some(TokenKind::Hash)
+                    if self.at_line_start()
+                        && self.peek_kind_at(1) == Some(TokenKind::LBracket) =>
+                {
+                    break;
+                }
+                Some(ref kind)
+                    if super::functions::routine_keyword(kind).is_some()
+                        && self.at_line_start()
+                        && matches!(self.peek_kind_at(1), Some(TokenKind::Ident(_)))
+                        && self.peek_kind_at(2) == Some(TokenKind::LParen) =>
+                {
+                    break;
+                }
                 _ => {
                     self.advance();
                 }
             }
         }
+    }
+
+    /// Whether the current token is the first of its line.
+    fn at_line_start(&self) -> bool {
+        self.pos == 0
+            || matches!(
+                self.tokens.get(self.pos - 1).map(|t| &t.kind),
+                Some(TokenKind::Newline)
+            )
     }
 }

@@ -24,6 +24,7 @@ pub mod hover;
 pub mod outline;
 pub mod references;
 pub mod rename;
+mod routine_hover;
 pub mod semantic_tokens;
 
 pub use completion::{CompletionItem, CompletionKind, completion, completion_with_analysis};
