@@ -77,7 +77,8 @@ impl SchemaValidator<'_> {
             }
             (None, false) => self.errors.push_back(SchemaError::Validation(
                 format!(
-                    "{} '{}' must declare @@schema(\"...\") because the datasource lists                      multiple schemas ({})",
+                    "{} '{}' must declare @@schema(\"...\") because the datasource lists \
+                     multiple schemas ({})",
                     model.keyword(),
                     model.name.value,
                     declared.join(", ")
@@ -323,7 +324,7 @@ impl SchemaValidator<'_> {
                     model_span: model.span,
                 };
 
-                let (_kind, diagnostics) = super::index::build_index_kind(
+                let (kind, diagnostics) = super::index::build_index_kind(
                     &args,
                     provider,
                     indexed_field_type,
@@ -340,6 +341,8 @@ impl SchemaValidator<'_> {
                 index_names.push(super::index::IndexNameKey {
                     fields,
                     orders,
+                    kind,
+                    predicate: predicate.as_ref(),
                     has_map: map.is_some(),
                     span: *span,
                 });

@@ -204,6 +204,48 @@ fn indexes_differing_only_in_order_need_a_map() {
 }
 
 #[test]
+fn indexes_on_the_same_fields_that_differ_in_anything_need_a_map() {
+    let model = |indexes: &str| {
+        format!("model T {{\n  id Int @id\n  a  Int\n  b  Int\n  ok Boolean\n{indexes}}}\n")
+    };
+    for provider in ["postgresql", "mysql", "sqlite"] {
+        let reordered = with_provider(provider, &model("  @@index([a, b])\n  @@index([b, a])\n"));
+        let error = error_of(&reordered);
+        assert!(
+            error.contains("Two @@index in model 'T' cover the same fields"),
+            "{provider}: {error}"
+        );
+
+        let named = with_provider(
+            provider,
+            &model("  @@index([a, b])\n  @@index([b, a], map: \"t_b_a\")\n"),
+        );
+        validate_schema_source(&named).unwrap();
+    }
+
+    for indexes in [
+        "  @@index([a, b])\n  @@index([a, b], type: Hash)\n",
+        "  @@index([a, b])\n  @@index([a, b], where: \"ok\")\n",
+        "  @@index([a, b], where: ok = true)\n  @@index([a, b], where: ok = false)\n",
+    ] {
+        let error = error_of(&with_provider("postgresql", &model(indexes)));
+        assert!(
+            error.contains("Two @@index in model 'T' cover the same fields"),
+            "{indexes}: {error}"
+        );
+    }
+
+    for indexes in [
+        "  @@index([a, b])\n  @@index([a, b], type: BTree)\n",
+        "  @@index([a, b], where: ok = true)\n  @@index([a, b], where: ok = true)\n",
+        "  @@index([a, b], type: Hash)\n  @@index([a, b], type: Hash)\n",
+    ] {
+        validate_schema_source(&with_provider("postgresql", &model(indexes)))
+            .unwrap_or_else(|e| panic!("{indexes}: {e}"));
+    }
+}
+
+#[test]
 fn the_formatter_writes_the_order_back() {
     let source = with_provider(
         "postgresql",

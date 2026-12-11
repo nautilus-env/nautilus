@@ -352,12 +352,15 @@ pub(super) fn validate_index_orders(
 pub(super) struct IndexNameKey<'a> {
     pub fields: &'a [Ident],
     pub orders: &'a [IndexFieldOrder],
+    pub kind: IndexKind,
+    pub predicate: Option<&'a BoolExpr>,
     pub has_map: bool,
     pub span: Span,
 }
 
 /// Two `@@index` without `map:` over the same fields get the same generated
-/// name, which does not include the key order. When they are different
+/// name, which holds the sorted column names and nothing else: not the key
+/// order, the direction, the type or the predicate. When they are different
 /// indexes, the second would never be created; one of them has to be named.
 pub(super) fn validate_index_name_collisions(
     indexes: &[IndexNameKey<'_>],
@@ -382,7 +385,17 @@ pub(super) fn validate_index_name_collisions(
             })
             .collect()
     }
-    let has_order = |index: &IndexNameKey<'_>| index.orders.iter().any(|o| o.span.is_some());
+    fn method(kind: &IndexKind) -> &IndexKind {
+        const BTREE: IndexKind = IndexKind::Basic(BasicIndexType::BTree);
+        if *kind == IndexKind::Default {
+            &BTREE
+        } else {
+            kind
+        }
+    }
+    let same_index = |a: &IndexNameKey<'_>, b: &IndexNameKey<'_>| {
+        key(a) == key(b) && method(&a.kind) == method(&b.kind) && a.predicate == b.predicate
+    };
 
     let mut diagnostics = Vec::new();
     for (position, index) in indexes.iter().enumerate() {
@@ -391,16 +404,15 @@ pub(super) fn validate_index_name_collisions(
         }
         let collides = indexes[..position].iter().any(|earlier| {
             !earlier.has_map
-                && (has_order(earlier) || has_order(index))
                 && field_set(earlier) == field_set(index)
-                && key(earlier) != key(index)
+                && !same_index(earlier, index)
         });
         if collides {
             diagnostics.push(SchemaError::Validation(
                 format!(
                     "Two @@index in model '{model_name}' cover the same fields and get the same \
-                     generated name, which does not include `sort:` or `nulls:`; give one of \
-                     them `map:`"
+                     generated name, which does not include the field order, `sort:`, `nulls:`, \
+                     `type:`, `where:` or the index parameters; give one of them `map:`"
                 ),
                 index.span,
             ));

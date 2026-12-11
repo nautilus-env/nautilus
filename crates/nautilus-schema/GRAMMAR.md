@@ -994,6 +994,13 @@ Database index. Supports optional named arguments:
 
 Using an unsupported type for the declared datasource provider is a **validation error**.
 
+The default name holds the table and the column names, sorted. Two `@@index`
+without `map:` on the same set of fields therefore share it, and the second
+would never be created: unless they declare the same index, that is a
+validation error, so one of them needs `map:`. That covers fields in another
+order, another direction, `type:`, `where:` or index parameters. Leaving
+`type:` out and writing `type: BTree` declare the same index.
+
 ```prisma
 model Post {
   authorId  Int
@@ -1045,8 +1052,8 @@ Only B-tree indexes have a key order: `sort:` or `nulls:` together with a
 `type:` other than `BTree` is a validation error. `@@unique` and `@@id` take no
 order. The generated name `idx_{table}_{cols}` does not include the order, so
 two `@@index` on the same fields that differ only in order need `map:` on one
-of them. Changing the order of an existing index drops it and creates it
-again.
+of them, like any two indexes that share the name. Changing the order of an
+existing index drops it and creates it again.
 
 #### @@check(expr)
 Adds a table-level SQL `CHECK` constraint.

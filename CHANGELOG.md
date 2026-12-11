@@ -345,6 +345,14 @@
   `db status`, `db reset`, `db drop` and the `migrate` commands print them after
   parsing the schema, and `generate` and `validate` print them too. The client
   generation that follows `db push` does not repeat them.
+- Two `@@index` without `map:` on the same set of fields share their generated
+  name, which holds only the sorted column names, so the second was never
+  created and every `db push` proposed it again. That is now a validation error
+  asking for `map:` on one of them whenever the two are different indexes:
+  fields in another order, another `type:`, `where:` or index parameters. The
+  check used to cover only indexes that differed in `sort:` or `nulls:`.
+- The error asking a model to declare `@@schema` no longer has a run of spaces
+  in the middle.
 
   For crates that read the schema: `nautilus_schema::ValidatedSchema` has a new
   field, `warnings`. In `nautilus-codegen`,

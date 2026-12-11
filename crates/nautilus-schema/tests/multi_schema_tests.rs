@@ -132,7 +132,12 @@ model User {{
 "#
     );
     let message = validation_error(&source);
-    assert!(message.contains("must declare @@schema"), "{message}");
+    assert!(
+        message.contains(
+            "must declare @@schema(\"...\") because the datasource lists multiple schemas"
+        ),
+        "{message}"
+    );
 }
 
 #[test]
