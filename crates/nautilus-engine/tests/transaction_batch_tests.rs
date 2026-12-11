@@ -151,6 +151,9 @@ async fn cancelling_a_batch_releases_its_transaction() {
     let state = Arc::new(state);
 
     let task_state = Arc::clone(&state);
+    // A cancelled SQLite statement runs to completion before the rollback, so the
+    // query must end well inside the 5 s busy timeout of the insert below, even on
+    // a slow runner with the debug build of SQLite.
     let task = tokio::spawn(async move {
         transaction_batch_response(
             &task_state,
@@ -160,7 +163,7 @@ async fn cancelling_a_batch_releases_its_transaction() {
                     "method": QUERY_RAW,
                     "params": {
                         "protocolVersion": PROTOCOL_VERSION,
-                        "sql": "WITH RECURSIVE cnt(x) AS (SELECT 0 UNION ALL SELECT x + 1 FROM cnt WHERE x < 5000000) SELECT MAX(x) AS value FROM cnt"
+                        "sql": "WITH RECURSIVE cnt(x) AS (SELECT 0 UNION ALL SELECT x + 1 FROM cnt WHERE x < 500000) SELECT MAX(x) AS value FROM cnt"
                     }
                 }
             ]),
