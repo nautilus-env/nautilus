@@ -79,6 +79,9 @@ impl SqlxErrorKind {
                     let state = state.as_deref().unwrap_or("");
                     let msg = db_err.message();
                     if state == "23502"
+                        || db_err
+                            .try_downcast_ref::<sqlx::mysql::MySqlDatabaseError>()
+                            .is_some_and(|error| error.number() == 1364)
                         || msg.contains("NOT NULL constraint")
                         || msg.contains("not-null constraint")
                         || msg.contains("cannot be null")

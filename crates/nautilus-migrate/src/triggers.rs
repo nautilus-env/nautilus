@@ -4,8 +4,11 @@
 use nautilus_core::TableName;
 use nautilus_schema::ir::{TriggerEvent, TriggerFunctionIr, TriggerIr, TriggerLevel};
 
+use crate::change::Change;
 use crate::ddl::DatabaseProvider;
+use crate::live::LiveSchema;
 use crate::normalize::sql_text::quoted_sql_prefix_len;
+use crate::plan::ChangeSqlPlan;
 
 /// When a live trigger fires (`pg_trigger.tgenabled`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -250,6 +253,75 @@ pub(crate) fn restore_trigger_sql(table: &TableName, trigger: &LiveTrigger) -> V
         statements.push(mode_sql(table, &trigger.trigger.name, trigger.mode));
     }
     statements
+}
+
+/// PostgreSQL rejects a retype while a trigger names the column in `UPDATE OF`.
+/// Temporarily replace unchanged ordinary triggers in the same transaction,
+/// preserving their identity and comments. The down migration does the same.
+pub(crate) fn plan_column_retype(
+    plan: &mut ChangeSqlPlan,
+    live: &LiveSchema,
+    changes: &[Change],
+    table: &TableName,
+    column: &str,
+) {
+    let triggers: Vec<_> = live
+        .table_triggers(table)
+        .iter()
+        .filter(|trigger| {
+            trigger.unsupported.is_none()
+                && trigger.trigger.columns.iter().any(|name| name == column)
+                && !changes.iter().any(|change| match change {
+                    Change::TriggerChanged {
+                        table: affected,
+                        from,
+                        ..
+                    }
+                    | Change::TriggerDropped {
+                        table: affected,
+                        trigger: from,
+                    } => affected == table && from.trigger.name == trigger.trigger.name,
+                    _ => false,
+                })
+        })
+        .collect();
+    if triggers.is_empty() {
+        return;
+    }
+
+    let replace = |sql: &str| sql.replacen("CREATE TRIGGER ", "CREATE OR REPLACE TRIGGER ", 1);
+    let mut before = vec![format!(
+        "LOCK TABLE {} IN ACCESS EXCLUSIVE MODE",
+        quote_table(table)
+    )];
+    let mut after = Vec::new();
+    for trigger in triggers {
+        let mut temporary = trigger.trigger.clone();
+        temporary.columns.clear();
+        temporary.condition = None;
+        temporary.function.schema = Some(trigger.function_schema.clone());
+        temporary.enabled = false;
+        let mut suspend = create_trigger_sql(table, &temporary);
+        suspend[0] = replace(&suspend[0]);
+        before.extend(suspend);
+
+        let mut restore = restore_trigger_sql(table, trigger);
+        restore[0] = replace(&restore[0]);
+        after.extend(restore);
+    }
+
+    if plan.reversal.is_automatic() {
+        plan.reversal = before
+            .iter()
+            .chain(plan.reversal.statements())
+            .chain(&after)
+            .cloned()
+            .collect::<Vec<_>>()
+            .into();
+    }
+    before.append(&mut plan.statements);
+    before.extend(after);
+    plan.statements = before;
 }
 
 #[cfg(test)]

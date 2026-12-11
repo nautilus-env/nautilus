@@ -581,3 +581,44 @@ async fn mysql_create_many() {
         .expect("set NAUTILUS_TEST_MYSQL_URL for the MySQL createMany tests");
     on_server(DatabaseProvider::Mysql, "mysql", url, Provider::Mysql).await;
 }
+
+#[tokio::test]
+#[ignore = "requires MySQL; set NAUTILUS_TEST_MYSQL_URL"]
+async fn mysql_create_without_a_required_field_reports_a_null_constraint() {
+    let url = std::env::var("NAUTILUS_TEST_MYSQL_URL")
+        .expect("set NAUTILUS_TEST_MYSQL_URL for the MySQL create tests");
+    let ir = parse_ir(
+        r#"
+datasource db { provider = "mysql" url = env("DATABASE_URL") }
+model Item {
+  id     Int        @id
+  labels String[]!  @store(json)
+
+  @@map("cm_required_list")
+}
+"#,
+    );
+    let state = EngineState::new(ir.clone(), url, None).await.unwrap();
+    let drop_table = "DROP TABLE IF EXISTS `cm_required_list`".to_owned();
+    state
+        .execute_ddl_sql(vec![drop_table.clone()])
+        .await
+        .unwrap();
+    let ddl = DdlGenerator::new(DatabaseProvider::Mysql)
+        .generate_create_tables(&ir)
+        .unwrap();
+    state.execute_ddl_sql(ddl).await.unwrap();
+
+    let response = call_rpc_response(
+        &state,
+        QUERY_CREATE,
+        json!({ "protocolVersion": PROTOCOL_VERSION, "model": "Item", "data": { "id": 1 } }),
+    )
+    .await;
+    let rows = count(&state, "Item").await;
+    state.execute_ddl_sql(vec![drop_table]).await.unwrap();
+
+    let error = response.error.expect("the required list is missing");
+    assert_eq!(error.code, ERR_NULL_CONSTRAINT, "{error:?}");
+    assert_eq!(rows, 0);
+}

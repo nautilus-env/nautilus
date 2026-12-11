@@ -11,7 +11,7 @@ use nautilus_core::TableName;
 use nautilus_migrate::live::LiveSchema;
 use nautilus_migrate::{
     ApplyPlan, Change, ChangeRisk, DatabaseProvider, DdlGenerator, DiffApplier, SchemaDiff,
-    SchemaInspector, TriggerMode, order_changes_for_apply,
+    SchemaInspector, TriggerMode,
 };
 use nautilus_schema::ir::SchemaIr;
 use sqlx::AnyPool;
@@ -121,19 +121,11 @@ fn trigger_names(live: &LiveSchema, table: &str) -> Vec<String> {
 }
 
 fn plan_for(target: &SchemaIr, live: &LiveSchema) -> Result<ApplyPlan, Box<dyn std::error::Error>> {
-    let changes = order_changes_for_apply(
-        &SchemaDiff::compute(live, target, DatabaseProvider::Postgres),
-        live,
-    );
-    let ddl = DdlGenerator::new(DatabaseProvider::Postgres);
-    let applier = DiffApplier::new(DatabaseProvider::Postgres, &ddl, target, live);
-    Ok(ApplyPlan::from_changes(
-        DatabaseProvider::Postgres,
-        changes
-            .iter()
-            .map(|change| applier.plan_for(change))
-            .collect::<Result<Vec<_>, _>>()?,
-    ))
+    let provider = DatabaseProvider::Postgres;
+    let changes = SchemaDiff::compute(live, target, provider);
+    let ddl = DdlGenerator::new(provider);
+    let applier = DiffApplier::new(provider, &ddl, target, live);
+    Ok(ApplyPlan::for_changes(provider, &applier, live, &changes)?)
 }
 
 #[tokio::test]
@@ -254,6 +246,42 @@ async fn postgres_triggers_round_trip() -> Result<(), Box<dyn std::error::Error>
         assert_eq!(touch.mode, TriggerMode::Disabled);
         let drift = SchemaDiff::compute(&after, &second, DatabaseProvider::Postgres);
         assert!(drift.is_empty(), "push left a diff: {drift:?}");
+
+        run(&pool, "COMMENT ON TRIGGER status ON posts IS 'keep this'").await?;
+        run(&pool, "INSERT INTO posts (id, status, updated_at) VALUES (2, 'draft', now())").await?;
+        let trigger_metadata = async || {
+            sqlx::query_as::<_, (i64, String)>(
+                "SELECT oid::bigint, obj_description(oid, 'pg_trigger') FROM pg_trigger \
+                 WHERE tgrelid = 'posts'::regclass AND tgname = 'status'",
+            )
+            .persistent(false)
+            .fetch_one(&pool)
+            .await
+        };
+        let original_trigger = trigger_metadata().await?;
+        let retyped = common::parse(
+            &schema("manage_triggers = true", SECOND)
+                .replace("status    String", "status    VarChar(20)"),
+        )?;
+        let live = inspect(&url, &retyped).await?;
+        let type_plan = plan_for(&retyped, &live)?;
+        assert!(matches!(
+            type_plan.changes(),
+            [change] if matches!(change.change(), Change::TypeChanged { column, .. } if column == "status")
+        ));
+        execute(&pool, type_plan.statements()).await?;
+        assert_eq!(trigger_metadata().await?, original_trigger);
+        let live = inspect(&url, &retyped).await?;
+        assert!(SchemaDiff::compute(&live, &retyped, DatabaseProvider::Postgres).is_empty());
+        run(&pool, "UPDATE posts SET status = 'published' WHERE id = 2").await?;
+        assert_eq!(changes_logged(&pool).await?.last().map(String::as_str), Some("status"));
+
+        let type_down = type_plan.changes()[0].reversal();
+        assert!(type_down.is_automatic());
+        execute(&pool, type_down.statements()).await?;
+        assert_eq!(trigger_metadata().await?, original_trigger);
+        let live = inspect(&url, &second).await?;
+        assert!(SchemaDiff::compute(&live, &second, DatabaseProvider::Postgres).is_empty());
 
         let down: Vec<String> = plan
             .changes()

@@ -151,7 +151,15 @@ impl ApplyPlan {
         let ordered = crate::order_changes_for_apply(changes, live);
         let mut plans = ordered
             .iter()
-            .map(|change| applier.plan_for(change))
+            .map(|change| {
+                let mut plan = applier.plan_for(change)?;
+                if provider == DatabaseProvider::Postgres
+                    && let Change::TypeChanged { table, column, .. } = change
+                {
+                    crate::triggers::plan_column_retype(&mut plan, live, &ordered, table, column);
+                }
+                Ok(plan)
+            })
             .collect::<crate::error::Result<Vec<_>>>()?;
         if provider == DatabaseProvider::Postgres {
             routine_defaults::plan_routine_defaults(&mut plans, live);
