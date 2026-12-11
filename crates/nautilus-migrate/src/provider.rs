@@ -230,8 +230,6 @@ impl ProviderStrategy {
         &self,
         alteration: AlterColumnDefault<'_>,
     ) -> Result<ProviderSqlPlan> {
-        let q = |name: &str| self.provider.quote_identifier(name);
-
         match self.provider {
             DatabaseProvider::Postgres => {
                 if alteration.new_default.is_none() && alteration.preserve_implicit_default {
@@ -239,20 +237,11 @@ impl ProviderStrategy {
                 }
 
                 Ok(ProviderSqlPlan::Statements(vec![
-                    if let Some(default_sql) = alteration.new_default {
-                        format!(
-                            "ALTER TABLE {} ALTER COLUMN {} SET DEFAULT {}",
-                            self.quote_table(alteration.table),
-                            q(alteration.column),
-                            default_sql,
-                        )
-                    } else {
-                        format!(
-                            "ALTER TABLE {} ALTER COLUMN {} DROP DEFAULT",
-                            self.quote_table(alteration.table),
-                            q(alteration.column),
-                        )
-                    },
+                    self.postgres_column_default_sql(
+                        alteration.table,
+                        alteration.column,
+                        alteration.new_default,
+                    ),
                 ]))
             }
             DatabaseProvider::Mysql => {
@@ -301,25 +290,31 @@ impl ProviderStrategy {
         column: &str,
         old_default: Option<&str>,
     ) -> Option<Vec<String>> {
-        let q = |name: &str| self.provider.quote_identifier(name);
-
         match self.provider {
-            DatabaseProvider::Postgres => Some(vec![if let Some(default_sql) = old_default {
-                format!(
-                    "ALTER TABLE {} ALTER COLUMN {} SET DEFAULT {}",
-                    self.quote_table(table),
-                    q(column),
-                    default_sql,
-                )
-            } else {
-                format!(
-                    "ALTER TABLE {} ALTER COLUMN {} DROP DEFAULT",
-                    self.quote_table(table),
-                    q(column),
-                )
-            }]),
+            DatabaseProvider::Postgres => Some(vec![self.postgres_column_default_sql(
+                table,
+                column,
+                old_default,
+            )]),
             DatabaseProvider::Mysql | DatabaseProvider::Sqlite => None,
         }
+    }
+
+    pub(crate) fn postgres_column_default_sql(
+        &self,
+        table: &TableName,
+        column: &str,
+        default: Option<&str>,
+    ) -> String {
+        let alteration = match default {
+            Some(default) => format!("SET DEFAULT {default}"),
+            None => "DROP DEFAULT".to_string(),
+        };
+        format!(
+            "ALTER TABLE {} ALTER COLUMN {} {alteration}",
+            self.quote_table(table),
+            self.provider.quote_identifier(column),
+        )
     }
 
     pub(crate) fn reverse_column_type_sql(

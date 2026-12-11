@@ -53,6 +53,17 @@ const PROBE_POLICY_SQL: &str = "SELECT pg_get_expr(p.polqual, p.polrelid) \
        AND c.relname = $1 \
        AND p.polname = 'nautilus_probe'";
 
+const COMPACT_POLICY_SQL: &str = "SELECT pg_get_expr(expr, c.oid) AS original, \
+            pg_get_expr(expr, c.oid, true) AS compact, \
+            ARRAY(SELECT a.attname::text FROM pg_attribute a \
+                  WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped \
+                    AND a.atttypid = 'pg_catalog.text'::regtype) AS text_columns \
+     FROM pg_policy p \
+     JOIN pg_class c ON c.oid = p.polrelid \
+     JOIN pg_namespace n ON n.oid = c.relnamespace \
+     CROSS JOIN LATERAL (VALUES (p.polqual), (p.polwithcheck)) AS expressions(expr) \
+     WHERE n.nspname = $1 AND c.relname = $2 AND expr IS NOT NULL";
+
 /// NOTE: plain views only (`relkind = 'v'`). A materialized view has no row in
 /// [`COLUMNS_SQL`], which reads the relation kinds `information_schema.columns`
 /// covers, so listing one here would yield a view with no fields.
@@ -304,8 +315,34 @@ impl SchemaInspector {
             if pending.is_empty() {
                 continue;
             }
-            let rewritten =
+            let mut rewritten =
                 rewrite_policy_expressions(&pool, &current_schema, table, &pending).await;
+            if rewritten.len() < pending.len()
+                && let Ok(rows) =
+                    sqlx::query_as::<_, (String, String, Vec<String>)>(COMPACT_POLICY_SQL)
+                        .persistent(false)
+                        .bind(table.schema().unwrap_or(&current_schema))
+                        .bind(&table.name)
+                        .fetch_all(&pool)
+                        .await
+            {
+                for expr in pending {
+                    if rewritten.contains_key(expr) {
+                        continue;
+                    }
+                    if let Some((original, _, _)) =
+                        rows.iter().find(|(_, compact, text_columns)| {
+                            crate::normalize::policy::same_policy_expression(
+                                compact,
+                                expr,
+                                text_columns,
+                            )
+                        })
+                    {
+                        rewritten.insert(expr.to_string(), original.clone());
+                    }
+                }
+            }
             if !rewritten.is_empty() {
                 live.policy_expressions.insert(table.clone(), rewritten);
             }
@@ -608,6 +645,16 @@ async fn rewrite_policy_expressions(
     let Ok(mut tx) = pool.begin().await else {
         return rewritten;
     };
+    if !matches!(
+        sqlx::query_scalar::<_, String>("SHOW transaction_read_only")
+            .persistent(false)
+            .fetch_one(&mut *tx)
+            .await
+            .as_deref(),
+        Ok("off")
+    ) {
+        return rewritten;
+    }
     let source = nautilus_core::ident::quote_table_name(
         &TableName::qualified(
             table.schema().unwrap_or(current_schema),

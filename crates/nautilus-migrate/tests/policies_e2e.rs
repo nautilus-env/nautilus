@@ -48,7 +48,7 @@ model Note {{
     )
 }
 
-const FIRST: &str = r#"  @@policy("pick", using: "(select current_member()) = user_id", check: "status in ('a', 'b')")
+const FIRST: &str = r#"  @@policy("pick", using: "(select current_member()) = user_id or status = 'featured'", check: "status in ('a', 'b')")
   @@policy("writers", for: Insert, check: "user_id <> ''")"#;
 
 const SECOND: &str = r#"  @@policy("pick", for: Update, using: "(select current_member()) = user_id")
@@ -139,6 +139,30 @@ async fn postgres_policies_round_trip() -> Result<(), Box<dyn std::error::Error>
         assert_eq!(policy_names(&live, "notes"), ["by hand"]);
         let drift = SchemaDiff::compute(&live, &first, DatabaseProvider::Postgres);
         assert!(drift.is_empty(), "a fresh push left a diff: {drift:?}");
+
+        let read_only_url = format!("{url}%20-c%20default_transaction_read_only%3Don");
+        let read_only = inspect(&read_only_url, &first).await?;
+        let drift = SchemaDiff::compute(&read_only, &first, DatabaseProvider::Postgres);
+        assert!(
+            drift.is_empty(),
+            "read-only inspection left a diff: {drift:?}"
+        );
+
+        for modified in [
+            FIRST.replace("'featured'", "'FEATURED'"),
+            FIRST.replace(" or status", " and status"),
+            FIRST.replace("('a', 'b')", "('a', 'c')"),
+            FIRST.replace("('a', 'b')", "('a', 'b', 'c')"),
+            FIRST.replace("status = 'featured'", "status = 'featured'::varchar"),
+        ] {
+            let changed = common::parse(&schema(&role, &modified))?;
+            let live = inspect(&read_only_url, &changed).await?;
+            let drift = SchemaDiff::compute(&live, &changed, DatabaseProvider::Postgres);
+            assert!(
+                matches!(drift.as_slice(), [Change::PolicyChanged { to, .. }] if to.name == "pick"),
+                "{modified}: {drift:?}"
+            );
+        }
 
         let unrewritten = SchemaInspector::new(DatabaseProvider::Postgres, &url)
             .inspect()

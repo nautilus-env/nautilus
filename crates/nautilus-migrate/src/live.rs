@@ -86,6 +86,9 @@ pub struct LiveSchema {
     /// any extension, ordered by schema, name and arguments. Empty for
     /// non-Postgres providers.
     pub functions: Vec<crate::functions::LiveFunction>,
+    /// PostgreSQL column defaults that depend on each inspected routine.
+    pub routine_defaults:
+        HashMap<crate::functions::RoutineRef, Vec<crate::functions::RoutineDefault>>,
     /// The signatures the target schema's routines declare, as PostgreSQL
     /// spells them, by declared header. Filled when the inspector is given the
     /// target schema

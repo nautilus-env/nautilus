@@ -53,7 +53,9 @@ pub use enum_labels::{
 pub use error::{MigrationError, Result};
 pub use executor::{MigrationExecutor, MigrationSession};
 pub use file_store::MigrationFileStore;
-pub use functions::{LiveFunction, LiveFunctionArg, ProbedSignature, RoutineRef, normalize_body};
+pub use functions::{
+    LiveFunction, LiveFunctionArg, ProbedSignature, RoutineDefault, RoutineRef, normalize_body,
+};
 pub use inspector::SchemaInspector;
 pub use jobs::{LiveJob, check_pg_cron_jobs};
 pub use live::{

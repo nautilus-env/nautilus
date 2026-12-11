@@ -22,6 +22,7 @@
 //! so each keeps its own.
 
 pub(crate) mod defaults;
+pub(crate) mod policy;
 pub(crate) mod predicates;
 pub(crate) mod sql_text;
 pub(crate) mod types;

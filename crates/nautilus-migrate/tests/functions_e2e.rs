@@ -132,13 +132,7 @@ async fn plan_and_apply(
     );
     let ddl = DdlGenerator::new(DatabaseProvider::Postgres);
     let applier = DiffApplier::new(DatabaseProvider::Postgres, &ddl, target, live);
-    let plan = ApplyPlan::from_changes(
-        DatabaseProvider::Postgres,
-        changes
-            .iter()
-            .map(|change| applier.plan_for(change))
-            .collect::<Result<Vec<_>, _>>()?,
-    );
+    let plan = ApplyPlan::for_changes(DatabaseProvider::Postgres, &applier, live, &changes)?;
     execute(pool, plan.statements()).await?;
     Ok((changes, plan))
 }
@@ -349,6 +343,45 @@ async fn postgres_functions_round_trip() -> Result<(), Box<dyn std::error::Error
                 (&is.args, &is.result, &is.executors, nautilus_migrate::normalize_body(&is.body)),
                 "{name} after the down migration"
             );
+        }
+
+        let recreated_source = schema(
+            &anon,
+            &auth,
+            &Version {
+                manage: false,
+                default_title: "recreated",
+                label: "label String = \"all\"",
+                add_post: Some(&format!("{anon}, {auth}")),
+            },
+        )
+        .replace("function default_title() String", "function default_title() \"varchar\"");
+        let insert_default = "INSERT INTO posts (mood) VALUES ('Happy') RETURNING title";
+        for (source, expected) in [
+            (recreated_source.clone(), "RECREATED"),
+            (
+                recreated_source.replace(
+                    r#"@default(dbgenerated("default_title()"))"#,
+                    r#"@default("fixed")"#,
+                ),
+                "FIXED",
+            ),
+        ] {
+            let recreated = common::parse(&source)?;
+            let live = inspect(&url, &roles, &recreated).await?;
+            let (changes, plan) = plan_and_apply(&pool, &live, &recreated).await?;
+            assert!(changes.iter().any(|change| matches!(
+                change, Change::FunctionReplaced { from, recreate: true, .. }
+                    if from.name == "default_title"
+            )));
+            assert_eq!(scalar::<String>(&pool, insert_default).await?, expected);
+            let after = inspect(&url, &roles, &recreated).await?;
+            let drift = SchemaDiff::compute(&after, &recreated, DatabaseProvider::Postgres);
+            assert!(drift.is_empty(), "recreating the routine left a diff: {drift:?}");
+
+            let migration = plan.into_migration("recreate_default_title".to_string());
+            execute(&pool, &migration.down_sql).await?;
+            assert_eq!(scalar::<String>(&pool, insert_default).await?, "UNTITLED");
         }
 
         let managing: SchemaIr = common::parse(&schema(

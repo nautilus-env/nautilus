@@ -27,6 +27,15 @@ impl ReversalPlan {
         }
     }
 
+    pub(crate) fn prepend(&mut self, sql: String) {
+        self.statements.insert(0, sql);
+    }
+
+    pub(crate) fn append(&mut self, sql: String) {
+        self.statements
+            .insert(self.statements.len() - self.deferred_foreign_keys, sql);
+    }
+
     pub(crate) fn with_deferred_foreign_keys(
         mut self,
         statements: impl Iterator<Item = String>,

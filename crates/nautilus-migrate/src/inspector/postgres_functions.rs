@@ -7,9 +7,11 @@ use sqlx::postgres::PgRow;
 use super::postgres::{pg_query, read_column};
 use crate::error::{MigrationError, Result};
 use crate::functions::{
-    LiveFunction, LiveFunctionArg, ProbedSignature, parse_config, probe_sql, signature_key,
+    LiveFunction, LiveFunctionArg, ProbedSignature, RoutineDefault, RoutineRef, parse_config,
+    probe_sql, signature_key,
 };
 use crate::live::LiveSchema;
+use nautilus_core::TableName;
 use nautilus_schema::ir::{FunctionIr, RoutineKind, Security, Volatility};
 
 /// The columns both the inspection and the probe read from `pg_proc p`.
@@ -65,6 +67,22 @@ const PROBED_SIGNATURE_SQL: &str = concat!(
      WHERE p.pronamespace = pg_my_temp_schema() AND p.proname = 'nautilus_probe'"
 );
 
+const ROUTINE_DEFAULTS_SQL: &str = "SELECT p.proname::text AS name, \
+            ARRAY(SELECT format_type(p.proargtypes[i], NULL) \
+                  FROM generate_series(0, p.pronargs - 1) AS i ORDER BY i)::text[] AS arg_types, \
+            n.nspname::text AS table_schema, c.relname::text AS table_name, \
+            a.attname::text AS column_name, pg_get_expr(ad.adbin, ad.adrelid) AS expression \
+     FROM pg_depend d \
+     JOIN pg_proc p ON p.oid = d.refobjid \
+     JOIN pg_namespace pn ON pn.oid = p.pronamespace \
+     JOIN pg_attrdef ad ON ad.oid = d.objid \
+     JOIN pg_class c ON c.oid = ad.adrelid \
+     JOIN pg_namespace n ON n.oid = c.relnamespace \
+     JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum = ad.adnum \
+     WHERE d.classid = 'pg_attrdef'::regclass AND d.refclassid = 'pg_proc'::regclass \
+       AND d.deptype = 'n' AND p.prokind = 'f' AND pn.nspname = $1 \
+       AND c.relkind IN ('r', 'p') AND a.attgenerated = ''";
+
 /// The routines of `schema_name`, outside any extension.
 pub(super) async fn load_functions(
     pool: &PgPool,
@@ -84,6 +102,38 @@ pub(super) async fn load_functions(
     for row in &rows {
         live.functions
             .push(read_function(row, schema_name, qualifier.clone())?);
+    }
+    let rows = pg_query(ROUTINE_DEFAULTS_SQL)
+        .bind(schema_name)
+        .fetch_all(pool)
+        .await
+        .map_err(|e| {
+            MigrationError::Database(format!(
+                "failed to list routine defaults in PostgreSQL schema \"{schema_name}\": {e}"
+            ))
+        })?;
+    for row in &rows {
+        let context = || format!("routine defaults in PostgreSQL schema \"{schema_name}\"");
+        let table_schema: String = read_column(row, "table_schema", context)?;
+        if qualifier.is_none() && table_schema != schema_name {
+            continue;
+        }
+        let types: Vec<String> = read_column(row, "arg_types", context)?;
+        let table_name: String = read_column(row, "table_name", context)?;
+        let routine = RoutineRef {
+            kind: RoutineKind::Function,
+            schema: qualifier.clone(),
+            name: read_column(row, "name", context)?,
+            arguments: types.join(", "),
+        };
+        live.routine_defaults
+            .entry(routine)
+            .or_default()
+            .push(RoutineDefault {
+                table: TableName::with_schema(qualifier.as_ref().map(|_| table_schema), table_name),
+                column: read_column(row, "column_name", context)?,
+                expression: read_column(row, "expression", context)?,
+            });
     }
     Ok(())
 }

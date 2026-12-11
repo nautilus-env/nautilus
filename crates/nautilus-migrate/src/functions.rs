@@ -86,6 +86,17 @@ pub struct RoutineRef {
     pub arguments: String,
 }
 
+/// A column default and its original SQL as read from PostgreSQL.
+#[derive(Debug, Clone)]
+pub struct RoutineDefault {
+    /// The physical table.
+    pub table: TableName,
+    /// The physical column.
+    pub column: String,
+    /// The expression from `pg_get_expr`, including casts that resolve overloads.
+    pub expression: String,
+}
+
 impl RoutineRef {
     /// The routine `function` declares.
     pub fn declared(function: &FunctionIr) -> Self {

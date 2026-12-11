@@ -9,6 +9,7 @@ use crate::migration::Migration;
 
 mod legacy;
 mod reversal;
+mod routine_defaults;
 
 pub use legacy::{plan_apply_phases, requires_own_transaction};
 pub use reversal::ReversalPlan;
@@ -152,6 +153,9 @@ impl ApplyPlan {
             .iter()
             .map(|change| applier.plan_for(change))
             .collect::<crate::error::Result<Vec<_>>>()?;
+        if provider == DatabaseProvider::Postgres {
+            routine_defaults::plan_routine_defaults(&mut plans, live);
+        }
         if provider == DatabaseProvider::Sqlite {
             // Explicit indexes share a database-wide namespace. Drop the
             // old definitions before any rebuilt table recreates them.
