@@ -53,43 +53,74 @@ const PROBE_POLICY_SQL: &str = "SELECT pg_get_expr(p.polqual, p.polrelid) \
        AND c.relname = $1 \
        AND p.polname = 'nautilus_probe'";
 
-/// NOTE: plain views only (`relkind = 'v'`). A materialized view is absent from
-/// `information_schema.columns`, which is where [`COLUMNS_SQL`] reads column
-/// metadata, so listing one here would yield a view with no fields.
+/// NOTE: plain views only (`relkind = 'v'`). A materialized view has no row in
+/// [`COLUMNS_SQL`], which reads the relation kinds `information_schema.columns`
+/// covers, so listing one here would yield a view with no fields.
 const VIEWS_SQL: &str = "SELECT c.relname AS table_name      FROM pg_class c      JOIN pg_namespace n ON n.oid = c.relnamespace      WHERE n.nspname = $1        AND c.relkind = 'v'        AND c.relname !~ '^_nautilus_'      ORDER BY c.relname";
 
-const COLUMNS_SQL: &str = "SELECT c.table_name, \
-            column_name, \
-            udt_name, \
+/// The columns of every table and view in a schema, as
+/// `information_schema.columns` describes them but read from the catalogs:
+/// that view leaves out the columns of a table the connected role holds no
+/// privilege on, and the diff would then propose adding every one of them.
+/// A sequence counts as owned like `pg_get_serial_sequence` finds it, which
+/// needs `USAGE` on the schema to resolve the table by name.
+const COLUMNS_SQL: &str = "SELECT c.relname::text AS table_name, \
+            a.attname::text AS column_name, \
+            COALESCE(bt.typname, t.typname)::text AS udt_name, \
             pg_catalog.format_type(a.atttypid, a.atttypmod) AS formatted_type, \
-            is_nullable, \
-            column_default, \
-            COALESCE(column_default LIKE 'nextval(%' AND \
-                pg_get_serial_sequence(format('%I.%I', c.table_schema, c.table_name), column_name) \
-                IS NOT NULL, false) AS owns_sequence_default, \
-            character_maximum_length, \
-            numeric_precision, \
-            numeric_scale, \
-            generation_expression \
-     FROM information_schema.columns c \
-     JOIN pg_namespace n ON n.nspname = c.table_schema \
-     JOIN pg_class cls ON cls.relnamespace = n.oid AND cls.relname = c.table_name \
-     JOIN pg_attribute a ON a.attrelid = cls.oid AND a.attname = c.column_name \
-     WHERE c.table_schema = $1 \
-       AND c.table_name !~ '^_nautilus_' \
+            CASE WHEN a.attnotnull OR (t.typtype = 'd' AND t.typnotnull) \
+                 THEN 'NO' ELSE 'YES' END AS is_nullable, \
+            CASE WHEN a.attgenerated = '' THEN pg_get_expr(ad.adbin, ad.adrelid) END \
+                AS column_default, \
+            COALESCE(a.attgenerated = '' \
+                AND pg_get_expr(ad.adbin, ad.adrelid) LIKE 'nextval(%' \
+                AND EXISTS ( \
+                    SELECT 1 FROM pg_depend d \
+                    JOIN pg_class s ON s.oid = d.objid AND s.relkind = 'S' \
+                    WHERE d.classid = 'pg_class'::regclass \
+                      AND d.objsubid = 0 \
+                      AND d.refclassid = 'pg_class'::regclass \
+                      AND d.refobjid = c.oid \
+                      AND d.refobjsubid = a.attnum \
+                      AND d.deptype IN ('a', 'i')), false) AS owns_sequence_default, \
+            information_schema._pg_char_max_length( \
+                information_schema._pg_truetypid(a.*, t.*), \
+                information_schema._pg_truetypmod(a.*, t.*))::integer AS character_maximum_length, \
+            information_schema._pg_numeric_precision( \
+                information_schema._pg_truetypid(a.*, t.*), \
+                information_schema._pg_truetypmod(a.*, t.*))::integer AS numeric_precision, \
+            information_schema._pg_numeric_scale( \
+                information_schema._pg_truetypid(a.*, t.*), \
+                information_schema._pg_truetypmod(a.*, t.*))::integer AS numeric_scale, \
+            CASE WHEN a.attgenerated <> '' THEN pg_get_expr(ad.adbin, ad.adrelid) END \
+                AS generation_expression \
+     FROM pg_attribute a \
+     JOIN pg_class c ON c.oid = a.attrelid \
+     JOIN pg_namespace n ON n.oid = c.relnamespace \
+     JOIN pg_type t ON t.oid = a.atttypid \
+     LEFT JOIN pg_type bt ON t.typtype = 'd' AND bt.oid = t.typbasetype \
+     LEFT JOIN pg_attrdef ad ON ad.adrelid = a.attrelid AND ad.adnum = a.attnum \
+     WHERE n.nspname = $1 \
+       AND c.relkind IN ('r', 'v', 'f', 'p') \
+       AND c.relname !~ '^_nautilus_' \
        AND a.attnum > 0 \
        AND NOT a.attisdropped \
-     ORDER BY c.table_name, ordinal_position";
+     ORDER BY c.relname, a.attnum";
 
-const PRIMARY_KEYS_SQL: &str = "SELECT tc.table_name, kcu.column_name \
-     FROM information_schema.table_constraints tc \
-     JOIN information_schema.key_column_usage kcu \
-       ON tc.constraint_name = kcu.constraint_name \
-      AND tc.table_schema    = kcu.table_schema \
-     WHERE tc.constraint_type = 'PRIMARY KEY' \
-       AND tc.table_schema    = $1 \
-       AND tc.table_name !~ '^_nautilus_' \
-     ORDER BY tc.table_name, kcu.ordinal_position";
+/// Read from the catalogs for the same reason as [`COLUMNS_SQL`]:
+/// `information_schema.table_constraints` hides the primary key of a table the
+/// role can only `SELECT` from.
+const PRIMARY_KEYS_SQL: &str = "SELECT t.relname::text AS table_name, \
+            a.attname::text AS column_name \
+     FROM pg_constraint con \
+     JOIN pg_class t ON t.oid = con.conrelid \
+     JOIN pg_namespace n ON n.oid = t.relnamespace \
+     JOIN LATERAL unnest(con.conkey) WITH ORDINALITY AS k(attnum, ord) ON true \
+     JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = k.attnum \
+     WHERE con.contype = 'p' \
+       AND n.nspname = $1 \
+       AND t.relname !~ '^_nautilus_' \
+     ORDER BY t.relname, k.ord";
 
 const INDEXES_SQL: &str = "SELECT \
          tbl.relname                                           AS table_name, \
@@ -414,8 +445,8 @@ impl TableMetadata {
 
     /// Build the column-only snapshot of a view.
     ///
-    /// `information_schema.columns` reports view columns alongside table
-    /// columns, so the same grouped rows serve both; everything else a
+    /// [`COLUMNS_SQL`] reports view columns alongside table columns, so the
+    /// same grouped rows serve both; everything else a
     /// [`LiveTable`] carries is storage a view does not have.
     fn build_view(&mut self, view_name: String, schema: Option<String>) -> Result<LiveTable> {
         let mut columns = build_columns(&take_rows(&mut self.columns, &view_name), &view_name)?;
@@ -455,17 +486,35 @@ async fn load_schemas(pool: &PgPool, live: &mut LiveSchema) -> Result<()> {
     Ok(())
 }
 
+/// The schema unqualified names resolve to.
+///
+/// `current_schema()` is NULL when the role cannot use any schema on its
+/// `search_path`. Unqualified statements then find nothing, and a
+/// `DROP … IF EXISTS` would report success while the object stays, so that is
+/// an error rather than a guess at `public`.
 async fn fetch_current_schema(pool: &PgPool) -> Result<String> {
-    let row = pg_query("SELECT current_schema() AS schema_name")
-        .fetch_one(pool)
-        .await
-        .map_err(|e| {
-            MigrationError::Database(format!("failed to resolve current PostgreSQL schema: {e}"))
-        })?;
+    let row = pg_query(
+        "SELECT current_schema() AS schema_name, current_user::text AS role_name, \
+                current_setting('search_path') AS search_path",
+    )
+    .fetch_one(pool)
+    .await
+    .map_err(|e| {
+        MigrationError::Database(format!("failed to resolve current PostgreSQL schema: {e}"))
+    })?;
     let schema_name: Option<String> = read_column(&row, "schema_name", || {
         "current PostgreSQL schema name".to_string()
     })?;
-    Ok(schema_name.unwrap_or_else(|| "public".to_string()))
+    if let Some(schema_name) = schema_name {
+        return Ok(schema_name);
+    }
+    let role: String = read_column(&row, "role_name", || "current role".to_string())?;
+    let search_path: String = read_column(&row, "search_path", || "search_path".to_string())?;
+    Err(MigrationError::Database(format!(
+        "role \"{role}\" cannot use any schema on its search_path ({search_path}): \
+         grant it USAGE on the schema it manages (GRANT USAGE ON SCHEMA public TO \"{role}\") \
+         or set its search_path to one it can use"
+    )))
 }
 
 /// The tables of one schema, with their row-level security.

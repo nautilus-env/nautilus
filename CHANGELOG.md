@@ -353,6 +353,16 @@
   check used to cover only indexes that differed in `sort:` or `nulls:`.
 - The error asking a model to declare `@@schema` no longer has a run of spaces
   in the middle.
+- On PostgreSQL, the inspector read columns and primary keys from
+  `information_schema`, which hides them for a table the connected role holds
+  no privilege on, and the primary key even when the role can `SELECT` from
+  it. `db push` then proposed adding every column and the primary key of such
+  a table. They are now read from the system catalogs, so the plan matches the
+  table, and a change the role may not make fails with PostgreSQL's own error.
+- When the role could use no schema on its `search_path`, the PostgreSQL
+  inspector read `public` instead. Unqualified `DROP … IF EXISTS` statements
+  then found nothing, and `db push` reported them applied while the tables
+  stayed. This is now an error naming the role and its `search_path`.
 
   For crates that read the schema: `nautilus_schema::ValidatedSchema` has a new
   field, `warnings`. In `nautilus-codegen`,

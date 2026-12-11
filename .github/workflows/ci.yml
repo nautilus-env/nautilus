@@ -478,6 +478,11 @@ jobs:
           NAUTILUS_REQUIRE_E2E: '1'
         run: cargo test --locked -p nautilus-orm-migrate --test privileges_e2e -- --ignored --test-threads=1 --nocapture
 
+      - name: Run inspection tests of a role without privileges
+        env:
+          NAUTILUS_REQUIRE_E2E: '1'
+        run: cargo test --locked -p nautilus-orm-migrate --test unprivileged_inspection_e2e -- --ignored --test-threads=1 --nocapture
+
       - name: Run push and pull tests of functions and procedures
         env:
           NAUTILUS_REQUIRE_E2E: '1'
