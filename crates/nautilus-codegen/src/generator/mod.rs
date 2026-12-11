@@ -20,9 +20,11 @@ mod files;
 mod keys;
 mod ordering;
 mod relations;
+mod routines;
 mod templates;
 
 pub(crate) use files::generate_model_files;
+pub(crate) use routines::{generate_rust_routines, rust_routines};
 pub use templates::TEMPLATES;
 
 /// Generate complete code for a model (struct, impls, delegate, builders).
@@ -132,6 +134,10 @@ fn model_context(
     context.insert("has_numeric_fields", &!fields.numeric.is_empty());
     context.insert("has_min_max_fields", &!fields.min_max.is_empty());
     context.insert("is_async", &is_async);
+    context.insert(
+        "routine_rows",
+        &routines::returns_rows_of(ir, &model.logical_name),
+    );
 
     Ok(context)
 }

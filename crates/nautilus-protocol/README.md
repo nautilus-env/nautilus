@@ -24,6 +24,7 @@ Each family has its own module under `src/methods/` and its own test file; `meth
 | Writes | `write` | `query.create`, `query.createMany`, `query.update`, `query.updateMany`, `query.upsert`, `query.delete`, `query.deleteMany` |
 | Aggregation | `aggregate` | `query.count`, `query.groupBy`, `query.aggregate` |
 | Raw SQL | `raw` | `query.queryRaw`, `query.executeRaw` |
+| Routines | `routine` | `query.callFunction`, `query.callProcedure` |
 | Transactions | `transaction` | `transaction.start`, `transaction.commit`, `transaction.rollback`, `transaction.batch` |
 | Schema | `schema` | `schema.validate` |
 
@@ -160,6 +161,29 @@ that do not match the parameters, and an unknown field are refused with `Invalid
 
 Raw statements are not kept prepared, and outside a transaction they run on the direct
 connection when the engine has one.
+
+## Functions and procedures
+
+`query.callFunction` and `query.callProcedure` call a PostgreSQL routine the schema declares
+with a `function` or `procedure` block. `schema` (left out for the default one), `name` and
+`argTypes`, the types of all its arguments as a signature spells them (`integer`, `"mood"[]`,
+`"app"."posts"`), name one overload; `args` holds the arguments to pass by name, each in the
+shape a field of its type takes (an enum by variant name, a `DateTime` in ISO 8601, `Bytes`
+in base64, `null` for NULL), and one left out takes its default. `transactionId` is optional.
+
+```json
+{"protocolVersion": 2, "name": "posts_by_mood", "argTypes": ["\"mood\"", "integer"],
+ "args": {"wanted": "Happy"}}
+```
+
+The engine calls it with named arguments, each cast to its declared type, so PostgreSQL picks
+that overload: `SELECT ... FROM "posts_by_mood"("wanted" => $1::"mood") AS "t"`, `CALL
+"p"(...)`. A function that returns a model's rows answers with them in the shape
+`query.findMany` gives (a single row that is NULL, which PostgreSQL returns with every column
+NULL, is left out); any other function answers with one row whose column `value` holds the
+result, decoded as a field of its type, or for a SQL type its text as PostgreSQL writes it; a `Void`
+function and a procedure answer with no rows. An unknown routine or argument, and a missing
+argument that has no default, are refused with `InvalidParams`. Only PostgreSQL has them.
 
 ## Query events and trace context
 

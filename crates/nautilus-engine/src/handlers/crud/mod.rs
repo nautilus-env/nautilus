@@ -7,6 +7,7 @@ pub(crate) mod include;
 mod nested;
 mod raw;
 mod read;
+mod routine;
 mod write;
 
 pub(super) use aggregation::{
@@ -21,6 +22,7 @@ pub(super) use read::{
     handle_count_typed, handle_explain, handle_find_first, handle_find_first_or_throw,
     handle_find_many, handle_find_many_embedded, handle_find_unique, handle_find_unique_or_throw,
 };
+pub(super) use routine::{handle_call_function, handle_call_procedure};
 pub(super) use write::{
     handle_create, handle_create_embedded, handle_create_many, handle_create_many_embedded,
     handle_create_many_typed, handle_create_typed, handle_delete, handle_delete_many,

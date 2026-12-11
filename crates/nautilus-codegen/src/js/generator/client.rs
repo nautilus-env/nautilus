@@ -16,6 +16,16 @@ pub fn generate_js_client(
     models: &HashMap<String, ModelIr>,
     schema_path: &str,
 ) -> Result<(String, String)> {
+    generate_js_client_with_routines(models, schema_path, &[])
+}
+
+/// [`generate_js_client`] for a schema whose routines take the client
+/// members `$functions` and `$procedures`, named by `routine_namespaces`.
+pub(crate) fn generate_js_client_with_routines(
+    models: &HashMap<String, ModelIr>,
+    schema_path: &str,
+    routine_namespaces: &[&str],
+) -> Result<(String, String)> {
     #[derive(Serialize)]
     struct ModelCtx {
         /// camelCase — property name on `Nautilus`, e.g. `user`.
@@ -75,6 +85,11 @@ pub fn generate_js_client(
     let mut context = Context::new();
     context.insert("models", &model_list);
     context.insert("schema_path", schema_path);
+    context.insert("has_functions", &routine_namespaces.contains(&"functions"));
+    context.insert(
+        "has_procedures",
+        &routine_namespaces.contains(&"procedures"),
+    );
     let js_code = render("client.js.tera", &context)?;
     let dts_code = render("client.d.ts.tera", &context)?;
     Ok((js_code, dts_code))

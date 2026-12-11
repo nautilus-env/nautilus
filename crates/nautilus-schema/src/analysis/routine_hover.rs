@@ -144,6 +144,9 @@ fn summary(ast: &Schema, function: &FunctionDecl) -> String {
                     .collect::<Vec<_>>()
                     .join(", ")
             )),
+            FunctionAttribute::ClientName { name, .. } => {
+                placement.push(format!("**Client name:** `{}`", name.value));
+            }
             FunctionAttribute::Execute { roles, .. } => {
                 execute = Some(
                     roles

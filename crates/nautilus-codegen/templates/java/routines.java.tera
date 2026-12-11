@@ -1,0 +1,138 @@
+package {{ package_name }}.client;
+{%- macro doc(lines) %}
+    /**
+{%- for line in lines %}
+     *{% if line %} {{ line }}{% endif %}
+{%- endfor %}
+     */
+{%- endmacro doc %}
+{%- macro params(o) -%}
+{% for p in o.params %}{{ p.java_type }} {{ p.name }}{% if not loop.last %}, {% endif %}{% endfor %}
+{%- endmacro params %}
+{%- macro body(o, is_async) %}
+        ObjectNode wire = JsonSupport.object();
+{%- for p in o.params %}
+        wire.set({{ p.wire_name | json_encode }}, JsonSupport.toJsonNode({{ p.name }}));
+{%- endfor %}
+{%- if o.args_class %}
+        {{ o.args_class }} extra = new {{ o.args_class }}();
+        if (optional != null) {
+            optional.accept(extra);
+        }
+        for (Map.Entry<String, Object> entry : extra.values.entrySet()) {
+            wire.set(entry.getKey(), JsonSupport.toJsonNode(entry.getValue()));
+        }
+{%- endif %}
+{%- if is_async %}
+{%- if o.decode %}
+        return CompletableFuture.supplyAsync(() -> {
+            JsonNode result = rpcCall("{{ o.rpc_method }}", {{ o.schema }}, {{ o.sql_name }}, {{ o.arg_types }}, wire);
+            return {{ o.decode }};
+        }, client.executor());
+{%- else %}
+        return CompletableFuture.runAsync(
+            () -> rpcCall("{{ o.rpc_method }}", {{ o.schema }}, {{ o.sql_name }}, {{ o.arg_types }}, wire),
+            client.executor()
+        );
+{%- endif %}
+{%- else %}
+{%- if o.decode %}
+        JsonNode result = rpcCall("{{ o.rpc_method }}", {{ o.schema }}, {{ o.sql_name }}, {{ o.arg_types }}, wire);
+        return {{ o.decode }};
+{%- else %}
+        rpcCall("{{ o.rpc_method }}", {{ o.schema }}, {{ o.sql_name }}, {{ o.arg_types }}, wire);
+{%- endif %}
+{%- endif %}
+{%- endmacro body %}
+
+{% for import in imports -%}
+import {{ import }};
+{% endfor %}
+/** {{ summary }} */
+public final class {{ class_name }} {
+    private final RpcCaller client;
+
+    public {{ class_name }}(RpcCaller client) {
+        this.client = client;
+    }
+{%- for method in methods %}
+{%- for o in method.overloads %}
+{%- set result_type = o.return_type %}
+{%- if is_async %}{% set result_type = o.future_type %}{% endif %}
+{%- if o.args_class %}
+{{ self::doc(lines=o.doc) }}
+    public {{ result_type }} {{ method.name }}({{ self::params(o=o) }}) {
+        {% if is_async or o.return_type != "void" %}return {% endif %}{{ method.name }}({% for p in o.params %}{{ p.name }}, {% endfor %}null);
+    }
+{{ self::doc(lines=o.doc) }}
+    public {{ result_type }} {{ method.name }}({% for p in o.params %}{{ p.java_type }} {{ p.name }}, {% endfor %}Consumer<{{ o.args_class }}> optional) {
+{{- self::body(o=o, is_async=is_async) }}
+    }
+{%- else %}
+{{ self::doc(lines=o.doc) }}
+    public {{ result_type }} {{ method.name }}({{ self::params(o=o) }}) {
+{{- self::body(o=o, is_async=is_async) }}
+    }
+{%- endif %}
+{%- endfor %}
+{%- endfor %}
+{%- for method in methods %}
+{%- for o in method.overloads %}
+{%- if o.args_class %}
+
+    /** The arguments of {@code {{ method.name }}} that have a default. */
+    public static final class {{ o.args_class }} {
+        private final Map<String, Object> values = new LinkedHashMap<>();
+{%- for p in o.optional %}
+
+        /** Sets {@code {{ p.declaration }}}; left unset, it takes its default. */
+        public {{ o.args_class }} {{ p.name }}({{ p.java_type }} value) {
+            this.values.put({{ p.wire_name | json_encode }}, value);
+            return this;
+        }
+{%- endfor %}
+    }
+{%- endif %}
+{%- endfor %}
+{%- endfor %}
+
+    private JsonNode rpcCall(String method, String schema, String name, List<String> argTypes, ObjectNode args) {
+        ObjectNode request = JsonSupport.object();
+        request.put("protocolVersion", JsonSupport.PROTOCOL_VERSION);
+        if (schema != null) {
+            request.put("schema", schema);
+        }
+        request.put("name", name);
+        ArrayNode types = request.putArray("argTypes");
+        argTypes.forEach(types::add);
+        request.set("args", args);
+        return this.client.rpc(method, request);
+    }
+{%- if has_values %}
+
+    /** The value a function answered with: the one column of its one row. */
+    private static JsonNode valueOf(JsonNode result) {
+        JsonNode row = JsonSupport.firstDataRow(result);
+        JsonNode value = row == null ? null : row.get("value");
+        return value == null || value.isNull() ? null : value;
+    }
+
+    private static <T> T singleValue(JsonNode result, Function<JsonNode, T> reader) {
+        JsonNode value = valueOf(result);
+        return value == null ? null : reader.apply(value);
+    }
+
+    /** An array result, NULL elements kept. */
+    private static <T> List<T> listValue(JsonNode result, Function<JsonNode, T> reader) {
+        JsonNode value = valueOf(result);
+        if (value == null || !value.isArray()) {
+            return null;
+        }
+        List<T> items = new ArrayList<>();
+        for (JsonNode item : value) {
+            items.add(item.isNull() ? null : reader.apply(item));
+        }
+        return Collections.unmodifiableList(items);
+    }
+{%- endif %}
+}

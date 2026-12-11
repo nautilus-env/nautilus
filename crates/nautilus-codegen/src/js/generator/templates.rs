@@ -56,6 +56,14 @@ pub static JS_TEMPLATES: std::sync::LazyLock<Tera> = std::sync::LazyLock::new(||
             include_str!("../../../templates/js/client.d.ts.tera"),
         ),
         (
+            "routines.js.tera",
+            include_str!("../../../templates/js/routines.js.tera"),
+        ),
+        (
+            "routines.d.ts.tera",
+            include_str!("../../../templates/js/routines.d.ts.tera"),
+        ),
+        (
             "models_index.js.tera",
             include_str!("../../../templates/js/models_index.js.tera"),
         ),

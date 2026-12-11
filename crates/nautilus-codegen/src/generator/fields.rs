@@ -89,7 +89,7 @@ pub(super) struct ScalarFieldContexts {
     pub(super) min_max: Vec<AggregateFieldContext>,
 }
 
-fn field_read_hint_expr(field: &FieldIr) -> String {
+pub(super) fn field_read_hint_expr(field: &FieldIr) -> String {
     let json_list = field.is_array && field.storage_strategy == Some(StorageStrategy::Json);
     if let ResolvedFieldType::Enum {
         db_name,

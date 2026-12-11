@@ -100,6 +100,22 @@ pub(in crate::analysis) const FUNCTION_ATTRIBUTES: &[AttributeDoc] = &[
             "loses data (`--accept-data-loss`).",
         ],
     },
+    AttributeDoc {
+        name: "client_name",
+        label: "client_name()",
+        snippet: Some("client_name(${1:name})"),
+        detail: "The routine's name in the generated client",
+        documentation: &[
+            "**#[client_name(name)]**  \n",
+            "The name of the routine's method in the generated client, written in snake_case: ",
+            "the client spells it in its own convention (`search_by_tag` in Python and Rust, ",
+            "`searchByTag` in JavaScript and Java). The SQL name does not change.  \n",
+            "Two routines with the same name are overloads. A Rust client has none, so each of ",
+            "them but one needs its own `client_name`; a Java client needs one when the required ",
+            "arguments have the same Java types, and a Python or JavaScript client when a call ",
+            "with the same argument names could run either.",
+        ],
+    },
 ];
 
 /// The values of `#[volatility(...)]`.

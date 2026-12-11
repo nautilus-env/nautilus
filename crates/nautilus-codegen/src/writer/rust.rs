@@ -28,6 +28,7 @@ pub(crate) fn package(
     extension_files: &[GeneratedFile],
     schema_source: &str,
     standalone: bool,
+    routines_code: Option<String>,
 ) -> Result<GeneratedPackage> {
     let mut package = GeneratedPackage::default();
     let modules = crate::names::snake_model_names(models.keys().map(String::as_str));
@@ -50,6 +51,11 @@ pub(crate) fn package(
 
     package.add_all("src", extension_files);
 
+    let has_routines = routines_code.is_some();
+    if let Some(routines_code) = routines_code {
+        package.add("src/routines.rs", routines_code);
+    }
+
     package.add(
         "src/lib.rs",
         generate_lib_rs(
@@ -57,6 +63,7 @@ pub(crate) fn package(
             has_enums,
             has_composite_types,
             !extension_files.is_empty(),
+            has_routines,
             schema_source,
         )?,
     );
@@ -95,12 +102,14 @@ fn generate_lib_rs(
     has_enums: bool,
     has_composite_types: bool,
     has_extensions: bool,
+    has_routines: bool,
     schema_source: &str,
 ) -> Result<String> {
     let mut context = TeraContext::new();
     context.insert("has_enums", &has_enums);
     context.insert("has_composite_types", &has_composite_types);
     context.insert("has_extensions", &has_extensions);
+    context.insert("has_routines", &has_routines);
     context.insert("model_modules", &model_modules);
     context.insert("schema_source_literal", &format!("{:?}", schema_source));
 

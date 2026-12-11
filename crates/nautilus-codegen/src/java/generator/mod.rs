@@ -28,6 +28,7 @@ mod dsl;
 mod projections;
 mod readers;
 mod records;
+mod routines;
 mod runtime;
 mod templates;
 
@@ -74,7 +75,9 @@ pub(crate) fn generate_java_client_with_registry(
         extensions: extensions.clone(),
     };
 
-    let models = sorted_model_meta(ir.models.values());
+    let routines = routines::java_routines(ir);
+    let namespaces = crate::routines::routine_namespaces(ir);
+    let models = sorted_model_meta(ir.models.values(), &namespaces);
     for model in ir.models.values() {
         crate::names::check_model_name(
             model,
@@ -220,13 +223,14 @@ pub(crate) fn generate_java_client_with_registry(
         }
     }
 
+    files.extend(routines::generate_java_routines(&config, &routines)?);
     files.push((
         java_source_path(&config.root_package, "client", "TransactionClient.java"),
-        generate_transaction_client(&config, &models)?,
+        generate_transaction_client(&config, &models, &namespaces)?,
     ));
     files.push((
         java_source_path(&config.root_package, "client", "Nautilus.java"),
-        generate_nautilus_client(&config, &models)?,
+        generate_nautilus_client(&config, &models, &namespaces)?,
     ));
 
     Ok(files)

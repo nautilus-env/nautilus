@@ -5,10 +5,10 @@ use anyhow::Result;
 use super::{GeneratedClient, GenerationContext};
 use crate::extension_types::generate_python_extension_files;
 use crate::install::{Delivery, InstallTarget};
-use crate::python::{
-    generate_python_client, generate_python_composite_types, generate_python_enums,
-    python_runtime_files,
+use crate::python::generator::{
+    generate_python_client_with_routines, generate_python_routines, python_routines,
 };
+use crate::python::{generate_python_composite_types, generate_python_enums, python_runtime_files};
 use crate::writer;
 
 pub(super) fn generate(ctx: &GenerationContext<'_>) -> Result<GeneratedClient> {
@@ -23,8 +23,14 @@ pub(super) fn generate(ctx: &GenerationContext<'_>) -> Result<GeneratedClient> {
         .transpose()?;
     let composite_types_code = generate_python_composite_types(&ctx.ir.composite_types)?;
     let extension_files = generate_python_extension_files(&ctx.registry)?;
-    let client_code =
-        generate_python_client(&ctx.ir.models, &ctx.embedded_schema_path(), ctx.is_async)?;
+    let routines = python_routines(ctx.ir);
+    let client_code = generate_python_client_with_routines(
+        &ctx.ir.models,
+        &ctx.embedded_schema_path(),
+        ctx.is_async,
+        &crate::routines::routine_namespaces(ctx.ir),
+    )?;
+    let routines_code = generate_python_routines(ctx.ir, &routines, ctx.is_async, &ctx.registry)?;
 
     let mut package = writer::python::package(
         &models.facades,
@@ -35,6 +41,9 @@ pub(super) fn generate(ctx: &GenerationContext<'_>) -> Result<GeneratedClient> {
         &python_runtime_files(),
     )?;
     package.add_all("models", &models.parts);
+    if let Some(routines_code) = routines_code {
+        package.add("routines.py", routines_code);
+    }
 
     Ok(GeneratedClient {
         language: "Python",
@@ -44,6 +53,6 @@ pub(super) fn generate(ctx: &GenerationContext<'_>) -> Result<GeneratedClient> {
             path: ctx.output_path.clone(),
             install: ctx.options.install,
         },
-        warnings: Vec::new(),
+        warnings: routines.warnings,
     })
 }

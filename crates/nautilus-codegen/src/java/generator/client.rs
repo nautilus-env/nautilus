@@ -36,6 +36,8 @@ struct TransactionClientTemplateContext {
     imports: Vec<String>,
     models: Vec<ClientModelContext>,
     is_async: bool,
+    has_functions: bool,
+    has_procedures: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -45,6 +47,8 @@ struct NautilusTemplateContext {
     schema_path_literal: String,
     models: Vec<ClientModelContext>,
     is_async: bool,
+    has_functions: bool,
+    has_procedures: bool,
 }
 
 pub(super) fn generate_pom(config: &JavaConfig) -> Result<String> {
@@ -61,6 +65,7 @@ pub(super) fn generate_pom(config: &JavaConfig) -> Result<String> {
 pub(super) fn generate_transaction_client(
     config: &JavaConfig,
     models: &[ModelMeta],
+    routine_namespaces: &[&str],
 ) -> Result<String> {
     let mut imports = BTreeSet::new();
     imports.insert(format!(
@@ -90,6 +95,8 @@ pub(super) fn generate_transaction_client(
             })
             .collect(),
         is_async: config.is_async,
+        has_functions: routine_namespaces.contains(&"functions"),
+        has_procedures: routine_namespaces.contains(&"procedures"),
     })
     .expect("Java transaction client context should serialize");
     render("java_transaction_client.tera", &context)
@@ -109,6 +116,7 @@ fn insert_raw_sql_imports(imports: &mut BTreeSet<String>, config: &JavaConfig) {
 pub(super) fn generate_nautilus_client(
     config: &JavaConfig,
     models: &[ModelMeta],
+    routine_namespaces: &[&str],
 ) -> Result<String> {
     let mut imports = BTreeSet::new();
     imports.insert(format!(
@@ -140,12 +148,19 @@ pub(super) fn generate_nautilus_client(
             })
             .collect(),
         is_async: config.is_async,
+        has_functions: routine_namespaces.contains(&"functions"),
+        has_procedures: routine_namespaces.contains(&"procedures"),
     })
     .expect("Java Nautilus client context should serialize");
     render("java_nautilus.tera", &context)
 }
 
-pub(super) fn sorted_model_meta<'a>(models: impl Iterator<Item = &'a ModelIr>) -> Vec<ModelMeta> {
+/// The models with their accessor names; a routine namespace the client has
+/// (`functions`, `procedures`) is not one.
+pub(super) fn sorted_model_meta<'a>(
+    models: impl Iterator<Item = &'a ModelIr>,
+    routine_namespaces: &[&str],
+) -> Vec<ModelMeta> {
     let models: Vec<_> = models.collect();
     let properties =
         crate::names::camel_model_names(models.iter().map(|model| model.logical_name.as_str()));
@@ -153,7 +168,12 @@ pub(super) fn sorted_model_meta<'a>(models: impl Iterator<Item = &'a ModelIr>) -
         .iter()
         .map(|model| ModelMeta {
             name: model.logical_name.clone(),
-            camel: properties[model.logical_name.as_str()].clone(),
+            camel: crate::names::delegate_property(
+                properties[model.logical_name.as_str()].clone(),
+                routine_namespaces,
+                "Model",
+                properties.values().cloned(),
+            ),
             delegate_name: format!("{}Delegate", model.logical_name),
         })
         .collect();

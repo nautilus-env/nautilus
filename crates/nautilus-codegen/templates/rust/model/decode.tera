@@ -257,4 +257,26 @@ fn normalize_projection_row(
     }
     Ok(normalized)
 }
+{% if routine_rows %}
+impl {{ model_name }} {
+    /// The columns a function returning {{ model_name }} rows is read by, in
+    /// the order [`Self::from_routine_row`] decodes them.
+    pub(crate) const ROUTINE_COLUMNS: &'static [&'static str] = &[
+{%- for field in scalar_fields %}
+{%- if not field.is_omitted %}
+        {{ field.db_name | json_encode }},
+{%- endif %}
+{%- endfor %}
+    ];
 
+    /// A row of a function that returns {{ model_name }} rows.
+    pub(crate) fn from_routine_row(row: crate::Row) -> nautilus_core::Result<Self> {
+        let fields = std::collections::HashSet::new();
+        decode_model_row_with_hints(
+            row,
+            &projected_scalar_decode_slots(&fields),
+            &projected_scalar_value_hints(&fields),
+        )
+    }
+}
+{% endif %}

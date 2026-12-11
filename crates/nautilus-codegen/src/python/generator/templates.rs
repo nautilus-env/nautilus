@@ -192,6 +192,10 @@ pub static PYTHON_TEMPLATES: std::sync::LazyLock<Tera> = std::sync::LazyLock::ne
             include_str!("../../../templates/python/client.py.tera"),
         ),
         (
+            "routines.py.tera",
+            include_str!("../../../templates/python/routines.py.tera"),
+        ),
+        (
             "package_init.py.tera",
             include_str!("../../../templates/python/package_init.py.tera"),
         ),

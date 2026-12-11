@@ -191,7 +191,8 @@ impl<'a> Parser<'a> {
                 }
                 FunctionAttribute::Strict { span: start }
             }
-            "language" | "volatility" | "security" | "search_path" | "schema" | "execute" => {
+            "language" | "volatility" | "security" | "search_path" | "schema" | "execute"
+            | "client_name" => {
                 if !has_args {
                     return Err(SchemaError::Parse(
                         format!(
@@ -232,6 +233,10 @@ impl<'a> Parser<'a> {
                     },
                     "schema" => FunctionAttribute::Schema {
                         name: self.parse_string()?,
+                        span: start,
+                    },
+                    "client_name" => FunctionAttribute::ClientName {
+                        name: self.parse_ident()?,
                         span: start,
                     },
                     _ => {
@@ -318,6 +323,7 @@ fn attribute_shape(name: &Ident) -> &'static str {
         "security" => "#[security(Definer)]",
         "search_path" => "#[search_path(\"\")] or #[search_path(public, extensions)]",
         "schema" => "#[schema(\"app\")]",
+        "client_name" => "#[client_name(search_by_tag)]",
         _ => "#[execute(to: [authenticated])]",
     }
 }
@@ -350,5 +356,6 @@ fn with_span(attribute: FunctionAttribute, span: Span) -> FunctionAttribute {
         }
         FunctionAttribute::Schema { name, .. } => FunctionAttribute::Schema { name, span },
         FunctionAttribute::Execute { roles, .. } => FunctionAttribute::Execute { roles, span },
+        FunctionAttribute::ClientName { name, .. } => FunctionAttribute::ClientName { name, span },
     }
 }

@@ -277,6 +277,7 @@ test("the attributes of a routine", () => {
       '#[search_path("")]',
       "#[schema(\"app\")]",
       '#[execute(to: [anon, "ops-team"])]',
+      "#[client_name(search_limited)]",
     ].join("\n"),
   );
   expectScope(tokens, "#", "punctuation.definition.attribute.nautilus");
@@ -291,6 +292,7 @@ test("the attributes of a routine", () => {
   expectScope(tokens, "to", "variable.parameter.nautilus");
   expectScope(tokens, "anon", "variable.other.property.nautilus");
   expectScope(tokens, "ops-team", "string.quoted.double.nautilus");
+  expectScope(tokens, "client_name", "entity.name.function.nautilus");
 });
 
 test("a routine signature, its SQL body, and what follows it", () => {

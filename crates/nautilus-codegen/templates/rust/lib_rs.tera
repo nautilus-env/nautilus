@@ -25,6 +25,7 @@ pub use events::{
 {% if has_extensions %}pub mod extensions;
 {% endif %}{% if has_composite_types %}pub mod types;
 {% endif %}{% if has_enums %}pub mod enums;
+{% endif %}{% if has_routines %}pub mod routines;
 {% endif %}{% for module_name in model_modules %}pub mod {{ module_name }};
 {% endfor %}
 {% if has_extensions %}pub use extensions::*;

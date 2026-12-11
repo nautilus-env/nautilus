@@ -131,6 +131,10 @@ static JAVA_TEMPLATES: std::sync::LazyLock<Tera> = std::sync::LazyLock::new(|| {
             include_str!("../../../templates/java/nautilus.java.tera"),
         ),
         (
+            "java_routines.tera",
+            include_str!("../../../templates/java/routines.java.tera"),
+        ),
+        (
             "java_nautilus_model.tera",
             include_str!("../../../templates/java/NautilusModel.java.tera"),
         ),

@@ -17,14 +17,17 @@ mod client;
 mod fields;
 mod files;
 mod relations;
+mod routines;
 mod runtime;
 mod templates;
 mod types;
 
+pub(crate) use client::generate_python_client_with_routines;
 pub use client::{
     generate_enums_init, generate_models_init, generate_package_init, generate_python_client,
 };
 pub(crate) use files::generate_python_model_files;
+pub(crate) use routines::{generate_python_routines, python_routines};
 pub use runtime::{
     generate_errors_init, generate_events_init, generate_internal_init, generate_transaction_init,
     python_runtime_files,
@@ -96,7 +99,11 @@ fn model_context(
     insert_derived_names(&mut context, view);
     context.insert(
         "delegate_property",
-        &client::python_delegate_property(view.logical_name(), &view.model_modules),
+        &client::python_delegate_property(
+            view.logical_name(),
+            &view.model_modules,
+            &view.routine_namespaces,
+        ),
     );
 
     context.insert(

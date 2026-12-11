@@ -8,12 +8,24 @@ public final class TransactionClient extends BaseTransactionClient {
 {%- for model in models %}
     private final {{ model.delegate_name }} {{ model.camel }};
 {%- endfor %}
+{%- if has_functions %}
+    private final Functions functions;
+{%- endif %}
+{%- if has_procedures %}
+    private final Procedures procedures;
+{%- endif %}
 
     public TransactionClient(BaseNautilusClient parent, String transactionId) {
         super(parent, transactionId);
 {%- for model in models %}
         this.{{ model.camel }} = new {{ model.delegate_name }}(this);
 {%- endfor %}
+{%- if has_functions %}
+        this.functions = new Functions(this);
+{%- endif %}
+{%- if has_procedures %}
+        this.procedures = new Procedures(this);
+{%- endif %}
     }
 
 {%- for model in models %}
@@ -22,4 +34,18 @@ public final class TransactionClient extends BaseTransactionClient {
     }
 
 {%- endfor %}
+{%- if has_functions %}
+    /** The schema's PostgreSQL functions. */
+    public Functions functions() {
+        return this.functions;
+    }
+
+{%- endif %}
+{%- if has_procedures %}
+    /** The schema's PostgreSQL procedures. */
+    public Procedures procedures() {
+        return this.procedures;
+    }
+
+{%- endif %}
 {% include "raw_methods.java.tera" %}}

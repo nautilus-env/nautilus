@@ -245,6 +245,9 @@ pub(crate) struct ModelView<'a> {
     pub object_value_db_names: Vec<String>,
     /// Order-by paths that reach into composite type columns.
     pub dotted_order_by: Vec<DottedOrderBy>,
+    /// The client members the schema's routines take: `functions`,
+    /// `procedures`, when it has any.
+    pub routine_namespaces: Vec<&'static str>,
 }
 
 impl<'a> ModelView<'a> {
@@ -321,6 +324,7 @@ impl<'a> ModelView<'a> {
             vector_field_names,
             object_value_db_names,
             dotted_order_by: dotted_order_by(model, ir),
+            routine_namespaces: crate::routines::routine_namespaces(ir),
         }
     }
 

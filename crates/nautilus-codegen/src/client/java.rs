@@ -2,7 +2,7 @@
 
 use anyhow::Result;
 
-use nautilus_schema::ir::JavaGenerationMode;
+use nautilus_schema::ir::{ClientProvider, JavaGenerationMode};
 
 use super::{GeneratedClient, GenerationContext};
 use crate::InstallMode;
@@ -24,6 +24,7 @@ pub(super) fn generate(ctx: &GenerationContext<'_>) -> Result<GeneratedClient> {
             JavaGenerationMode::Jar => "install = true is currently ignored for 'nautilus-client-java'; generation writes the Maven module to the configured output path and the plain Java bundle to output/dist".to_string(),
         });
     }
+    warnings.extend(crate::routines::client_routines(ctx.ir, ClientProvider::Java).warnings);
 
     let output_path = ctx
         .output_path

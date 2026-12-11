@@ -8,6 +8,7 @@ mod aggregate;
 mod engine;
 mod raw;
 mod read;
+mod routine;
 mod schema;
 mod transaction;
 mod write;
@@ -28,6 +29,7 @@ pub use read::{
     QUERY_FIND_FIRST_OR_THROW, QUERY_FIND_MANY, QUERY_FIND_UNIQUE, QUERY_FIND_UNIQUE_OR_THROW,
     QueryResult,
 };
+pub use routine::{CallRoutineParams, QUERY_CALL_FUNCTION, QUERY_CALL_PROCEDURE};
 pub use schema::{SCHEMA_VALIDATE, SchemaValidateParams, SchemaValidateResult};
 pub use transaction::{
     BatchOperation, IsolationLevel, TRANSACTION_BATCH, TRANSACTION_COMMIT, TRANSACTION_ROLLBACK,

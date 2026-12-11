@@ -1,0 +1,277 @@
+---
+source: crates/nautilus-codegen/src/routines.rs
+expression: "code.replace(\"\\r\\n\", \"\\n\")"
+---
+package com.acme.db.client;
+
+import com.acme.db.enums.Mood;
+import com.acme.db.internal.JsonSupport;
+import com.acme.db.internal.RpcCaller;
+import com.acme.db.model.Post;
+import com.acme.db.types.Address;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.math.BigDecimal;
+import java.time.OffsetDateTime;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.function.Consumer;
+import java.util.function.Function;
+
+/** The schema's PostgreSQL functions, each called in the database. */
+public final class Functions {
+    private final RpcCaller client;
+
+    public Functions(RpcCaller client) {
+        this.client = client;
+    }
+
+    /**
+     * Calls function {@code address(street text)}.
+     *
+     * <p>{@code null} passes NULL.
+     */
+    public Address address(String street) {
+        ObjectNode wire = JsonSupport.object();
+        wire.set("street", JsonSupport.toJsonNode(street));
+        JsonNode result = rpcCall("query.callFunction", null, "address", List.of("text"), wire);
+        return singleValue(result, value -> JsonSupport.asObject(value, Address::fromJsonNode));
+    }
+
+    /**
+     * Calls function {@code find(x integer)}.
+     *
+     * <p>{@code null} passes NULL.
+     */
+    public String find(Integer x) {
+        ObjectNode wire = JsonSupport.object();
+        wire.set("x", JsonSupport.toJsonNode(x));
+        JsonNode result = rpcCall("query.callFunction", null, "find", List.of("integer"), wire);
+        return singleValue(result, JsonSupport::asString);
+    }
+
+    /**
+     * Calls function {@code find(x integer, y integer)}.
+     *
+     * <p>{@code null} passes NULL.
+     */
+    public String find(Integer x, Integer y) {
+        ObjectNode wire = JsonSupport.object();
+        wire.set("x", JsonSupport.toJsonNode(x));
+        wire.set("y", JsonSupport.toJsonNode(y));
+        JsonNode result = rpcCall("query.callFunction", null, "find", List.of("integer", "integer"), wire);
+        return singleValue(result, JsonSupport::asString);
+    }
+
+    /**
+     * Calls function {@code find(x text)}.
+     *
+     * <p>{@code null} passes NULL.
+     */
+    public String findText(String x) {
+        ObjectNode wire = JsonSupport.object();
+        wire.set("x", JsonSupport.toJsonNode(x));
+        JsonNode result = rpcCall("query.callFunction", null, "find", List.of("text"), wire);
+        return singleValue(result, JsonSupport::asString);
+    }
+
+    /**
+     * Calls function {@code keywords(class text, type text, call text)}.
+     *
+     * <p>{@code null} passes NULL.
+     */
+    public String keywords(String class_, String type, String call) {
+        ObjectNode wire = JsonSupport.object();
+        wire.set("class", JsonSupport.toJsonNode(class_));
+        wire.set("type", JsonSupport.toJsonNode(type));
+        wire.set("call", JsonSupport.toJsonNode(call));
+        JsonNode result = rpcCall("query.callFunction", null, "keywords", List.of("text", "text", "text"), wire);
+        return singleValue(result, JsonSupport::asString);
+    }
+
+    /**
+     * Calls function {@code later(at timestamp without time zone, days integer)}.
+     *
+     * <p>{@code null} passes NULL.
+     */
+    public OffsetDateTime later(OffsetDateTime at, Integer days) {
+        ObjectNode wire = JsonSupport.object();
+        wire.set("at", JsonSupport.toJsonNode(at));
+        wire.set("days", JsonSupport.toJsonNode(days));
+        JsonNode result = rpcCall("query.callFunction", null, "later", List.of("timestamp without time zone", "integer"), wire);
+        return singleValue(result, JsonSupport::asOffsetDateTime);
+    }
+
+    /**
+     * Calls function {@code moods()}.
+     */
+    public List<Mood> moods() {
+        ObjectNode wire = JsonSupport.object();
+        JsonNode result = rpcCall("query.callFunction", null, "moods", List.of(), wire);
+        return listValue(result, value -> JsonSupport.asEnum(value, Mood.class));
+    }
+
+    /**
+     * Calls function {@code nothing()}.
+     */
+    public void nothing() {
+        ObjectNode wire = JsonSupport.object();
+        rpcCall("query.callFunction", null, "nothing", List.of(), wire);
+    }
+
+    /**
+     * Calls function {@code post(post_id bigint)}.
+     *
+     * <p>{@code null} passes NULL.
+     */
+    public Post post(Long postId) {
+        ObjectNode wire = JsonSupport.object();
+        wire.set("post_id", JsonSupport.toJsonNode(postId));
+        JsonNode result = rpcCall("query.callFunction", null, "post", List.of("bigint"), wire);
+        return JsonSupport.asObject(JsonSupport.firstDataRow(result), Post::fromJsonNode);
+    }
+
+    /**
+     * Calls function {@code posts_by_mood(wanted "mood", max_rows integer = ...)}.
+     *
+     * <p>An optional argument left unset takes its default; {@code null} passes NULL.
+     */
+    public List<Post> postsByMood(Mood wanted) {
+        return postsByMood(wanted, null);
+    }
+
+    /**
+     * Calls function {@code posts_by_mood(wanted "mood", max_rows integer = ...)}.
+     *
+     * <p>An optional argument left unset takes its default; {@code null} passes NULL.
+     */
+    public List<Post> postsByMood(Mood wanted, Consumer<PostsByMoodArgs> optional) {
+        ObjectNode wire = JsonSupport.object();
+        wire.set("wanted", JsonSupport.toJsonNode(wanted));
+        PostsByMoodArgs extra = new PostsByMoodArgs();
+        if (optional != null) {
+            optional.accept(extra);
+        }
+        for (Map.Entry<String, Object> entry : extra.values.entrySet()) {
+            wire.set(entry.getKey(), JsonSupport.toJsonNode(entry.getValue()));
+        }
+        JsonNode result = rpcCall("query.callFunction", null, "posts_by_mood", List.of("\"mood\"", "integer"), wire);
+        return JsonSupport.dataList(result, Post::fromJsonNode);
+    }
+
+    /**
+     * Calls function {@code street(a "address", tags text[])}.
+     *
+     * <p>{@code null} passes NULL.
+     */
+    public String street(Address a, List<String> tags) {
+        ObjectNode wire = JsonSupport.object();
+        wire.set("a", JsonSupport.toJsonNode(a));
+        wire.set("tags", JsonSupport.toJsonNode(tags));
+        JsonNode result = rpcCall("query.callFunction", null, "street", List.of("\"address\"", "text[]"), wire);
+        return singleValue(result, JsonSupport::asString);
+    }
+
+    /**
+     * Calls function {@code total(extra numeric = ...)}.
+     *
+     * <p>An optional argument left unset takes its default; {@code null} passes NULL.
+     */
+    public BigDecimal total() {
+        return total(null);
+    }
+
+    /**
+     * Calls function {@code total(extra numeric = ...)}.
+     *
+     * <p>An optional argument left unset takes its default; {@code null} passes NULL.
+     */
+    public BigDecimal total(Consumer<TotalArgs> optional) {
+        ObjectNode wire = JsonSupport.object();
+        TotalArgs extra = new TotalArgs();
+        if (optional != null) {
+            optional.accept(extra);
+        }
+        for (Map.Entry<String, Object> entry : extra.values.entrySet()) {
+            wire.set(entry.getKey(), JsonSupport.toJsonNode(entry.getValue()));
+        }
+        JsonNode result = rpcCall("query.callFunction", null, "total", List.of("numeric"), wire);
+        return singleValue(result, value -> JsonSupport.asBigDecimal(value, "total"));
+    }
+
+    /**
+     * Calls function {@code words(body text)}.
+     *
+     * <p>{@code null} passes NULL.
+     */
+    public String words(String body) {
+        ObjectNode wire = JsonSupport.object();
+        wire.set("body", JsonSupport.toJsonNode(body));
+        JsonNode result = rpcCall("query.callFunction", null, "words", List.of("text"), wire);
+        return singleValue(result, JsonSupport::asString);
+    }
+
+    /** The arguments of {@code postsByMood} that have a default. */
+    public static final class PostsByMoodArgs {
+        private final Map<String, Object> values = new LinkedHashMap<>();
+
+        /** Sets {@code max_rows integer}; left unset, it takes its default. */
+        public PostsByMoodArgs maxRows(Integer value) {
+            this.values.put("max_rows", value);
+            return this;
+        }
+    }
+
+    /** The arguments of {@code total} that have a default. */
+    public static final class TotalArgs {
+        private final Map<String, Object> values = new LinkedHashMap<>();
+
+        /** Sets {@code extra numeric}; left unset, it takes its default. */
+        public TotalArgs extra(BigDecimal value) {
+            this.values.put("extra", value);
+            return this;
+        }
+    }
+
+    private JsonNode rpcCall(String method, String schema, String name, List<String> argTypes, ObjectNode args) {
+        ObjectNode request = JsonSupport.object();
+        request.put("protocolVersion", JsonSupport.PROTOCOL_VERSION);
+        if (schema != null) {
+            request.put("schema", schema);
+        }
+        request.put("name", name);
+        ArrayNode types = request.putArray("argTypes");
+        argTypes.forEach(types::add);
+        request.set("args", args);
+        return this.client.rpc(method, request);
+    }
+
+    /** The value a function answered with: the one column of its one row. */
+    private static JsonNode valueOf(JsonNode result) {
+        JsonNode row = JsonSupport.firstDataRow(result);
+        JsonNode value = row == null ? null : row.get("value");
+        return value == null || value.isNull() ? null : value;
+    }
+
+    private static <T> T singleValue(JsonNode result, Function<JsonNode, T> reader) {
+        JsonNode value = valueOf(result);
+        return value == null ? null : reader.apply(value);
+    }
+
+    /** An array result, NULL elements kept. */
+    private static <T> List<T> listValue(JsonNode result, Function<JsonNode, T> reader) {
+        JsonNode value = valueOf(result);
+        if (value == null || !value.isArray()) {
+            return null;
+        }
+        List<T> items = new ArrayList<>();
+        for (JsonNode item : value) {
+            items.add(item.isNull() ? null : reader.apply(item));
+        }
+        return Collections.unmodifiableList(items);
+    }
+}

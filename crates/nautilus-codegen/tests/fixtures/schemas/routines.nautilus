@@ -1,0 +1,113 @@
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Mood {
+  Happy
+  Grumpy @map("grumpy-ish")
+  @@map("mood")
+}
+
+type Address {
+  street String
+  zip    Int?
+  @@map("address")
+}
+
+model Post {
+  id        BigInt   @id @default(autoincrement())
+  title     String
+  mood      Mood
+  score     Decimal(10, 2)
+  createdAt DateTime @map("created_at")
+  secret    String?  @omit
+  @@map("posts")
+}
+
+#[language(sql)]
+#[volatility(Stable)]
+function posts_by_mood(wanted Mood, max_rows Int = 10) Post[] {
+  "SELECT * FROM posts WHERE mood = wanted ORDER BY id LIMIT max_rows"
+}
+
+#[language(sql)]
+function post(post_id BigInt) Post {
+  "SELECT * FROM posts WHERE id = post_id"
+}
+
+#[language(sql)]
+function moods() Mood[] {
+  "SELECT array_agg(mood ORDER BY id) FROM posts"
+}
+
+#[language(sql)]
+function total(extra Decimal(10, 2) = 0) Decimal(10, 2) {
+  "SELECT coalesce(sum(score), 0) + extra FROM posts"
+}
+
+#[language(sql)]
+function later(at DateTime, days Int) DateTime {
+  "SELECT at + make_interval(days => days)"
+}
+
+#[language(sql)]
+function address(street String) Address {
+  "SELECT ROW(street, 12345)::address"
+}
+
+#[language(sql)]
+function street(a Address, tags String[]) String {
+  "SELECT (a).street || array_length(tags, 1)"
+}
+
+#[language(sql)]
+function find(x Int) String {
+  "SELECT 'int ' || x"
+}
+
+#[language(sql)]
+#[client_name(find_text)]
+function find(x String) String {
+  "SELECT 'text ' || x"
+}
+
+#[language(sql)]
+function find(x Int, y Int) String {
+  "SELECT 'two ' || (x + y)"
+}
+
+#[language(sql)]
+function keywords(class String, type String, call String) String {
+  "SELECT class || type || call"
+}
+
+#[language(sql)]
+function words(body String) "tsvector" {
+  "SELECT to_tsvector('simple', body)"
+}
+
+#[language(sql)]
+function nothing() {
+  "SELECT 1"
+}
+
+#[language(plpgsql)]
+function touch() Trigger {
+  "BEGIN RETURN NEW; END;"
+}
+
+#[language(sql)]
+function title_of(p Post) String {
+  "SELECT p.title"
+}
+
+#[language(plpgsql)]
+procedure add_post(new_title String, m Mood = dbgenerated("'Happy'")) {
+  "BEGIN INSERT INTO posts (title, mood, score, created_at) VALUES (new_title, m, 1, now()); END;"
+}
+
+#[language(plpgsql)]
+procedure add_and_commit(new_title String) {
+  "BEGIN INSERT INTO posts (title, mood, score, created_at) VALUES (new_title, 'Happy', 1, now()); COMMIT; END;"
+}

@@ -246,11 +246,19 @@ pub enum FunctionAttribute {
         /// Span of the attribute.
         span: Span,
     },
+    /// `#[client_name(search_limited)]`: the routine's name in the generated
+    /// clients, which each client spells in its own convention.
+    ClientName {
+        /// The name, in snake_case.
+        name: Ident,
+        /// Span of the attribute.
+        span: Span,
+    },
 }
 
 impl FunctionAttribute {
     /// Every attribute name, in the order `format` writes them.
-    pub const NAMES: [&'static str; 7] = [
+    pub const NAMES: [&'static str; 8] = [
         "schema",
         "language",
         "volatility",
@@ -258,6 +266,7 @@ impl FunctionAttribute {
         "strict",
         "search_path",
         "execute",
+        "client_name",
     ];
 
     /// The name written inside `#[...]`.
@@ -270,6 +279,7 @@ impl FunctionAttribute {
             FunctionAttribute::SearchPath { .. } => "search_path",
             FunctionAttribute::Schema { .. } => "schema",
             FunctionAttribute::Execute { .. } => "execute",
+            FunctionAttribute::ClientName { .. } => "client_name",
         }
     }
 
@@ -282,7 +292,8 @@ impl FunctionAttribute {
             | FunctionAttribute::Strict { span }
             | FunctionAttribute::SearchPath { span, .. }
             | FunctionAttribute::Schema { span, .. }
-            | FunctionAttribute::Execute { span, .. } => *span,
+            | FunctionAttribute::Execute { span, .. }
+            | FunctionAttribute::ClientName { span, .. } => *span,
         }
     }
 
@@ -319,6 +330,9 @@ impl fmt::Display for FunctionAttribute {
             ),
             FunctionAttribute::Execute { roles, .. } => {
                 write!(f, "#[execute(to: [{}])]", list(roles))
+            }
+            FunctionAttribute::ClientName { name, .. } => {
+                write!(f, "#[client_name({})]", name.value)
             }
         }
     }

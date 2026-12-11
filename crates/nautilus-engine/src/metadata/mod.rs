@@ -17,7 +17,7 @@ use crate::filter::{FieldTypeMap, OmitMap, RelationMap};
 
 pub(crate) use fields::{
     PrimaryKeyFieldMetadata, ScalarFieldMetadata, build_db_to_logical_map, build_field_type_map,
-    build_logical_to_db_map, field_value_hint, resolve_scalar_field,
+    build_logical_to_db_map, field_value_hint, resolve_scalar_field, type_value_hint,
 };
 pub use naming::to_snake_case;
 pub(crate) use relations::build_relation_map;

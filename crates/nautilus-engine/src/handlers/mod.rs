@@ -9,12 +9,13 @@
 
 use nautilus_protocol::wire::{err, ok};
 use nautilus_protocol::{
-    ENGINE_HANDSHAKE, ENGINE_METRICS, EXECUTE_RAW, ProtocolError, QUERY_AGGREGATE, QUERY_COUNT,
-    QUERY_CREATE, QUERY_CREATE_MANY, QUERY_DELETE, QUERY_DELETE_MANY, QUERY_EXPLAIN,
-    QUERY_FIND_FIRST, QUERY_FIND_FIRST_OR_THROW, QUERY_FIND_MANY, QUERY_FIND_UNIQUE,
-    QUERY_FIND_UNIQUE_OR_THROW, QUERY_GROUP_BY, QUERY_RAW, QUERY_UPDATE, QUERY_UPDATE_MANY,
-    QUERY_UPSERT, ResultJson, RpcError, RpcId, RpcRequest, RpcResponse, SCHEMA_VALIDATE,
-    TRANSACTION_BATCH, TRANSACTION_COMMIT, TRANSACTION_ROLLBACK, TRANSACTION_START,
+    ENGINE_HANDSHAKE, ENGINE_METRICS, EXECUTE_RAW, ProtocolError, QUERY_AGGREGATE,
+    QUERY_CALL_FUNCTION, QUERY_CALL_PROCEDURE, QUERY_COUNT, QUERY_CREATE, QUERY_CREATE_MANY,
+    QUERY_DELETE, QUERY_DELETE_MANY, QUERY_EXPLAIN, QUERY_FIND_FIRST, QUERY_FIND_FIRST_OR_THROW,
+    QUERY_FIND_MANY, QUERY_FIND_UNIQUE, QUERY_FIND_UNIQUE_OR_THROW, QUERY_GROUP_BY, QUERY_RAW,
+    QUERY_UPDATE, QUERY_UPDATE_MANY, QUERY_UPSERT, ResultJson, RpcError, RpcId, RpcRequest,
+    RpcResponse, SCHEMA_VALIDATE, TRANSACTION_BATCH, TRANSACTION_COMMIT, TRANSACTION_ROLLBACK,
+    TRANSACTION_START,
 };
 use tokio::sync::mpsc;
 use tracing::Instrument;
@@ -188,6 +189,8 @@ pub(super) async fn dispatch_inner(
         QUERY_EXPLAIN => crud::handle_explain(state, request).await,
         QUERY_RAW => crud::handle_query_raw(state, request).await,
         EXECUTE_RAW => crud::handle_execute_raw(state, request).await,
+        QUERY_CALL_FUNCTION => crud::handle_call_function(state, request).await,
+        QUERY_CALL_PROCEDURE => crud::handle_call_procedure(state, request).await,
         TRANSACTION_START => transactions::handle_transaction_start(state, request).await,
         TRANSACTION_COMMIT => transactions::handle_transaction_commit(state, request).await,
         TRANSACTION_ROLLBACK => transactions::handle_transaction_rollback(state, request).await,

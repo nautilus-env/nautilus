@@ -160,12 +160,31 @@ pub(crate) fn field_value_hint(
     composite_types: &HashMap<String, CompositeTypeIr>,
     native_composites: bool,
 ) -> Option<ValueHint> {
-    let json_list = field.is_array && field.storage_strategy == Some(StorageStrategy::Json);
+    type_value_hint(
+        &field.field_type,
+        field.is_array,
+        field.storage_strategy == Some(StorageStrategy::Json),
+        composite_types,
+        native_composites,
+    )
+}
+
+/// The hint that decodes a value of `field_type`, a list of it when
+/// `is_array`; `stored_as_json` for a field whose list or composite the
+/// column holds as JSON.
+pub(crate) fn type_value_hint(
+    field_type: &ResolvedFieldType,
+    is_array: bool,
+    stored_as_json: bool,
+    composite_types: &HashMap<String, CompositeTypeIr>,
+    native_composites: bool,
+) -> Option<ValueHint> {
+    let json_list = is_array && stored_as_json;
     if let ResolvedFieldType::Enum {
         db_name,
         variant_mappings,
         ..
-    } = &field.field_type
+    } = field_type
         && !variant_mappings.is_empty()
     {
         return Some(ValueHint::MappedEnum {
@@ -178,8 +197,8 @@ pub(crate) fn field_value_hint(
         return Some(ValueHint::Json);
     }
 
-    match &field.field_type {
-        ResolvedFieldType::Scalar(ScalarType::Boolean) if !field.is_array => Some(ValueHint::Bool),
+    match field_type {
+        ResolvedFieldType::Scalar(ScalarType::Boolean) if !is_array => Some(ValueHint::Bool),
         ResolvedFieldType::Scalar(ScalarType::Decimal { .. }) => Some(ValueHint::Decimal),
         ResolvedFieldType::Scalar(ScalarType::DateTime) => Some(ValueHint::DateTime),
         ResolvedFieldType::Scalar(ScalarType::DateTimeTz) => Some(ValueHint::DateTimeTz),
@@ -194,17 +213,13 @@ pub(crate) fn field_value_hint(
         // Native PostgreSQL composites arrive as record literals; JSON-stored
         // composites round-trip as ordinary JSON.
         ResolvedFieldType::CompositeType { type_name, .. }
-            if native_composites && field.storage_strategy != Some(StorageStrategy::Json) =>
+            if native_composites && !stored_as_json =>
         {
             composite_types
                 .get(type_name)
                 .map(|composite| ValueHint::Composite(std::sync::Arc::new(composite.clone())))
         }
-        ResolvedFieldType::CompositeType { .. }
-            if field.storage_strategy == Some(StorageStrategy::Json) =>
-        {
-            Some(ValueHint::Json)
-        }
+        ResolvedFieldType::CompositeType { .. } if stored_as_json => Some(ValueHint::Json),
         _ => None,
     }
 }

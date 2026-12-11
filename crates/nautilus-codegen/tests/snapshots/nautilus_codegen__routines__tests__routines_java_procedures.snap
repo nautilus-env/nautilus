@@ -1,0 +1,96 @@
+---
+source: crates/nautilus-codegen/src/routines.rs
+expression: "code.replace(\"\\r\\n\", \"\\n\")"
+---
+package com.acme.db.client;
+
+import com.acme.db.enums.Mood;
+import com.acme.db.internal.JsonSupport;
+import com.acme.db.internal.RpcCaller;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.function.Consumer;
+
+/** The schema's PostgreSQL procedures, each run with {@code CALL}. */
+public final class Procedures {
+    private final RpcCaller client;
+
+    public Procedures(RpcCaller client) {
+        this.client = client;
+    }
+
+    /**
+     * Calls procedure {@code add_and_commit(new_title text)}.
+     *
+     * <p>A procedure that runs {@code COMMIT} or {@code ROLLBACK} fails inside a
+     * transaction: PostgreSQL ends a transaction only from a {@code CALL} made outside one.
+     *
+     * <p>{@code null} passes NULL.
+     */
+    public void addAndCommit(String newTitle) {
+        ObjectNode wire = JsonSupport.object();
+        wire.set("new_title", JsonSupport.toJsonNode(newTitle));
+        rpcCall("query.callProcedure", null, "add_and_commit", List.of("text"), wire);
+    }
+
+    /**
+     * Calls procedure {@code add_post(new_title text, m "mood" = ...)}.
+     *
+     * <p>A procedure that runs {@code COMMIT} or {@code ROLLBACK} fails inside a
+     * transaction: PostgreSQL ends a transaction only from a {@code CALL} made outside one.
+     *
+     * <p>An optional argument left unset takes its default; {@code null} passes NULL.
+     */
+    public void addPost(String newTitle) {
+        addPost(newTitle, null);
+    }
+
+    /**
+     * Calls procedure {@code add_post(new_title text, m "mood" = ...)}.
+     *
+     * <p>A procedure that runs {@code COMMIT} or {@code ROLLBACK} fails inside a
+     * transaction: PostgreSQL ends a transaction only from a {@code CALL} made outside one.
+     *
+     * <p>An optional argument left unset takes its default; {@code null} passes NULL.
+     */
+    public void addPost(String newTitle, Consumer<AddPostArgs> optional) {
+        ObjectNode wire = JsonSupport.object();
+        wire.set("new_title", JsonSupport.toJsonNode(newTitle));
+        AddPostArgs extra = new AddPostArgs();
+        if (optional != null) {
+            optional.accept(extra);
+        }
+        for (Map.Entry<String, Object> entry : extra.values.entrySet()) {
+            wire.set(entry.getKey(), JsonSupport.toJsonNode(entry.getValue()));
+        }
+        rpcCall("query.callProcedure", null, "add_post", List.of("text", "\"mood\""), wire);
+    }
+
+    /** The arguments of {@code addPost} that have a default. */
+    public static final class AddPostArgs {
+        private final Map<String, Object> values = new LinkedHashMap<>();
+
+        /** Sets {@code m "mood"}; left unset, it takes its default. */
+        public AddPostArgs m(Mood value) {
+            this.values.put("m", value);
+            return this;
+        }
+    }
+
+    private JsonNode rpcCall(String method, String schema, String name, List<String> argTypes, ObjectNode args) {
+        ObjectNode request = JsonSupport.object();
+        request.put("protocolVersion", JsonSupport.PROTOCOL_VERSION);
+        if (schema != null) {
+            request.put("schema", schema);
+        }
+        request.put("name", name);
+        ArrayNode types = request.putArray("argTypes");
+        argTypes.forEach(types::add);
+        request.set("args", args);
+        return this.client.rpc(method, request);
+    }
+}

@@ -1294,6 +1294,78 @@ datasource's `direct_url` when it has one; the Rust client runs them on its own
 connection. Their rows are what the database returns, with no `@map` or
 `@omit` applied.
 
+### PostgreSQL functions and procedures
+
+Every `function` and `procedure` block of the schema (see
+[GRAMMAR.md](crates/nautilus-schema/GRAMMAR.md#function-and-procedure)) gets a
+method on the client's `functions` and `procedures` (`$functions` and
+`$procedures` in TypeScript), both on the client and on a transaction's client:
+
+```prisma
+#[language(sql)]
+#[volatility(Stable)]
+function posts_by_mood(wanted Mood, max_rows Int = 10) Post[] {
+  "SELECT * FROM posts WHERE mood = wanted ORDER BY id LIMIT max_rows"
+}
+
+#[language(plpgsql)]
+procedure add_post(title String, mood Mood = dbgenerated("'Happy'")) {
+  "BEGIN INSERT INTO posts (title, mood) VALUES (title, mood); END;"
+}
+```
+
+```python
+posts = await client.functions.posts_by_mood(wanted=Mood.Grumpy, max_rows=5)
+await client.procedures.add_post(title="Hello")
+```
+
+```typescript
+const posts = await client.$functions.postsByMood({ wanted: Mood.Grumpy, max_rows: 5 });
+await client.$procedures.addPost({ title: 'Hello' });
+```
+
+```java
+List<Post> posts = client.functions().postsByMood(Mood.Grumpy, args -> args.maxRows(5));
+client.procedures().addPost("Hello");
+```
+
+```rust
+let posts = client.functions().posts_by_mood(Mood::Grumpy).max_rows(5).await?;
+client.procedures().add_post("Hello").await?;
+```
+
+Python and TypeScript take the arguments by name. Java and Rust take the
+arguments without a default in order; Java sets the others in a
+`Consumer` of the call's arguments, Rust on the call it returns before awaiting
+it (`exec()` in the sync client). An argument left out, or `undefined` in
+TypeScript, takes its default; `None` or `null` passes NULL. Every argument
+and every result is nullable, since any function can be called with NULL or
+return it. A Rust argument takes the value, an `Option` of it, or a `&str` for
+a string.
+
+A function that returns a model's rows (`Post[]`) gives a list of models, one
+that returns a single row (`Post`) the model or nothing when it returns no
+row. A scalar, enum or composite type comes back as the client's type for a
+field of that type, an array as a list whose elements may be null, a SQL type
+such as `"tsvector"` as its text, and `Void` as nothing.
+
+A call names the overload it runs. Two routines with one name are one method
+with overloads when the client's language can tell them apart: Python and
+TypeScript by the names of the arguments passed, Java by the types of the
+arguments without a default. Rust has no overloads. `#[client_name(name)]`
+gives a routine its own method name, written in snake_case and spelled in each
+client's convention; generation fails when two routines would be the same
+method.
+
+A procedure that runs `COMMIT` or `ROLLBACK` fails inside a transaction:
+PostgreSQL ends a transaction only from a `CALL` made outside one. Trigger
+functions have no method, and a routine that takes a table's row as an
+argument has none either: generation warns, and raw SQL calls it.
+
+The Python, TypeScript and Java clients call through the engine's
+`query.callFunction` and `query.callProcedure`; a `nautilus` older than these
+methods answers `Invalid method`. The Rust client runs the call itself.
+
 ### Query events and tracing
 
 A query listener gets every statement the engine runs: its SQL with the

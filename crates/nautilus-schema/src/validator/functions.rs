@@ -6,7 +6,7 @@ use super::SchemaValidator;
 use super::ir_builder::scalar_type_of;
 use crate::ast::*;
 use crate::error::SchemaError;
-use crate::ir::{DatabaseProvider, FunctionArgIr, FunctionIr, FunctionTypeIr};
+use crate::ir::{ClientProvider, DatabaseProvider, FunctionArgIr, FunctionIr, FunctionTypeIr};
 use crate::span::Span;
 
 impl SchemaValidator<'_> {
@@ -72,6 +72,100 @@ impl SchemaValidator<'_> {
             } else {
                 signatures.insert(key, function.name.span);
             }
+        }
+
+        if let Some(client) = self
+            .schema
+            .generator()
+            .and_then(|generator| Self::generator_provider_info(generator).ok())
+            .map(|(_, client)| client)
+        {
+            self.validate_client_names(&functions, client);
+        }
+    }
+
+    /// The rules of the generated clients: each routine needs a method name,
+    /// and two routines that share one must be overloads the client's
+    /// language can tell apart.
+    fn validate_client_names(&mut self, functions: &[FunctionDecl], client: ClientProvider) {
+        let language = match client {
+            ClientProvider::Rust => "Rust",
+            ClientProvider::Python => "Python",
+            ClientProvider::JavaScript => "JavaScript",
+            ClientProvider::Java => "Java",
+        };
+        let routines: Vec<(&FunctionDecl, FunctionIr)> = functions
+            .iter()
+            .map(|function| (function, self.build_function_ir(function)))
+            .filter(|(_, ir)| ir.is_client_callable())
+            .collect();
+
+        for (index, (function, ir)) in routines.iter().enumerate() {
+            let method = ir.client_method_name(client);
+            if method.is_empty() {
+                self.errors.push_back(SchemaError::Validation(
+                    format!(
+                        "{} '{}' has no name in the {language} client: give it one with \
+                         #[client_name(...)]",
+                        capitalized(function.kind.keyword()),
+                        function.name.value
+                    ),
+                    function.name.span,
+                ));
+                continue;
+            }
+            let Some((other, _)) = routines[..index].iter().find(|(other, other_ir)| {
+                other.kind == function.kind
+                    && other_ir.client_method_name(client) == method
+                    && overloads_clash(client, other_ir, ir)
+            }) else {
+                continue;
+            };
+            let what =
+                |decl: &FunctionDecl| format!("{} '{}'", decl.kind.keyword(), decl.signature());
+            let reason = match client {
+                ClientProvider::Rust => "the Rust client has no overloads".to_string(),
+                ClientProvider::Java => format!(
+                    "their required arguments are the same Java types, so both would be the \
+                     method `{method}({})`",
+                    ir.required_args()
+                        .map(|arg| java_parameter(&arg.ty))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+                ClientProvider::Python | ClientProvider::JavaScript => {
+                    let other_ir = routines
+                        .iter()
+                        .find(|(decl, _)| std::ptr::eq(*decl, *other))
+                        .map(|(_, ir)| ir)
+                        .expect("the other routine is in the list");
+                    let mut names: Vec<&str> = ir
+                        .required_args()
+                        .chain(other_ir.required_args())
+                        .map(|arg| arg.name.as_str())
+                        .collect();
+                    names.sort_unstable();
+                    names.dedup();
+                    format!(
+                        "the {language} client picks an overload by the names of the arguments \
+                         passed, and a call with {} could run either",
+                        if names.is_empty() {
+                            "no arguments".to_string()
+                        } else {
+                            names.join(", ")
+                        }
+                    )
+                }
+            };
+            self.errors.push_back(SchemaError::Validation(
+                format!(
+                    "{} and {} are both `{method}` in the {language} client, and {reason}. Give \
+                     one of them its own name with #[client_name(...)]",
+                    capitalized(&what(function)),
+                    what(other)
+                ),
+                function.name.span,
+            ));
         }
     }
 
@@ -258,6 +352,28 @@ impl SchemaValidator<'_> {
                     ));
                 }
             }
+            FunctionAttribute::ClientName { name, span } => {
+                if !is_snake_case(&name.value) {
+                    self.errors.push_back(SchemaError::Validation(
+                        format!(
+                            "#[client_name] is written in snake_case, e.g. \
+                             #[client_name(search_by_tag)]: each client spells it in its own \
+                             convention, '{}' is not",
+                            name.value
+                        ),
+                        name.span,
+                    ));
+                } else if function.is_trigger()
+                    || matches!(function.returns, Some(SignatureType::Trigger(_)))
+                {
+                    self.warnings.push_back(SchemaError::Warning(
+                        "A trigger function has no method in the generated clients: \
+                         #[client_name] has no effect"
+                            .to_string(),
+                        *span,
+                    ));
+                }
+            }
             FunctionAttribute::Schema { name, span } if name.is_empty() => {
                 self.errors.push_back(SchemaError::Validation(
                     "#[schema] needs a non-empty schema name".to_string(),
@@ -392,6 +508,7 @@ impl SchemaValidator<'_> {
             search_path: None,
             body: function.body.clone(),
             execute: Vec::new(),
+            client_name: None,
             span: function.span,
         };
         for attribute in &function.attributes {
@@ -416,6 +533,9 @@ impl SchemaValidator<'_> {
                     ir.execute = roles.iter().map(|role| role.name.clone()).collect();
                     ir.execute.sort();
                     ir.execute.dedup();
+                }
+                FunctionAttribute::ClientName { name, .. } => {
+                    ir.client_name = Some(name.value.clone());
                 }
             }
         }
@@ -479,6 +599,46 @@ fn default_sql(expr: &Expr) -> Option<String> {
         }
         _ => None,
     }
+}
+
+/// Whether two routines of one client method name cannot both be overloads
+/// of it in `client`'s language.
+fn overloads_clash(client: ClientProvider, a: &FunctionIr, b: &FunctionIr) -> bool {
+    match client {
+        ClientProvider::Rust => true,
+        ClientProvider::Java => {
+            a.required_args().count() == b.required_args().count()
+                && a.required_args()
+                    .zip(b.required_args())
+                    .all(|(x, y)| x.ty.java_erasure() == y.ty.java_erasure())
+        }
+        // A call passes a set of argument names; it fits a routine when it
+        // holds the required ones and only names the routine has. Some call
+        // fits both exactly when the required names of both are among the
+        // names both have.
+        ClientProvider::Python | ClientProvider::JavaScript => {
+            let has =
+                |routine: &FunctionIr, name: &str| routine.args.iter().any(|arg| arg.name == name);
+            a.required_args()
+                .chain(b.required_args())
+                .all(|arg| has(a, &arg.name) && has(b, &arg.name))
+        }
+    }
+}
+
+/// A Java parameter type for messages.
+fn java_parameter(ty: &FunctionTypeIr) -> String {
+    let erased = ty.java_erasure();
+    match erased.split_once(' ') {
+        Some((_, name)) => name.to_string(),
+        None => erased,
+    }
+}
+
+fn is_snake_case(name: &str) -> bool {
+    let mut chars = name.chars();
+    chars.next().is_some_and(|first| first.is_ascii_lowercase())
+        && chars.all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '_')
 }
 
 fn capitalized(text: &str) -> String {

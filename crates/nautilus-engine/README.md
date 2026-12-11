@@ -13,6 +13,7 @@ It loads a validated schema, connects to a database, and serves requests on stdi
 | Writes | `query.create`, `query.createMany`, `query.update`, `query.updateMany`, `query.upsert`, `query.delete`, `query.deleteMany` |
 | Aggregation | `query.count`, `query.groupBy`, `query.aggregate` |
 | Raw SQL | `query.queryRaw`, `query.executeRaw` |
+| Routines (PostgreSQL) | `query.callFunction`, `query.callProcedure` |
 | Transactions | `transaction.start`, `transaction.commit`, `transaction.rollback`, `transaction.batch` |
 | Schema | `schema.validate` |
 

@@ -18,7 +18,10 @@ from ._internal.transaction import IsolationLevel
 T = TypeVar("T")
 {% for model in models -%}
 from .models.{{ model.snake_name }} import {{ model.delegate_name }}
-{% endfor %}
+{% endfor -%}
+{% if has_functions or has_procedures -%}
+from .routines import {% if has_functions %}Functions{% if has_procedures %}, {% endif %}{% endif %}{% if has_procedures %}Procedures{% endif %}
+{% endif %}
 _SCHEMA_PATH = {{ schema_path | json_encode }}
 
 
@@ -63,6 +66,14 @@ class Nautilus(BaseClient):
         self.{{ model.property }} = {{ model.delegate_name }}(self)
         self.register_delegate("{{ model.property }}", self.{{ model.property }})
 {%- endfor %}
+{%- if has_functions %}
+        self.functions = Functions(self)
+        self.register_delegate("functions", self.functions)
+{%- endif %}
+{%- if has_procedures %}
+        self.procedures = Procedures(self)
+        self.register_delegate("procedures", self.procedures)
+{%- endif %}
 
     {% if is_async %}async {% endif %}def query_raw(self, query: RawQuery, *params: Any) -> List[Dict[str, Any]]:
         """Run raw SQL and return the rows it selects, as dicts keyed by column.

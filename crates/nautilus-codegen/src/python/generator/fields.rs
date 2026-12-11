@@ -419,7 +419,7 @@ fn scalar_field_context(
 /// Empty for a value JSON already carries as it is (text, integers, JSON
 /// documents), which the generated models take without conversion. A date
 /// Python has no value for names `field` in its error.
-fn wire_coercer(
+pub(super) fn wire_coercer(
     is_enum: bool,
     is_array: bool,
     base_type: &str,

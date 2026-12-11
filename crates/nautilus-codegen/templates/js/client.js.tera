@@ -8,6 +8,9 @@ import { IsolationLevel, TransactionClient } from './_internal/_transaction.js';
 {%- for model in models %}
 import { {{ model.delegate_name }} } from './models/{{ model.snake_name }}.js';
 {%- endfor %}
+{%- if has_functions or has_procedures %}
+import { {% if has_functions %}Functions{% if has_procedures %}, {% endif %}{% endif %}{% if has_procedures %}Procedures{% endif %} } from './routines.js';
+{%- endif %}
 export * from './models/index.js';
 
 const _SCHEMA_PATH = {{ schema_path | json_encode }};
@@ -19,6 +22,14 @@ export class Nautilus extends NautilusClient {
     this.{{ model.camel_name }} = new {{ model.delegate_name }}(this);
     this._delegates['{{ model.camel_name }}'] = this.{{ model.camel_name }};
 {%- endfor %}
+{%- if has_functions %}
+    this.$functions = new Functions(this);
+    this._delegates['$functions'] = this.$functions;
+{%- endif %}
+{%- if has_procedures %}
+    this.$procedures = new Procedures(this);
+    this._delegates['$procedures'] = this.$procedures;
+{%- endif %}
   }
 
   async $transaction(fn, options) {

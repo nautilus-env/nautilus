@@ -29,6 +29,7 @@ pub(crate) mod package;
 pub(crate) mod publish;
 pub mod python;
 mod report;
+pub(crate) mod routines;
 pub(crate) mod schema_docs;
 pub(crate) mod template;
 pub mod type_helpers;

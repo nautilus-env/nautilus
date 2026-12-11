@@ -381,6 +381,7 @@ procedure archive_posts(before DateTime) {
 | `#[search_path(a, b)]`, `#[search_path("")]` | both | Sets `search_path` while it runs; `""` is the empty path |
 | `#[schema("name")]` | both | Its schema, from the datasource `schemas` list |
 | `#[execute(to: [role, ...])]` | both | The roles of the datasource `roles` that may call it |
+| `#[client_name(name)]` | both | Its method name in the generated clients, in snake_case; each client spells it in its own convention |
 
 An argument or return type is a scalar, an enum, a composite type, a model or a
 view, the last two standing for their row type, with `[]` for an array. A
@@ -432,6 +433,15 @@ from the schema it rewrites. A routine the language cannot declare becomes a
 SQL-standard body, unnamed arguments, or a setting other than `search_path`.
 `db reset` and `db drop` drop the inspected routines.
 
+The generated clients call every routine except trigger functions and those
+that take a table's row as an argument (see the
+[README](../../README.md#postgresql-functions-and-procedures)). A routine's
+method is its name in the client's convention, or the name `#[client_name]`
+gives it. Routines that share a method are its overloads, which the schema's
+generator must be able to tell apart: Python and JavaScript by the names of the
+arguments a call passes, Java by the types of the arguments without a default.
+The Rust client has no overloads.
+
 PostgreSQL only. These are errors:
 
 - a routine on MySQL or SQLite;
@@ -446,10 +456,14 @@ PostgreSQL only. These are errors:
 - `#[execute]` without `roles`, or with a role `roles` does not list;
 - `#[schema]` breaking the rules of `@@schema`;
 - `#[search_path("")]` listed with schemas;
-- a name longer than 63 bytes.
+- a name longer than 63 bytes;
+- a `#[client_name]` that is not snake_case;
+- two routines of one kind that are the same method in the generator's client
+  and that its language cannot tell apart, or a routine whose name gives no
+  method name.
 
-A length or precision in a signature type and a role listed twice in
-`#[execute]` are warnings.
+A length or precision in a signature type, a role listed twice in
+`#[execute]` and `#[client_name]` on a trigger function are warnings.
 
 ### Job
 

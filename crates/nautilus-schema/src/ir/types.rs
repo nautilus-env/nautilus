@@ -130,6 +130,41 @@ pub enum ScalarType {
 }
 
 impl ScalarType {
+    /// The PostgreSQL name `format_type` gives the type, which is also how a
+    /// function signature spells it: a signature ignores lengths and
+    /// precisions.
+    pub fn postgres_signature_name(&self) -> &'static str {
+        match self {
+            ScalarType::String => "text",
+            ScalarType::Boolean => "boolean",
+            ScalarType::Int => "integer",
+            ScalarType::BigInt => "bigint",
+            ScalarType::SmallInt => "smallint",
+            ScalarType::Float => "double precision",
+            ScalarType::Float4 => "real",
+            ScalarType::Decimal { .. } => "numeric",
+            ScalarType::DateTime => "timestamp without time zone",
+            ScalarType::DateTimeTz => "timestamp with time zone",
+            ScalarType::Date => "date",
+            ScalarType::Time => "time without time zone",
+            ScalarType::Interval => "interval",
+            ScalarType::Inet => "inet",
+            ScalarType::Cidr => "cidr",
+            ScalarType::Bytes => "bytea",
+            ScalarType::Json | ScalarType::Jsonb => "jsonb",
+            ScalarType::Uuid => "uuid",
+            ScalarType::Citext => "citext",
+            ScalarType::Hstore => "hstore",
+            ScalarType::Ltree => "ltree",
+            ScalarType::Geometry => "geometry",
+            ScalarType::Geography => "geography",
+            ScalarType::Vector { .. } => "vector",
+            ScalarType::Xml => "xml",
+            ScalarType::Char { .. } => "character",
+            ScalarType::VarChar { .. } => "character varying",
+        }
+    }
+
     /// Returns `true` when this scalar type is supported by the given database provider.
     pub fn supported_by(self, provider: DatabaseProvider) -> bool {
         match self {

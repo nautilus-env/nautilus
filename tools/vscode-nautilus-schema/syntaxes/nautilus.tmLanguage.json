@@ -102,7 +102,7 @@
       "patterns": [
         { "include": "#comments" },
         {
-          "match": "\\b(language|volatility|security|strict|search_path|schema|execute|schedule|active)\\b",
+          "match": "\\b(language|volatility|security|strict|search_path|schema|execute|client_name|schedule|active)\\b",
           "name": "entity.name.function.nautilus"
         },
         { "include": "#routine-attribute-arguments" }

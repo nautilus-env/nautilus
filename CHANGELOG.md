@@ -261,6 +261,40 @@
   `JobDropped` and `JobChanged`, and `LiveSchema` two new fields, `jobs`
   (`LiveJob`) and `manage_jobs`. `check_pg_cron_jobs` is new.
 
+- **Functions and procedures in the generated clients.** Every `function` and
+  `procedure` block gets a method on the client's `functions` and `procedures`
+  (`$functions` and `$procedures` in TypeScript), also on a transaction's
+  client, where the call runs inside the transaction:
+  `client.functions.posts_by_mood(wanted=Mood.Grumpy)` in Python,
+  `client.$functions.postsByMood({ wanted: Mood.Grumpy })` in TypeScript,
+  `client.functions().postsByMood(Mood.Grumpy)` in Java and
+  `client.functions().posts_by_mood(Mood::Grumpy).await?` in Rust. Python and
+  TypeScript take the arguments by name; Java and Rust take those without a
+  default in order and set the others in a `Consumer` (Java) or on the call
+  before awaiting it (Rust). An argument left out takes its default, and every
+  argument and result is nullable. A function returning a model's rows gives
+  models, one returning a single row the model or nothing, and a value comes
+  back as the client's type for a field of its type; a SQL type comes back as
+  text. Routines with one name become one method with overloads where the
+  language tells them apart (Python and TypeScript by argument names, Java by
+  the types of the arguments without a default; Rust has none), and the new
+  `#[client_name(name)]` gives a routine its own method name. Validation
+  rejects two routines the generator's client cannot tell apart. Trigger
+  functions have no method, and a routine that takes a table's row as an
+  argument has none either, with a warning at generation. A procedure that
+  runs `COMMIT` fails inside a transaction, as PostgreSQL decides. The Python,
+  TypeScript and Java clients call through the engine's new
+  `query.callFunction` and `query.callProcedure` methods; the Rust client runs
+  the call in process.
+
+  For crates that read the schema: `nautilus_schema::ast::FunctionAttribute`
+  has a new variant, `ClientName`, and `nautilus_schema::ir::FunctionIr` a new
+  field, `client_name`, with the methods `is_client_callable`,
+  `client_method_name` and `required_args`. `FunctionTypeIr::postgres_type`,
+  `FunctionTypeIr::is_array`, `FunctionTypeIr::java_erasure` and
+  `ScalarType::postgres_signature_name` are new. In `nautilus-protocol`,
+  `CallRoutineParams`, `QUERY_CALL_FUNCTION` and `QUERY_CALL_PROCEDURE`.
+
 ### Changed
 
 - On MySQL, an index replaced by one with the same name (new direction,

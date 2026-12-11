@@ -1,0 +1,133 @@
+datasource db {
+  provider = "postgresql"
+  url      = env("NAUTILUS_TEST_POSTGRES_URL")
+}
+
+enum P10rMood {
+  Happy
+  Grumpy @map("grumpy-ish")
+  @@map("p10r_mood")
+}
+
+type P10rAddress {
+  street String
+  zip    Int?
+  @@map("p10r_address")
+}
+
+model P10rPost {
+  id        BigInt         @id @default(autoincrement())
+  title     String
+  mood      P10rMood
+  score     Decimal(10, 2)
+  createdAt DateTime       @map("created_at")
+  tags      String[]
+  secret    String?        @omit
+  @@map("p10r_posts")
+}
+
+#[language(sql)]
+#[volatility(Stable)]
+function p10r_posts_by_mood(wanted P10rMood, max_rows Int = 10) P10rPost[] {
+  """
+  SELECT * FROM p10r_posts WHERE mood = wanted ORDER BY id LIMIT max_rows
+  """
+}
+
+#[language(sql)]
+function p10r_post(post_id BigInt) P10rPost {
+  "SELECT * FROM p10r_posts WHERE id = post_id"
+}
+
+#[language(sql)]
+function p10r_title(prefix String = "untitled") String {
+  "SELECT prefix || '!'"
+}
+
+#[language(sql)]
+function p10r_mood_of(post_id BigInt) P10rMood {
+  "SELECT mood FROM p10r_posts WHERE id = post_id"
+}
+
+#[language(sql)]
+function p10r_moods() P10rMood[] {
+  "SELECT array_agg(mood ORDER BY id) FROM p10r_posts"
+}
+
+#[language(sql)]
+function p10r_total(extra Decimal(10, 2) = 0) Decimal(10, 2) {
+  "SELECT coalesce(sum(score), 0) + extra FROM p10r_posts"
+}
+
+#[language(sql)]
+function p10r_later(at DateTime, days Int) DateTime {
+  "SELECT at + make_interval(days => days)"
+}
+
+#[language(sql)]
+function p10r_address(street String) P10rAddress {
+  "SELECT ROW(street, 12345)::p10r_address"
+}
+
+#[language(sql)]
+function p10r_street(a P10rAddress) String {
+  "SELECT (a).street || '/' || coalesce((a).zip::text, '-')"
+}
+
+#[language(sql)]
+function p10r_count(items String[], moods P10rMood[] = dbgenerated("'{}'")) Int {
+  "SELECT coalesce(array_length(items, 1), 0) * 10 + coalesce(array_length(moods, 1), 0)"
+}
+
+#[language(sql)]
+function p10r_find(x Int) String {
+  "SELECT 'int ' || x"
+}
+
+#[language(sql)]
+#[client_name(p10r_find_text)]
+function p10r_find(x String) String {
+  "SELECT 'text ' || x"
+}
+
+#[language(sql)]
+#[client_name(p10r_find_two)]
+function p10r_find(x Int, y Int) String {
+  "SELECT 'two ' || (x + y)"
+}
+
+#[language(sql)]
+function p10r_words(body String) "tsvector" {
+  "SELECT to_tsvector('simple', body)"
+}
+
+#[language(sql)]
+function p10r_nothing() {
+  "SELECT 1"
+}
+
+#[language(plpgsql)]
+function p10r_touch() Trigger {
+  "BEGIN RETURN NEW; END;"
+}
+
+#[language(plpgsql)]
+procedure p10r_add(new_title String, m P10rMood = dbgenerated("'Happy'")) {
+  """
+  BEGIN
+    INSERT INTO p10r_posts (title, mood, score, created_at, tags)
+    VALUES (new_title, m, 1, '2026-01-01', '{}');
+  END;
+  """
+}
+
+#[language(plpgsql)]
+procedure p10r_add_and_commit(new_title String) {
+  """
+  BEGIN
+    INSERT INTO p10r_posts (title, mood, score, created_at, tags)
+    VALUES (new_title, 'Happy', 1, '2026-01-01', '{}');
+    COMMIT;
+  END;
+  """
+}

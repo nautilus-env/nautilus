@@ -15,11 +15,14 @@ use templates::render;
 mod client;
 mod fields;
 mod relations;
+mod routines;
 mod runtime;
 mod templates;
 mod types;
 
+pub(crate) use client::generate_js_client_with_routines;
 pub use client::{generate_js_client, generate_js_models_index};
+pub(crate) use routines::{generate_js_routines, js_routines};
 pub use runtime::js_runtime_files;
 pub use templates::JS_TEMPLATES;
 pub use types::{generate_js_composite_types, generate_js_enums};

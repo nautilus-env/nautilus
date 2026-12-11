@@ -152,56 +152,12 @@ fn qualified_name(schema: Option<&str>, name: &str) -> String {
 /// The PostgreSQL name `format_type` gives a scalar, which is also how a
 /// signature spells it: a signature ignores lengths and precisions.
 pub(crate) fn scalar_sql(scalar: &ScalarType) -> &'static str {
-    match scalar {
-        ScalarType::String => "text",
-        ScalarType::Boolean => "boolean",
-        ScalarType::Int => "integer",
-        ScalarType::BigInt => "bigint",
-        ScalarType::SmallInt => "smallint",
-        ScalarType::Float => "double precision",
-        ScalarType::Float4 => "real",
-        ScalarType::Decimal { .. } => "numeric",
-        ScalarType::DateTime => "timestamp without time zone",
-        ScalarType::DateTimeTz => "timestamp with time zone",
-        ScalarType::Date => "date",
-        ScalarType::Time => "time without time zone",
-        ScalarType::Interval => "interval",
-        ScalarType::Inet => "inet",
-        ScalarType::Cidr => "cidr",
-        ScalarType::Bytes => "bytea",
-        ScalarType::Json | ScalarType::Jsonb => "jsonb",
-        ScalarType::Uuid => "uuid",
-        ScalarType::Citext => "citext",
-        ScalarType::Hstore => "hstore",
-        ScalarType::Ltree => "ltree",
-        ScalarType::Geometry => "geometry",
-        ScalarType::Geography => "geography",
-        ScalarType::Vector { .. } => "vector",
-        ScalarType::Xml => "xml",
-        ScalarType::Char { .. } => "character",
-        ScalarType::VarChar { .. } => "character varying",
-    }
+    scalar.postgres_signature_name()
 }
 
 /// A declared type as the SQL of a signature.
 pub(crate) fn declared_type_sql(ty: &FunctionTypeIr) -> String {
-    let quote = |name: &str| DatabaseProvider::Postgres.quote_identifier(name);
-    let (base, array) = match ty {
-        FunctionTypeIr::Scalar { scalar, array } => (scalar_sql(scalar).to_string(), *array),
-        FunctionTypeIr::Enum { db_name, array } | FunctionTypeIr::Composite { db_name, array } => {
-            (quote(db_name), *array)
-        }
-        FunctionTypeIr::Rows {
-            table,
-            schema,
-            array,
-            ..
-        } => (qualified_name(schema.as_deref(), table), *array),
-        FunctionTypeIr::Sql(sql) => (sql.clone(), false),
-        FunctionTypeIr::Trigger => ("trigger".to_string(), false),
-        FunctionTypeIr::Void => ("void".to_string(), false),
-    };
-    if array { format!("{base}[]") } else { base }
+    ty.postgres_type()
 }
 
 /// The return type as the SQL after `RETURNS`: a model's rows are a set.

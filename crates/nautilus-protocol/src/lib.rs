@@ -44,12 +44,13 @@ pub mod wire;
 
 pub use error::{BatchOperationErrorData, ProtocolError, ProtocolErrorCause, Result};
 pub use methods::{
-    AggregateParams, BatchOperation, CountParams, CreateManyParams, CreateParams, DeleteManyParams,
-    DeleteParams, ENGINE_HANDSHAKE, ENGINE_METRICS, ENGINE_QUERY_EVENTS, EXECUTE_RAW,
-    EngineMetricsParams, EngineMetricsResult, ExplainParams, ExplainResult, FindFirstOrThrowParams,
-    FindFirstParams, FindManyParams, FindUniqueOrThrowParams, FindUniqueParams, GroupByParams,
-    HandshakeParams, HandshakeResult, IsolationLevel, MethodMetrics, MutationResult,
-    PlanCacheMetrics, PlanCacheSectionMetrics, PoolMetrics, QUERY_AGGREGATE, QUERY_COUNT,
+    AggregateParams, BatchOperation, CallRoutineParams, CountParams, CreateManyParams,
+    CreateParams, DeleteManyParams, DeleteParams, ENGINE_HANDSHAKE, ENGINE_METRICS,
+    ENGINE_QUERY_EVENTS, EXECUTE_RAW, EngineMetricsParams, EngineMetricsResult, ExplainParams,
+    ExplainResult, FindFirstOrThrowParams, FindFirstParams, FindManyParams,
+    FindUniqueOrThrowParams, FindUniqueParams, GroupByParams, HandshakeParams, HandshakeResult,
+    IsolationLevel, MethodMetrics, MutationResult, PlanCacheMetrics, PlanCacheSectionMetrics,
+    PoolMetrics, QUERY_AGGREGATE, QUERY_CALL_FUNCTION, QUERY_CALL_PROCEDURE, QUERY_COUNT,
     QUERY_CREATE, QUERY_CREATE_MANY, QUERY_DELETE, QUERY_DELETE_MANY, QUERY_EVENT, QUERY_EXPLAIN,
     QUERY_FIND_FIRST, QUERY_FIND_FIRST_OR_THROW, QUERY_FIND_MANY, QUERY_FIND_UNIQUE,
     QUERY_FIND_UNIQUE_OR_THROW, QUERY_GROUP_BY, QUERY_RAW, QUERY_UPDATE, QUERY_UPDATE_MANY,

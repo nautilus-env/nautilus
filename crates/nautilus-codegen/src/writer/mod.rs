@@ -38,6 +38,7 @@ pub fn write_rust_code(
         extension_files,
         schema_source,
         standalone,
+        None,
     )?
     .publish(output_path)
 }

@@ -103,6 +103,10 @@ pub static TEMPLATES: std::sync::LazyLock<Tera> = std::sync::LazyLock::new(|| {
             include_str!("../../templates/rust/model/decode.tera"),
         ),
         (
+            "routines.tera",
+            include_str!("../../templates/rust/routines.tera"),
+        ),
+        (
             "model/body.tera",
             include_str!("../../templates/rust/model/body.tera"),
         ),
