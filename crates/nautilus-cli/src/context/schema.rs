@@ -57,12 +57,42 @@ pub(crate) fn maybe_resolve_schema_path(
 /// `path` may name a single `.nautilus` file or a directory holding several, in
 /// which case they are assembled into one schema.
 pub fn parse_and_validate_schema(path: &std::path::Path) -> anyhow::Result<SchemaIr> {
+    load_schema(path).map(|loaded| loaded.ir)
+}
+
+/// A validated schema with the validator's warnings, rendered as
+/// `path:line:column: message`.
+pub(crate) struct LoadedSchema {
+    pub ir: SchemaIr,
+    pub warnings: Vec<String>,
+}
+
+impl LoadedSchema {
+    pub fn print_warnings(&self) {
+        for warning in &self.warnings {
+            tui::eprint_warning(warning);
+        }
+    }
+}
+
+/// [`parse_and_validate_schema`], keeping the warnings for a command that
+/// works on this schema to show.
+pub(crate) fn load_schema(path: &std::path::Path) -> anyhow::Result<LoadedSchema> {
     let set = SchemaSet::load_path(path)
         .with_context(|| format!("Cannot read schema: {}", path.display()))?;
 
-    set.validate()
-        .map(|validated| validated.ir)
-        .map_err(|e| anyhow::anyhow!("{}", set.format_error(&e)))
+    let validated = set
+        .validate()
+        .map_err(|e| anyhow::anyhow!("{}", set.format_error(&e)))?;
+    let warnings = validated
+        .warnings
+        .iter()
+        .map(|warning| set.format_error(warning))
+        .collect();
+    Ok(LoadedSchema {
+        ir: validated.ir,
+        warnings,
+    })
 }
 
 /// The `.env` entries a command given `schema_arg` adds to `env`.
@@ -144,9 +174,31 @@ fn unquote(value: &str) -> &str {
 
 #[cfg(test)]
 mod tests {
-    use super::{dotenv_entries, parse_dotenv, resolve_schema_path};
+    use super::{dotenv_entries, load_schema, parse_dotenv, resolve_schema_path};
     use crate::context::environment::CommandEnv;
     use tempfile::TempDir;
+
+    #[test]
+    fn load_schema_keeps_the_validator_warnings_with_their_position() {
+        let temp_dir = TempDir::new().expect("temp dir");
+        let path = temp_dir.path().join("schema.nautilus");
+        std::fs::write(
+            &path,
+            "model Post {\n  id        Int      @id\n  updatedAt DateTime @updatedAt @default(now())\n}\n",
+        )
+        .expect("failed to write schema");
+
+        let loaded = load_schema(&path).expect("a schema with warnings is valid");
+
+        assert_eq!(loaded.ir.models.len(), 1);
+        assert_eq!(loaded.warnings.len(), 1, "{:?}", loaded.warnings);
+        assert!(
+            loaded.warnings[0].contains("schema.nautilus:3:")
+                && loaded.warnings[0].contains("has both @updatedAt and @default"),
+            "{}",
+            loaded.warnings[0]
+        );
+    }
 
     #[test]
     fn resolve_schema_path_auto_detects_first_nautilus_file() {

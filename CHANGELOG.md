@@ -339,6 +339,16 @@
 - Without a `schemas` list, the PostgreSQL inspector kept no schema on the
   target of a foreign key, so a key into `auth.users` looked like one into the
   inspected schema's `users` and the diff could not tell them apart.
+- The CLI now prints the schema's validation warnings, such as a field with
+  both `@updatedAt` and `@default` or a `@@policy` under `@@rls(false)`, as
+  `file:line:column: message`. They used to show only in the editor. `db push`,
+  `db status`, `db reset`, `db drop` and the `migrate` commands print them after
+  parsing the schema, and `generate` and `validate` print them too. The client
+  generation that follows `db push` does not repeat them.
+
+  For crates that read the schema: `nautilus_schema::ValidatedSchema` has a new
+  field, `warnings`. In `nautilus-codegen`,
+  `generate_command_without_schema_warnings` is new.
 
 ## Version 2.0.0
 

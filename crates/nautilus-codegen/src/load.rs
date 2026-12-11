@@ -49,12 +49,17 @@ pub fn parse_schema(source: &str) -> Result<nautilus_schema::ast::Schema> {
     parse_schema_source(source).map_err(|e| anyhow::anyhow!("{}", e))
 }
 
-/// Validate `schema` and prune the IR down to what a client can express.
-pub(crate) fn generation_ir(schema: &SchemaSet, verbose: bool) -> Result<SchemaIr> {
+/// Validate `schema` and prune the IR down to what a client can express,
+/// returning it with the validator's warnings as `path:line:column: message`.
+pub(crate) fn generation_ir(schema: &SchemaSet, verbose: bool) -> Result<(SchemaIr, Vec<String>)> {
     let validated = schema
         .validate()
         .map_err(|e| anyhow::anyhow!("Validation failed:\n{}", schema.format_error(&e)))?;
-    let nautilus_schema::ValidatedSchema { ast, ir } = validated;
+    let nautilus_schema::ValidatedSchema { ast, ir, warnings } = validated;
+    let warnings = warnings
+        .iter()
+        .map(|warning| schema.format_error(warning))
+        .collect();
 
     if verbose {
         println!("parsed {} declarations", ast.declarations.len());
@@ -72,7 +77,7 @@ pub(crate) fn generation_ir(schema: &SchemaSet, verbose: bool) -> Result<SchemaI
         println!("{:#?}", ir);
     }
 
-    Ok(ir)
+    Ok((ir, warnings))
 }
 
 /// Verify that all type references in the IR resolve to known definitions.
@@ -118,4 +123,34 @@ fn validate_ir_references(ir: &SchemaIr) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::generation_ir;
+    use nautilus_schema::SchemaSet;
+
+    #[test]
+    fn generation_ir_returns_the_schema_warnings_with_their_position() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("schema.nautilus");
+        std::fs::write(
+            &path,
+            "model Post {\n  id        Int      @id\n  updatedAt DateTime @updatedAt @default(now())\n}\n",
+        )
+        .expect("failed to write schema");
+        let schema = SchemaSet::load_path(&path).expect("schema loads");
+
+        let (ir, warnings) =
+            generation_ir(&schema, false).expect("a schema with warnings is valid");
+
+        assert!(ir.models.contains_key("Post"));
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(
+            warnings[0].contains("schema.nautilus:3:")
+                && warnings[0].contains("has both @updatedAt and @default"),
+            "{}",
+            warnings[0]
+        );
+    }
 }

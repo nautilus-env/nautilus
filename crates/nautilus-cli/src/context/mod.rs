@@ -26,7 +26,7 @@ use database::{
     inspector_for, migration_connect_options, obfuscate_url, resolve_db_url,
 };
 use environment::CommandEnv;
-use schema::{parse_and_validate_schema, resolve_schema_path};
+use schema::{load_schema, resolve_schema_path};
 
 /// Everything a `nautilus db` subcommand typically needs after loading the
 /// schema, resolving the URL, and connecting to the database.
@@ -96,10 +96,11 @@ impl<C> DbContext<C> {
         let schema_path = resolve_schema_path(schema_arg, &env)?;
 
         let sp = tui::spinner("Parsing schema…");
-        let schema_ir = parse_and_validate_schema(&schema_path)?;
+        let loaded = load_schema(&schema_path)?;
 
-        let model_count = schema_ir.models.len();
-        let provider_name = schema_ir
+        let model_count = loaded.ir.models.len();
+        let provider_name = loaded
+            .ir
             .datasource
             .as_ref()
             .map(|ds| ds.provider.clone())
@@ -114,6 +115,8 @@ impl<C> DbContext<C> {
                 provider_name,
             ),
         );
+        loaded.print_warnings();
+        let schema_ir = loaded.ir;
 
         let database_url = resolve_db_url(db_url_arg, &schema_ir, &env)?;
 
@@ -200,7 +203,9 @@ impl MigrateContext {
         env: &CommandEnv,
     ) -> anyhow::Result<(SchemaIr, MigrationFileStore)> {
         let schema_path = resolve_schema_path(schema_arg, env)?;
-        let schema_ir = parse_and_validate_schema(&schema_path)?;
+        let loaded = load_schema(&schema_path)?;
+        loaded.print_warnings();
+        let schema_ir = loaded.ir;
         let migrations_dir = migrations_dir_arg.map(PathBuf::from).unwrap_or_else(|| {
             schema_path
                 .parent()

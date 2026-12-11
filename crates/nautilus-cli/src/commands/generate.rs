@@ -27,6 +27,16 @@ pub fn run_generate(
     )
 }
 
+/// The client generation `db push` runs once the schema is applied. The push
+/// has printed the schema's warnings already.
+pub fn run_generate_after_push(schema: Option<String>) -> anyhow::Result<()> {
+    let path = nautilus_codegen::resolve_schema_path(schema.map(PathBuf::from))?;
+    nautilus_codegen::generate_command_without_schema_warnings(
+        &path,
+        nautilus_codegen::GenerateOptions::default(),
+    )
+}
+
 pub fn run_validate(schema: Option<String>) -> anyhow::Result<()> {
     let path_buf = schema.map(PathBuf::from);
     let path = nautilus_codegen::resolve_schema_path(path_buf)?;

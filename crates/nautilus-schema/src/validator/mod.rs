@@ -78,12 +78,14 @@ const JAVA_ONLY_GENERATOR_FIELDS: &[&str] = &["package", "group_id", "artifact_i
 ///
 /// All validation errors are collected and returned together when possible.
 pub fn validate_schema(schema: Schema) -> Result<SchemaIr> {
-    validate_schema_ref(&schema)
+    validate_schema_ref_with_warnings(&schema).map(|(ir, _)| ir)
 }
 
-/// Validate a schema AST by reference, avoiding an extra clone in callers that
-/// must retain the AST after validation.
-pub(crate) fn validate_schema_ref(schema: &Schema) -> Result<SchemaIr> {
+/// Validate a schema AST by reference, keeping the warnings of a valid schema.
+/// The AST stays with the caller, which avoids a clone.
+pub(crate) fn validate_schema_ref_with_warnings(
+    schema: &Schema,
+) -> Result<(SchemaIr, Vec<SchemaError>)> {
     let validator = SchemaValidator::new(schema);
     validator.validate()
 }
@@ -115,14 +117,15 @@ impl<'a> SchemaValidator<'a> {
         }
     }
 
-    fn validate(mut self) -> Result<SchemaIr> {
+    fn validate(mut self) -> Result<(SchemaIr, Vec<SchemaError>)> {
         self.run_validation_passes();
 
         if !self.errors.is_empty() {
             return Err(self.errors.pop_front().unwrap());
         }
 
-        self.build_ir()
+        let warnings: Vec<SchemaError> = self.warnings.drain(..).collect();
+        Ok((self.build_ir()?, warnings))
     }
 
     fn validate_collect_all(mut self) -> (Option<SchemaIr>, Vec<SchemaError>) {

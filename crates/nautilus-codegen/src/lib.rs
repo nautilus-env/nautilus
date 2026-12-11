@@ -101,13 +101,32 @@ pub enum InstallMode {
 /// released with this generator; `options.standalone` decides whether it is a
 /// workspace root of its own or joins the workspace around it.
 pub fn generate_command(schema_path: &Path, options: GenerateOptions) -> Result<()> {
+    generate(schema_path, options, true)
+}
+
+/// [`generate_command`] without printing the schema's validation warnings, for
+/// a caller that has shown them already, such as `db push` before it
+/// generates the client.
+pub fn generate_command_without_schema_warnings(
+    schema_path: &Path,
+    options: GenerateOptions,
+) -> Result<()> {
+    generate(schema_path, options, false)
+}
+
+fn generate(schema_path: &Path, options: GenerateOptions, schema_warnings: bool) -> Result<()> {
     let start = std::time::Instant::now();
 
     let schema = SchemaSet::load_path(schema_path)
         .with_context(|| format!("Failed to read schema: {}", schema_path.display()))?;
 
-    let ir = load::generation_ir(&schema, options.verbose)?;
+    let (ir, warnings) = load::generation_ir(&schema, options.verbose)?;
     report::loaded_schema(schema_path, &ir);
+    if schema_warnings {
+        for warning in &warnings {
+            report::warning(warning);
+        }
+    }
 
     let output_base = output_base(&schema, &ir, schema_path);
     let client =
@@ -151,10 +170,13 @@ pub fn validate_command(schema_path: &Path) -> Result<()> {
     let schema = SchemaSet::load_path(schema_path)
         .with_context(|| format!("Failed to read schema: {}", schema_path.display()))?;
 
-    let ir = schema
+    let validated = schema
         .validate()
-        .map(|validated| validated.ir)
         .map_err(|e| anyhow::anyhow!("Validation failed:\n{}", schema.format_error(&e)))?;
+    for warning in &validated.warnings {
+        report::warning(&schema.format_error(warning));
+    }
+    let ir = validated.ir;
 
     println!("models: {}, enums: {}", ir.models.len(), ir.enums.len());
     for (name, model) in &ir.models {

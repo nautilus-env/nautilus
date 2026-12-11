@@ -55,7 +55,7 @@ pub use parser::Parser;
 pub use schema_set::{SchemaSet, discover_schema_roots};
 pub use span::{LineIndex, Position, Span};
 pub use token::{Token, TokenKind};
-use validator::validate_schema_ref;
+use validator::validate_schema_ref_with_warnings;
 pub use validator::{check_pg_cron_schedule, validate_schema};
 
 /// Parsed schema plus any non-fatal parse errors recovered during parsing.
@@ -74,6 +74,9 @@ pub struct ValidatedSchema {
     pub ast: Schema,
     /// Fully validated schema IR.
     pub ir: SchemaIr,
+    /// Warnings raised by the validator, each a [`SchemaError::Warning`]. They
+    /// do not make the schema invalid.
+    pub warnings: Vec<SchemaError>,
 }
 
 fn lex_source(source: &str) -> Result<Vec<Token>> {
@@ -114,8 +117,8 @@ pub fn parse_schema_source(source: &str) -> Result<Schema> {
 /// Parse and validate a schema source string.
 pub fn validate_schema_source(source: &str) -> Result<ValidatedSchema> {
     let ast = parse_schema_source(source)?;
-    let ir = validate_schema_ref(&ast)?;
-    Ok(ValidatedSchema { ast, ir })
+    let (ir, warnings) = validate_schema_ref_with_warnings(&ast)?;
+    Ok(ValidatedSchema { ast, ir, warnings })
 }
 
 /// Return every `.nautilus` file directly inside `dir`, sorted lexicographically.

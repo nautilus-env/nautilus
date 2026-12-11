@@ -77,6 +77,34 @@ fn diagnostics_name_the_file_the_span_came_from() {
 }
 
 #[test]
+fn a_valid_schema_keeps_its_warnings_with_the_file_they_came_from() {
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "a.nautilus", "model A {\n  id Int @id\n}\n");
+    write(
+        dir.path(),
+        "b.nautilus",
+        "model B {\n  id        Int      @id\n  updatedAt DateTime @updatedAt @default(now())\n}\n",
+    );
+
+    let set = SchemaSet::load_dir(dir.path()).unwrap();
+    let validated = set.validate().unwrap();
+
+    assert_eq!(validated.warnings.len(), 1, "{:?}", validated.warnings);
+    let rendered = set.format_error(&validated.warnings[0]);
+    assert!(
+        rendered.contains("b.nautilus:3:") && rendered.contains("has both @updatedAt and @default"),
+        "{rendered}"
+    );
+}
+
+#[test]
+fn a_schema_without_warnings_validates_with_none() {
+    let validated =
+        nautilus_schema::validate_schema_source("model A {\n  id Int @id\n}\n").unwrap();
+    assert!(validated.warnings.is_empty(), "{:?}", validated.warnings);
+}
+
+#[test]
 fn a_single_file_path_loads_as_a_one_file_set() {
     let dir = tempfile::tempdir().unwrap();
     let path = write(

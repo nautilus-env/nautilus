@@ -9,7 +9,7 @@ use nautilus_migrate::{
 use crate::context::DbContext;
 use crate::context::enum_labels::diff_renaming_enum_labels;
 use crate::context::report::apply_changes;
-use crate::{commands::generate::run_generate, tui};
+use crate::{commands::generate::run_generate_after_push, tui};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum PostGenerateContext {
@@ -182,7 +182,7 @@ async fn maybe_run_post_generate(
 
 async fn run_post_generate(schema_arg: Option<String>) -> anyhow::Result<()> {
     tui::print_section("Generating client code");
-    tokio::task::spawn_blocking(move || run_generate(schema_arg, false, false, false, false))
+    tokio::task::spawn_blocking(move || run_generate_after_push(schema_arg))
         .await
         .unwrap_or_else(|e| Err(anyhow::anyhow!("Generate task error: {}", e)))
 }
