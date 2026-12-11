@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## Version 2.1.0
 
 ### Added
 
@@ -92,10 +92,10 @@
   (`ALTER POLICY`) or drop and create it when its command or kind changes, and
   drop the undeclared ones, which counts as destructive and asks for
   confirmation (`--accept-data-loss`). A model without `@@rls` keeps whatever
-  policies its table has. PostgreSQL rewrites stored expressions, so the
-  declared ones are rewritten the same way before the comparison: each becomes
-  a policy on a temporary copy of the table, inside a transaction that is
-  rolled back. Down migrations restore the previous policies, and `db pull`
+  policies its table has. On writable connections, Nautilus asks PostgreSQL
+  to rewrite the declared expressions before comparing them. It creates each
+  policy on a temporary copy of the table and rolls back the transaction.
+  Down migrations restore the previous policies, and `db pull`
   writes them, with `@@rls(false)` for a table that has policies and
   row-level security off. `@@policy` is rejected on MySQL and SQLite, on a
   model without `@@rls`, on a `view`, an `@@external` or an `@@ignore` model,
@@ -184,9 +184,10 @@
   variants, `FunctionAttribute` and `Value`, and `DocumentSymbolKind` three,
   `Function`, `Procedure` and `Argument`. In `nautilus-migrate`, `Change` has
   four new variants: `FunctionCreated`, `FunctionReplaced`, `FunctionDropped`
-  and `FunctionPrivilegesChanged`. `LiveSchema` has three new fields:
+  and `FunctionPrivilegesChanged`. `LiveSchema` has four new fields:
   `functions` (`LiveFunction`, `LiveFunctionArg`), `function_signatures`
-  (`ProbedSignature`) and `manage_functions`. `RoutineRef` and
+  (`ProbedSignature`), `manage_functions` and `routine_defaults`
+  (`RoutineDefault`). `RoutineRef` and
   `normalize_body` are new, and so is `SchemaInspector::with_target_functions`.
 
 - **Triggers.** On PostgreSQL, `@@trigger("name", before: [Insert, Update],
@@ -367,6 +368,20 @@
   For crates that read the schema: `nautilus_schema::ValidatedSchema` has a new
   field, `warnings`. In `nautilus-codegen`,
   `generate_command_without_schema_warnings` is new.
+
+- On MySQL, omitting a required field with no default now reports a
+  `NOT NULL` violation (protocol error `3008`).
+- Over a read-only PostgreSQL connection, Nautilus compares `USING` and
+  `WITH CHECK` against expressions from the catalog. It recognizes equivalent
+  forms with inferred scalar subquery aliases or implicit casts of string
+  literals in text comparisons and `IN` lists.
+- PostgreSQL migrations can change the type of a column named by an unchanged
+  ordinary `UPDATE OF` trigger. The migration and its rollback preserve the
+  trigger's identity, comment and firing mode.
+- PostgreSQL migrations can recreate a function used by a column default.
+  The plan temporarily detaches dependent defaults on retained columns and
+  reattaches them in the same transaction. Rollback restores the original
+  default expressions.
 
 ## Version 2.0.0
 
