@@ -3,6 +3,9 @@
         self,
         *,
         where: Optional[{{ model_name }}WhereInput] = None,
+{%- if has_sources %}
+        source: Optional[FunctionSource[{{ model_name }}]] = None,
+{%- endif %}
         order_by: Optional[Union[{{ model_name }}OrderByInput, List[{{ model_name }}OrderByInput]]] = None,
         {% if has_vector_fields %}nearest: Optional[{{ model_name }}NearestInput] = None,
         {% endif %}select: None = None,
@@ -15,6 +18,9 @@
         self,
         *,
         where: Optional[{{ model_name }}WhereInput] = None,
+{%- if has_sources %}
+        source: Optional[FunctionSource[{{ model_name }}]] = None,
+{%- endif %}
         order_by: Optional[Union[{{ model_name }}OrderByInput, List[{{ model_name }}OrderByInput]]] = None,
         {% if has_vector_fields %}nearest: Optional[{{ model_name }}NearestInput] = None,
         {% endif %}select: {{ model_name }}SelectInput,
@@ -26,6 +32,9 @@
         self,
         *,
         where: Optional[{{ model_name }}WhereInput] = None,
+{%- if has_sources %}
+        source: Optional[FunctionSource[{{ model_name }}]] = None,
+{%- endif %}
         order_by: Optional[Union[{{ model_name }}OrderByInput, List[{{ model_name }}OrderByInput]]] = None,
         {% if has_vector_fields %}nearest: Optional[{{ model_name }}NearestInput] = None,
         {% endif %}select: Optional[{{ model_name }}SelectInput] = None,
@@ -40,6 +49,10 @@
         args: Dict[str, Any] = {"take": 1}
         if where is not None:
             args["where"] = _process_where_filters(where, _{{ table_name }}_py_to_db)
+{%- if has_sources %}
+        if source is not None:
+            args["source"] = source.wire
+{%- endif %}
         if order_by is not None:
             if isinstance(order_by, list):
                 args["orderBy"] = order_by
@@ -169,6 +182,9 @@
         self,
         *,
         where: Optional[{{ model_name }}WhereInput] = None,
+{%- if has_sources %}
+        source: Optional[FunctionSource[{{ model_name }}]] = None,
+{%- endif %}
         order_by: Optional[Union[{{ model_name }}OrderByInput, List[{{ model_name }}OrderByInput]]] = None,
         {% if has_vector_fields %}nearest: Optional[{{ model_name }}NearestInput] = None,
         {% endif %}select: None = None,
@@ -181,6 +197,9 @@
         self,
         *,
         where: Optional[{{ model_name }}WhereInput] = None,
+{%- if has_sources %}
+        source: Optional[FunctionSource[{{ model_name }}]] = None,
+{%- endif %}
         order_by: Optional[Union[{{ model_name }}OrderByInput, List[{{ model_name }}OrderByInput]]] = None,
         {% if has_vector_fields %}nearest: Optional[{{ model_name }}NearestInput] = None,
         {% endif %}select: {{ model_name }}SelectInput,
@@ -192,6 +211,9 @@
         self,
         *,
         where: Optional[{{ model_name }}WhereInput] = None,
+{%- if has_sources %}
+        source: Optional[FunctionSource[{{ model_name }}]] = None,
+{%- endif %}
         order_by: Optional[Union[{{ model_name }}OrderByInput, List[{{ model_name }}OrderByInput]]] = None,
         {% if has_vector_fields %}nearest: Optional[{{ model_name }}NearestInput] = None,
         {% endif %}select: Optional[{{ model_name }}SelectInput] = None,
@@ -209,9 +231,9 @@
         from ..errors import NotFoundError
         record: Union[{{ model_name }}, {{ model_name }}Projection, None]
         if select is not None:
-            record = {% if is_async %}await {% endif %}self.find_first(where=where, order_by=order_by,{% if has_vector_fields %} nearest=nearest,{% endif %} select=select, include=include, omit=omit)
+            record = {% if is_async %}await {% endif %}self.find_first(where=where,{% if has_sources %} source=source,{% endif %} order_by=order_by,{% if has_vector_fields %} nearest=nearest,{% endif %} select=select, include=include, omit=omit)
         else:
-            record = {% if is_async %}await {% endif %}self.find_first(where=where, order_by=order_by,{% if has_vector_fields %} nearest=nearest,{% endif %} include=include, omit=omit)
+            record = {% if is_async %}await {% endif %}self.find_first(where=where,{% if has_sources %} source=source,{% endif %} order_by=order_by,{% if has_vector_fields %} nearest=nearest,{% endif %} include=include, omit=omit)
         if record is None:
             raise NotFoundError(
                 f"findFirstOrThrow: no {{ model_name }} record found matching the given filter"

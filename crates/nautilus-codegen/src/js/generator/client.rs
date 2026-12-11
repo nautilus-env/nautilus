@@ -16,15 +16,17 @@ pub fn generate_js_client(
     models: &HashMap<String, ModelIr>,
     schema_path: &str,
 ) -> Result<(String, String)> {
-    generate_js_client_with_routines(models, schema_path, &[])
+    generate_js_client_with_routines(models, schema_path, &[], false)
 }
 
 /// [`generate_js_client`] for a schema whose routines take the client
 /// members `$functions` and `$procedures`, named by `routine_namespaces`.
+/// `has_sources` exports `FunctionSource`, for a function that returns rows.
 pub(crate) fn generate_js_client_with_routines(
     models: &HashMap<String, ModelIr>,
     schema_path: &str,
     routine_namespaces: &[&str],
+    has_sources: bool,
 ) -> Result<(String, String)> {
     #[derive(Serialize)]
     struct ModelCtx {
@@ -86,6 +88,7 @@ pub(crate) fn generate_js_client_with_routines(
     context.insert("models", &model_list);
     context.insert("schema_path", schema_path);
     context.insert("has_functions", &routine_namespaces.contains(&"functions"));
+    context.insert("has_sources", &has_sources);
     context.insert(
         "has_procedures",
         &routine_namespaces.contains(&"procedures"),

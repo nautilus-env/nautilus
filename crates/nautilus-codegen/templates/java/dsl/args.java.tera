@@ -10,6 +10,17 @@
             this.node.set("where", where.node());
             return this;
         }
+{%- if has_sources %}
+
+        /**
+         * Read the rows of a function in place of the table: the
+         * {@code args(...)} of a function in {@code client.functions()}.
+         */
+        public FindManyArgs source(FunctionSource<{{ model_name }}> source) {
+            this.node.set("source", source.toJsonNode());
+            return this;
+        }
+{%- endif %}
 
         public FindManyArgs orderBy(Consumer<OrderBy> spec) {
             OrderBy orderBy = new OrderBy();
@@ -114,6 +125,17 @@
             this.node.set("where", where.node());
             return this;
         }
+{%- if has_sources %}
+
+        /**
+         * Read the rows of a function in place of the table: the
+         * {@code args(...)} of a function in {@code client.functions()}.
+         */
+        public CountArgs source(FunctionSource<{{ model_name }}> source) {
+            this.node.set("source", source.toJsonNode());
+            return this;
+        }
+{%- endif %}
 
         public CountArgs take(int value) {
             this.node.put("take", value);

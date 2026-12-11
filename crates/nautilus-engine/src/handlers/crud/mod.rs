@@ -8,6 +8,7 @@ mod nested;
 mod raw;
 mod read;
 mod routine;
+mod source;
 mod write;
 
 pub(super) use aggregation::{

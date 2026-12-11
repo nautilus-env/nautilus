@@ -81,6 +81,31 @@ export function encodeEngineRequest(request: JsonRpcRequest): string {
   });
 }
 
+declare const sourceModel: unique symbol;
+
+/**
+ * The rows of a PostgreSQL function, read in place of a model's table: the
+ * `.args(...)` of a function in `client.$functions` that returns rows of `M`.
+ */
+export class FunctionSource<M> {
+  /** The function and its arguments, as the engine reads them. */
+  declare readonly wire: Readonly<Record<string, unknown>>;
+  declare readonly [sourceModel]?: (model: M) => M;
+
+  constructor(wire: Record<string, unknown>) {
+    this.wire = Object.freeze(wire);
+    Object.freeze(this);
+  }
+}
+
+/** The wire form of a read's `source`, which only `.args(...)` makes. */
+export function sourceWire(source: unknown): Readonly<Record<string, unknown>> {
+  if (!(source instanceof FunctionSource)) {
+    throw new TypeError('source takes the .args(...) of a function in client.$functions');
+  }
+  return source.wire;
+}
+
 /** A column of a row set: its name, or the layout of a relation include. */
 export type RowColumn = string | IncludeColumn;
 

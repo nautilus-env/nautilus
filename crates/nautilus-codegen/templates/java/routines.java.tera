@@ -1,28 +1,31 @@
 package {{ package_name }}.client;
-{%- macro doc(lines) %}
-    /**
+{%- macro doc(lines, pad="    ") %}
+{{ pad }}/**
 {%- for line in lines %}
-     *{% if line %} {{ line }}{% endif %}
+{{ pad }} *{% if line %} {{ line }}{% endif %}
 {%- endfor %}
-     */
+{{ pad }} */
 {%- endmacro doc %}
 {%- macro params(o) -%}
 {% for p in o.params %}{{ p.java_type }} {{ p.name }}{% if not loop.last %}, {% endif %}{% endfor %}
 {%- endmacro params %}
-{%- macro body(o, is_async) %}
-        ObjectNode wire = JsonSupport.object();
+{%- macro wire(o, pad) %}
+{{ pad }}ObjectNode wire = JsonSupport.object();
 {%- for p in o.params %}
-        wire.set({{ p.wire_name | json_encode }}, JsonSupport.toJsonNode({{ p.name }}));
+{{ pad }}wire.set({{ p.wire_name | json_encode }}, JsonSupport.toJsonNode({{ p.name }}));
 {%- endfor %}
 {%- if o.args_class %}
-        {{ o.args_class }} extra = new {{ o.args_class }}();
-        if (optional != null) {
-            optional.accept(extra);
-        }
-        for (Map.Entry<String, Object> entry : extra.values.entrySet()) {
-            wire.set(entry.getKey(), JsonSupport.toJsonNode(entry.getValue()));
-        }
+{{ pad }}{{ o.args_class }} extra = new {{ o.args_class }}();
+{{ pad }}if (optional != null) {
+{{ pad }}    optional.accept(extra);
+{{ pad }}}
+{{ pad }}for (Map.Entry<String, Object> entry : extra.values.entrySet()) {
+{{ pad }}    wire.set(entry.getKey(), JsonSupport.toJsonNode(entry.getValue()));
+{{ pad }}}
 {%- endif %}
+{%- endmacro wire %}
+{%- macro body(o, is_async) %}
+{{- self::wire(o=o, pad="        ") }}
 {%- if is_async %}
 {%- if o.decode %}
         return CompletableFuture.supplyAsync(() -> {
@@ -51,6 +54,13 @@ import {{ import }};
 /** {{ summary }} */
 public final class {{ class_name }} {
     private final RpcCaller client;
+{%- for method in methods %}
+{%- if method.source_field %}
+
+    /** The calls of {@code {{ method.sql_name }}}, not run, to pass as the {@code source} of a read. */
+    public final {{ method.source_class }} {{ method.source_field }} = new {{ method.source_class }}();
+{%- endif %}
+{%- endfor %}
 
     public {{ class_name }}(RpcCaller client) {
         this.client = client;
@@ -95,6 +105,37 @@ public final class {{ class_name }} {
 {%- endif %}
 {%- endfor %}
 {%- endfor %}
+{%- for method in methods %}
+{%- if method.source_field %}
+
+    /** The calls of {@code {{ method.sql_name }}}, not run, each the {@code source} of a read. */
+    public static final class {{ method.source_class }} {
+        private {{ method.source_class }}() {
+        }
+{%- for o in method.overloads %}
+{%- if o.source %}
+{%- if o.args_class %}
+{{ self::doc(lines=o.source_doc, pad="        ") }}
+        public FunctionSource<{{ o.source }}> args({{ self::params(o=o) }}) {
+            return args({% for p in o.params %}{{ p.name }}, {% endfor %}null);
+        }
+{{ self::doc(lines=o.source_doc, pad="        ") }}
+        public FunctionSource<{{ o.source }}> args({% for p in o.params %}{{ p.java_type }} {{ p.name }}, {% endfor %}Consumer<{{ o.args_class }}> optional) {
+{{- self::wire(o=o, pad="            ") }}
+            return source({{ o.schema }}, {{ o.sql_name }}, {{ o.arg_types }}, wire);
+        }
+{%- else %}
+{{ self::doc(lines=o.source_doc, pad="        ") }}
+        public FunctionSource<{{ o.source }}> args({{ self::params(o=o) }}) {
+{{- self::wire(o=o, pad="            ") }}
+            return source({{ o.schema }}, {{ o.sql_name }}, {{ o.arg_types }}, wire);
+        }
+{%- endif %}
+{%- endif %}
+{%- endfor %}
+    }
+{%- endif %}
+{%- endfor %}
 
     private JsonNode rpcCall(String method, String schema, String name, List<String> argTypes, ObjectNode args) {
         ObjectNode request = JsonSupport.object();
@@ -108,6 +149,20 @@ public final class {{ class_name }} {
         request.set("args", args);
         return this.client.rpc(method, request);
     }
+{%- if has_sources %}
+
+    private static <M> FunctionSource<M> source(String schema, String name, List<String> argTypes, ObjectNode args) {
+        ObjectNode wire = JsonSupport.object();
+        if (schema != null) {
+            wire.put("schema", schema);
+        }
+        wire.put("name", name);
+        ArrayNode types = wire.putArray("argTypes");
+        argTypes.forEach(types::add);
+        wire.set("args", args);
+        return new FunctionSource<>(wire);
+    }
+{%- endif %}
 {%- if has_values %}
 
     /** The value a function answered with: the one column of its one row. */

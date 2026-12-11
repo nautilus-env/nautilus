@@ -1366,6 +1366,48 @@ The Python, TypeScript and Java clients call through the engine's
 `query.callFunction` and `query.callProcedure`; a `nautilus` older than these
 methods answers `Invalid method`. The Rust client runs the call itself.
 
+#### A function as the rows of a read
+
+A function that returns a model's rows can stand in for the model's table: the
+call, not run, is the `source` of a read. The read takes its rows from the
+function, and its `where`, ordering, pagination, cursor, `include`, `select`,
+relation counts and aggregates apply to them:
+
+```python
+happy = client.functions.posts_by_mood.args(wanted=Mood.Happy)
+posts = await client.post.find_many(source=happy, where={"title": {"startswith": "a"}}, take=10)
+total = await client.post.count(source=happy)
+```
+
+```typescript
+const happy = client.$functions.postsByMood.args({ wanted: Mood.Happy });
+const posts = await client.post.findMany({ source: happy, where: { title: { startsWith: 'a' } }, take: 10 });
+```
+
+```java
+FunctionSource<Post> happy = client.functions().postsByMood.args(Mood.Happy);
+List<Post> posts = client.post().findMany(a -> a.source(happy).take(10));
+```
+
+```rust
+let happy = client.functions().posts_by_mood(Mood::Happy).max_rows(50).source();
+let posts = Post::nautilus(&client)
+    .find_many(FindManyArgs { source: Some(happy), take: Some(10), ..Default::default() })
+    .await?;
+```
+
+`find_many`, `find_first`, `stream_many`, `count`, `aggregate`, `group_by` and
+`explain` take a source; `find_unique` does not. `.args(...)` takes the
+arguments the call takes and picks the overload the same way; a function has
+it only when an overload returns rows, and its result is typed by their model,
+so a source of `Post` rows given to an `Author` read is a type error in Python,
+TypeScript and Java (the engine refuses it at run time too). In Rust every
+function that returns rows gives a call, awaited (or run with `exec()`) as
+before, whose `source()` is the source of a read. Such a read runs on the
+embedded engine, so `stream_many`, which runs without it, refuses one. A
+function that returns a single row reads as no row when it returns NULL.
+Sources are PostgreSQL only; a `nautilus` older than them refuses the argument.
+
 ### Query events and tracing
 
 A query listener gets every statement the engine runs: its SQL with the

@@ -2,6 +2,9 @@
         self,
         *,
         where: Optional[{{ model_name }}WhereInput] = None,
+{%- if has_sources %}
+        source: Optional[FunctionSource[{{ model_name }}]] = None,
+{%- endif %}
         take: Optional[int] = None,
         skip: Optional[int] = None,
         cursor: Optional[Dict[str, Any]] = None,
@@ -10,6 +13,10 @@
 
         Args:
             where: Filter conditions (optional).
+{%- if has_sources %}
+            source: The rows of a function to read in place of the table,
+                    from ``.args(...)`` of a function in ``client.functions``.
+{%- endif %}
             take: Limit the count to a forward-pagination window of at most this
                   many rows.  When combined with ``skip``, counts only the rows
                   in that slice (mirrors ``findMany`` semantics).
@@ -23,6 +30,10 @@
         args: Dict[str, Any] = {}
         if where is not None:
             args["where"] = _process_where_filters(where, _{{ table_name }}_py_to_db)
+{%- if has_sources %}
+        if source is not None:
+            args["source"] = source.wire
+{%- endif %}
         if take is not None:
             args["take"] = take
         if skip is not None:

@@ -185,6 +185,26 @@ result, decoded as a field of its type, or for a SQL type its text as PostgreSQL
 function and a procedure answer with no rows. An unknown routine or argument, and a missing
 argument that has no default, are refused with `InvalidParams`. Only PostgreSQL has them.
 
+### A function as the rows of a read
+
+`args.source` of `query.findMany`, `query.findFirst`, `query.count`, `query.aggregate`,
+`query.groupBy` and `query.explain` names a function that returns the model's rows, in the
+shape of a call: `schema`, `name`, `argTypes` and `args` as above.
+
+```json
+{"protocolVersion": 2, "model": "Post", "args": {
+  "source": {"name": "posts_by_mood", "argTypes": ["\"mood\"", "integer"], "args": {"wanted": "Happy"}},
+  "where": {"title": {"startsWith": "a"}}, "take": 10}}
+```
+
+The read takes its rows from the function in place of the table, under the table's name:
+`SELECT ... FROM "posts_by_mood"("wanted" => $1::"mood") AS "posts" WHERE ...`, so `where`,
+`orderBy`, pagination, the cursor, `include`, `select`, relation counts and aggregates apply to
+them. A function that returns a single row reads as no row when it returns NULL. A function
+the schema does not declare, one that returns another model's rows or a value, and an unknown
+argument are refused with `InvalidParams`, and so is a source on MySQL or SQLite. An engine
+older than `source` refuses it as an unknown argument.
+
 ## Query events and trace context
 
 `engine.queryEvents` with `{"protocolVersion": 2, "enabled": true}` turns the session's query

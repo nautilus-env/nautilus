@@ -8,5 +8,8 @@ mod args;
 mod expressions;
 mod filters;
 
-pub use args::{find_many_args_to_protocol_json, find_many_args_to_protocol_object};
+pub use args::{
+    find_many_args_to_protocol_json, find_many_args_to_protocol_object,
+    function_source_to_protocol_json,
+};
 pub use filters::where_expr_to_protocol_json;

@@ -50,6 +50,47 @@ macro_rules! render_order_by_clause_mut {
     }};
 }
 
+/// Render the call of a function a SELECT reads from: its qualified name, then
+/// the arguments passed, in parameter order, by name and cast to their
+/// parameter's type. A NULL is written as a literal, like a NULL operand.
+macro_rules! render_function_source_mut {
+    ($ctx:expr, $source:expr, $quote:expr) => {{
+        let nautilus_core::FunctionSource {
+            schema,
+            name,
+            params,
+            args,
+            ..
+        } = $source;
+        if let Some(schema) = schema.as_deref() {
+            crate::ident::push_quoted_identifier(&mut $ctx.sql, schema, $quote);
+            $ctx.sql.push('.');
+        }
+        crate::ident::push_quoted_identifier(&mut $ctx.sql, name, $quote);
+        $ctx.sql.push('(');
+        let mut first = true;
+        for param in params.iter() {
+            let Some((_, value)) = args.iter_mut().find(|(arg, _)| *arg == param.name) else {
+                continue;
+            };
+            if !first {
+                $ctx.sql.push_str(", ");
+            }
+            first = false;
+            crate::ident::push_quoted_identifier(&mut $ctx.sql, &param.name, $quote);
+            $ctx.sql.push_str(" => ");
+            if matches!(value, nautilus_core::Value::Null) {
+                $ctx.sql.push_str("NULL");
+            } else {
+                $ctx.take_param(value);
+            }
+            $ctx.sql.push_str("::");
+            $ctx.sql.push_str(param.sql_type.as_str());
+        }
+        $ctx.sql.push(')');
+    }};
+}
+
 /// Render the body of a SELECT: projection, source, joins, filters, grouping,
 /// ordering and paging, including the partition-window rewrite.
 macro_rules! render_select_body_core_mut {
@@ -123,10 +164,20 @@ macro_rules! render_select_body_core_mut {
         }
 
         $ctx.sql.push_str(" FROM ");
-        crate::ident::push_table_name(&mut $ctx.sql, &select.table, $quote);
-        if let Some(alias) = select.table_alias.as_deref() {
+        if let Some(source) = select.source.as_mut() {
+            $crate::macros::select::render_function_source_mut!($ctx, source, $quote);
             $ctx.sql.push_str(" AS ");
-            crate::ident::push_quoted_identifier(&mut $ctx.sql, alias, $quote);
+            crate::ident::push_quoted_identifier(
+                &mut $ctx.sql,
+                select.table_alias.as_deref().unwrap_or(&select.table.name),
+                $quote,
+            );
+        } else {
+            crate::ident::push_table_name(&mut $ctx.sql, &select.table, $quote);
+            if let Some(alias) = select.table_alias.as_deref() {
+                $ctx.sql.push_str(" AS ");
+                crate::ident::push_quoted_identifier(&mut $ctx.sql, alias, $quote);
+            }
         }
 
         for join in select.joins.iter_mut() {
@@ -174,5 +225,6 @@ macro_rules! render_select_body_core_mut {
     }};
 }
 
+pub(crate) use render_function_source_mut;
 pub(crate) use render_order_by_clause_mut;
 pub(crate) use render_select_body_core_mut;

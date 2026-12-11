@@ -3,7 +3,8 @@
 //! Without pagination the count is a plain aggregate; with `take` or `skip` it
 //! has to count the rows of the window, which the window itself can only limit
 //! inside a subquery. A `cursor` keeps the rows from its own on, or up to it
-//! with a negative `take`, as in `findMany`.
+//! with a negative `take`, as in `findMany`, and a `source` counts the rows of
+//! a function.
 
 use nautilus_core::{Expr, Select, SelectCapacity, SelectItem, Value};
 use nautilus_dialect::Sql;
@@ -14,6 +15,7 @@ use nautilus_protocol::{
 use crate::conversion::count_result;
 use crate::filter::{QueryArgs, SchemaContext};
 use crate::handlers::crud::common::{cursor_predicate, qualify_model_filter};
+use crate::handlers::crud::source::apply_source;
 use crate::handlers::{get_model_or_error, parse_params};
 use crate::metadata::model_table;
 use crate::state::EngineState;
@@ -41,12 +43,15 @@ async fn execute_count_params(
     // The read arguments parse with the same parser as `findMany`, which
     // takes a projection and an order too; a count would drop them silently.
     if let Some(serde_json::Value::Object(args)) = &params.args
-        && let Some(key) = args
-            .keys()
-            .find(|key| !matches!(key.as_str(), "where" | "take" | "skip" | "cursor"))
+        && let Some(key) = args.keys().find(|key| {
+            !matches!(
+                key.as_str(),
+                "where" | "take" | "skip" | "cursor" | "source"
+            )
+        })
     {
         return Err(ProtocolError::InvalidParams(format!(
-            "count takes where, take, skip and cursor; '{key}' does not apply to a count"
+            "count takes where, take, skip, cursor and source; '{key}' does not apply to a count"
         )));
     }
 
@@ -78,12 +83,19 @@ async fn execute_count_params(
     let has_pagination = query_args.take.is_some() || query_args.skip.is_some();
 
     let sql: Sql = if has_pagination {
-        let mut inner = Select::from_table(model_table(model))
+        let inner = Select::from_table(model_table(model))
             .with_capacity(SelectCapacity {
                 items: 1,
                 ..SelectCapacity::default()
             })
             .item(SelectItem::computed(Expr::param(Value::I32(1)), "_1"));
+        let (mut inner, qualified_filter) = apply_source(
+            state,
+            model,
+            query_args.source.as_ref(),
+            inner,
+            qualified_filter,
+        )?;
         if let Some(filter) = qualified_filter {
             inner = inner.filter(filter);
         }
@@ -109,7 +121,7 @@ async fn execute_count_params(
         sql.persistent = inner_rendered.persistent;
         sql
     } else {
-        let mut builder = Select::from_table(model_table(model))
+        let builder = Select::from_table(model_table(model))
             .with_capacity(SelectCapacity {
                 items: 1,
                 ..SelectCapacity::default()
@@ -118,6 +130,13 @@ async fn execute_count_params(
                 Expr::function_call("COUNT", vec![Expr::star()]),
                 "count",
             ));
+        let (mut builder, qualified_filter) = apply_source(
+            state,
+            model,
+            query_args.source.as_ref(),
+            builder,
+            qualified_filter,
+        )?;
         if let Some(filter) = qualified_filter {
             builder = builder.filter(filter);
         }

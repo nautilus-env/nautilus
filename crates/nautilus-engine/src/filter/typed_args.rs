@@ -124,6 +124,7 @@ impl QueryArgs {
             nearest,
             partition: None,
             join: None,
+            source: args.source.clone().map(super::SourceSpec::Typed),
         })
     }
 }

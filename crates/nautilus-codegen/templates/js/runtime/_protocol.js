@@ -57,6 +57,23 @@ export function encodeEngineRequest(request) {
         return body.startsWith(INTEGER_MARKER) ? `"${body}` : integers[Number(body.slice(0, -1))];
     });
 }
+/**
+ * The rows of a PostgreSQL function, read in place of a model's table: the
+ * `.args(...)` of a function in `client.$functions` that returns rows of `M`.
+ */
+export class FunctionSource {
+    constructor(wire) {
+        this.wire = Object.freeze(wire);
+        Object.freeze(this);
+    }
+}
+/** The wire form of a read's `source`, which only `.args(...)` makes. */
+export function sourceWire(source) {
+    if (!(source instanceof FunctionSource)) {
+        throw new TypeError('source takes the .args(...) of a function in client.$functions');
+    }
+    return source.wire;
+}
 function rowExpander(columns) {
     const names = columns.map((column) => (typeof column === 'string' ? column : column.name));
     const includes = [];

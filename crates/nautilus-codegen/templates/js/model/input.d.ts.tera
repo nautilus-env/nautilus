@@ -2,6 +2,9 @@
 
 import type { NautilusClient } from '../_internal/_client.js';
 import type { CrudEventContext, ModelEventContexts, ModelEventToken } from '../_internal/_events.js';
+{%- if has_sources %}
+import type { FunctionSource } from '../_internal/_protocol.js';
+{%- endif %}
 {%- if has_interval %}
 import type { Interval } from '../_internal/_interval.js';
 {%- endif %}

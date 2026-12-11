@@ -132,6 +132,7 @@ fn model_context(
     context.insert("nested_order_by_fields", &nested_order_by_fields);
     context.insert("enum_order_fields", &build_enum_order_fields(model, ir));
     context.insert("has_numeric_fields", &!fields.numeric.is_empty());
+    context.insert("has_sources", &view.has_sources);
     context.insert("has_min_max_fields", &!fields.min_max.is_empty());
     context.insert("is_async", &is_async);
     context.insert(

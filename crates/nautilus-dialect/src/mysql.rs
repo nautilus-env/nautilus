@@ -22,6 +22,7 @@ impl Dialect for MysqlDialect {
     }
 
     fn render_select_owned(&self, mut select: Select) -> Result<Sql> {
+        crate::clauses::check_no_function_source(&select, "MySQL")?;
         let mut ctx =
             RenderContext::with_estimate(crate::render_estimate::estimate_select_render(&select));
         render_select_body_core_mut!(

@@ -2,6 +2,9 @@
         self,
         *,
         where: Optional[{{ model_name }}WhereInput] = None,
+{%- if has_sources %}
+        source: Optional[FunctionSource[{{ model_name }}]] = None,
+{%- endif %}
         order_by: Optional[Union[{{ model_name }}OrderByInput, List[{{ model_name }}OrderByInput]]] = None,
         {% if has_vector_fields %}nearest: Optional[{{ model_name }}NearestInput] = None,
         {% endif %}take: Optional[int] = None,
@@ -17,6 +20,10 @@
 
         Args:
             where: Filter conditions (optional).
+{%- if has_sources %}
+            source: The rows of a function to read in place of the table,
+                    from ``.args(...)`` of a function in ``client.functions``.
+{%- endif %}
             order_by: Sorting directions.
             {% if has_vector_fields %}nearest: pgvector nearest-neighbor search options.
             {% endif %}take: Row limit (LIMIT).
@@ -36,6 +43,10 @@
         args: Dict[str, Any] = {}
         if where is not None:
             args["where"] = _process_where_filters(where, _{{ table_name }}_py_to_db)
+{%- if has_sources %}
+        if source is not None:
+            args["source"] = source.wire
+{%- endif %}
         if order_by is not None:
             if isinstance(order_by, list):
                 args["orderBy"] = order_by

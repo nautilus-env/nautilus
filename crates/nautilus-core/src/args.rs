@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use crate::{Expr, OrderBy, Value};
+use crate::{Expr, FunctionSource, OrderBy, Value};
 
 /// Similarity metric used for pgvector nearest-neighbor queries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -298,6 +298,10 @@ pub struct FindManyArgs {
     /// specified field. Callers must also provide a positive `take` so the
     /// query remains bounded.
     pub nearest: Option<VectorNearest>,
+    /// A function returning the model's rows to read from in place of its
+    /// table; `where`, ordering, pagination, `include` and `select` apply to
+    /// the rows it returns.
+    pub source: Option<FunctionSource>,
 }
 
 #[cfg(test)]

@@ -4,6 +4,9 @@
         self,
         *,
         where: Optional[{{ model_name }}WhereInput] = None,
+{%- if has_sources %}
+        source: Optional[FunctionSource[{{ model_name }}]] = None,
+{%- endif %}
         order_by: Optional[Union[{{ model_name }}OrderByInput, List[{{ model_name }}OrderByInput]]] = None,
         {% if has_vector_fields %}nearest: Optional[{{ model_name }}NearestInput] = None,
         {% endif %}take: Optional[int] = None,
@@ -21,6 +24,9 @@
         self,
         *,
         where: Optional[{{ model_name }}WhereInput] = None,
+{%- if has_sources %}
+        source: Optional[FunctionSource[{{ model_name }}]] = None,
+{%- endif %}
         order_by: Optional[Union[{{ model_name }}OrderByInput, List[{{ model_name }}OrderByInput]]] = None,
         {% if has_vector_fields %}nearest: Optional[{{ model_name }}NearestInput] = None,
         {% endif %}take: Optional[int] = None,
@@ -37,6 +43,9 @@
         self,
         *,
         where: Optional[{{ model_name }}WhereInput] = None,
+{%- if has_sources %}
+        source: Optional[FunctionSource[{{ model_name }}]] = None,
+{%- endif %}
         order_by: Optional[Union[{{ model_name }}OrderByInput, List[{{ model_name }}OrderByInput]]] = None,
         {% if has_vector_fields %}nearest: Optional[{{ model_name }}NearestInput] = None,
         {% endif %}take: Optional[int] = None,
@@ -72,6 +81,10 @@
         args: Dict[str, Any] = {}
         if where is not None:
             args["where"] = _process_where_filters(where, _{{ table_name }}_py_to_db)
+{%- if has_sources %}
+        if source is not None:
+            args["source"] = source.wire
+{%- endif %}
         if order_by is not None:
             if isinstance(order_by, list):
                 args["orderBy"] = order_by

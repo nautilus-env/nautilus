@@ -20,7 +20,7 @@ from ._internal.codec import (
     named_decoder as _named_decoder,
     serialize_wire_value as _serialize_wire_value,
 )
-from ._internal.protocol import PROTOCOL_VERSION, result_rows as _result_rows
+from ._internal.protocol import FunctionSource, PROTOCOL_VERSION, result_rows as _result_rows
 from .enums.enums import Mood
 from .types.types import Address
 from .models.post import Post, _post_first, _post_models
@@ -34,11 +34,226 @@ def _value_of(result: Any) -> Any:
     return rows[0]["value"] if rows else None
 
 
+class _PostFunction:
+    """Function ``post``: call it, or pass ``.args(...)`` as the ``source`` of a read."""
+
+    def __init__(self, client: Any) -> None:
+        self._client = client
+
+    async def __call__(self, *, post_id: Optional[int]) -> Optional[Post]:
+        """Call function ``post(post_id bigint)``.
+
+        An argument left out takes its default; ``None`` passes NULL.
+        """
+        _args: Dict[str, Any] = {}
+        _args["post_id"] = _serialize_wire_value(post_id)
+        _result = await self._client._rpc(
+            "query.callFunction",
+            {
+                "protocolVersion": PROTOCOL_VERSION,
+                "name": "post",
+                "argTypes": ["bigint"],
+                "args": _args,
+            },
+        )
+        return _post_first(_result)
+
+    def args(self, *, post_id: Optional[int]) -> FunctionSource[Post]:
+        """The call, not run, to pass as the ``source`` of a ``Post`` read.
+
+        The read takes its rows from the function: ``where``, ordering,
+        pagination, ``include`` and ``select`` apply to them.
+        """
+        _args: Dict[str, Any] = {}
+        _args["post_id"] = _serialize_wire_value(post_id)
+        return FunctionSource(
+            {
+                "name": "post",
+                "argTypes": ["bigint"],
+                "args": _args,
+            }
+        )
+
+
+class _PostsByMoodFunction:
+    """Function ``posts_by_mood``: call it, or pass ``.args(...)`` as the ``source`` of a read."""
+
+    def __init__(self, client: Any) -> None:
+        self._client = client
+
+    async def __call__(self, *, wanted: Optional[Mood], max_rows: Optional[int] = _OMITTED) -> List[Post]:
+        """Call function ``posts_by_mood(wanted "mood", max_rows integer = ...)``.
+
+        An argument left out takes its default; ``None`` passes NULL.
+        """
+        _args: Dict[str, Any] = {}
+        _args["wanted"] = _serialize_wire_value(wanted)
+        if max_rows is not _OMITTED:
+            _args["max_rows"] = _serialize_wire_value(max_rows)
+        _result = await self._client._rpc(
+            "query.callFunction",
+            {
+                "protocolVersion": PROTOCOL_VERSION,
+                "name": "posts_by_mood",
+                "argTypes": ["\"mood\"", "integer"],
+                "args": _args,
+            },
+        )
+        return _post_models(_result)
+
+    def args(self, *, wanted: Optional[Mood], max_rows: Optional[int] = _OMITTED) -> FunctionSource[Post]:
+        """The call, not run, to pass as the ``source`` of a ``Post`` read.
+
+        The read takes its rows from the function: ``where``, ordering,
+        pagination, ``include`` and ``select`` apply to them.
+        """
+        _args: Dict[str, Any] = {}
+        _args["wanted"] = _serialize_wire_value(wanted)
+        if max_rows is not _OMITTED:
+            _args["max_rows"] = _serialize_wire_value(max_rows)
+        return FunctionSource(
+            {
+                "name": "posts_by_mood",
+                "argTypes": ["\"mood\"", "integer"],
+                "args": _args,
+            }
+        )
+
+
+class _TitledFunction:
+    """Function ``titled``: call it, or pass ``.args(...)`` as the ``source`` of a read."""
+
+    def __init__(self, client: Any) -> None:
+        self._client = client
+
+    @overload
+    async def __call__(self, *, prefix: Optional[str]) -> List[Post]: ...
+
+    @overload
+    async def __call__(self, *, prefix: Optional[str], wanted: Optional[Mood]) -> List[Post]: ...
+
+    @overload
+    async def __call__(self, *, n: Optional[int]) -> Optional[int]: ...
+
+    async def __call__(self, **kwargs: Any) -> Any:
+        """Call function ``titled``: the overload whose arguments the call names.
+
+        - ``titled(prefix text)``
+        - ``titled(prefix text, wanted "mood")``
+        - ``titled(n integer)``
+
+        An argument left out takes its default; ``None`` passes NULL.
+        """
+        names = set(kwargs)
+        if {"prefix"} <= names <= {"prefix"}:
+            return await self._titled_0(**kwargs)
+        if {"prefix", "wanted"} <= names <= {"prefix", "wanted"}:
+            return await self._titled_1(**kwargs)
+        if {"n"} <= names <= {"n"}:
+            return await self._titled_2(**kwargs)
+        raise TypeError(
+            "titled() takes the arguments of one of its overloads: "
+            "(prefix), (prefix, wanted), (n)"
+        )
+
+    async def _titled_0(self, *, prefix: Optional[str]) -> List[Post]:
+        _args: Dict[str, Any] = {}
+        _args["prefix"] = _serialize_wire_value(prefix)
+        _result = await self._client._rpc(
+            "query.callFunction",
+            {
+                "protocolVersion": PROTOCOL_VERSION,
+                "name": "titled",
+                "argTypes": ["text"],
+                "args": _args,
+            },
+        )
+        return _post_models(_result)
+
+    async def _titled_1(self, *, prefix: Optional[str], wanted: Optional[Mood]) -> List[Post]:
+        _args: Dict[str, Any] = {}
+        _args["prefix"] = _serialize_wire_value(prefix)
+        _args["wanted"] = _serialize_wire_value(wanted)
+        _result = await self._client._rpc(
+            "query.callFunction",
+            {
+                "protocolVersion": PROTOCOL_VERSION,
+                "name": "titled",
+                "argTypes": ["text", "\"mood\""],
+                "args": _args,
+            },
+        )
+        return _post_models(_result)
+
+    async def _titled_2(self, *, n: Optional[int]) -> Optional[int]:
+        _args: Dict[str, Any] = {}
+        _args["n"] = _serialize_wire_value(n)
+        _result = await self._client._rpc(
+            "query.callFunction",
+            {
+                "protocolVersion": PROTOCOL_VERSION,
+                "name": "titled",
+                "argTypes": ["integer"],
+                "args": _args,
+            },
+        )
+        _value = _value_of(_result)
+        return cast("Optional[int]", _value)
+
+    @overload
+    def args(self, *, prefix: Optional[str]) -> FunctionSource[Post]: ...
+
+    @overload
+    def args(self, *, prefix: Optional[str], wanted: Optional[Mood]) -> FunctionSource[Post]: ...
+
+    def args(self, **kwargs: Any) -> Any:
+        """The call, not run, to pass as the ``source`` of a ``Post`` read.
+
+        The read takes its rows from the function: ``where``, ordering,
+        pagination, ``include`` and ``select`` apply to them.
+        """
+        names = set(kwargs)
+        if {"prefix"} <= names <= {"prefix"}:
+            return self._args_0(**kwargs)
+        if {"prefix", "wanted"} <= names <= {"prefix", "wanted"}:
+            return self._args_1(**kwargs)
+        raise TypeError(
+            "titled.args() takes the arguments of one of its overloads that return rows: "
+            "(prefix), (prefix, wanted)"
+        )
+
+    def _args_0(self, *, prefix: Optional[str]) -> FunctionSource[Post]:
+        _args: Dict[str, Any] = {}
+        _args["prefix"] = _serialize_wire_value(prefix)
+        return FunctionSource(
+            {
+                "name": "titled",
+                "argTypes": ["text"],
+                "args": _args,
+            }
+        )
+
+    def _args_1(self, *, prefix: Optional[str], wanted: Optional[Mood]) -> FunctionSource[Post]:
+        _args: Dict[str, Any] = {}
+        _args["prefix"] = _serialize_wire_value(prefix)
+        _args["wanted"] = _serialize_wire_value(wanted)
+        return FunctionSource(
+            {
+                "name": "titled",
+                "argTypes": ["text", "\"mood\""],
+                "args": _args,
+            }
+        )
+
+
 class Functions:
     """The schema's PostgreSQL functions, each called in the database."""
 
     def __init__(self, client: Any) -> None:
         self._client = client
+        self.post = _PostFunction(client)
+        self.posts_by_mood = _PostsByMoodFunction(client)
+        self.titled = _TitledFunction(client)
 
     async def address(self, *, street: Optional[str]) -> Optional[Address]:
         """Call function ``address(street text)``.
@@ -201,44 +416,6 @@ class Functions:
                 "args": _args,
             },
         )
-
-    async def post(self, *, post_id: Optional[int]) -> Optional[Post]:
-        """Call function ``post(post_id bigint)``.
-
-        An argument left out takes its default; ``None`` passes NULL.
-        """
-        _args: Dict[str, Any] = {}
-        _args["post_id"] = _serialize_wire_value(post_id)
-        _result = await self._client._rpc(
-            "query.callFunction",
-            {
-                "protocolVersion": PROTOCOL_VERSION,
-                "name": "post",
-                "argTypes": ["bigint"],
-                "args": _args,
-            },
-        )
-        return _post_first(_result)
-
-    async def posts_by_mood(self, *, wanted: Optional[Mood], max_rows: Optional[int] = _OMITTED) -> List[Post]:
-        """Call function ``posts_by_mood(wanted "mood", max_rows integer = ...)``.
-
-        An argument left out takes its default; ``None`` passes NULL.
-        """
-        _args: Dict[str, Any] = {}
-        _args["wanted"] = _serialize_wire_value(wanted)
-        if max_rows is not _OMITTED:
-            _args["max_rows"] = _serialize_wire_value(max_rows)
-        _result = await self._client._rpc(
-            "query.callFunction",
-            {
-                "protocolVersion": PROTOCOL_VERSION,
-                "name": "posts_by_mood",
-                "argTypes": ["\"mood\"", "integer"],
-                "args": _args,
-            },
-        )
-        return _post_models(_result)
 
     async def street(self, *, a: Optional[Address], tags: Optional[List[Optional[str]]]) -> Optional[str]:
         """Call function ``street(a "address", tags text[])``.

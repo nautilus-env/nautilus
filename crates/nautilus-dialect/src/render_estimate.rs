@@ -47,6 +47,26 @@ pub(crate) fn estimate_select_render(select: &Select) -> RenderEstimate {
         .map_or(0, |alias| alias.len() + 6);
     let mut estimate =
         RenderEstimate::new(32 + estimate_table_name_len(&select.table) + alias_len, 0);
+    if let Some(source) = select.source.as_ref() {
+        estimate.add_sql(
+            source
+                .schema
+                .as_deref()
+                .map_or(0, |schema| schema.len() + 3)
+                + source.name.len()
+                + select.table.name.len()
+                + 8,
+        );
+        for (name, value) in &source.args {
+            let sql_type = source
+                .params
+                .iter()
+                .find(|param| param.name == *name)
+                .map_or(0, |param| param.sql_type.as_str().len());
+            estimate.add_sql(name.len() + sql_type + 14);
+            estimate.add_param(!matches!(value, nautilus_core::Value::Null));
+        }
+    }
 
     if select.items.is_empty() && select.joins.iter().all(|join| join.items.is_empty()) {
         estimate.add_sql(1);

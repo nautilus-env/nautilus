@@ -295,6 +295,34 @@
   `ScalarType::postgres_signature_name` are new. In `nautilus-protocol`,
   `CallRoutineParams`, `QUERY_CALL_FUNCTION` and `QUERY_CALL_PROCEDURE`.
 
+- **A function as the rows of a read.** A function that returns a model's rows
+  can stand in for the model's table: `find_many`, `find_first`,
+  `stream_many`, `count`, `aggregate`, `group_by` and `explain` take a
+  `source`, the call not run, and their `where`, ordering, pagination, cursor,
+  `include`, `select`, relation counts and aggregates apply to the function's
+  rows: `client.post.find_many(source=client.functions.posts_by_mood.args(wanted=Mood.Happy), take=10)`
+  in Python, `client.post.findMany({ source: client.$functions.postsByMood.args({ wanted: Mood.Happy }) })`
+  in TypeScript, `client.post().findMany(a -> a.source(client.functions().postsByMood.args(Mood.Happy)))`
+  in Java and `FindManyArgs { source: Some(client.functions().posts_by_mood(Mood::Happy).source()), ..Default::default() }`
+  in Rust. `.args(...)` takes the call's arguments and picks the overload the
+  same way, and is typed by the model, so another model's source is a type
+  error in Python, TypeScript and Java; the engine refuses it too. In Rust a
+  function that returns rows now always gives a call, awaited (or run with
+  `exec()` in the sync client) as before; its reads with a source run on the
+  embedded engine, and `stream_many` refuses one. A function that returns a
+  single row reads as no row when it returns NULL. PostgreSQL only; the
+  engine reads it from the new `source` argument of the reads, which an older
+  engine refuses.
+
+  For crates that build queries: `nautilus_core::Select` and
+  `nautilus_core::FindManyArgs` have a new field, `source`
+  (`nautilus_core::FunctionSource`, with `FunctionParam`), so a struct literal
+  of `Select` must set it; `SelectBuilder::from_function` and
+  `function_source_to_protocol_json` are new, and the MySQL and SQLite dialects
+  refuse a select with a source. In `nautilus-protocol`, `FunctionSourceArgs`
+  is new. In `nautilus-engine`, `QueryArgs` has a new field, `source`
+  (`SourceSpec`).
+
 ### Changed
 
 - On MySQL, an index replaced by one with the same name (new direction,

@@ -2,6 +2,9 @@
         self,
         *,
         where: Optional[{{ model_name }}WhereInput] = None,
+{%- if has_sources %}
+        source: Optional[FunctionSource[{{ model_name }}]] = None,
+{%- endif %}
         count: Optional[Union[bool, {{ model_name }}CountAggregateInput]] = None,
 {% if has_numeric_fields %}
         avg: Optional[{{ model_name }}AvgAggregateInput] = None,
@@ -19,6 +22,10 @@
 
         Args:
             where: Filter conditions (optional).
+{%- if has_sources %}
+            source: The rows of a function to read in place of the table,
+                    from ``.args(...)`` of a function in ``client.functions``.
+{%- endif %}
             count: Compute COUNT. Pass ``True`` for ``COUNT(*)`` or a
                 ``{{ model_name }}CountAggregateInput`` dict to count specific fields.
 {% if has_numeric_fields %}
@@ -34,6 +41,10 @@
         args: Dict[str, Any] = {}
         if where is not None:
             args["where"] = _process_where_filters(where, _{{ table_name }}_py_to_db)
+{%- if has_sources %}
+        if source is not None:
+            args["source"] = source.wire
+{%- endif %}
         if count is not None:
             args["count"] = count
 {%- if has_numeric_fields %}

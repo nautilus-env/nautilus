@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use anyhow::Result;
+use heck::ToUpperCamelCase;
 use nautilus_schema::ir::{ClientProvider, FieldIr, ResolvedFieldType, RoutineKind, SchemaIr};
 use serde::Serialize;
 use tera::Context;
@@ -30,7 +31,7 @@ const TYPE_IMPORTS: &[(&str, &str)] = &[
 /// The names of `_internal.codec` a signature may use.
 const CODEC_TYPES: &[&str] = &["HstoreValue", "Interval", "JsonValue"];
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 struct ArgContext {
     /// The keyword the method takes.
     name: String,
@@ -42,7 +43,7 @@ struct ArgContext {
     serialize: String,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 struct OverloadContext {
     /// The method that runs this overload: the public one, or a private one
     /// the public one picks.
@@ -72,6 +73,15 @@ struct MethodContext {
     /// The public method's docstring, quotes included.
     docstring: String,
     overloads: Vec<OverloadContext>,
+    /// Whether an overload returns a model's rows: the method is then an
+    /// object of class `class_name` that is called, and whose `args` builds
+    /// the `source` of a read.
+    has_sources: bool,
+    class_name: String,
+    class_docstring: String,
+    source_docstring: String,
+    /// The overloads that return a model's rows, as `args` builds them.
+    sources: Vec<OverloadContext>,
 }
 
 #[derive(Serialize)]
@@ -124,38 +134,69 @@ pub(crate) fn generate_python_routines(
             .map(|method| {
                 let name = routine_ident(&method.name);
                 let overloaded = method.overloads.len() > 1;
+                let overloads: Vec<OverloadContext> = method
+                    .overloads
+                    .iter()
+                    .enumerate()
+                    .map(|(index, routine)| {
+                        let impl_name = if overloaded {
+                            format!("_{}_{index}", method.name)
+                        } else {
+                            name.clone()
+                        };
+                        overload_context(ir, routine, impl_name, &modules, registry, &mut imports)
+                    })
+                    .collect();
+                let sources: Vec<OverloadContext> = method
+                    .overloads
+                    .iter()
+                    .zip(&overloads)
+                    .enumerate()
+                    .filter_map(|(index, (routine, context))| {
+                        routine.source_model().map(|model| OverloadContext {
+                            impl_name: format!("_args_{index}"),
+                            return_type: format!("FunctionSource[{model}]"),
+                            ..context.clone()
+                        })
+                    })
+                    .collect();
+                let models: BTreeSet<&str> = method
+                    .overloads
+                    .iter()
+                    .filter_map(ClientRoutine::source_model)
+                    .collect();
                 MethodContext {
                     docstring: docstring(method, kind),
-                    overloads: method
-                        .overloads
-                        .iter()
-                        .enumerate()
-                        .map(|(index, routine)| {
-                            let impl_name = if overloaded {
-                                format!("_{}_{index}", method.name)
-                            } else {
-                                name.clone()
-                            };
-                            overload_context(
-                                ir,
-                                routine,
-                                impl_name,
-                                &modules,
-                                registry,
-                                &mut imports,
-                            )
-                        })
-                        .collect(),
+                    has_sources: !sources.is_empty(),
+                    class_name: format!("_{}Function", method.name.to_upper_camel_case()),
+                    class_docstring: format!(
+                        "\"\"\"Function ``{}``: call it, or pass ``.args(...)`` as the ``source`` of a read.\"\"\"",
+                        method.overloads[0].ir.name
+                    ),
+                    source_docstring: source_docstring(&models),
+                    sources,
+                    overloads,
                     name,
                 }
             })
             .collect()
     };
-    let functions = methods(&routines.functions, RoutineKind::Function);
+    let mut functions = methods(&routines.functions, RoutineKind::Function);
     let procedures = methods(&routines.procedures, RoutineKind::Procedure);
+    let mut class_names = BTreeSet::new();
+    for method in functions.iter_mut().filter(|method| method.has_sources) {
+        if !class_names.insert(method.class_name.clone()) {
+            method.class_name = format!("_Function_{}", method.name);
+            class_names.insert(method.class_name.clone());
+        }
+    }
 
     let mut context = Context::new();
     context.insert("is_async", &is_async);
+    context.insert(
+        "has_sources",
+        &functions.iter().any(|method| method.has_sources),
+    );
     context.insert("uses_cast", &imports.names.contains("cast"));
     context.insert(
         "has_overloads",
@@ -484,6 +525,17 @@ fn docstring(method: &RoutineMethod<'_>, kind: RoutineKind) -> String {
     }
     text.push_str("        \"\"\"");
     text
+}
+
+/// The docstring of `args`, which builds the `source` of a read of `models`.
+fn source_docstring(models: &BTreeSet<&str>) -> String {
+    let reads = match models.iter().collect::<Vec<_>>().as_slice() {
+        [model] => format!("a ``{model}`` read"),
+        _ => "a read of the model it returns".to_string(),
+    };
+    format!(
+        "\"\"\"The call, not run, to pass as the ``source`` of {reads}.\n\n        The read takes its rows from the function: ``where``, ordering,\n        pagination, ``include`` and ``select`` apply to them.\n        \"\"\""
+    )
 }
 
 /// The header as the schema writes it, for the docstring.

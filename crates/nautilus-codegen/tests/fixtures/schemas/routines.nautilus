@@ -37,6 +37,21 @@ function post(post_id BigInt) Post {
 }
 
 #[language(sql)]
+function titled(prefix String) Post[] {
+  "SELECT * FROM posts WHERE title LIKE prefix || '%'"
+}
+
+#[language(sql)]
+function titled(prefix String, wanted Mood) Post[] {
+  "SELECT * FROM posts WHERE title LIKE prefix || '%' AND mood = wanted"
+}
+
+#[language(sql)]
+function titled(n Int) Int {
+  "SELECT n"
+}
+
+#[language(sql)]
 function moods() Mood[] {
   "SELECT array_agg(mood ORDER BY id) FROM posts"
 }

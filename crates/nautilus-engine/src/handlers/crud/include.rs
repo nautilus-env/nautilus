@@ -351,6 +351,7 @@ async fn load_relation_include_value(
         nearest: None,
         partition: None,
         join: relation_join(state, rel_info)?,
+        source: None,
     };
 
     let child_rows = Box::pin(execute_find_many_rows(
@@ -442,6 +443,7 @@ async fn batch_load_relation_include(
             nearest: None,
             partition: window.clone(),
             join: relation_join(state, rel_info)?,
+            source: None,
         };
 
         let rows = Box::pin(execute_find_many_rows(

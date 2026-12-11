@@ -53,6 +53,15 @@ impl ClientRoutine<'_> {
     pub(crate) fn optional_args(&self) -> impl Iterator<Item = &RoutineArg<'_>> {
         self.args.iter().filter(|arg| !arg.required)
     }
+
+    /// The model whose reads can take their rows from this function: the one
+    /// whose rows it returns.
+    pub(crate) fn source_model(&self) -> Option<&str> {
+        match &self.returns {
+            RoutineReturn::Rows { model, .. } => Some(model),
+            _ => None,
+        }
+    }
 }
 
 /// The routines a client method calls: one, or the overloads the language
@@ -62,6 +71,16 @@ pub(crate) struct RoutineMethod<'a> {
     /// escapes a keyword.
     pub(crate) name: String,
     pub(crate) overloads: Vec<ClientRoutine<'a>>,
+}
+
+impl RoutineMethod<'_> {
+    /// Whether an overload returns a model's rows, so the method also builds
+    /// the `source` of that model's reads.
+    pub(crate) fn has_sources(&self) -> bool {
+        self.overloads
+            .iter()
+            .any(|routine| routine.source_model().is_some())
+    }
 }
 
 /// The routines of a schema a client has methods for.
@@ -159,6 +178,17 @@ pub(crate) fn routine_namespaces(ir: &SchemaIr) -> Vec<&'static str> {
     namespaces
 }
 
+/// The models whose reads can take their rows from a function the client
+/// calls.
+pub(crate) fn source_models(ir: &SchemaIr) -> std::collections::BTreeSet<String> {
+    client_routines(ir, ClientProvider::Python)
+        .functions
+        .iter()
+        .flat_map(|method| &method.overloads)
+        .filter_map(|routine| routine.source_model().map(str::to_string))
+        .collect()
+}
+
 /// `name(Type, Type)` as the schema spells the routine.
 pub(crate) fn signature(routine: &FunctionIr) -> String {
     format!(
@@ -249,10 +279,21 @@ mod tests {
 
     /// The fixture with every client name distinct, as the Rust client needs.
     fn rust_schema() -> SchemaIr {
-        validate(&SCHEMA.replace(
-            "function find(x Int, y Int)",
-            "#[client_name(find_two)]\nfunction find(x Int, y Int)",
-        ))
+        validate(
+            &SCHEMA
+                .replace(
+                    "function find(x Int, y Int)",
+                    "#[client_name(find_two)]\nfunction find(x Int, y Int)",
+                )
+                .replace(
+                    "function titled(prefix String, wanted Mood)",
+                    "#[client_name(titled_with_mood)]\nfunction titled(prefix String, wanted Mood)",
+                )
+                .replace(
+                    "function titled(n Int)",
+                    "#[client_name(titled_int)]\nfunction titled(n Int)",
+                ),
+        )
     }
 
     /// `source` with a Java generator block, which Java generation needs.
@@ -301,6 +342,7 @@ generator client {{
                 ("post", 1),
                 ("posts_by_mood", 1),
                 ("street", 1),
+                ("titled", 3),
                 ("total", 1),
                 ("words", 1),
             ]
@@ -416,6 +458,86 @@ function touch() Trigger {
                 .unwrap()
                 .is_none()
         );
+    }
+
+    fn pairs(files: &[(String, String)]) -> Vec<(&String, &String)> {
+        files.iter().map(|(path, code)| (path, code)).collect()
+    }
+
+    /// The code of the generated files whose path names `stem`.
+    fn files_of<'a>(
+        files: impl IntoIterator<Item = (&'a String, &'a String)>,
+        stem: &str,
+    ) -> String {
+        files
+            .into_iter()
+            .filter(|(path, _)| path.to_lowercase().contains(stem))
+            .map(|(_, code)| code.as_str())
+            .collect()
+    }
+
+    #[test]
+    fn reads_of_a_model_a_function_returns_take_a_source() {
+        let ir = java_schema(&format!("{SCHEMA}\nmodel Tag {{\n  id Int @id\n}}\n"));
+        let extensions = ExtensionRegistry::from_schema(&ir);
+
+        let python =
+            crate::python::generator::generate_python_model_files(&ir, true, 2, &extensions)
+                .unwrap();
+        let python = [pairs(&python.parts), pairs(&python.facades)].concat();
+        let post = files_of(python.clone(), "post");
+        assert!(
+            post.contains("source: Optional[FunctionSource[Post]] = None,"),
+            "{post}"
+        );
+        assert!(post.contains("args[\"source\"] = source.wire"), "{post}");
+        assert!(!files_of(python, "tag").contains("FunctionSource"));
+
+        let (js, dts) =
+            crate::js::generator::generate_all_js_models_with_registry(&ir, &extensions).unwrap();
+        let post = files_of(pairs(&dts), "post");
+        assert!(
+            post.contains("source?:   FunctionSource<PostModel>;"),
+            "{post}"
+        );
+        assert!(
+            post.contains("source?: FunctionSource<PostModel>;"),
+            "{post}"
+        );
+        assert!(
+            files_of(pairs(&js), "post").contains("rpcArgs['source']  = _sourceWire(args.source);")
+        );
+        assert!(!files_of(pairs(&dts), "tag").contains("FunctionSource"));
+        assert!(!files_of(pairs(&js), "tag").contains("_sourceWire"));
+
+        let java = crate::java::generate_java_client(&ir, "schema.nautilus", false).unwrap();
+        let post = files_of(pairs(&java), "dsl/postdsl.java");
+        for args in [
+            "FindManyArgs",
+            "CountArgs",
+            "AggregateArgs",
+            "ExplainArgs",
+            "GroupByArgs",
+        ] {
+            assert!(
+                post.contains(&format!(
+                    "public {args} source(FunctionSource<Post> source)"
+                )),
+                "{args}"
+            );
+        }
+        assert!(!files_of(pairs(&java), "dsl/tagdsl.java").contains("FunctionSource"));
+
+        let rust = crate::generator::generate_model_files(&ir, true, &extensions).unwrap();
+        let post = files_of(pairs(&rust.parts), "post");
+        assert_eq!(
+            post.matches("pub source: Option<nautilus_core::FunctionSource>,")
+                .count(),
+            3,
+            "{post}"
+        );
+        assert!(post.contains("nautilus_core::function_source_to_protocol_json(source)"));
+        assert!(!files_of(pairs(&rust.parts), "tag").contains("FunctionSource"));
     }
 
     #[test]

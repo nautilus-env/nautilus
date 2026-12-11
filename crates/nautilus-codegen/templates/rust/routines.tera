@@ -78,8 +78,9 @@ list_of::<{{ r.value_type }}>(
 {%- for r in list %}
 {%- if r.call_struct %}
 
-/// A call of {{ kind }} `{{ r.method }}`: set the arguments that have a
-/// default on it, then {% if is_async %}await it{% else %}run it with `exec`{% endif %}.
+/// A call of {{ kind }} `{{ r.method }}`: {% if r.optional %}set the arguments that have a
+/// default on it, then {% endif %}{% if is_async %}await it{% else %}run it with `exec`{% endif %}{% if r.source_model %}, or pass its `source()`
+/// to a read{% endif %}.
 pub struct {{ r.call_struct }}<'c, E: Executor> {
     client: &'c Client<E>,
     call: RoutineCall,
@@ -101,13 +102,23 @@ where
         self
     }
 {%- endfor %}
-
+{%- if r.optional %}
+{% endif %}
     /// Runs the call.
     pub {% if is_async %}async {% endif %}fn exec(self) -> nautilus_core::Result<{{ r.return_type }}> {
         let client = self.client;
         let call = self.call;
 {{- self::run(r=r, is_async=is_async) }}
     }
+{%- if r.source_model %}
+
+    /// The call, not run, to pass as the `source` of a `{{ r.source_model }}` read: the
+    /// read takes its rows from the function, and its `where`, ordering,
+    /// pagination, `include` and `select` apply to them.
+    pub fn source(self) -> nautilus_core::FunctionSource {
+        self.call.source({{ r.sql_schema }}, {{ r.sql_name }}, {{ r.params }})
+    }
+{%- endif %}
 }
 {%- if is_async %}
 
@@ -290,6 +301,29 @@ impl RoutineCall {
         self.args.retain(|(existing, _, _)| *existing != name);
         self.args.push((name, sql_type, value));
     }
+{%- if uses_sources %}
+
+    /// The function the call names, with every parameter of its overload and
+    /// the arguments set.
+    fn source(
+        self,
+        schema: Option<&str>,
+        name: &str,
+        params: &[(&str, &'static str)],
+    ) -> nautilus_core::FunctionSource {
+        let mut source = nautilus_core::FunctionSource::new(name);
+        if let Some(schema) = schema {
+            source = source.in_schema(schema);
+        }
+        for (param, sql_type) in params {
+            source = source.param(*param, nautilus_core::LiteralSql::from_static(*sql_type));
+        }
+        for (arg, _, value) in self.args {
+            source = source.arg(arg, value);
+        }
+        source
+    }
+{%- endif %}
 
     /// The statement `text` makes of the invocation, `{call}` where it goes.
     fn statement(self, text: &str) -> nautilus_dialect::Sql {

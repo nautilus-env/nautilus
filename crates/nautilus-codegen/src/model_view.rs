@@ -248,6 +248,9 @@ pub(crate) struct ModelView<'a> {
     /// The client members the schema's routines take: `functions`,
     /// `procedures`, when it has any.
     pub routine_namespaces: Vec<&'static str>,
+    /// Whether a function the client calls returns the model's rows, so its
+    /// reads take a `source`.
+    pub has_sources: bool,
 }
 
 impl<'a> ModelView<'a> {
@@ -325,6 +328,7 @@ impl<'a> ModelView<'a> {
             object_value_db_names,
             dotted_order_by: dotted_order_by(model, ir),
             routine_namespaces: crate::routines::routine_namespaces(ir),
+            has_sources: crate::routines::source_models(ir).contains(&model.logical_name),
         }
     }
 

@@ -1,5 +1,6 @@
 //! The read arguments of a request: the object that carries `where`, `orderBy`,
-//! `take`, `skip`, `include`, `select`, `cursor`, `distinct` and `nearest`.
+//! `take`, `skip`, `include`, `select`, `cursor`, `distinct`, `nearest` and
+//! `source`.
 //!
 //! An argument that was never set is left out rather than written as null, and
 //! an `include` entry is the same object one level down, so a nested relation
@@ -13,7 +14,8 @@ use serde_json::{Map as JsonMap, Value as JsonValue};
 
 use super::filters::expr_to_filter_json;
 use crate::{
-    FindManyArgs, IncludeRelation, OrderBy, OrderDir, RelationCounts, Result, Value, VectorNearest,
+    FindManyArgs, FunctionSource, IncludeRelation, OrderBy, OrderDir, RelationCounts, Result,
+    Value, VectorNearest,
 };
 
 /// The key of `include` and `select` that carries relation counts.
@@ -80,6 +82,13 @@ pub fn find_many_args_to_protocol_object(
         result.insert("nearest".to_string(), nearest_to_json(nearest));
     }
 
+    if let Some(source) = &args.source {
+        result.insert(
+            "source".to_string(),
+            function_source_to_protocol_json(source),
+        );
+    }
+
     Ok(result)
 }
 
@@ -122,7 +131,38 @@ fn find_many_args_field_count(args: &FindManyArgs) -> usize {
     if args.nearest.is_some() {
         count += 1;
     }
+    if args.source.is_some() {
+        count += 1;
+    }
     count
+}
+
+/// The `source` argument of a read: the function's schema and name, the types
+/// of all its parameters, which name the overload, and the arguments passed.
+pub fn function_source_to_protocol_json(source: &FunctionSource) -> JsonValue {
+    let mut result = JsonMap::with_capacity(4);
+    if let Some(schema) = &source.schema {
+        result.insert("schema".to_string(), JsonValue::String(schema.clone()));
+    }
+    result.insert("name".to_string(), JsonValue::String(source.name.clone()));
+    result.insert(
+        "argTypes".to_string(),
+        source
+            .arg_types()
+            .map(|ty| JsonValue::String(ty.to_string()))
+            .collect(),
+    );
+    result.insert(
+        "args".to_string(),
+        JsonValue::Object(
+            source
+                .args
+                .iter()
+                .map(|(name, value)| (name.clone(), value.to_json_plain()))
+                .collect(),
+        ),
+    );
+    JsonValue::Object(result)
 }
 
 fn include_relation_field_count(include: &IncludeRelation) -> usize {
@@ -333,6 +373,13 @@ mod tests {
                 query: vec![1.0, 2.0, 3.0],
                 metric: VectorMetric::Cosine,
             }),
+            source: Some(
+                FunctionSource::new("entries_by")
+                    .in_schema("blog")
+                    .param("author", crate::LiteralSql::from_static("integer"))
+                    .param("since", crate::LiteralSql::from_static("timestamp"))
+                    .arg("author", Value::I32(7)),
+            ),
         };
 
         let json = find_many_args_to_protocol_json(&args).expect("serialization should succeed");
@@ -373,6 +420,12 @@ mod tests {
                     "field": "embedding",
                     "query": [1.0, 2.0, 3.0],
                     "metric": "cosine"
+                },
+                "source": {
+                    "schema": "blog",
+                    "name": "entries_by",
+                    "argTypes": ["integer", "timestamp"],
+                    "args": { "author": 7 }
                 }
             })
         );

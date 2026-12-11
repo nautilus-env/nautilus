@@ -1,7 +1,8 @@
 //! `src/routines.rs` of the Rust client: `client.functions()` and
 //! `client.procedures()`, which run the schema's PostgreSQL routines on the
 //! client's own connection. Required arguments are positional; a routine with
-//! defaults returns a call to set them on before it is awaited.
+//! defaults returns a call to set them on before it is awaited, and so does a
+//! function that returns rows, whose call is also the `source` of a read.
 
 use std::collections::BTreeSet;
 
@@ -59,6 +60,14 @@ struct RoutineContext {
     /// How `value` and `list` select the result: `call`, `call::text` or
     /// `to_jsonb(call)`.
     select: &'static str,
+    /// The model of a function that returns rows, whose call is the `source`
+    /// of that model's reads; empty for another routine.
+    source_model: String,
+    /// The function's schema, name and parameters as Rust literals, for its
+    /// `source`.
+    sql_schema: String,
+    sql_name: String,
+    params: String,
 }
 
 #[derive(Serialize)]
@@ -126,6 +135,10 @@ pub(crate) fn generate_rust_routines(
             .iter()
             .any(|f| matches!(f.result_kind, "rows" | "row")),
     );
+    context.insert(
+        "uses_sources",
+        &functions.iter().any(|f| !f.source_model.is_empty()),
+    );
     TEMPLATES
         .render("routines.tera", &context)
         .map(Some)
@@ -163,7 +176,7 @@ fn routine_context(
             )
         };
         let mut name = rust_ident(&arg.name.to_snake_case());
-        if name == "call" {
+        if matches!(name.as_str(), "call" | "source") {
             name.push('_');
         }
         ArgContext {
@@ -182,9 +195,14 @@ fn routine_context(
     };
     let required: Vec<ArgContext> = routine.required_args().map(&mut arg).collect();
     let optional: Vec<ArgContext> = routine.optional_args().map(&mut arg).collect();
+    let source_model = if is_procedure {
+        None
+    } else {
+        routine.source_model()
+    };
 
     let mut context = RoutineContext {
-        call_struct: if optional.is_empty() {
+        call_struct: if optional.is_empty() && source_model.is_none() {
             String::new()
         } else {
             format!(
@@ -200,7 +218,7 @@ fn routine_context(
                 }
             )
         },
-        doc: doc(routine, !optional.is_empty()),
+        doc: doc(routine, !optional.is_empty(), source_model),
         method,
         is_procedure,
         target: target(routine),
@@ -212,6 +230,24 @@ fn routine_context(
         hint: "None".to_string(),
         value_type: String::new(),
         select: "call",
+        source_model: source_model.unwrap_or_default().to_string(),
+        sql_schema: routine
+            .ir
+            .schema
+            .as_ref()
+            .map_or_else(|| "None".to_string(), |schema| format!("Some({schema:?})")),
+        sql_name: format!("{:?}", routine.ir.name),
+        params: format!(
+            "&[{}]",
+            routine
+                .ir
+                .args
+                .iter()
+                .zip(&routine.arg_types)
+                .map(|(arg, ty)| format!("({:?}, {ty:?})", arg.name))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
     };
     match &routine.returns {
         RoutineReturn::Nothing => {}
@@ -277,7 +313,7 @@ fn target(routine: &ClientRoutine<'_>) -> String {
     }
 }
 
-fn doc(routine: &ClientRoutine<'_>, has_defaults: bool) -> Vec<String> {
+fn doc(routine: &ClientRoutine<'_>, has_defaults: bool, source_model: Option<&str>) -> Vec<String> {
     let kind = match routine.ir.kind {
         RoutineKind::Function => "function",
         RoutineKind::Procedure => "procedure",
@@ -309,6 +345,13 @@ fn doc(routine: &ClientRoutine<'_>, has_defaults: bool) -> Vec<String> {
             String::new(),
             "The arguments with a default are set on the call it returns; one left".to_string(),
             "unset takes its default.".to_string(),
+        ]);
+    }
+    if let Some(model) = source_model {
+        lines.extend([
+            String::new(),
+            format!("The `source()` of the call it returns is the `source` of a `{model}` read,"),
+            "which takes its rows from the function.".to_string(),
         ]);
     }
     if !routine.args.is_empty() {

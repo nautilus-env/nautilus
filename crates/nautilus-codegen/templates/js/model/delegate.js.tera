@@ -36,6 +36,9 @@ export class {{ delegate_name }} {
 
     const rpcArgs = {};
     if (args?.where    != null) rpcArgs['where']   = _processWhereFilters(args.where, _{{ table_name }}FieldToDb);
+{%- if has_sources %}
+    if (args?.source   != null) rpcArgs['source']  = _sourceWire(args.source);
+{%- endif %}
     if (args?.orderBy  != null) {
       const ob = args.orderBy;
       rpcArgs['orderBy'] = Array.isArray(ob) ? ob : [ob];
@@ -70,6 +73,9 @@ export class {{ delegate_name }} {
   async findFirst(args) {
     const rpcArgs = {};
     if (args?.where    != null) rpcArgs['where']   = _processWhereFilters(args.where, _{{ table_name }}FieldToDb);
+{%- if has_sources %}
+    if (args?.source   != null) rpcArgs['source']  = _sourceWire(args.source);
+{%- endif %}
     if (args?.orderBy  != null) {
       const ob = args.orderBy;
       rpcArgs['orderBy'] = Array.isArray(ob) ? ob : [ob];
@@ -376,6 +382,9 @@ export class {{ delegate_name }} {
   async aggregate(args) {
     const rpcArgs = {};
     if (args?.where != null) rpcArgs['where'] = _processWhereFilters(args.where, _{{ table_name }}FieldToDb);
+{%- if has_sources %}
+    if (args?.source != null) rpcArgs['source'] = _sourceWire(args.source);
+{%- endif %}
     if (args?.count != null) rpcArgs['count'] = args.count;
 {%- if has_numeric_fields %}
     if (args?.avg   != null) rpcArgs['avg']   = args.avg;
@@ -404,6 +413,9 @@ export class {{ delegate_name }} {
   async count(args) {
     const rpcArgs = {};
     if (args?.where  != null) rpcArgs['where']  = _processWhereFilters(args.where, _{{ table_name }}FieldToDb);
+{%- if has_sources %}
+    if (args?.source != null) rpcArgs['source'] = _sourceWire(args.source);
+{%- endif %}
     if (args?.take   != null) rpcArgs['take']   = args.take;
     if (args?.skip   != null) rpcArgs['skip']   = args.skip;
     if (args?.cursor != null) rpcArgs['cursor'] = args.cursor;
@@ -438,6 +450,9 @@ export class {{ delegate_name }} {
   async groupBy(args) {
     const rpcArgs = { by: [...args.by] };
     if (args.where  != null) rpcArgs['where']  = _processWhereFilters(args.where, _{{ table_name }}FieldToDb);
+{%- if has_sources %}
+    if (args.source != null) rpcArgs['source'] = _sourceWire(args.source);
+{%- endif %}
     if (args.having != null) rpcArgs['having'] = args.having;
     if (args.take   != null) rpcArgs['take']   = args.take;
     if (args.skip   != null) rpcArgs['skip']   = args.skip;

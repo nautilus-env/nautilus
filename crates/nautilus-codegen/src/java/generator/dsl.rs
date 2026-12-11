@@ -196,6 +196,13 @@ pub(super) fn generate_dsl_file(
     }
 
     let view = ModelView::new(model, ir, &config.extensions);
+    if view.has_sources {
+        imports.insert(format!("{}.internal.FunctionSource", config.root_package));
+        imports.insert(format!(
+            "{}.model.{}",
+            config.root_package, model.logical_name
+        ));
+    }
 
     let mut scalar_fields: Vec<DslScalarFieldCtx> = Vec::new();
     let mut list_fields: Vec<DslListFieldCtx> = Vec::new();
@@ -366,5 +373,7 @@ pub(super) fn generate_dsl_file(
     for (flag, value) in config.extensions.template_flags() {
         context.insert(&flag, &value);
     }
+    context.insert("has_sources", &view.has_sources);
+    context.insert("model_name", &model.logical_name);
     render("java_dsl.tera", &context)
 }

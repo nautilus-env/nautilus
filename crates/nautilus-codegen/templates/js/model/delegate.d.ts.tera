@@ -57,6 +57,9 @@ export interface {{ model_name }}ExplainOutput {
 
 export interface {{ model_name }}FindManyArgs {
   where?:    {{ model_name }}WhereInput;
+{%- if has_sources %}
+  source?:   FunctionSource<{{ model_name }}Model>;
+{%- endif %}
   orderBy?:  {{ model_name }}OrderByInput | {{ model_name }}OrderByInput[];
 {%- if has_vector_fields %}
   nearest?:  {{ model_name }}NearestInput;
@@ -73,6 +76,9 @@ export interface {{ model_name }}FindManyArgs {
 
 export interface {{ model_name }}FindFirstArgs {
   where?:   {{ model_name }}WhereInput;
+{%- if has_sources %}
+  source?:  FunctionSource<{{ model_name }}Model>;
+{%- endif %}
   orderBy?: {{ model_name }}OrderByInput | {{ model_name }}OrderByInput[];
 {%- if has_vector_fields %}
   nearest?: {{ model_name }}NearestInput;
@@ -189,6 +195,9 @@ export declare class {{ delegate_name }} {
    */
   aggregate(args?: {
     where?: {{ model_name }}WhereInput;
+{%- if has_sources %}
+    source?: FunctionSource<{{ model_name }}Model>;
+{%- endif %}
     count?: boolean | {{ model_name }}CountAggregateInput;
 {%- if has_numeric_fields %}
     avg?:   {{ model_name }}AvgAggregateInput;
@@ -209,6 +218,9 @@ export declare class {{ delegate_name }} {
 
   count(args?: {
     where?:  {{ model_name }}WhereInput;
+{%- if has_sources %}
+    source?: FunctionSource<{{ model_name }}Model>;
+{%- endif %}
     take?:   number;
     skip?:   number;
     cursor?: Record<string, unknown>;
@@ -234,6 +246,9 @@ export declare class {{ delegate_name }} {
   groupBy(args: {
     by:      {{ model_name }}ComparableFieldKeys[];
     where?:  {{ model_name }}WhereInput;
+{%- if has_sources %}
+    source?: FunctionSource<{{ model_name }}Model>;
+{%- endif %}
     having?: Record<string, unknown>;
     take?:   number;
     skip?:   number;

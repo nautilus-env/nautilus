@@ -187,23 +187,28 @@ where
 
     /// Calls function `post(post_id bigint)`.
     ///
+    /// The `source()` of the call it returns is the `source` of a `Post` read,
+    /// which takes its rows from the function.
+    ///
     /// `None` passes NULL.
-    pub async fn post(&self, post_id: impl IntoArg<i64>) -> nautilus_core::Result<Option<crate::Post>> {
+    pub fn post(&self, post_id: impl IntoArg<i64>) -> PostFunctionCall<'c, E> {
         #[allow(unused_mut)]
         let mut call = RoutineCall::new("\"post\"", false);
         let value: Option<i64> = post_id.into_arg();
         call.arg("post_id", "bigint", value.map_or(nautilus_core::Value::Null, nautilus_core::Value::from));
-        let client = self.client;
-        call.row(client, crate::Post::ROUTINE_COLUMNS)
-                .await?
-                .map(crate::Post::from_routine_row)
-                .transpose()
+        PostFunctionCall {
+            client: self.client,
+            call,
+        }
     }
 
     /// Calls function `posts_by_mood(wanted "mood", max_rows integer = ...)`.
     ///
     /// The arguments with a default are set on the call it returns; one left
     /// unset takes its default.
+    ///
+    /// The `source()` of the call it returns is the `source` of a `Post` read,
+    /// which takes its rows from the function.
     ///
     /// `None` passes NULL.
     pub fn posts_by_mood(&self, wanted: impl IntoArg<crate::Mood>) -> PostsByMoodFunctionCall<'c, E> {
@@ -231,6 +236,56 @@ where
         <Option<String> as nautilus_core::FromValue>::from_value_owned(
                 call.value(client, Select::Plain, None).await?,
             )
+    }
+
+    /// Calls function `titled(prefix text)`.
+    ///
+    /// The `source()` of the call it returns is the `source` of a `Post` read,
+    /// which takes its rows from the function.
+    ///
+    /// `None` passes NULL.
+    pub fn titled(&self, prefix: impl IntoArg<String>) -> TitledFunctionCall<'c, E> {
+        #[allow(unused_mut)]
+        let mut call = RoutineCall::new("\"titled\"", false);
+        let value: Option<String> = prefix.into_arg();
+        call.arg("prefix", "text", value.map_or(nautilus_core::Value::Null, nautilus_core::Value::from));
+        TitledFunctionCall {
+            client: self.client,
+            call,
+        }
+    }
+
+    /// Calls function `titled(n integer)`.
+    ///
+    /// `None` passes NULL.
+    pub async fn titled_int(&self, n: impl IntoArg<i32>) -> nautilus_core::Result<Option<i32>> {
+        #[allow(unused_mut)]
+        let mut call = RoutineCall::new("\"titled\"", false);
+        let value: Option<i32> = n.into_arg();
+        call.arg("n", "integer", value.map_or(nautilus_core::Value::Null, nautilus_core::Value::from));
+        let client = self.client;
+        <Option<i32> as nautilus_core::FromValue>::from_value_owned(
+                call.value(client, Select::Plain, None).await?,
+            )
+    }
+
+    /// Calls function `titled(prefix text, wanted "mood")`.
+    ///
+    /// The `source()` of the call it returns is the `source` of a `Post` read,
+    /// which takes its rows from the function.
+    ///
+    /// `None` passes NULL.
+    pub fn titled_with_mood(&self, prefix: impl IntoArg<String>, wanted: impl IntoArg<crate::Mood>) -> TitledWithMoodFunctionCall<'c, E> {
+        #[allow(unused_mut)]
+        let mut call = RoutineCall::new("\"titled\"", false);
+        let value: Option<String> = prefix.into_arg();
+        call.arg("prefix", "text", value.map_or(nautilus_core::Value::Null, nautilus_core::Value::from));
+        let value: Option<crate::Mood> = wanted.into_arg();
+        call.arg("wanted", "\"mood\"", value.map_or(nautilus_core::Value::Null, nautilus_core::Value::from));
+        TitledWithMoodFunctionCall {
+            client: self.client,
+            call,
+        }
     }
 
     /// Calls function `total(extra numeric = ...)`.
@@ -263,8 +318,53 @@ where
     }
 }
 
+/// A call of function `post`: await it, or pass its `source()`
+/// to a read.
+pub struct PostFunctionCall<'c, E: Executor> {
+    client: &'c Client<E>,
+    call: RoutineCall,
+}
+
+impl<'c, E> PostFunctionCall<'c, E>
+where
+    E: Executor,
+    for<'a> E::Row<'a>: Into<crate::Row>,
+{
+    /// Runs the call.
+    pub async fn exec(self) -> nautilus_core::Result<Option<crate::Post>> {
+        let client = self.client;
+        let call = self.call;
+        call.row(client, crate::Post::ROUTINE_COLUMNS)
+                .await?
+                .map(crate::Post::from_routine_row)
+                .transpose()
+    }
+
+    /// The call, not run, to pass as the `source` of a `Post` read: the
+    /// read takes its rows from the function, and its `where`, ordering,
+    /// pagination, `include` and `select` apply to them.
+    pub fn source(self) -> nautilus_core::FunctionSource {
+        self.call.source(None, "post", &[("post_id", "bigint")])
+    }
+}
+
+impl<'c, E> std::future::IntoFuture for PostFunctionCall<'c, E>
+where
+    E: Executor + 'c,
+    for<'a> E::Row<'a>: Into<crate::Row>,
+{
+    type Output = nautilus_core::Result<Option<crate::Post>>;
+    type IntoFuture =
+        std::pin::Pin<Box<dyn std::future::Future<Output = Self::Output> + Send + 'c>>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        Box::pin(self.exec())
+    }
+}
+
 /// A call of function `posts_by_mood`: set the arguments that have a
-/// default on it, then await it.
+/// default on it, then await it, or pass its `source()`
+/// to a read.
 pub struct PostsByMoodFunctionCall<'c, E: Executor> {
     client: &'c Client<E>,
     call: RoutineCall,
@@ -293,9 +393,106 @@ where
                 .map(crate::Post::from_routine_row)
                 .collect()
     }
+
+    /// The call, not run, to pass as the `source` of a `Post` read: the
+    /// read takes its rows from the function, and its `where`, ordering,
+    /// pagination, `include` and `select` apply to them.
+    pub fn source(self) -> nautilus_core::FunctionSource {
+        self.call.source(None, "posts_by_mood", &[("wanted", "\"mood\""), ("max_rows", "integer")])
+    }
 }
 
 impl<'c, E> std::future::IntoFuture for PostsByMoodFunctionCall<'c, E>
+where
+    E: Executor + 'c,
+    for<'a> E::Row<'a>: Into<crate::Row>,
+{
+    type Output = nautilus_core::Result<Vec<crate::Post>>;
+    type IntoFuture =
+        std::pin::Pin<Box<dyn std::future::Future<Output = Self::Output> + Send + 'c>>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        Box::pin(self.exec())
+    }
+}
+
+/// A call of function `titled`: await it, or pass its `source()`
+/// to a read.
+pub struct TitledFunctionCall<'c, E: Executor> {
+    client: &'c Client<E>,
+    call: RoutineCall,
+}
+
+impl<'c, E> TitledFunctionCall<'c, E>
+where
+    E: Executor,
+    for<'a> E::Row<'a>: Into<crate::Row>,
+{
+    /// Runs the call.
+    pub async fn exec(self) -> nautilus_core::Result<Vec<crate::Post>> {
+        let client = self.client;
+        let call = self.call;
+        call.rows(client, crate::Post::ROUTINE_COLUMNS)
+                .await?
+                .into_iter()
+                .map(crate::Post::from_routine_row)
+                .collect()
+    }
+
+    /// The call, not run, to pass as the `source` of a `Post` read: the
+    /// read takes its rows from the function, and its `where`, ordering,
+    /// pagination, `include` and `select` apply to them.
+    pub fn source(self) -> nautilus_core::FunctionSource {
+        self.call.source(None, "titled", &[("prefix", "text")])
+    }
+}
+
+impl<'c, E> std::future::IntoFuture for TitledFunctionCall<'c, E>
+where
+    E: Executor + 'c,
+    for<'a> E::Row<'a>: Into<crate::Row>,
+{
+    type Output = nautilus_core::Result<Vec<crate::Post>>;
+    type IntoFuture =
+        std::pin::Pin<Box<dyn std::future::Future<Output = Self::Output> + Send + 'c>>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        Box::pin(self.exec())
+    }
+}
+
+/// A call of function `titled_with_mood`: await it, or pass its `source()`
+/// to a read.
+pub struct TitledWithMoodFunctionCall<'c, E: Executor> {
+    client: &'c Client<E>,
+    call: RoutineCall,
+}
+
+impl<'c, E> TitledWithMoodFunctionCall<'c, E>
+where
+    E: Executor,
+    for<'a> E::Row<'a>: Into<crate::Row>,
+{
+    /// Runs the call.
+    pub async fn exec(self) -> nautilus_core::Result<Vec<crate::Post>> {
+        let client = self.client;
+        let call = self.call;
+        call.rows(client, crate::Post::ROUTINE_COLUMNS)
+                .await?
+                .into_iter()
+                .map(crate::Post::from_routine_row)
+                .collect()
+    }
+
+    /// The call, not run, to pass as the `source` of a `Post` read: the
+    /// read takes its rows from the function, and its `where`, ordering,
+    /// pagination, `include` and `select` apply to them.
+    pub fn source(self) -> nautilus_core::FunctionSource {
+        self.call.source(None, "titled", &[("prefix", "text"), ("wanted", "\"mood\"")])
+    }
+}
+
+impl<'c, E> std::future::IntoFuture for TitledWithMoodFunctionCall<'c, E>
 where
     E: Executor + 'c,
     for<'a> E::Row<'a>: Into<crate::Row>,
@@ -499,6 +696,27 @@ impl RoutineCall {
     fn arg(&mut self, name: &'static str, sql_type: &'static str, value: Value) {
         self.args.retain(|(existing, _, _)| *existing != name);
         self.args.push((name, sql_type, value));
+    }
+
+    /// The function the call names, with every parameter of its overload and
+    /// the arguments set.
+    fn source(
+        self,
+        schema: Option<&str>,
+        name: &str,
+        params: &[(&str, &'static str)],
+    ) -> nautilus_core::FunctionSource {
+        let mut source = nautilus_core::FunctionSource::new(name);
+        if let Some(schema) = schema {
+            source = source.in_schema(schema);
+        }
+        for (param, sql_type) in params {
+            source = source.param(*param, nautilus_core::LiteralSql::from_static(*sql_type));
+        }
+        for (arg, _, value) in self.args {
+            source = source.arg(arg, value);
+        }
+        source
     }
 
     /// The statement `text` makes of the invocation, `{call}` where it goes.

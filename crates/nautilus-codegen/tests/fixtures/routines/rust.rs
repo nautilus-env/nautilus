@@ -1,5 +1,6 @@
-use nautilus_client::{Client, P10rAddress, P10rMood, TransactionOptions};
+use nautilus_client::{Client, P10rAddress, P10rMood, P10rPost, P10rPostCountArgs, TransactionOptions};
 use nautilus_connector::PgExecutor;
+use nautilus_core::FindManyArgs;
 use nautilus_dialect::Sql;
 use rust_decimal::Decimal;
 use std::str::FromStr;
@@ -208,5 +209,44 @@ async fn checks(client: &Client<PgExecutor>) -> Result<(), Box<dyn std::error::E
         .await;
     let error = committed.expect_err("COMMIT inside a transaction").to_string();
     assert!(error.contains("invalid transaction termination"), "{error}");
+
+    let posts = P10rPost::nautilus(client);
+    let happy = || functions.p10r_posts_by_mood(P10rMood::Happy).max_rows(100).source();
+    let read = posts
+        .find_many(FindManyArgs {
+            source: Some(happy()),
+            where_: Some(P10rPost::title().starts_with("s")),
+            order_by: vec![P10rPost::id().asc()],
+            ..Default::default()
+        })
+        .await?;
+    assert_eq!(read.iter().map(|post| post.title.as_str()).collect::<Vec<_>>(), ["second"]);
+    let counted = posts
+        .count(P10rPostCountArgs {
+            source: Some(happy()),
+            ..Default::default()
+        })
+        .await?;
+    assert_eq!(counted, 2);
+    let first = posts
+        .find_first(FindManyArgs {
+            source: Some(functions.p10r_post(grumpy[0].id).source()),
+            ..Default::default()
+        })
+        .await?;
+    assert_eq!(first.map(|post| post.title).as_deref(), Some("first"));
+    let missing = posts
+        .find_first(FindManyArgs {
+            source: Some(functions.p10r_post(-1).source()),
+            ..Default::default()
+        })
+        .await?;
+    assert!(missing.is_none(), "{missing:?}");
+    let streamed = posts.stream_many(FindManyArgs {
+        source: Some(happy()),
+        ..Default::default()
+    });
+    let error = streamed.err().expect("stream_many refuses a source").to_string();
+    assert!(error.contains("stream_many"), "{error}");
     Ok(())
 }

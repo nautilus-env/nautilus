@@ -87,6 +87,10 @@ pub fn java_runtime_files(package_name: &str) -> Result<Vec<GeneratedFile>> {
             render("java_rt_raw_sql.tera", &ctx_pkg)?,
         ),
         (
+            java_source_path(pkg, "internal", "FunctionSource.java"),
+            render("java_rt_function_source.tera", &ctx_pkg)?,
+        ),
+        (
             java_source_path(pkg, "internal", "TraceContext.java"),
             render("java_rt_trace_context.tera", &ctx_pkg)?,
         ),

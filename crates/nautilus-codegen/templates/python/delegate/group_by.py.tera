@@ -3,6 +3,9 @@
         by: List[{{ model_name }}ComparableFieldKeys],
         *,
         where: Optional[{{ model_name }}WhereInput] = None,
+{%- if has_sources %}
+        source: Optional[FunctionSource[{{ model_name }}]] = None,
+{%- endif %}
         having: Optional[Dict[str, Any]] = None,
         take: Optional[int] = None,
         skip: Optional[int] = None,
@@ -23,6 +26,10 @@
         Args:
             by: List of field names to group by. Required.
             where: Pre-group filter (applied before grouping).
+{%- if has_sources %}
+            source: The rows of a function to read in place of the table,
+                    from ``.args(...)`` of a function in ``client.functions``.
+{%- endif %}
             having: Post-group filter (applied after grouping), e.g.
                 ``{"_count": {"_all": {"gt": 5}}}``.
             take: Maximum number of groups to return.
@@ -45,6 +52,10 @@
         args: Dict[str, Any] = {"by": list(by)}
         if where is not None:
             args["where"] = _process_where_filters(where, _{{ table_name }}_py_to_db)
+{%- if has_sources %}
+        if source is not None:
+            args["source"] = source.wire
+{%- endif %}
         if having is not None:
             args["having"] = having
         if take is not None:

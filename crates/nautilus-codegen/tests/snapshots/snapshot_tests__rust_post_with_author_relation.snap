@@ -1228,6 +1228,11 @@ where
                 crate::runtime::EngineOnly::Include,
             ));
         }
+        if args.source.is_some() {
+            return Err(crate::runtime::engine_required(
+                crate::runtime::EngineOnly::Source,
+            ));
+        }
         if crate::runtime::read_needs_engine(&args) {
             return Err(crate::runtime::engine_required(
                 crate::runtime::EngineOnly::RelationCount,

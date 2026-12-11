@@ -14,8 +14,17 @@
 {%- endif %}
   }
 {%- endmacro method %}
+{%- macro wire(o) %}
+  const wire = {};
+{%- for arg in o.args %}
+  if (args?.[{{ arg.key | json_encode }}] !== undefined) {
+    const value = args[{{ arg.key | json_encode }}];
+    wire[{{ arg.key | json_encode }}] = {{ arg.serialize }};
+  }
+{%- endfor %}
+{%- endmacro wire %}
 
-import { PROTOCOL_VERSION } from './_internal/_protocol.js';
+import { {% if has_sources %}FunctionSource, {% endif %}PROTOCOL_VERSION } from './_internal/_protocol.js';
 {%- if has_interval and "coerceIntervalValue" in helpers %}
 import { Interval } from './_internal/_interval.js';
 {%- endif %}
@@ -130,13 +139,7 @@ function _dispatch(name, overloads, args) {
 {%- for o in method.overloads %}
 
 async function {{ o.function }}(client, args) {
-  const wire = {};
-{%- for arg in o.args %}
-  if (args?.[{{ arg.key | json_encode }}] !== undefined) {
-    const value = args[{{ arg.key | json_encode }}];
-    wire[{{ arg.key | json_encode }}] = {{ arg.serialize }};
-  }
-{%- endfor %}
+{{- self::wire(o=o) }}
   {% if o.decode %}const result = {% endif %}await client._rpc('{{ o.rpc_method }}', {
     protocolVersion: PROTOCOL_VERSION,
 {%- if o.schema %}
@@ -150,6 +153,20 @@ async function {{ o.function }}(client, args) {
   return {{ o.decode }};
 {%- endif %}
 }
+{%- if o.source %}
+
+function {{ o.function }}_source(args) {
+{{- self::wire(o=o) }}
+  return new FunctionSource({
+{%- if o.schema %}
+    schema: {{ o.schema | json_encode }},
+{%- endif %}
+    name: {{ o.sql_name | json_encode }},
+    argTypes: {{ o.arg_types }},
+    args: wire,
+  });
+}
+{%- endif %}
 {%- endfor %}
 {%- endfor %}
 {%- if functions %}
@@ -161,6 +178,25 @@ export class Functions {
   }
 {%- for method in functions %}{{ self::method(method=method) }}{% endfor %}
 }
+{%- for method in functions %}
+{%- if method.has_sources %}
+
+Functions.prototype.{{ method.name }}.args = (args) => {
+{%- if method.overloads | length > 1 %}
+  const run = _dispatch('{{ method.name }}.args', [
+{%- for o in method.overloads %}
+{%- if o.source %}
+    [{{ o.required_keys }}, {{ o.all_keys }}, {{ o.function }}_source],
+{%- endif %}
+{%- endfor %}
+  ], args);
+  return run(args);
+{%- else %}
+  return {{ method.overloads[0].function }}_source(args);
+{%- endif %}
+};
+{%- endif %}
+{%- endfor %}
 {%- endif %}
 {%- if procedures %}
 

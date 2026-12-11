@@ -50,12 +50,22 @@ struct OverloadContext {
     arg_types: String,
     /// The expression that reads the result from `result`, empty for none.
     decode: String,
+    /// The model a function returning rows is the source of reads of.
+    source: Option<String>,
+    /// The doc of the overload's `args`, which builds that source.
+    source_doc: Vec<String>,
 }
 
 #[derive(Serialize)]
 struct MethodContext {
     name: String,
     overloads: Vec<OverloadContext>,
+    /// The field whose `args` builds the sources, for a function an overload
+    /// of which returns rows, and the class of that field.
+    source_field: Option<String>,
+    source_class: String,
+    /// The routine's name in the database.
+    sql_name: String,
 }
 
 /// The source files of the routine classes, none when the schema has no
@@ -106,6 +116,10 @@ pub(super) fn generate_java_routines(
             imports.insert("java.util.Map".to_string());
             imports.insert("java.util.function.Consumer".to_string());
         }
+        let has_sources = methods.iter().any(|method| method.source_field.is_some());
+        if has_sources {
+            imports.insert(format!("{}.internal.FunctionSource", config.root_package));
+        }
         let has_values = methods
             .iter()
             .flat_map(|method| &method.overloads)
@@ -124,6 +138,7 @@ pub(super) fn generate_java_routines(
         context.insert("methods", &methods);
         context.insert("is_async", &config.is_async);
         context.insert("has_values", &has_values);
+        context.insert("has_sources", &has_sources);
         files.push((
             java_source_path(
                 &config.root_package,
@@ -144,7 +159,17 @@ fn method_context(
 ) -> MethodContext {
     let name = crate::names::java_ident(&method.name);
     let overloaded = method.overloads.len() > 1;
+    let source_field = (kind == RoutineKind::Function && method.has_sources()).then(|| {
+        if name == "client" {
+            format!("{name}_")
+        } else {
+            name.clone()
+        }
+    });
     MethodContext {
+        source_field,
+        source_class: format!("{}Function", method.name.to_upper_camel_case()),
+        sql_name: method.overloads[0].ir.name.clone(),
         overloads: method
             .overloads
             .iter()
@@ -254,6 +279,23 @@ fn overload_context(
         ]);
     }
 
+    let source = match kind {
+        RoutineKind::Function => routine.source_model().map(str::to_string),
+        RoutineKind::Procedure => None,
+    };
+    let source_doc = source
+        .as_ref()
+        .map(|model| {
+            vec![
+                format!("The call of {{@code {}}}, not run: the", signature(routine)),
+                format!(
+                    "{{@code source}} of a {{@code {model}}} read, which takes its rows from the"
+                ),
+                "function; {@code where}, ordering, pagination, {@code include} and".to_string(),
+                "{@code select} apply to them.".to_string(),
+            ]
+        })
+        .unwrap_or_default();
     let future_type = match return_type.as_str() {
         "void" => "CompletableFuture<Void>".to_string(),
         other => format!("CompletableFuture<{other}>"),
@@ -285,6 +327,8 @@ fn overload_context(
                 .join(", ")
         ),
         decode,
+        source,
+        source_doc,
     }
 }
 

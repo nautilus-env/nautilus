@@ -18,7 +18,7 @@ from ._internal.codec import (
 {%- endfor %}
 )
 {% endif -%}
-from ._internal.protocol import PROTOCOL_VERSION, result_rows as _result_rows
+from ._internal.protocol import {% if has_sources %}FunctionSource, {% endif %}PROTOCOL_VERSION, result_rows as _result_rows
 {%- if enum_imports %}
 from .enums.enums import {% for e in enum_imports %}{{ e }}{% if not loop.last %}, {% endif %}{% endfor %}
 {%- endif %}
@@ -39,7 +39,7 @@ def _value_of(result: Any) -> Any:
     """The value a function answered with: the one column of its one row."""
     rows = _result_rows(result)
     return rows[0]["value"] if rows else None
-{%- macro call(o, is_async) %}
+{%- macro wire(o) %}
         _args: Dict[str, Any] = {}
 {%- for arg in o.args %}
 {%- if arg.required %}
@@ -49,6 +49,22 @@ def _value_of(result: Any) -> Any:
             _args["{{ arg.wire_name }}"] = {{ arg.serialize }}
 {%- endif %}
 {%- endfor %}
+{%- endmacro wire %}
+
+{%- macro source(o) %}{{ self::wire(o=o) }}
+        return FunctionSource(
+            {
+{%- if o.schema %}
+                "schema": {{ o.schema | json_encode }},
+{%- endif %}
+                "name": {{ o.sql_name | json_encode }},
+                "argTypes": {{ o.arg_types }},
+                "args": _args,
+            }
+        )
+{%- endmacro source %}
+
+{%- macro call(o, is_async) %}{{ self::wire(o=o) }}
         {% if not o.returns_nothing %}_result = {% endif %}{% if is_async %}await self._client._rpc({% else %}self._client._sync_rpc({% endif %}
             "{{ o.rpc_method }}",
             {
@@ -73,16 +89,15 @@ def _value_of(result: Any) -> Any:
 self{% if o.args %}, *{% for arg in o.args %}, {{ arg.name }}: {{ arg.python_type }}{% if not arg.required %} = _OMITTED{% endif %}{% endfor %}{% endif %}
 {%- endmacro params %}
 
-{%- macro methods(list, is_async) %}
-{%- for method in list %}
+{%- macro call_defs(method, def_name, is_async) %}
 {%- if method.overloads | length > 1 %}
 {%- for o in method.overloads %}
 
     @overload
-    {% if is_async %}async {% endif %}def {{ method.name }}({{ self::params(o=o) }}) -> {{ o.return_type }}: ...
+    {% if is_async %}async {% endif %}def {{ def_name }}({{ self::params(o=o) }}) -> {{ o.return_type }}: ...
 {%- endfor %}
 
-    {% if is_async %}async {% endif %}def {{ method.name }}(self, **kwargs: Any) -> Any:
+    {% if is_async %}async {% endif %}def {{ def_name }}(self, **kwargs: Any) -> Any:
         {{ method.docstring }}
         names = set(kwargs)
 {%- for o in method.overloads %}
@@ -100,12 +115,67 @@ self{% if o.args %}, *{% for arg in o.args %}, {{ arg.name }}: {{ arg.python_typ
 {%- else %}
 {%- set o = method.overloads[0] %}
 
-    {% if is_async %}async {% endif %}def {{ method.name }}({{ self::params(o=o) }}) -> {{ o.return_type }}:
+    {% if is_async %}async {% endif %}def {{ def_name }}({{ self::params(o=o) }}) -> {{ o.return_type }}:
         {{ method.docstring }}{{ self::call(o=o, is_async=is_async) }}
 {%- endif %}
+{%- endmacro call_defs %}
+
+{%- macro source_defs(method) %}
+{%- if method.sources | length > 1 %}
+{%- for o in method.sources %}
+
+    @overload
+    def args({{ self::params(o=o) }}) -> {{ o.return_type }}: ...
+{%- endfor %}
+
+    def args(self, **kwargs: Any) -> Any:
+        {{ method.source_docstring }}
+        names = set(kwargs)
+{%- for o in method.sources %}
+        if {{ o.required_set }} <= names <= {{ o.all_set }}:
+            return self.{{ o.impl_name }}(**kwargs)
+{%- endfor %}
+        raise TypeError(
+            "{{ method.name }}.args() takes the arguments of one of its overloads that return rows: "
+            "{% for o in method.sources %}({{ o.all_names | join(sep=", ") }}){% if not loop.last %}, {% endif %}{% endfor %}"
+        )
+{%- for o in method.sources %}
+
+    def {{ o.impl_name }}({{ self::params(o=o) }}) -> {{ o.return_type }}:{{ self::source(o=o) }}
+{%- endfor %}
+{%- else %}
+{%- set o = method.sources[0] %}
+
+    def args({{ self::params(o=o) }}) -> {{ o.return_type }}:
+        {{ method.source_docstring }}{{ self::source(o=o) }}
+{%- endif %}
+{%- endmacro source_defs %}
+
+{%- macro methods(list, is_async) %}
+{%- for method in list %}
+{%- if not method.has_sources %}{{ self::call_defs(method=method, def_name=method.name, is_async=is_async) }}{% endif %}
 {%- endfor %}
 {%- endmacro methods %}
 
+{%- macro members(list) %}
+{%- for method in list %}
+{%- if method.has_sources %}
+        self.{{ method.name }} = {{ method.class_name }}(client)
+{%- endif %}
+{%- endfor %}
+{%- endmacro members %}
+
+{%- for method in functions %}
+{%- if method.has_sources %}
+
+
+class {{ method.class_name }}:
+    {{ method.class_docstring }}
+
+    def __init__(self, client: Any) -> None:
+        self._client = client{{ self::call_defs(method=method, def_name="__call__", is_async=is_async) }}{{ self::source_defs(method=method) }}
+{%- endif %}
+{%- endfor %}
 {%- if functions %}
 
 
@@ -113,7 +183,7 @@ class Functions:
     """The schema's PostgreSQL functions, each called in the database."""
 
     def __init__(self, client: Any) -> None:
-        self._client = client{{ self::methods(list=functions, is_async=is_async) }}
+        self._client = client{{ self::members(list=functions) }}{{ self::methods(list=functions, is_async=is_async) }}
 {%- endif %}
 {%- if procedures %}
 

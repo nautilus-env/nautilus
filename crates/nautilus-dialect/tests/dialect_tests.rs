@@ -2529,3 +2529,110 @@ fn test_render_raw_joins_pieces_with_each_dialects_placeholders() {
         assert!(h.dialect.render_raw(&[], vec![]).is_err(), "[{}]", h.name);
     }
 }
+
+fn posts_by_mood() -> nautilus_core::FunctionSource {
+    nautilus_core::FunctionSource::new("posts_by_mood")
+        .in_schema("blog")
+        .param("wanted", nautilus_core::LiteralSql::from_static("\"mood\""))
+        .param(
+            "max_rows",
+            nautilus_core::LiteralSql::from_static("integer"),
+        )
+        .param("tags", nautilus_core::LiteralSql::from_static("text[]"))
+}
+
+#[test]
+fn postgres_reads_rows_from_a_function_under_the_table_name() {
+    let source = posts_by_mood()
+        .arg("tags", Value::Null)
+        .arg("wanted", Value::String("happy".to_string()));
+    let select = Select::from_table(nautilus_core::TableName::qualified("blog", "posts"))
+        .from_function(source)
+        .computed(
+            Expr::qualified_column("posts", "title").eq(Expr::param(Value::from("a"))),
+            "is_a",
+        )
+        .filter(Expr::qualified_column("posts", "id").gt(Expr::param(Value::I64(3))))
+        .build()
+        .unwrap();
+    let sql = PostgresDialect.render_select(&select).unwrap();
+    assert_eq!(
+        sql.text,
+        "SELECT ((\"posts\".\"title\" = $1)) AS \"is_a\" FROM \"blog\".\"posts_by_mood\"(\
+         \"wanted\" => $2::\"mood\", \"tags\" => NULL::text[]) AS \"posts\" \
+         WHERE (\"posts\".\"id\" > $3)"
+    );
+    assert_eq!(
+        sql.params,
+        vec![
+            Value::from("a"),
+            Value::String("happy".to_string()),
+            Value::I64(3)
+        ]
+    );
+}
+
+#[test]
+fn a_function_source_goes_by_the_alias_of_its_table() {
+    let select = Select::from_table("posts")
+        .table_alias("inner_posts")
+        .from_function(nautilus_core::FunctionSource::new("all_posts"))
+        .build()
+        .unwrap();
+    let sql = PostgresDialect.render_select(&select).unwrap();
+    assert_eq!(sql.text, "SELECT * FROM \"all_posts\"() AS \"inner_posts\"");
+}
+
+#[test]
+fn an_argument_that_names_no_parameter_is_refused() {
+    let error = Select::from_table("posts")
+        .from_function(posts_by_mood().arg("limit", Value::I32(1)))
+        .build()
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("no parameter 'limit'"), "{error}");
+}
+
+#[test]
+fn only_postgres_reads_rows_from_a_function() {
+    for h in [Harness::mysql(), Harness::sqlite()] {
+        let select = Select::from_table("posts")
+            .from_function(posts_by_mood())
+            .build()
+            .unwrap();
+        let error = h.dialect.render_select(&select).unwrap_err().to_string();
+        assert!(
+            error.contains("cannot read rows from the function 'posts_by_mood'"),
+            "[{}] {error}",
+            h.name
+        );
+    }
+}
+
+#[test]
+fn the_cursor_row_of_a_function_source_is_one_of_its_rows() {
+    let mut select = Select::from_table("posts")
+        .from_function(posts_by_mood().arg("wanted", Value::from("happy")))
+        .order_by(ColumnRef::new("title"), OrderDir::Asc)
+        .build()
+        .unwrap();
+    let cursor = std::collections::HashMap::from([("id".to_string(), Value::I64(7))]);
+    nautilus_core::apply_ordered_cursor(
+        &mut select,
+        &[("id", ColumnRef::new("id"))],
+        &cursor,
+        false,
+        false,
+    )
+    .unwrap();
+    let sql = PostgresDialect.render_select(&select).unwrap();
+    assert!(
+        sql.text.contains(
+            "EXISTS (SELECT * FROM \"blog\".\"posts_by_mood\"(\"wanted\" => $2::\"mood\") \
+             AS \"nautilus__cursor\""
+        ),
+        "{}",
+        sql.text
+    );
+    assert_eq!(sql.params.len(), 4, "{:?}", sql.params);
+}

@@ -26,6 +26,19 @@ export declare const PROTOCOL_VERSION: {{ protocol_version }};
 export declare function decodeEngineJson(text: string): ReturnType<typeof JSON.parse>;
 /** Write bigint as an exact JSON integer and Bytes as base64. */
 export declare function encodeEngineRequest(request: JsonRpcRequest): string;
+declare const sourceModel: unique symbol;
+/**
+ * The rows of a PostgreSQL function, read in place of a model's table: the
+ * `.args(...)` of a function in `client.$functions` that returns rows of `M`.
+ */
+export declare class FunctionSource<M> {
+    /** The function and its arguments, as the engine reads them. */
+    readonly wire: Readonly<Record<string, unknown>>;
+    readonly [sourceModel]?: (model: M) => M;
+    constructor(wire: Record<string, unknown>);
+}
+/** The wire form of a read's `source`, which only `.args(...)` makes. */
+export declare function sourceWire(source: unknown): Readonly<Record<string, unknown>>;
 /** A column of a row set: its name, or the layout of a relation include. */
 export type RowColumn = string | IncludeColumn;
 /** The column of a relation include and the layout of its child rows. */
@@ -44,3 +57,4 @@ export interface IncludeColumn {
  * children as objects too. Any other result is returned as it is.
  */
 export declare function keyedRows(result: unknown): unknown;
+export {};

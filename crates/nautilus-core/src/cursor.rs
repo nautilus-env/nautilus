@@ -95,7 +95,8 @@ fn build_cursor_recursive(
 /// any missing primary-key columns after the caller's sort terms.
 ///
 /// The sort directions in `select` are already reversed for a backward page.
-/// A non-key sort looks up the cursor row within the same SQL statement.
+/// A non-key sort looks up the cursor row within the same SQL statement, among
+/// the rows of the select's function when it reads from one.
 pub fn apply_ordered_cursor(
     select: &mut Select,
     pk_fields: &[(&str, ColumnRef)],
@@ -226,12 +227,13 @@ pub fn apply_ordered_cursor(
             })
             .reduce(Expr::and)
             .expect("the cursor has a primary key");
-        Expr::exists(
-            Select::from_table(&select.table)
-                .table_alias(anchor)
-                .filter(anchor_key.and(boundary))
-                .build()?,
-        )
+        let mut anchor_select = Select::from_table(&select.table)
+            .table_alias(anchor)
+            .filter(anchor_key.and(boundary));
+        if let Some(source) = &select.source {
+            anchor_select = anchor_select.from_function(source.clone());
+        }
+        Expr::exists(anchor_select.build()?)
     } else {
         boundary
     };

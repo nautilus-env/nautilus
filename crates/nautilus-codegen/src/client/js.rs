@@ -27,6 +27,7 @@ pub(super) fn generate(ctx: &GenerationContext<'_>) -> Result<GeneratedClient> {
         &ctx.ir.models,
         &ctx.embedded_schema_path(),
         &crate::routines::routine_namespaces(ctx.ir),
+        !crate::routines::source_models(ctx.ir).is_empty(),
     )?;
     let routine_files = generate_js_routines(ctx.ir, &routines, &ctx.registry)?;
     let (js_models_index, dts_models_index) = generate_js_models_index(&js_models)?;

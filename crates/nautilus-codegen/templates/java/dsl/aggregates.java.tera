@@ -79,6 +79,17 @@
             this.node.set("where", builder.node());
             return this;
         }
+{%- if has_sources %}
+
+        /**
+         * Read the rows of a function in place of the table: the
+         * {@code args(...)} of a function in {@code client.functions()}.
+         */
+        public AggregateArgs source(FunctionSource<{{ model_name }}> source) {
+            this.node.set("source", source.toJsonNode());
+            return this;
+        }
+{%- endif %}
 
         public AggregateArgs count(Consumer<CountAggregate> spec) {
             CountAggregate builder = new CountAggregate();
@@ -140,6 +151,17 @@
             this.node.set("where", builder.node());
             return this;
         }
+{%- if has_sources %}
+
+        /**
+         * Read the rows of a function in place of the table: the
+         * {@code args(...)} of a function in {@code client.functions()}.
+         */
+        public ExplainArgs source(FunctionSource<{{ model_name }}> source) {
+            this.node.set("source", source.toJsonNode());
+            return this;
+        }
+{%- endif %}
 
         public ExplainArgs orderBy(Consumer<OrderBy> spec) {
             OrderBy builder = new OrderBy();
@@ -197,6 +219,17 @@
             this.node.set("where", builder.node());
             return this;
         }
+{%- if has_sources %}
+
+        /**
+         * Read the rows of a function in place of the table: the
+         * {@code args(...)} of a function in {@code client.functions()}.
+         */
+        public GroupByArgs source(FunctionSource<{{ model_name }}> source) {
+            this.node.set("source", source.toJsonNode());
+            return this;
+        }
+{%- endif %}
 
         public GroupByArgs having(JsonNode having) {
             this.node.set("having", JsonSupport.toJsonNode(having));

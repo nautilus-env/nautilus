@@ -59,7 +59,13 @@ async fn call_routine(
             "Functions and procedures are PostgreSQL only".to_string(),
         ));
     }
-    let routine = find_routine(state, kind, &params)?;
+    let routine = find_routine(
+        state,
+        kind,
+        params.schema.as_deref(),
+        &params.name,
+        &params.arg_types,
+    )?;
     let (call, values) = routine_call(state, routine, &params.args)?;
     let tx_id = params.transaction_id.as_deref();
 
@@ -113,11 +119,13 @@ async fn call_routine(
     data_result(&rows, format)
 }
 
-/// The routine `params` names: kind, schema, name and argument types.
-fn find_routine<'s>(
+/// The routine a request names by kind, schema, name and argument types.
+pub(super) fn find_routine<'s>(
     state: &'s EngineState,
     kind: RoutineKind,
-    params: &CallRoutineParams,
+    schema: Option<&str>,
+    name: &str,
+    arg_types: &[String],
 ) -> Result<&'s FunctionIr, ProtocolError> {
     state
         .schema()
@@ -125,27 +133,83 @@ fn find_routine<'s>(
         .iter()
         .find(|routine| {
             routine.kind == kind
-                && routine.schema == params.schema
-                && routine.name == params.name
-                && routine.args.len() == params.arg_types.len()
+                && routine.schema.as_deref() == schema
+                && routine.name == name
+                && routine.args.len() == arg_types.len()
                 && routine
                     .args
                     .iter()
-                    .zip(&params.arg_types)
+                    .zip(arg_types)
                     .all(|(arg, ty)| arg.ty.postgres_type() == *ty)
         })
         .filter(|routine| routine.is_client_callable())
         .ok_or_else(|| {
-            let qualified = match &params.schema {
-                Some(schema) => format!("{schema}.{}", params.name),
-                None => params.name.clone(),
+            let qualified = match schema {
+                Some(schema) => format!("{schema}.{name}"),
+                None => name.to_string(),
             };
             ProtocolError::InvalidParams(format!(
                 "The schema declares no {} {qualified}({}) a client can call",
                 kind.keyword(),
-                params.arg_types.join(", ")
+                arg_types.join(", ")
             ))
         })
+}
+
+/// Checks that the arguments `passed` names are the routine's, and that it
+/// passes every argument that has no default.
+pub(super) fn check_argument_names<'a>(
+    routine: &FunctionIr,
+    passed: impl Iterator<Item = &'a str> + Clone,
+) -> Result<(), ProtocolError> {
+    if let Some(unknown) = passed
+        .clone()
+        .find(|name| !routine.args.iter().any(|arg| arg.name == *name))
+    {
+        return Err(ProtocolError::InvalidParams(format!(
+            "{} '{}' has no argument '{unknown}'",
+            capitalized(routine.kind.keyword()),
+            routine.name
+        )));
+    }
+    if let Some(missing) = routine
+        .args
+        .iter()
+        .find(|arg| arg.default.is_none() && !passed.clone().any(|name| name == arg.name))
+    {
+        return Err(ProtocolError::InvalidParams(format!(
+            "Argument '{}' of {} '{}' has no default: pass it",
+            missing.name,
+            routine.kind.keyword(),
+            routine.name
+        )));
+    }
+    Ok(())
+}
+
+/// The arguments `args` passes, in declaration order, each converted as a
+/// field of its type is.
+pub(super) fn routine_arguments<'r>(
+    state: &EngineState,
+    routine: &'r FunctionIr,
+    args: &serde_json::Map<String, JsonValue>,
+) -> Result<Vec<(&'r FunctionArgIr, Value)>, ProtocolError> {
+    check_argument_names(routine, args.keys().map(String::as_str))?;
+    routine
+        .args
+        .iter()
+        .filter_map(|arg| args.get(&arg.name).map(|json| (arg, json)))
+        .map(|(arg, json)| {
+            argument_value(state, arg, json)
+                .map(|value| (arg, value))
+                .map_err(|error| match error {
+                    ProtocolError::InvalidParams(message) => {
+                        ProtocolError::InvalidParams(format!("argument '{}': {message}", arg.name))
+                    }
+                    other => other,
+                })
+        })
+        .collect()
 }
 
 /// The call `"schema"."name"("arg" => $1::type, ...)` with the arguments
@@ -155,38 +219,11 @@ fn routine_call(
     routine: &FunctionIr,
     args: &serde_json::Map<String, JsonValue>,
 ) -> Result<(String, Vec<Value>), ProtocolError> {
-    if let Some(unknown) = args
-        .keys()
-        .find(|name| !routine.args.iter().any(|arg| arg.name == **name))
-    {
-        return Err(ProtocolError::InvalidParams(format!(
-            "{} '{}' has no argument '{unknown}'",
-            capitalized(routine.kind.keyword()),
-            routine.name
-        )));
-    }
-    let mut passed = Vec::with_capacity(args.len());
-    let mut values = Vec::with_capacity(args.len());
-    for arg in &routine.args {
-        let Some(json) = args.get(&arg.name) else {
-            if arg.default.is_none() {
-                return Err(ProtocolError::InvalidParams(format!(
-                    "Argument '{}' of {} '{}' has no default: pass it",
-                    arg.name,
-                    routine.kind.keyword(),
-                    routine.name
-                )));
-            }
-            continue;
-        };
-        values.push(
-            argument_value(state, arg, json).map_err(|error| match error {
-                ProtocolError::InvalidParams(message) => {
-                    ProtocolError::InvalidParams(format!("argument '{}': {message}", arg.name))
-                }
-                other => other,
-            })?,
-        );
+    let arguments = routine_arguments(state, routine, args)?;
+    let mut passed = Vec::with_capacity(arguments.len());
+    let mut values = Vec::with_capacity(arguments.len());
+    for (arg, value) in arguments {
+        values.push(value);
         passed.push(format!(
             "{} => ${}::{}",
             quote(&arg.name),

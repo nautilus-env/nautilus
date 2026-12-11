@@ -1,0 +1,28 @@
+package {{ package_name }}.internal;
+
+import com.fasterxml.jackson.databind.node.ObjectNode;
+
+/**
+ * The rows of a PostgreSQL function, read in place of a model's table: the
+ * {@code args(...)} of a function in {@code client.functions()} that returns
+ * rows of {@code M}.
+ *
+ * @param <M> the model whose reads take it as their {@code source}
+ */
+public final class FunctionSource<M> {
+    private final ObjectNode wire;
+
+    public FunctionSource(ObjectNode wire) {
+        this.wire = wire.deepCopy();
+    }
+
+    /** The function and its arguments, as the engine reads them. */
+    public ObjectNode toJsonNode() {
+        return this.wire.deepCopy();
+    }
+
+    @Override
+    public String toString() {
+        return "FunctionSource" + this.wire;
+    }
+}

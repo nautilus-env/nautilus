@@ -191,6 +191,7 @@ fn model_context(
     context.insert("has_min_max_fields", &!fields.min_max.is_empty());
     context.insert("has_vector_fields", &!view.vector_field_names.is_empty());
     context.insert("vector_field_names", &view.vector_field_names);
+    context.insert("has_sources", &view.has_sources);
 
     context.insert("scalar_fields", &fields.scalar);
     context.insert(

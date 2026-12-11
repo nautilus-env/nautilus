@@ -46,6 +46,21 @@ pub(crate) fn insert_into(_insert: &Insert) -> &'static str {
     "INSERT INTO "
 }
 
+/// Reject a SELECT that reads from a function: only PostgreSQL calls one in
+/// `FROM`.
+pub(crate) fn check_no_function_source(
+    select: &nautilus_core::Select,
+    dialect: &str,
+) -> Result<()> {
+    match &select.source {
+        Some(source) => Err(Error::InvalidQuery(format!(
+            "{dialect} cannot read rows from the function '{}'",
+            source.name
+        ))),
+        None => Ok(()),
+    }
+}
+
 /// Reject an INSERT that `DEFAULT VALUES` cannot write: it inserts exactly
 /// one row, and SQLite takes no conflict clause after it.
 pub(crate) fn check_defaults_only_insert(

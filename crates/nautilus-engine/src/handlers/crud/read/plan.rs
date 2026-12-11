@@ -18,6 +18,7 @@ use super::counts::{relation_count_column, relation_count_order};
 use super::ordering::{ResolvedOrderTarget, column_order_target, resolve_order_target};
 use crate::conversion::ValueHint;
 use crate::filter::{IncludeNode, QueryArgs, qualify_filter_columns};
+use crate::handlers::crud::source::apply_source;
 use crate::state::EngineState;
 
 /// Pre-execution artefact produced by [`build_find_many_plan`].
@@ -116,6 +117,7 @@ pub(super) fn build_find_many_plan(
         nearest,
         partition,
         join,
+        source,
     } = query_args;
 
     let metadata = state.model_metadata(model);
@@ -134,7 +136,7 @@ pub(super) fn build_find_many_plan(
     };
     let mut hidden = Vec::new();
 
-    let mut builder =
+    let builder =
         Select::from_table(crate::metadata::model_table(model)).with_capacity(SelectCapacity {
             items: metadata.scalar_fields().len() + usize::from(!counts.is_none()),
             joins: usize::from(join.is_some()),
@@ -143,6 +145,8 @@ pub(super) fn build_find_many_plan(
             distinct: distinct.len(),
             ..SelectCapacity::default()
         });
+    let (mut builder, qualified_filter) =
+        apply_source(state, model, source.as_ref(), builder, qualified_filter)?;
     let mut row_hints = Vec::new();
 
     for field in metadata.scalar_fields() {
@@ -383,11 +387,11 @@ fn resolved_projection(
 /// Build the plan-cache key (and the owned parameter values to bind on a hit)
 /// for a `findMany`/`findFirst` request, or `None` when the request is not
 /// cacheable: cursor, backward pagination, distinct, vector ordering, a joined
-/// relation table, includes and relation counts change the SQL or the
-/// post-processing in ways the cached replay does not cover (a count's filter
-/// binds parameters ahead of the `where`), an offset the dialect writes into the
-/// text makes a statement of its own, and the filter must be a flat
-/// parametric AND chain.
+/// relation table, a function source, includes and relation counts change the
+/// SQL or the post-processing in ways the cached replay does not cover (a
+/// count's filter binds parameters ahead of the `where`), an offset the dialect
+/// writes into the text makes a statement of its own, and the filter must be a
+/// flat parametric AND chain.
 ///
 /// The values follow the order the dialect binds them in: the filter's, then
 /// the offset, which comes last in the statement because the ordering of a
@@ -403,6 +407,7 @@ pub(super) fn find_many_cache_request(
         || query_args.nearest.is_some()
         || query_args.partition.is_some()
         || query_args.join.is_some()
+        || query_args.source.is_some()
         || !query_args.distinct.is_empty()
         || !query_args.include.is_empty()
         || !query_args.counts.is_none()

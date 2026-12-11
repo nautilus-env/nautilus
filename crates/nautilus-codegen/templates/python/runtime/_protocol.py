@@ -6,11 +6,31 @@ import importlib
 import json
 from dataclasses import dataclass
 from itertools import repeat
-from typing import Any, Callable, Dict, List, Optional, Union, cast
+from typing import Any, Callable, Dict, Generic, List, Optional, TypeVar, Union, cast
 
 PROTOCOL_VERSION = {{ protocol_version }}
 
 _RowExpander = Callable[[List[List[Any]]], List[Dict[str, Any]]]
+
+M = TypeVar("M")
+
+
+class FunctionSource(Generic[M]):
+    """A call of a function, not run, that a read takes its rows from.
+
+    ``.args(...)`` of a function in ``client.functions`` that returns a
+    model's rows builds one; pass it as the ``source`` of a read of that model,
+    and ``where``, ordering, pagination, ``include`` and ``select`` apply to the
+    rows the function returns.
+    """
+
+    __slots__ = ("wire",)
+
+    def __init__(self, wire: Dict[str, Any]) -> None:
+        self.wire = wire
+
+    def __repr__(self) -> str:
+        return f"FunctionSource({self.wire['name']!r})"
 
 
 def _message_parser() -> Callable[[bytes], Any]:

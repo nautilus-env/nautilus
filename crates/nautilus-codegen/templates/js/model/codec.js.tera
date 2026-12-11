@@ -10,7 +10,7 @@ import {
   resolveStopResult,
   runCrudEvent,
 } from '../_internal/_events.js';
-import { PROTOCOL_VERSION } from '../_internal/_protocol.js';
+import { PROTOCOL_VERSION{% if has_sources %}, sourceWire as _sourceWire{% endif %} } from '../_internal/_protocol.js';
 {%- if has_interval %}
 import { Interval } from '../_internal/_interval.js';
 {%- endif %}
@@ -54,6 +54,9 @@ function _{{ model_name }}EventContext(client, operation, phase, args, payload, 
 function _{{ model_name }}ReadArgs(args) {
   const rpcArgs = {};
   if (args?.where    != null) rpcArgs['where']   = _processWhereFilters(args.where, _{{ table_name }}FieldToDb);
+{%- if has_sources %}
+  if (args?.source   != null) rpcArgs['source']  = _sourceWire(args.source);
+{%- endif %}
   if (args?.orderBy  != null) {
     const ob = args.orderBy;
     rpcArgs['orderBy'] = Array.isArray(ob) ? ob : [ob];

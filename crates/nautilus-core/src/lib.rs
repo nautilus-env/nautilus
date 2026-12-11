@@ -16,6 +16,8 @@ pub mod delete;
 pub mod error;
 /// Expression AST for filters and WHERE clauses.
 pub mod expr;
+/// A function a SELECT reads its rows from in place of its table.
+pub mod function_source;
 /// Quoting rule for SQL identifiers.
 pub mod ident;
 /// INSERT query AST and builder.
@@ -43,13 +45,15 @@ pub use cursor::{apply_ordered_cursor, build_cursor_predicate};
 pub use delete::{Delete, DeleteBuilder, DeleteCapacity};
 pub use error::{Error, Result};
 pub use expr::{BinaryOp, Expr, JsonPathCast, LiteralSql, RelationFilterOp, RelationJoinTable};
+pub use function_source::{FunctionParam, FunctionSource};
 pub use ident::{
     push_qualified_ident, push_quoted_ident, push_quoted_ident_segments, push_table_name,
     quote_ident, quote_table_name,
 };
 pub use insert::{Insert, InsertBuilder, InsertCapacity, InsertValue, OnConflict};
 pub use protocol_json::{
-    find_many_args_to_protocol_json, find_many_args_to_protocol_object, where_expr_to_protocol_json,
+    find_many_args_to_protocol_json, find_many_args_to_protocol_object,
+    function_source_to_protocol_json, where_expr_to_protocol_json,
 };
 pub use select::{
     JoinClause, JoinType, OrderBy, OrderByItem, OrderDir, PartitionWindow, Select, SelectBuilder,

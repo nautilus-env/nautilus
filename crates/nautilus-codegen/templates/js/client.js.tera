@@ -3,6 +3,9 @@
 import { NautilusClient } from './_internal/_client.js';
 export { EventPhase, StopPropagation } from './_internal/_events.js';
 export { Interval } from './_internal/_interval.js';
+{%- if has_sources %}
+export { FunctionSource } from './_internal/_protocol.js';
+{%- endif %}
 export { Sql, join, raw, sql } from './_internal/_raw.js';
 import { IsolationLevel, TransactionClient } from './_internal/_transaction.js';
 {%- for model in models %}

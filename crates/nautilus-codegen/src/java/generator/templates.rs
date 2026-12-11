@@ -263,6 +263,10 @@ static JAVA_TEMPLATES: std::sync::LazyLock<Tera> = std::sync::LazyLock::new(|| {
             include_str!("../../../templates/java/runtime/RawSql.java.tera"),
         ),
         (
+            "java_rt_function_source.tera",
+            include_str!("../../../templates/java/runtime/FunctionSource.java.tera"),
+        ),
+        (
             "java_rt_trace_context.tera",
             include_str!("../../../templates/java/runtime/TraceContext.java.tera"),
         ),

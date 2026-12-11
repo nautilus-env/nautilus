@@ -94,6 +94,7 @@ fn generate_js_model_with_registry(
     );
     context.insert("counted_relations", &view.counted_relations());
     context.insert("has_includes", &!view.relations.is_empty());
+    context.insert("has_sources", &view.has_sources);
     context.insert("numeric_fields", &fields.numeric);
     context.insert("min_max_fields", &fields.min_max);
     context.insert("object_value_db_fields", &view.object_value_db_names);

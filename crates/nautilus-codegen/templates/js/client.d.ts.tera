@@ -23,6 +23,9 @@ export type { {% if has_functions %}Functions{% if has_procedures %}, {% endif %
 {%- endif %}
 export { EventPhase, StopPropagation } from './_internal/_events.js';
 export { Interval } from './_internal/_interval.js';
+{%- if has_sources %}
+export { FunctionSource } from './_internal/_protocol.js';
+{%- endif %}
 export { Sql, join, raw, sql } from './_internal/_raw.js';
 export * from './models/index.js';
 

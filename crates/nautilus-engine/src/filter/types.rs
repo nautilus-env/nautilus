@@ -7,8 +7,10 @@
 use std::collections::{HashMap, HashSet};
 
 use nautilus_core::{
-    Expr, JoinClause, OrderBy, PartitionWindow, RelationCounts, TableName, Value, VectorMetric,
+    Expr, FunctionSource, JoinClause, OrderBy, PartitionWindow, RelationCounts, TableName, Value,
+    VectorMetric,
 };
+use nautilus_protocol::FunctionSourceArgs;
 use nautilus_schema::ir::ResolvedFieldType;
 
 use crate::conversion::ValueHint;
@@ -180,6 +182,20 @@ pub struct QueryArgs {
     /// Optional extra table joined into the query. Set by the include path for
     /// an implicit many-to-many; never parsed from client args.
     pub join: Option<RelationJoin>,
+    /// The function the read takes its rows from in place of the model's
+    /// table, as the request names it.
+    pub source: Option<SourceSpec>,
+}
+
+/// The `source` of a read as the request names it, before the read that runs
+/// it finds the function in the schema.
+#[derive(Debug, Clone)]
+pub enum SourceSpec {
+    /// From the JSON `source` argument, whose arguments still have to be
+    /// converted.
+    Json(FunctionSourceArgs),
+    /// From the typed Rust arguments, whose values are converted already.
+    Typed(FunctionSource),
 }
 
 /// A table joined into a `findMany` on top of the model's own, together with

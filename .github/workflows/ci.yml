@@ -559,6 +559,9 @@ jobs:
       - name: Run PostgreSQL function and procedure call tests
         run: cargo test --locked -p nautilus-orm-engine --test routine_e2e_tests -- --ignored --nocapture
 
+      - name: Run PostgreSQL function source tests
+        run: cargo test --locked -p nautilus-orm-engine --test function_source_e2e_tests -- --ignored --nocapture
+
       - name: Run generated PostgreSQL client tests
         env:
           NAUTILUS_REQUIRE_E2E: '1'

@@ -18,6 +18,7 @@ use crate::filter::{
     EnumOrder, aggregate_call, parse_group_by_order_by, parse_having, parse_int,
     qualify_filter_columns,
 };
+use crate::handlers::crud::source::{ResolvedSource, resolve_source};
 use crate::handlers::{get_model_or_error, parse_params};
 use crate::state::EngineState;
 
@@ -117,13 +118,28 @@ fn collect_agg_fields(
 }
 
 /// The `args` keys `groupBy` accepts.
-const GROUP_BY_ARG_KEYS: [&str; 11] = [
+const GROUP_BY_ARG_KEYS: [&str; 12] = [
     "by", "where", "having", "take", "skip", "orderBy", "count", "avg", "sum", "min", "max",
+    "source",
 ];
 
-/// The `args` keys `aggregate` accepts: the aggregates and the pre-aggregate
-/// filter, with nothing to group or order.
-const AGGREGATE_ARG_KEYS: [&str; 6] = ["where", "count", "avg", "sum", "min", "max"];
+/// The `args` keys `aggregate` accepts: the aggregates, the pre-aggregate
+/// filter and the rows' source, with nothing to group or order.
+const AGGREGATE_ARG_KEYS: [&str; 7] = ["where", "count", "avg", "sum", "min", "max", "source"];
+
+/// The resolved `source` of an `aggregate` or `groupBy`, when it has one.
+fn aggregate_source(
+    state: &EngineState,
+    model: &ModelIr,
+    args: Option<&serde_json::Value>,
+) -> Result<Option<ResolvedSource>, ProtocolError> {
+    let Some(serde_json::Value::Object(args)) = args else {
+        return Ok(None);
+    };
+    crate::filter::parse_source(args)?
+        .map(|spec| resolve_source(state, model, &spec))
+        .transpose()
+}
 
 fn ensure_aggregate_arg_keys(
     args: Option<&serde_json::Value>,
@@ -156,6 +172,7 @@ pub(super) async fn execute_group_by_rows(
     let enum_order = EnumOrder::of(state.dialect());
 
     ensure_aggregate_arg_keys(args, "groupBy", &GROUP_BY_ARG_KEYS)?;
+    let source = aggregate_source(state, model, args)?;
 
     let take = args
         .and_then(|value| value.get("take"))
@@ -214,6 +231,7 @@ pub(super) async fn execute_group_by_rows(
         by_fields: &by_fields,
         aggregate_items,
         filter: qualified_filter,
+        source,
         having: having_expr,
         orders: group_orders,
         take,
@@ -407,6 +425,7 @@ struct GroupBySelect<'a> {
     by_fields: &'a [String],
     aggregate_items: Vec<(String, Expr, Option<ValueHint>)>,
     filter: Option<Expr>,
+    source: Option<ResolvedSource>,
     having: Option<Expr>,
     orders: Vec<crate::filter::GroupByOrderItem>,
     take: Option<i32>,
@@ -445,7 +464,15 @@ fn build_group_by_select(spec: GroupBySelect<'_>) -> Result<Select, ProtocolErro
         builder = builder.item(SelectItem::computed(expr, alias));
     }
 
-    if let Some(filter) = spec.filter {
+    let filter = match spec.source {
+        Some(source) => {
+            let (sourced, filter) = source.apply(builder, spec.filter);
+            builder = sourced;
+            filter
+        }
+        None => spec.filter,
+    };
+    if let Some(filter) = filter {
         builder = builder.filter(filter);
     }
     if let Some(having) = spec.having {
@@ -566,6 +593,7 @@ async fn execute_aggregate_rows(
     let args = params.args.as_ref();
 
     ensure_aggregate_arg_keys(args, "aggregate", &AGGREGATE_ARG_KEYS)?;
+    let source = aggregate_source(state, model, args)?;
 
     let aggregate_items =
         build_aggregate_items(model, args, logical_to_db, EnumOrder::of(state.dialect()))?;
@@ -596,6 +624,7 @@ async fn execute_aggregate_rows(
         by_fields: &[],
         aggregate_items,
         filter: qualified_filter,
+        source,
         having: None,
         orders: Vec::new(),
         take: None,

@@ -211,6 +211,8 @@ pub(crate) enum EngineOnly {
     Include,
     /// The relation counts of a read, or its ordering by one.
     RelationCount,
+    /// The `source` of a read: a function it takes its rows from.
+    Source,
     Count,
     Aggregate,
     GroupBy,
@@ -229,6 +231,9 @@ impl EngineOnly {
             }
             Self::RelationCount => {
                 "relation counts require the embedded engine path in the generated Rust client"
+            }
+            Self::Source => {
+                "a read from a function source requires the embedded engine path in the generated Rust client, which stream_many does not take"
             }
             Self::Count => {
                 "count queries require the embedded engine path in the generated Rust client"
@@ -256,10 +261,12 @@ impl EngineOnly {
 }
 
 /// Whether a read asks for what only the engine serves: relations to
-/// include, relations to count, or an ordering by a relation count.
+/// include, relations to count, an ordering by a relation count, or the rows
+/// of a function.
 pub(crate) fn read_needs_engine(args: &FindManyArgs) -> bool {
     !args.include.is_empty()
         || !args.count.is_none()
+        || args.source.is_some()
         || args
             .order_by
             .iter()

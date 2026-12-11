@@ -50,6 +50,10 @@ struct OverloadContext {
     /// The keys a call must pass, and those it may, as JavaScript arrays.
     required_keys: String,
     all_keys: String,
+    /// The model type a function returning rows is the source of reads of.
+    source: Option<String>,
+    /// The doc of the overload's `args`, which builds that source.
+    source_doc: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -57,6 +61,8 @@ struct MethodContext {
     name: String,
     doc: Vec<String>,
     overloads: Vec<OverloadContext>,
+    /// Whether an overload returns a model's rows, so the method takes `args`.
+    has_sources: bool,
 }
 
 #[derive(Serialize)]
@@ -109,6 +115,7 @@ pub(crate) fn generate_js_routines(
                 };
                 MethodContext {
                     doc: method_doc(method, kind),
+                    has_sources: kind == RoutineKind::Function && method.has_sources(),
                     overloads: method
                         .overloads
                         .iter()
@@ -138,10 +145,12 @@ pub(crate) fn generate_js_routines(
     if overloaded {
         imports.helpers.insert("dispatch");
     }
+    let has_sources = functions.iter().any(|method| method.has_sources);
 
     let mut context = Context::new();
     crate::template::insert_protocol_version(&mut context);
     context.insert("functions", &functions);
+    context.insert("has_sources", &has_sources);
     context.insert("procedures", &procedures);
     context.insert("helpers", &imports.helpers);
     context.insert("shared_types", &imports.shared_types);
@@ -265,6 +274,24 @@ fn overload_context(
         signature(routine)
     )];
     doc.extend(notes(routine.ir.kind, !routine.args.is_empty()));
+    let source = match routine.ir.kind {
+        RoutineKind::Function => routine.source_model(),
+        RoutineKind::Procedure => None,
+    };
+    let source_doc = source
+        .map(|model| {
+            vec![
+                format!(
+                    "The call of `{}`, not run, to pass as the `source` of a `{model}` read.",
+                    signature(routine)
+                ),
+                String::new(),
+                "The read takes its rows from the function: `where`, ordering, pagination,"
+                    .to_string(),
+                "`include` and `select` apply to them.".to_string(),
+            ]
+        })
+        .unwrap_or_default();
     OverloadContext {
         function,
         rpc_method: match routine.ir.kind {
@@ -281,6 +308,8 @@ fn overload_context(
         doc,
         required_keys: keys(true),
         all_keys: keys(false),
+        source: source.map(|model| format!("{model}Model")),
+        source_doc,
     }
 }
 

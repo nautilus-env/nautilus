@@ -5,6 +5,7 @@ expression: "code.replace(\"\\r\\n\", \"\\n\")"
 package com.acme.db.client;
 
 import com.acme.db.enums.Mood;
+import com.acme.db.internal.FunctionSource;
 import com.acme.db.internal.JsonSupport;
 import com.acme.db.internal.RpcCaller;
 import com.acme.db.model.Post;
@@ -25,6 +26,15 @@ import java.util.function.Function;
 /** The schema's PostgreSQL functions, each called in the database. */
 public final class Functions {
     private final RpcCaller client;
+
+    /** The calls of {@code post}, not run, to pass as the {@code source} of a read. */
+    public final PostFunction post = new PostFunction();
+
+    /** The calls of {@code posts_by_mood}, not run, to pass as the {@code source} of a read. */
+    public final PostsByMoodFunction postsByMood = new PostsByMoodFunction();
+
+    /** The calls of {@code titled}, not run, to pass as the {@code source} of a read. */
+    public final TitledFunction titled = new TitledFunction();
 
     public Functions(RpcCaller client) {
         this.client = client;
@@ -177,6 +187,43 @@ public final class Functions {
     }
 
     /**
+     * Calls function {@code titled(prefix text)}.
+     *
+     * <p>{@code null} passes NULL.
+     */
+    public List<Post> titled(String prefix) {
+        ObjectNode wire = JsonSupport.object();
+        wire.set("prefix", JsonSupport.toJsonNode(prefix));
+        JsonNode result = rpcCall("query.callFunction", null, "titled", List.of("text"), wire);
+        return JsonSupport.dataList(result, Post::fromJsonNode);
+    }
+
+    /**
+     * Calls function {@code titled(prefix text, wanted "mood")}.
+     *
+     * <p>{@code null} passes NULL.
+     */
+    public List<Post> titled(String prefix, Mood wanted) {
+        ObjectNode wire = JsonSupport.object();
+        wire.set("prefix", JsonSupport.toJsonNode(prefix));
+        wire.set("wanted", JsonSupport.toJsonNode(wanted));
+        JsonNode result = rpcCall("query.callFunction", null, "titled", List.of("text", "\"mood\""), wire);
+        return JsonSupport.dataList(result, Post::fromJsonNode);
+    }
+
+    /**
+     * Calls function {@code titled(n integer)}.
+     *
+     * <p>{@code null} passes NULL.
+     */
+    public Integer titled(Integer n) {
+        ObjectNode wire = JsonSupport.object();
+        wire.set("n", JsonSupport.toJsonNode(n));
+        JsonNode result = rpcCall("query.callFunction", null, "titled", List.of("integer"), wire);
+        return singleValue(result, JsonSupport::asInteger);
+    }
+
+    /**
      * Calls function {@code total(extra numeric = ...)}.
      *
      * <p>An optional argument left unset takes its default; {@code null} passes NULL.
@@ -237,6 +284,90 @@ public final class Functions {
         }
     }
 
+    /** The calls of {@code post}, not run, each the {@code source} of a read. */
+    public static final class PostFunction {
+        private PostFunction() {
+        }
+
+        /**
+         * The call of {@code post(post_id bigint)}, not run: the
+         * {@code source} of a {@code Post} read, which takes its rows from the
+         * function; {@code where}, ordering, pagination, {@code include} and
+         * {@code select} apply to them.
+         */
+        public FunctionSource<Post> args(Long postId) {
+            ObjectNode wire = JsonSupport.object();
+            wire.set("post_id", JsonSupport.toJsonNode(postId));
+            return source(null, "post", List.of("bigint"), wire);
+        }
+    }
+
+    /** The calls of {@code posts_by_mood}, not run, each the {@code source} of a read. */
+    public static final class PostsByMoodFunction {
+        private PostsByMoodFunction() {
+        }
+
+        /**
+         * The call of {@code posts_by_mood(wanted "mood", max_rows integer = ...)}, not run: the
+         * {@code source} of a {@code Post} read, which takes its rows from the
+         * function; {@code where}, ordering, pagination, {@code include} and
+         * {@code select} apply to them.
+         */
+        public FunctionSource<Post> args(Mood wanted) {
+            return args(wanted, null);
+        }
+
+        /**
+         * The call of {@code posts_by_mood(wanted "mood", max_rows integer = ...)}, not run: the
+         * {@code source} of a {@code Post} read, which takes its rows from the
+         * function; {@code where}, ordering, pagination, {@code include} and
+         * {@code select} apply to them.
+         */
+        public FunctionSource<Post> args(Mood wanted, Consumer<PostsByMoodArgs> optional) {
+            ObjectNode wire = JsonSupport.object();
+            wire.set("wanted", JsonSupport.toJsonNode(wanted));
+            PostsByMoodArgs extra = new PostsByMoodArgs();
+            if (optional != null) {
+                optional.accept(extra);
+            }
+            for (Map.Entry<String, Object> entry : extra.values.entrySet()) {
+                wire.set(entry.getKey(), JsonSupport.toJsonNode(entry.getValue()));
+            }
+            return source(null, "posts_by_mood", List.of("\"mood\"", "integer"), wire);
+        }
+    }
+
+    /** The calls of {@code titled}, not run, each the {@code source} of a read. */
+    public static final class TitledFunction {
+        private TitledFunction() {
+        }
+
+        /**
+         * The call of {@code titled(prefix text)}, not run: the
+         * {@code source} of a {@code Post} read, which takes its rows from the
+         * function; {@code where}, ordering, pagination, {@code include} and
+         * {@code select} apply to them.
+         */
+        public FunctionSource<Post> args(String prefix) {
+            ObjectNode wire = JsonSupport.object();
+            wire.set("prefix", JsonSupport.toJsonNode(prefix));
+            return source(null, "titled", List.of("text"), wire);
+        }
+
+        /**
+         * The call of {@code titled(prefix text, wanted "mood")}, not run: the
+         * {@code source} of a {@code Post} read, which takes its rows from the
+         * function; {@code where}, ordering, pagination, {@code include} and
+         * {@code select} apply to them.
+         */
+        public FunctionSource<Post> args(String prefix, Mood wanted) {
+            ObjectNode wire = JsonSupport.object();
+            wire.set("prefix", JsonSupport.toJsonNode(prefix));
+            wire.set("wanted", JsonSupport.toJsonNode(wanted));
+            return source(null, "titled", List.of("text", "\"mood\""), wire);
+        }
+    }
+
     private JsonNode rpcCall(String method, String schema, String name, List<String> argTypes, ObjectNode args) {
         ObjectNode request = JsonSupport.object();
         request.put("protocolVersion", JsonSupport.PROTOCOL_VERSION);
@@ -248,6 +379,18 @@ public final class Functions {
         argTypes.forEach(types::add);
         request.set("args", args);
         return this.client.rpc(method, request);
+    }
+
+    private static <M> FunctionSource<M> source(String schema, String name, List<String> argTypes, ObjectNode args) {
+        ObjectNode wire = JsonSupport.object();
+        if (schema != null) {
+            wire.put("schema", schema);
+        }
+        wire.put("name", name);
+        ArrayNode types = wire.putArray("argTypes");
+        argTypes.forEach(types::add);
+        wire.set("args", args);
+        return new FunctionSource<>(wire);
     }
 
     /** The value a function answered with: the one column of its one row. */

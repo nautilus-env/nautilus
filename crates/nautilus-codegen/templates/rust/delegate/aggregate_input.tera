@@ -37,6 +37,11 @@ impl {{ model_name }}SortOrder {
 pub struct {{ model_name }}CountArgs {
     /// Optional WHERE filter.
     pub where_: Option<nautilus_core::Expr>,
+{%- if has_sources %}
+    /// The rows of a function to read in place of the table: the `source()`
+    /// of a call from `client.functions()`.
+    pub source: Option<nautilus_core::FunctionSource>,
+{%- endif %}
     /// Limit the counted window.
     pub take: Option<i32>,
     /// Offset the counted window.
@@ -55,6 +60,14 @@ impl {{ model_name }}CountArgs {
                 nautilus_core::where_expr_to_protocol_json(filter)?,
             );
         }
+{%- if has_sources %}
+        if let Some(source) = self.source.as_ref() {
+            args.insert(
+                "source".to_string(),
+                nautilus_core::function_source_to_protocol_json(source),
+            );
+        }
+{%- endif %}
         if let Some(take) = self.take {
             args.insert("take".to_string(), serde_json::Value::from(take));
         }
@@ -295,6 +308,11 @@ pub struct {{ model_name }}GroupByArgs {
     pub by: Vec<{{ model_name }}ScalarField>,
     /// Optional pre-group WHERE filter.
     pub where_: Option<nautilus_core::Expr>,
+{%- if has_sources %}
+    /// The rows of a function to read in place of the table: the `source()`
+    /// of a call from `client.functions()`.
+    pub source: Option<nautilus_core::FunctionSource>,
+{%- endif %}
     /// Optional HAVING JSON object using the protocol aggregate shape.
     pub having: Option<serde_json::Value>,
     /// Limit the number of returned groups.
@@ -336,6 +354,14 @@ impl {{ model_name }}GroupByArgs {
                 nautilus_core::where_expr_to_protocol_json(filter)?,
             );
         }
+{%- if has_sources %}
+        if let Some(source) = self.source.as_ref() {
+            args.insert(
+                "source".to_string(),
+                nautilus_core::function_source_to_protocol_json(source),
+            );
+        }
+{%- endif %}
         if let Some(having) = self.having.as_ref() {
             args.insert("having".to_string(), having.clone());
         }

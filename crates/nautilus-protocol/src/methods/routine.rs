@@ -44,3 +44,27 @@ pub struct CallRoutineParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transaction_id: Option<String>,
 }
+
+/// The `source` argument of a read (`findMany`, `findFirst`, `count`,
+/// `aggregate`, `groupBy`, `explain`): a function returning the model's rows,
+/// which the read takes in place of the model's table.
+///
+/// The schema, the name and the argument types name one function of the
+/// engine's schema, as in [`CallRoutineParams`].
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FunctionSourceArgs {
+    /// The function's schema, from `#[schema(...)]`; absent for one in the
+    /// default schema.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schema: Option<String>,
+    /// The function's name in the database.
+    pub name: String,
+    /// The PostgreSQL types of all the function's arguments, in order.
+    #[serde(default)]
+    pub arg_types: Vec<String>,
+    /// The arguments to pass, by name, each in the shape a field of its type
+    /// takes; one left out takes its default.
+    #[serde(default)]
+    pub args: Map<String, Value>,
+}

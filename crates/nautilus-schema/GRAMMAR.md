@@ -440,7 +440,9 @@ method is its name in the client's convention, or the name `#[client_name]`
 gives it. Routines that share a method are its overloads, which the schema's
 generator must be able to tell apart: Python and JavaScript by the names of the
 arguments a call passes, Java by the types of the arguments without a default.
-The Rust client has no overloads.
+The Rust client has no overloads. A function that returns a model's rows can
+also be the `source` of that model's reads, which then take their rows from it
+(see the [README](../../README.md#a-function-as-the-rows-of-a-read)).
 
 PostgreSQL only. These are errors:
 

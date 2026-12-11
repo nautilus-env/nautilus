@@ -3,6 +3,7 @@
 use crate::column::{ColumnMarker, ColumnRef};
 use crate::error::{Error, Result};
 use crate::expr::Expr;
+use crate::function_source::FunctionSource;
 use crate::table::TableName;
 
 /// A select list item that can be either a simple column or a computed expression.
@@ -229,6 +230,9 @@ pub struct Select {
     /// The name the table goes by in this statement (`FROM table AS alias`),
     /// when it needs one apart from the table of an enclosing statement.
     pub table_alias: Option<String>,
+    /// A function the statement reads its rows from in place of the table,
+    /// under the table's name or its alias.
+    pub source: Option<FunctionSource>,
     /// Select items (columns or computed expressions).
     pub items: Vec<SelectItem>,
     /// JOIN clauses.
@@ -270,6 +274,7 @@ impl Select {
         SelectBuilder {
             table: table.into(),
             table_alias: None,
+            source: None,
             items: Vec::new(),
             joins: Vec::new(),
             filter: None,
@@ -291,6 +296,7 @@ impl Select {
 pub struct SelectBuilder {
     table: TableName,
     table_alias: Option<String>,
+    source: Option<FunctionSource>,
     items: Vec<SelectItem>,
     joins: Vec<JoinClause>,
     filter: Option<Expr>,
@@ -326,6 +332,14 @@ impl SelectBuilder {
     #[must_use]
     pub fn table_alias(mut self, alias: impl Into<String>) -> Self {
         self.table_alias = Some(alias.into());
+        self
+    }
+
+    /// Reads the rows from the function `source` in place of the table; the
+    /// call goes by the table's name, or by its alias when it has one.
+    #[must_use]
+    pub fn from_function(mut self, source: FunctionSource) -> Self {
+        self.source = Some(source);
         self
     }
 
@@ -472,10 +486,14 @@ impl SelectBuilder {
         if self.table.is_empty() {
             return Err(Error::MissingField("table".to_string()));
         }
+        if let Some(source) = &self.source {
+            source.validate()?;
+        }
 
         Ok(Select {
             table: self.table,
             table_alias: self.table_alias,
+            source: self.source,
             items: self.items,
             joins: self.joins,
             filter: self.filter,

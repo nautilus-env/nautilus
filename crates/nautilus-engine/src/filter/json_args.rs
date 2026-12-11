@@ -17,7 +17,7 @@ use super::context::SchemaContext;
 use super::include::{parse_include, parse_omit, parse_select};
 use super::ordering::{parse_int, parse_order_by, parse_take};
 use super::types::{
-    FieldTypeMap, FilterFieldType, OmitMap, QueryArgs, RelationMap, VectorNearestQuery,
+    FieldTypeMap, FilterFieldType, OmitMap, QueryArgs, RelationMap, SourceSpec, VectorNearestQuery,
 };
 use super::validate::{
     ensure_nearest_supported, ensure_select_include_exclusive, ensure_select_omit_exclusive,
@@ -58,10 +58,23 @@ pub(crate) fn ensure_known_arg_keys(
 }
 
 /// The `args` keys a read query accepts.
-const FIND_ARG_KEYS: [&str; 10] = [
+const FIND_ARG_KEYS: [&str; 11] = [
     "where", "orderBy", "take", "skip", "cursor", "include", "select", "omit", "distinct",
-    "nearest",
+    "nearest", "source",
 ];
+
+/// Parse the `source` argument of a read, when it has one.
+pub(crate) fn parse_source(
+    args: &serde_json::Map<String, JsonValue>,
+) -> Result<Option<SourceSpec>, ProtocolError> {
+    args.get("source")
+        .map(|value| {
+            serde_json::from_value(value.clone())
+                .map(SourceSpec::Json)
+                .map_err(|error| ProtocolError::InvalidParams(format!("source: {error}")))
+        })
+        .transpose()
+}
 
 impl QueryArgs {
     /// Parse with no relation or field-type context (backward-compatible).
@@ -139,11 +152,13 @@ impl QueryArgs {
                     nearest: None,
                     partition: None,
                     join: None,
+                    source: None,
                 });
             }
         };
 
         ensure_known_arg_keys(&args, "query", &FIND_ARG_KEYS)?;
+        let source = parse_source(&args)?;
 
         let filter = if let Some(where_value) = args.get("where") {
             Some(parse_where_filter(
@@ -280,6 +295,7 @@ impl QueryArgs {
             nearest,
             partition: None,
             join: None,
+            source,
         })
     }
 }
