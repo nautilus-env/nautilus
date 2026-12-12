@@ -353,7 +353,9 @@ fn hover_explains_the_keyword_attributes_and_the_job() {
             .content
     };
     assert!(at("job nightly", 1).starts_with("**job**  \nA pg_cron job"));
-    assert!(at("schedule(\"0 3", 2).contains("Times are in GMT"));
+    let schedule = at("schedule(\"0 3", 2);
+    assert!(schedule.starts_with("**#[schedule(\"0 3 \\* \\* \\*\")]**  \n"));
+    assert!(schedule.contains("Times are in GMT"));
     assert!(at("active(false)", 2).starts_with("**#[active(false)]**"));
     assert_eq!(
         at("nightly_cleanup", 2),

@@ -11,7 +11,7 @@ pub(in crate::analysis) const JOB_ATTRIBUTES: &[AttributeDoc] = &[
         snippet: Some("schedule(\"${1:0 3 * * *}\")"),
         detail: "When the job runs (required)",
         documentation: &[
-            "**#[schedule(\"0 3 * * *\")]**  \n",
+            "**#[schedule(\"0 3 \\* \\* \\*\")]**  \n",
             "When pg_cron runs the job: five fields, `minute hour day-of-month month day-of-week`, ",
             "each `*`, a number, a range `a-b`, a step `*/n` or `a-b/n`, or a list of them; months ",
             "and days of the week also take their names (`jan`, `mon`), and `$` in the day of the ",
