@@ -8,6 +8,7 @@ use serde_json::Value as JsonValue;
 use rust_decimal::prelude::ToPrimitive;
 
 use nautilus_core::{BinaryOp, ColumnRef, Expr, OrderBy, OrderDir, Value};
+use nautilus_migrate::DatabaseProvider;
 use nautilus_protocol::ProtocolError;
 use nautilus_schema::ir::{ModelIr, ResolvedFieldType, ScalarType};
 
@@ -379,17 +380,16 @@ fn ensure_aggregate_mode(
 /// `_min` and `_max`. Converted by its JSON shape, `"x"` was compared with a
 /// number, which SQLite sorts after every number.
 ///
-/// The aggregates of a `Decimal` take a number or a decimal string and bind it
-/// as a float: SQLite compares an aggregate, which has no column affinity, with
-/// a text parameter as text, and holds the column's values as floats anyway.
-/// An aggregate without such a type (an unknown field, a list, the sum or
-/// average of a field that is not a number) keeps the conversion by shape.
+/// Keep decimal operands exact on servers. SQLite aggregates have no column
+/// affinity, so a fractional decimal bound as text would compare as text.
+/// Bind whole operands as integers there, including values above 2^53.
 fn parse_aggregate_operators(
     agg_fn: &str,
     field: &str,
     aggregate: Expr,
     operators: &serde_json::Map<String, JsonValue>,
     field_types: &FieldTypeMap,
+    provider: DatabaseProvider,
 ) -> Result<Expr, ProtocolError> {
     use ScalarType::{BigInt, Decimal, Float, Float4, Int, SmallInt};
 
@@ -399,9 +399,14 @@ fn parse_aggregate_operators(
         .map(|field| &field.field_type);
     let result_type = match (agg_fn, field_type) {
         ("COUNT", _) => Some(ResolvedFieldType::Scalar(BigInt)),
-        (_, Some(decimal @ ResolvedFieldType::Scalar(Decimal { .. }))) => {
+        (_, Some(decimal @ ResolvedFieldType::Scalar(Decimal { .. })))
+            if provider == DatabaseProvider::Sqlite =>
+        {
             return parse_operators(aggregate, operators, Some(decimal), &|value| {
                 match json_to_value_field(value, decimal)? {
+                    Value::Decimal(number) if number.is_integer() && number.to_i64().is_some() => {
+                        Ok(Value::Decimal(number))
+                    }
                     Value::Decimal(number) => number.to_f64().map(Value::F64).ok_or_else(|| {
                         ProtocolError::InvalidFilter(format!(
                             "{number} cannot be compared with an aggregate of {field}"
@@ -416,6 +421,7 @@ fn parse_aggregate_operators(
                 }
             });
         }
+        (_, Some(decimal @ ResolvedFieldType::Scalar(Decimal { .. }))) => Some(decimal.clone()),
         ("MIN" | "MAX", Some(field_type)) => Some(field_type.clone()),
         ("SUM", Some(ResolvedFieldType::Scalar(Int | SmallInt | BigInt))) => {
             Some(ResolvedFieldType::Scalar(BigInt))
@@ -460,6 +466,7 @@ pub(crate) fn parse_having(
     logical_to_db: &HashMap<String, String>,
     by_fields: &[String],
     enum_order: EnumOrder,
+    provider: DatabaseProvider,
 ) -> Result<Expr, ProtocolError> {
     let table = model.db_name.as_str();
     let field_types = crate::metadata::build_field_type_map(model);
@@ -491,6 +498,7 @@ pub(crate) fn parse_having(
                     agg_expr,
                     operators,
                     &field_types,
+                    provider,
                 )?);
             }
             continue;
@@ -516,6 +524,7 @@ pub(crate) fn parse_having(
                         agg_expr,
                         operators,
                         &field_types,
+                        provider,
                     )?);
                 }
                 None => {

@@ -1160,6 +1160,7 @@ fn insensitive_mode_reaches_relation_filters_and_having() {
             &logical_to_db,
             &["email".to_string()],
             super::EnumOrder::Ranked,
+            nautilus_migrate::DatabaseProvider::Sqlite,
         )
     };
     having(json!({ "_max": { "email": { "startsWith": "a", "mode": "insensitive" } } }))

@@ -300,6 +300,90 @@ fn mysql_url() -> String {
         .expect("set NAUTILUS_TEST_MYSQL_URL for the MySQL MIN and MAX tests")
 }
 
+fn price_schema(provider: &str, table: &str) -> String {
+    format!(
+        r#"
+datasource db {{ provider = "{provider}" url = env("DATABASE_URL") }}
+model Order {{
+  id Int @id
+  price Decimal(40, 4)
+  @@map("{table}")
+}}
+"#
+    )
+}
+
+async fn decimal_having(state: &EngineState) {
+    let mut prices = vec!["9007199254740992", "9007199254740993", "1.25"];
+    if state.provider() != DatabaseProvider::Sqlite {
+        prices.extend([
+            "100000000000000000000000000000.0001",
+            "100000000000000000000000000000.0002",
+        ]);
+    }
+    let data: Vec<_> = prices
+        .iter()
+        .enumerate()
+        .map(|(i, price)| json!({"id": i, "price": price}))
+        .collect();
+    call_rpc_json(
+        state,
+        QUERY_CREATE_MANY,
+        json!({"protocolVersion": PROTOCOL_VERSION, "model": "Order", "data": data}),
+    )
+    .await;
+    for (id, price) in prices.into_iter().enumerate() {
+        for op in ["_min", "_max", "_sum", "_avg"] {
+            if op == "_avg" && state.provider() == DatabaseProvider::Sqlite && id != 2 {
+                continue;
+            }
+            let having = if op == "_sum" {
+                json!({"price": {op: {"eq": price}}})
+            } else {
+                json!({op: {"price": {"eq": price}}})
+            };
+            let rows = group_by(
+                state,
+                json!({"by": ["id"], "count": true, "having": having}),
+            )
+            .await;
+            assert_eq!(rows, json!([{"id": id, "_count": {"_all": 1}}]), "{having}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn sqlite_decimal_having() {
+    let (state, _dir) = sqlite_state("decimal-having", &price_schema("sqlite", "orders")).await;
+    decimal_having(&state).await;
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL; set NAUTILUS_TEST_POSTGRES_URL"]
+async fn postgres_decimal_having() {
+    let (state, drop_table) = on_server(
+        DatabaseProvider::Postgres,
+        |table| price_schema("postgresql", table),
+        postgres_url(),
+    )
+    .await;
+    decimal_having(&state).await;
+    state.execute_ddl_sql(vec![drop_table]).await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires MySQL; set NAUTILUS_TEST_MYSQL_URL"]
+async fn mysql_decimal_having() {
+    let (state, drop_table) = on_server(
+        DatabaseProvider::Mysql,
+        |table| price_schema("mysql", table),
+        mysql_url(),
+    )
+    .await;
+    decimal_having(&state).await;
+    state.execute_ddl_sql(vec![drop_table]).await.unwrap();
+}
+
 #[tokio::test]
 async fn sqlite_min_and_max_of_uuid_and_boolean() {
     let (state, _dir) = sqlite_state("min-max", &schema_source("sqlite", "orders")).await;

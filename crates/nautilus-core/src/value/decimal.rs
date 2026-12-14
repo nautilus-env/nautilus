@@ -52,7 +52,9 @@ fn parse_exponent(text: &str) -> Option<i64> {
         return None;
     }
     let exponent: i64 = text.parse().ok()?;
-    (exponent.abs() <= MAX_EXPONENT).then_some(exponent)
+    (-MAX_EXPONENT..=MAX_EXPONENT)
+        .contains(&exponent)
+        .then_some(exponent)
 }
 
 /// The value `digits × 10^-scale`, where `digits` has no leading zeros.
@@ -187,8 +189,25 @@ mod tests {
     #[test]
     fn text_that_is_not_a_decimal_is_refused() {
         for text in [
-            "", "-", "+", ".", "e5", "1e", "1e+", "1.2.3", "1_000", " 1", "1 ", "abc", "0x10",
-            "NaN", "Infinity", "1e1001", "1e-1001", "--1",
+            "",
+            "-",
+            "+",
+            ".",
+            "e5",
+            "1e",
+            "1e+",
+            "1.2.3",
+            "1_000",
+            " 1",
+            "1 ",
+            "abc",
+            "0x10",
+            "NaN",
+            "Infinity",
+            "1e1001",
+            "1e-1001",
+            "1e-9223372036854775808",
+            "--1",
         ] {
             assert_eq!(parse_decimal(text), None, "{text:?}");
         }

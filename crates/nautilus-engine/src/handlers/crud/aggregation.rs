@@ -213,7 +213,16 @@ pub(super) async fn execute_group_by_rows(
 
     let having_expr = args
         .and_then(|value| value.get("having"))
-        .map(|value| parse_having(value, model, logical_to_db, &by_fields, enum_order))
+        .map(|value| {
+            parse_having(
+                value,
+                model,
+                logical_to_db,
+                &by_fields,
+                enum_order,
+                state.provider(),
+            )
+        })
         .transpose()?;
 
     let group_orders = args
