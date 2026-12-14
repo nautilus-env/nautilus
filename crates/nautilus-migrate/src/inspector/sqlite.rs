@@ -1,6 +1,6 @@
 use super::{
     SchemaInspector, group_sqlite_foreign_keys, parse_sqlite_check_constraints,
-    parse_sqlite_generated_exprs, sqlite_identifier_byte, sqlite_sql_chars,
+    parse_sqlite_generated_exprs, sqlite_identifier_byte, sqlite_sql_chars, sqlite_sql_tokens,
 };
 use crate::error::{MigrationError, Result};
 use crate::live::{ComputedKind, LiveColumn, LiveIndex, LiveIndexKind, LiveSchema, LiveTable};
@@ -65,7 +65,8 @@ impl SchemaInspector {
             // SQLite records AUTOINCREMENT only in the table's CREATE statement;
             // `PRAGMA table_xinfo` does not report it, so `db pull` would drop
             // the `@default(autoincrement())` the column was created with.
-            let has_autoincrement = create_sql.to_ascii_uppercase().contains("AUTOINCREMENT");
+            let has_autoincrement = sqlite_sql_tokens(&create_sql)
+                .any(|token| token.eq_ignore_ascii_case("AUTOINCREMENT"));
 
             let gen_exprs = parse_sqlite_generated_exprs(&create_sql);
             let (column_check_map, table_check_constraints) =
@@ -232,12 +233,21 @@ impl SchemaInspector {
                 });
             }
 
-            let fk_pragma_sql =
-                format!("PRAGMA foreign_key_list({})", quote_ident(&table_name, '"'));
-            let fk_pragma_rows = sqlx::query(sqlx::AssertSqlSafe(fk_pragma_sql.as_str()))
-                .fetch_all(&pool)
-                .await
-                .map_err(|e| MigrationError::Database(e.to_string()))?;
+            let fk_pragma_rows = sqlx::query(
+                r#"SELECT fk.id, fk.seq, COALESCE(t.name, fk."table") AS "table",
+                          fk."from", COALESCE(p.name, fk."to") AS "to",
+                          fk.on_update, fk.on_delete
+                   FROM pragma_foreign_key_list(?, 'main') AS fk
+                   LEFT JOIN main.sqlite_schema AS t
+                     ON t.type = 'table' AND t.name = fk."table" COLLATE NOCASE
+                   LEFT JOIN pragma_table_xinfo(fk."table", 'main') AS p
+                     ON (fk."to" IS NULL AND p.pk = fk.seq + 1)
+                        OR p.name = fk."to" COLLATE NOCASE
+                   ORDER BY fk.id, fk.seq"#,
+            )
+            .bind(&table_name)
+            .fetch_all(&pool)
+            .await?;
 
             let foreign_keys = group_sqlite_foreign_keys(&table_name, fk_pragma_rows);
 

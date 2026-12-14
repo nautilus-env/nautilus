@@ -5,7 +5,7 @@ use super::sql_text::{
     collapse_whitespace, quoted_sql_prefix_len, strip_casts, unquote_numeric_cast_literals,
 };
 use crate::provider::DatabaseProvider;
-use crate::utils::strip_outer_parens;
+use crate::utils::{lowercase_outside_quotes, strip_outer_parens};
 use nautilus_core::Value;
 
 /// Strip Postgres-generated type casts from a default expression.
@@ -24,11 +24,10 @@ pub(crate) fn normalize_sqlite_default(raw: &str) -> String {
 /// Normalise a default-value expression for comparison so that cosmetic
 /// differences don't cause false-positive [`Change::DefaultChanged`](crate::Change::DefaultChanged).
 ///
-/// Lowercases, trims whitespace, and strips a single balanced layer of outer
-/// parentheses so that enum literal casing (`'DRAFT'` vs `'draft'`) and
-/// SQLite paren differences don't produce false positives.
+/// Ignore SQL keyword case and optional outer parentheses. Literal values
+/// must retain their case, since a change to them affects future inserts.
 pub(crate) fn normalize_default(s: &str) -> String {
-    let lowered = s.trim().to_lowercase();
+    let lowered = lowercase_outside_quotes(s.trim());
     strip_outer_parens(&lowered)
 }
 
@@ -97,6 +96,15 @@ pub(crate) fn normalize_enum_default(s: &str, provider: DatabaseProvider) -> Str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn default_comparison_preserves_literal_case() {
+        assert_eq!(
+            normalize_default(" (LOWER('It''s Blue')) "),
+            "lower('It''s Blue')"
+        );
+        assert_ne!(normalize_default("'Blue'"), normalize_default("'BLUE'"));
+    }
 
     #[test]
     fn mysql_time_default_padding_is_not_a_change() {

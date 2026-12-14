@@ -81,8 +81,8 @@ impl DdlGenerator {
             }
             DatabaseProvider::Sqlite => {
                 statements.push("PRAGMA defer_foreign_keys = ON".to_string());
-                for name in &names {
-                    statements.push(strategy.drop_table_sql(name, false));
+                for name in live_tables_children_first(live) {
+                    statements.push(strategy.drop_table_sql(&name, false));
                 }
             }
         }
@@ -178,7 +178,7 @@ impl DdlGenerator {
     /// method operates on the inspected database state so it also clears tables
     /// that still exist live but have already been removed from the schema file.
     pub fn generate_truncate_live_tables(&self, live: &crate::live::LiveSchema) -> Vec<String> {
-        let table_names = live_table_names_for_truncate(live);
+        let table_names = live_tables_children_first(live);
         let mut statements: Vec<String> = Vec::new();
 
         match self.provider {
@@ -216,7 +216,7 @@ impl DdlGenerator {
     }
 }
 
-fn live_table_names_for_truncate(live: &crate::live::LiveSchema) -> Vec<TableName> {
+fn live_tables_children_first(live: &crate::live::LiveSchema) -> Vec<TableName> {
     use std::collections::{BTreeSet, HashMap};
 
     let mut remaining: BTreeSet<TableName> = live.tables.keys().cloned().collect();

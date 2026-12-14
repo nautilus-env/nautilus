@@ -66,7 +66,7 @@ pub(super) fn infer_default_attr(
         );
     }
 
-    if t.contains("nextval") || t.contains("autoincrement") {
+    if t == "autoincrement" || (t.starts_with("nextval(") && t.ends_with(')')) {
         if can_infer_autoincrement(col_type) {
             return Some("@default(autoincrement())".to_string());
         }
@@ -111,15 +111,24 @@ pub(super) fn infer_default_attr(
         ));
     }
 
-    if t == "now()" || t.starts_with("current_timestamp") || is_sqlite_now(raw) {
+    if t == "now()"
+        || t == "current_timestamp"
+        || t.strip_prefix("current_timestamp(")
+            .and_then(|rest| rest.strip_suffix(')'))
+            .is_some_and(|precision| precision.bytes().all(|b| b.is_ascii_digit()))
+        || is_sqlite_now(raw)
+    {
         return Some("@default(now())".to_string());
     }
 
-    if t.contains("uuidv7") {
+    if t == "uuidv7()" {
         return Some("@default(uuidv7())".to_string());
     }
 
-    if t.contains("uuid") || t.contains("newid") {
+    if matches!(
+        t.as_str(),
+        "uuid()" | "gen_random_uuid()" | "uuid_generate_v4()" | "newid()"
+    ) {
         return Some("@default(uuid())".to_string());
     }
 
@@ -397,6 +406,22 @@ mod tests {
             infer_default_attr("'hello'", "text", &no_enums),
             Some("@default(\"hello\")".into())
         );
+        for value in ["nextval", "AUTOINCREMENT", "nextval(''seq'')"] {
+            assert_eq!(
+                infer_default_attr(&format!("'{value}'"), "text", &no_enums),
+                Some(format!("@default(\"{}\")", value.replace("''", "'")))
+            );
+        }
+        for expr in [
+            "my_uuid()",
+            "current_timestamp + 1",
+            "lower('autoincrement')",
+        ] {
+            assert_eq!(
+                infer_default_attr(expr, "text", &no_enums),
+                Some(database_generated_default(expr))
+            );
+        }
     }
 
     #[test]
