@@ -69,7 +69,7 @@ model Post {{
 model Tag {{
   id     Int    @id
   label  String
-  secret String @omit
+  secret String @omit @map("A")
   posts  Post[]
 
   @@map("om_tags")
@@ -246,6 +246,29 @@ async fn a_query_brings_omit_fields_back_or_leaves_others_out(state: &EngineStat
 }
 
 async fn includes_leave_out_omit_fields_at_every_depth(state: &EngineState) {
+    for (take, expected) in [(None, vec![2, 1]), (Some(1), vec![2]), (Some(-1), vec![1])] {
+        let mut tags = json!({"orderBy": [{"secret": "desc"}]});
+        if let Some(take) = take {
+            tags["take"] = json!(take);
+        }
+        let posts = find_many(
+            state,
+            "Post",
+            json!({
+                "where": {"id": 10}, "include": {"tags": tags}
+            }),
+        )
+        .await;
+        let rows = posts[0]["tags_json"].as_array().unwrap();
+        assert_eq!(
+            rows.iter()
+                .map(|row| row["id"].as_i64().unwrap())
+                .collect::<Vec<_>>(),
+            expected
+        );
+        assert_eq!(keys(&rows[0]), ["id", "label"]);
+    }
+
     let users = find_many(
         state,
         "User",
@@ -349,6 +372,21 @@ async fn includes_leave_out_omit_fields_at_every_depth(state: &EngineState) {
 /// SQLite and MySQL deduplicate in the engine, which needs the column in the
 /// rows even when the result leaves it out.
 async fn distinct_on_an_omit_field(state: &EngineState) {
+    let rows = find_many(
+        state,
+        "Post",
+        json!({
+            "distinct": ["authorId"],
+            "orderBy": [{"id": "asc"}, {"author_id": "desc"}],
+            "select": {"id": true},
+        }),
+    )
+    .await;
+    assert_eq!(
+        rows,
+        [json!({"om_posts__id": 20}), json!({"om_posts__id": 10})]
+    );
+
     let posts = find_many(
         state,
         "Post",
@@ -545,7 +583,7 @@ async fn writes_return_rows_without_omit_fields(state: &EngineState) {
     .await;
     assert_eq!(
         keys(&deleted["data"][0]),
-        ["om_tags__id", "om_tags__label", "om_tags__secret"]
+        ["om_tags__A", "om_tags__id", "om_tags__label"]
     );
     let deleted = call(state, QUERY_DELETE, "Tag", json!({ "filter": { "id": 3 } })).await;
     assert_eq!(keys(&deleted["data"][0]), ["om_tags__id", "om_tags__label"]);

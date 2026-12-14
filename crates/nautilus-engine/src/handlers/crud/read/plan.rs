@@ -104,7 +104,7 @@ pub(super) fn build_find_many_plan(
     }
     let QueryArgs {
         filter,
-        order_by,
+        mut order_by,
         take,
         skip,
         include,
@@ -193,6 +193,15 @@ pub(super) fn build_find_many_plan(
     }
 
     if !distinct.is_empty() {
+        let distinct_columns: std::collections::HashSet<_> = distinct
+            .iter()
+            .map(|field| logical_to_db.get(field).unwrap_or(field).as_str())
+            .collect();
+        order_by.sort_by_key(|order| {
+            let name = order.column.name();
+            order.counted_relation().is_some()
+                || !distinct_columns.contains(logical_to_db.get(name).map_or(name, String::as_str))
+        });
         let existing_order_cols: std::collections::HashSet<&str> = order_by
             .iter()
             .filter(|order| order.counted_relation().is_none())
@@ -236,7 +245,12 @@ pub(super) fn build_find_many_plan(
         }
         match resolve_order_target(state, model, logical_to_db, order.column.name())? {
             ResolvedOrderTarget::Column(db_col) => {
-                builder = builder.order_by(ColumnRef::new(db_col), dir);
+                let column = if join.is_some() {
+                    ColumnRef::qualified(&model.db_name, db_col)
+                } else {
+                    ColumnRef::new(db_col)
+                };
+                builder = builder.order_by(column, dir);
             }
             ResolvedOrderTarget::Expr(expr) => {
                 builder = builder.order_by_expr(expr, dir);
