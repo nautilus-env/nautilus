@@ -1,5 +1,29 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- `db drop` and both forms of `db reset` preserve `@@external` and `@@ignore`
+  tables. They stop before modifying data if an unmanaged table has a
+  foreign key into the tables being cleared. This check also covers incoming
+  references visible in other PostgreSQL schemas and MySQL databases.
+- The PostgreSQL diff recognizes explicit references to the current schema
+  in single-schema mode. SQLite resolves implicit and mixed-case foreign key
+  targets on `db pull` and drops children before parents on reset.
+- Changes to the case of string defaults now reach the database. Introspection
+  preserves literal defaults that contain names such as `nextval` or
+  `AUTOINCREMENT`.
+- Reads resolve mapped fields consistently for `select` and `omit`. A column
+  alias can no longer expose a different field marked `@omit`. Empty explicit
+  projections, malformed include paths and invalid cursors return errors.
+  Dotted includes accept up to 64 relations and retain nested paths with `*`.
+- Ordering handles mixed `distinct` keys and tie-breakers, and columns named
+  `A` or `B` in many-to-many relations. Decimal comparisons in `having` retain
+  precision on PostgreSQL and MySQL and use integer bounds when possible on
+  SQLite. Extreme decimal exponents and out-of-range Rust `take` values
+  return validation errors.
+
 ## Version 2.1.0
 
 ### Added
