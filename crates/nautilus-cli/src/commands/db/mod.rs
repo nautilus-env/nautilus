@@ -99,7 +99,7 @@ pub enum DbCommand {
         #[arg(long, value_enum, default_value_t = PullNameCaseArg::Auto)]
         field_case: PullNameCaseArg,
     },
-    /// Drop all tables and clear migration history without recreating them
+    /// Drop tables except @@external and @@ignore models and clear migration history
     Drop {
         /// Path to the schema file (auto-detect the .nautilus schema root if not specified)
         #[arg(short, long)]
@@ -117,7 +117,7 @@ pub enum DbCommand {
         #[arg(long)]
         allow_remote: bool,
     },
-    /// Drop all tables then re-push the schema from scratch
+    /// Drop tables except @@external and @@ignore models, then re-push the schema
     Reset {
         /// Path to the schema file (auto-detect the .nautilus schema root if not specified)
         #[arg(short, long)]
@@ -135,7 +135,7 @@ pub enum DbCommand {
         #[arg(long)]
         allow_remote: bool,
 
-        /// Delete all rows but keep the table structure (TRUNCATE instead of DROP + recreate)
+        /// Clear the same tables while keeping their structure
         #[arg(long)]
         only_data: bool,
     },

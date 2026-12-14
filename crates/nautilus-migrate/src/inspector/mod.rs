@@ -137,11 +137,55 @@ impl SchemaInspector {
     /// Connect to the database and return the current [`LiveSchema`].
     pub async fn inspect(&self) -> Result<LiveSchema> {
         match self.provider {
-            DatabaseProvider::Postgres => self.inspect_postgres().await,
+            DatabaseProvider::Postgres => self.inspect_postgres(None).await,
             DatabaseProvider::Sqlite => self.inspect_sqlite().await,
-            DatabaseProvider::Mysql => self.inspect_mysql().await,
+            DatabaseProvider::Mysql => self.inspect_mysql(None).await,
         }
     }
+
+    /// Tables for `db reset` and `db drop`, including obsolete tables but
+    /// excluding explicit `@@external` and `@@ignore` models. Check inbound
+    /// references before CASCADE or disabled FK checks can affect other tables.
+    pub async fn inspect_for_reset(&self, target: &SchemaIr) -> Result<LiveSchema> {
+        match self.provider {
+            DatabaseProvider::Postgres => self.inspect_postgres(Some(target)).await,
+            DatabaseProvider::Mysql => self.inspect_mysql(Some(target)).await,
+            DatabaseProvider::Sqlite => {
+                let mut live = self.inspect_sqlite().await?;
+                self.exclude_unmanaged_tables(&mut live, target)?;
+                Ok(live)
+            }
+        }
+    }
+
+    fn exclude_unmanaged_tables(&self, live: &mut LiveSchema, target: &SchemaIr) -> Result<()> {
+        let mut protected = Vec::new();
+        for model in target
+            .models
+            .values()
+            .filter(|m| m.is_external || m.is_ignored)
+        {
+            let key = live.table_key(self.provider, model);
+            if let Some(table) = live.tables.remove(&key) {
+                protected.push(table);
+            }
+        }
+        for table in protected {
+            for fk in &table.foreign_keys {
+                check_inbound_reference(live, &table.name, &fk.referenced_table)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+fn check_inbound_reference(live: &LiveSchema, child: &TableName, parent: &TableName) -> Result<()> {
+    if live.tables.contains_key(parent) {
+        return Err(crate::error::MigrationError::InvalidState(format!(
+            "Cannot clear '{parent}' because unmanaged table '{child}' references it"
+        )));
+    }
+    Ok(())
 }
 
 /// Parse generation expressions from a SQLite CREATE TABLE statement.

@@ -5,12 +5,12 @@ use std::collections::HashMap;
 use nautilus_core::TableName;
 pub use nautilus_schema::ComputedKind;
 use nautilus_schema::ir::{
-    BasicIndexType, IndexColumnOrder, IndexKind, PgvectorIndex, PolicyIr, RowLevelSecurity,
+    BasicIndexType, IndexColumnOrder, IndexKind, ModelIr, PgvectorIndex, PolicyIr, RowLevelSecurity,
 };
 
 /// The physical table a model owns, qualified by `@@schema("...")` when the
 /// model declares one.
-pub fn model_table(model: &nautilus_schema::ir::ModelIr) -> TableName {
+pub fn model_table(model: &ModelIr) -> TableName {
     TableName::with_schema(model.schema.clone(), model.db_name.clone())
 }
 
@@ -20,6 +20,9 @@ pub struct LiveSchema {
     /// Keyed on the *DB* table name (as returned by the database), qualified by
     /// its schema when the datasource spans several.
     pub tables: HashMap<TableName, LiveTable>,
+    /// PostgreSQL's `current_schema()` when inspection leaves its tables
+    /// unqualified. An external model may explicitly name that same schema.
+    pub unqualified_schema: Option<String>,
     /// SQLite created its internal `sqlite_sequence` table for AUTOINCREMENT.
     pub has_sqlite_sequence: bool,
     /// Read-only relations (SQL views) present in the live database.
@@ -137,6 +140,30 @@ pub(crate) struct MysqlTableKeyLimits {
 }
 
 impl LiveSchema {
+    /// The catalog key of a model, including an external table in the
+    /// connection's current schema. A different schema stays qualified.
+    pub(crate) fn table_key(
+        &self,
+        provider: crate::DatabaseProvider,
+        model: &ModelIr,
+    ) -> TableName {
+        let mut table = model_table(model);
+        if table.schema == self.unqualified_schema {
+            table.schema = None;
+        }
+        if provider == crate::DatabaseProvider::Sqlite
+            && (model.is_external || model.is_ignored)
+            && !self.tables.contains_key(&table)
+            && let Some(key) = self
+                .tables
+                .keys()
+                .find(|key| key.name.eq_ignore_ascii_case(&table.name))
+        {
+            return key.clone();
+        }
+        table
+    }
+
     pub(crate) fn unique_constraint_name(&self, table: &TableName, index: &str) -> Option<&str> {
         self.unique_constraint_names
             .get(table)?

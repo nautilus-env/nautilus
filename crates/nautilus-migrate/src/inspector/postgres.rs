@@ -233,7 +233,10 @@ const EXTENSIONS_SQL: &str = "SELECT e.extname, e.extversion, n.nspname AS extsc
      WHERE e.extname <> 'plpgsql'";
 
 impl SchemaInspector {
-    pub(super) async fn inspect_postgres(&self) -> Result<LiveSchema> {
+    pub(super) async fn inspect_postgres(
+        &self,
+        reset: Option<&nautilus_schema::ir::SchemaIr>,
+    ) -> Result<LiveSchema> {
         let pool = PgPool::connect_with(postgres_connect_options(&self.url)?)
             .await
             .map_err(|e| MigrationError::Database(format!("PostgreSQL connection failed: {e}")))?;
@@ -246,6 +249,7 @@ impl SchemaInspector {
         // moving every table.
         let current_schema = fetch_current_schema(&pool).await?;
         let scanned: Vec<(String, Option<String>)> = if self.schemas.is_empty() {
+            live.unqualified_schema = Some(current_schema.clone());
             vec![(current_schema.clone(), None)]
         } else {
             self.schemas
@@ -387,6 +391,31 @@ impl SchemaInspector {
             .await?;
         }
 
+        if let Some(target) = reset {
+            self.exclude_unmanaged_tables(&mut live, target)?;
+            let namespaces: Vec<_> = scanned.iter().map(|(name, _)| name.as_str()).collect();
+            let inbound = sqlx::query_as::<_, (String, String, String, String)>(
+                "SELECT cn.nspname, c.relname, pn.nspname, p.relname \
+                 FROM pg_constraint fk \
+                 JOIN pg_class c ON c.oid = fk.conrelid \
+                 JOIN pg_namespace cn ON cn.oid = c.relnamespace \
+                 JOIN pg_class p ON p.oid = fk.confrelid \
+                 JOIN pg_namespace pn ON pn.oid = p.relnamespace \
+                 WHERE fk.contype = 'f' AND pn.nspname = ANY($1::text[]) \
+                   AND NOT (cn.nspname = ANY($1::text[]))",
+            )
+            .bind(&namespaces)
+            .fetch_all(&pool)
+            .await?;
+            for (child_schema, child, parent_schema, parent) in inbound {
+                let qualifier = (!self.schemas.is_empty()).then_some(parent_schema);
+                super::check_inbound_reference(
+                    &live,
+                    &TableName::qualified(child_schema, child),
+                    &TableName::with_schema(qualifier, parent),
+                )?;
+            }
+        }
         Ok(live)
     }
 }

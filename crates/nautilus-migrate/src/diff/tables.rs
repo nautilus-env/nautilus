@@ -28,7 +28,7 @@ impl DiffAccumulator {
 
     /// Emit a [`Change::DroppedTable`] for every live table with no target model.
     pub(super) fn diff_dropped_tables(&mut self, live: &LiveSchema, target: &SchemaIr) {
-        let target_by_db = target_models_by_db_name(target);
+        let target_by_db = target_models_by_db_name(live, target, self.provider);
         for live_table_name in live.tables.keys() {
             if !target_by_db.contains_key(live_table_name) {
                 self.changes.push(Change::DroppedTable {
@@ -40,7 +40,7 @@ impl DiffAccumulator {
 
     /// Diff every table present in both the live database and the target schema.
     pub(super) fn diff_existing_tables(&mut self, live: &LiveSchema, target: &SchemaIr) {
-        let target_by_db = target_models_by_db_name(target);
+        let target_by_db = target_models_by_db_name(live, target, self.provider);
 
         for (table_name, live_table) in &live.tables {
             let Some(model) = target_by_db.get(table_name) else {
@@ -78,7 +78,7 @@ impl DiffAccumulator {
                 &unmanaged_columns,
             );
             self.diff_primary_key(table_name, live_table, model);
-            self.diff_foreign_keys(table_name, live_table, model, target, &unmanaged_columns);
+            self.diff_foreign_keys(table_name, live, model, target, &unmanaged_columns);
             self.diff_indexes(table_name, live_table, model, target, &unmanaged_columns);
             self.diff_row_level_security(table_name, live, model);
         }
@@ -217,10 +217,14 @@ fn mentions_any_column(expr: &str, columns: &std::collections::HashSet<&str>) ->
 }
 
 /// Index the target models by their DB table name.
-fn target_models_by_db_name(target: &SchemaIr) -> std::collections::HashMap<TableName, &ModelIr> {
+fn target_models_by_db_name<'a>(
+    live: &LiveSchema,
+    target: &'a SchemaIr,
+    provider: DatabaseProvider,
+) -> std::collections::HashMap<TableName, &'a ModelIr> {
     target
         .models
         .values()
-        .map(|m| (crate::live::model_table(m), m))
+        .map(|m| (live.table_key(provider, m), m))
         .collect()
 }

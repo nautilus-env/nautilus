@@ -16,7 +16,10 @@ use nautilus_core::TableName;
 use nautilus_schema::ir::{BasicIndexType, IndexColumnOrder, SortOrder};
 
 impl SchemaInspector {
-    pub(super) async fn inspect_mysql(&self) -> Result<LiveSchema> {
+    pub(super) async fn inspect_mysql(
+        &self,
+        reset: Option<&nautilus_schema::ir::SchemaIr>,
+    ) -> Result<LiveSchema> {
         use sqlx::Row as _;
 
         let pool = sqlx::MySqlPool::connect(&self.url)
@@ -325,6 +328,24 @@ impl SchemaInspector {
             );
         }
 
+        if let Some(target) = reset {
+            self.exclude_unmanaged_tables(&mut live, target)?;
+            let inbound = sqlx::query_as::<_, (String, String, String)>(
+                "SELECT DISTINCT CAST(table_schema AS CHAR), CAST(table_name AS CHAR), \
+                    CAST(referenced_table_name AS CHAR) \
+                 FROM information_schema.key_column_usage \
+                 WHERE referenced_table_schema = DATABASE() AND table_schema <> DATABASE()",
+            )
+            .fetch_all(&pool)
+            .await?;
+            for (schema, child, parent) in inbound {
+                super::check_inbound_reference(
+                    &live,
+                    &TableName::qualified(schema, child),
+                    &TableName::new(parent),
+                )?;
+            }
+        }
         Ok(live)
     }
 }

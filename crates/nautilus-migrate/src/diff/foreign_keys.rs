@@ -6,7 +6,7 @@ use nautilus_schema::ir::{ModelIr, ResolvedFieldType, SchemaIr};
 use super::DiffAccumulator;
 use crate::change::Change;
 use crate::ddl::DatabaseProvider;
-use crate::live::LiveTable;
+use crate::live::LiveSchema;
 use nautilus_core::TableName;
 
 impl DiffAccumulator {
@@ -17,17 +17,18 @@ impl DiffAccumulator {
     pub(super) fn diff_foreign_keys(
         &mut self,
         table_name: &TableName,
-        live_table: &LiveTable,
+        live: &LiveSchema,
         model: &ModelIr,
         target: &SchemaIr,
         unmanaged_columns: &std::collections::HashSet<&str>,
     ) {
-        let target_fks = collect_target_foreign_keys(model, target);
+        let live_table = &live.tables[table_name];
+        let target_fks = collect_target_foreign_keys(model, target, live, self.provider);
 
         for tfk in target_fks.iter().filter(|fk| !fk.ignored) {
             let live_match = live_table.foreign_keys.iter().find(|lk| {
                 lk.columns == tfk.columns
-                    && lk.referenced_table == tfk.referenced_table
+                    && lk.referenced_table == tfk.referenced_key
                     && lk.referenced_columns == tfk.referenced_columns
             });
 
@@ -66,7 +67,7 @@ impl DiffAccumulator {
             }
             let still_in_target = target_fks.iter().any(|tf| {
                 tf.columns == live_fk.columns
-                    && tf.referenced_table == live_fk.referenced_table
+                    && tf.referenced_key == live_fk.referenced_table
                     && tf.referenced_columns == live_fk.referenced_columns
             });
             if !still_in_target {
@@ -80,7 +81,12 @@ impl DiffAccumulator {
 }
 
 /// Collect the foreign keys implied by the relation fields of `model`.
-fn collect_target_foreign_keys(model: &ModelIr, target: &SchemaIr) -> Vec<TargetFkDescriptor> {
+fn collect_target_foreign_keys(
+    model: &ModelIr,
+    target: &SchemaIr,
+    live: &LiveSchema,
+    provider: DatabaseProvider,
+) -> Vec<TargetFkDescriptor> {
     model
         .fields
         .iter()
@@ -110,6 +116,7 @@ fn collect_target_foreign_keys(model: &ModelIr, target: &SchemaIr) -> Vec<Target
             Some(TargetFkDescriptor {
                 columns: fk_cols,
                 referenced_table: crate::live::model_table(target_model),
+                referenced_key: live.table_key(provider, target_model),
                 referenced_columns: ref_cols,
                 on_delete: rel.on_delete.as_ref().map(fk_action_to_str),
                 on_update: rel.on_update.as_ref().map(fk_action_to_str),
@@ -123,6 +130,7 @@ fn collect_target_foreign_keys(model: &ModelIr, target: &SchemaIr) -> Vec<Target
 struct TargetFkDescriptor {
     columns: Vec<String>,
     referenced_table: TableName,
+    referenced_key: TableName,
     referenced_columns: Vec<String>,
     on_delete: Option<String>,
     on_update: Option<String>,

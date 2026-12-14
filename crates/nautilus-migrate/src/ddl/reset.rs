@@ -121,7 +121,8 @@ impl DdlGenerator {
 
     /// Clear managed tables in reverse foreign-key dependency order.
     ///
-    /// PostgreSQL uses TRUNCATE with RESTART IDENTITY CASCADE; MySQL wraps
+    /// PostgreSQL truncates the named tables together with RESTART IDENTITY, so
+    /// cycles work without cascading into other tables. MySQL wraps
     /// TRUNCATEs in disabled foreign-key checks. SQLite uses DELETE and clears
     /// the corresponding sqlite_sequence entries to reset generated keys.
     pub fn generate_truncate_tables(&self, schema: &SchemaIr) -> Result<Vec<String>> {
@@ -135,12 +136,7 @@ impl DdlGenerator {
 
         match self.provider {
             DatabaseProvider::Postgres => {
-                for model in &sorted {
-                    statements.push(format!(
-                        "TRUNCATE TABLE {} RESTART IDENTITY CASCADE",
-                        self.quote_table(&model_table(model))
-                    ));
-                }
+                statements.extend(self.pg_truncate(sorted.iter().map(|model| model_table(model))));
             }
             DatabaseProvider::Mysql => {
                 statements.push("SET FOREIGN_KEY_CHECKS=0".to_string());
@@ -183,12 +179,7 @@ impl DdlGenerator {
 
         match self.provider {
             DatabaseProvider::Postgres => {
-                for table_name in &table_names {
-                    statements.push(format!(
-                        "TRUNCATE TABLE {} RESTART IDENTITY CASCADE",
-                        self.quote_table(table_name)
-                    ));
-                }
+                statements.extend(self.pg_truncate(table_names.into_iter()));
             }
             DatabaseProvider::Mysql => {
                 if !table_names.is_empty() {
@@ -213,6 +204,13 @@ impl DdlGenerator {
         }
 
         statements
+    }
+
+    fn pg_truncate(&self, tables: impl Iterator<Item = TableName>) -> Option<String> {
+        let names = tables
+            .map(|name| self.quote_table(&name))
+            .collect::<Vec<_>>();
+        (!names.is_empty()).then(|| format!("TRUNCATE TABLE {} RESTART IDENTITY", names.join(", ")))
     }
 }
 

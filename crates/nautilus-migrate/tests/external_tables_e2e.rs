@@ -85,7 +85,6 @@ async fn postgres_foreign_keys_into_another_schema_keep_it()
                 .await?;
         }
         drop(conn);
-        pool.close().await;
 
         let live = SchemaInspector::new(DatabaseProvider::Postgres, &url)
             .inspect()
@@ -105,6 +104,54 @@ async fn postgres_foreign_keys_into_another_schema_keep_it()
 
         let drift = SchemaDiff::compute(&live, &target, DatabaseProvider::Postgres);
         assert!(drift.is_empty(), "push left a diff: {drift:?}");
+
+        let local = common::parse(&format!(
+            r#"
+datasource db {{
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}}
+model Profile {{
+  id Uuid @id
+  @@map("profiles")
+  @@external
+}}
+model Account {{
+  id Int @id
+  @@map("users")
+  @@schema("{namespace}")
+  @@external
+}}
+model Entry {{
+  id Int @id
+  account Account @relation(fields: [id], references: [id])
+  @@map("entries")
+}}
+"#
+        ))?;
+        sqlx::query("CREATE TABLE entries (id integer PRIMARY KEY REFERENCES users(id))")
+            .execute(&pool)
+            .await?;
+        pool.close().await;
+        let local_live = SchemaInspector::new(DatabaseProvider::Postgres, &url)
+            .inspect()
+            .await?;
+        let drift = SchemaDiff::compute(&local_live, &local, DatabaseProvider::Postgres);
+        assert!(
+            drift.is_empty(),
+            "qualified reference to local table: {drift:?}"
+        );
+        let inspector = SchemaInspector::new(DatabaseProvider::Postgres, &url);
+        let reset = inspector.inspect_for_reset(&local).await?;
+        assert_eq!(reset.tables.len(), 1);
+        assert!(reset.tables.contains_key(&TableName::new("entries")));
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            r#"CREATE TABLE "{outer}".audit (entry INT REFERENCES "{namespace}".entries(id))"#
+        )))
+        .execute(&admin)
+        .await?;
+        let error = inspector.inspect_for_reset(&local).await.unwrap_err();
+        assert!(error.to_string().contains("audit"), "{error}");
 
         let pulled_source = nautilus_migrate::serialize_live_schema(
             &live,
