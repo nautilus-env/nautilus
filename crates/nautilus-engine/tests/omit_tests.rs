@@ -193,6 +193,18 @@ async fn reads_leave_out_omit_fields(state: &EngineState) {
 }
 
 async fn a_query_brings_omit_fields_back_or_leaves_others_out(state: &EngineState) {
+    let rows = find_many(
+        state,
+        "User",
+        json!({
+            "select": {"api_token": true}, "where": {"id": 1}
+        }),
+    )
+    .await;
+    assert_eq!(
+        rows,
+        [json!({"om_users__id": 1, "om_users__api_token": "tok-1"})]
+    );
     let cases = [
         (
             json!({ "password": false }),
@@ -624,6 +636,19 @@ async fn writes_return_rows_without_omit_fields(state: &EngineState) {
 
 async fn invalid_omit_is_rejected(state: &EngineState) {
     let reads = [
+        (json!({ "select": { "name": false } }), "select must enable"),
+        (json!({ "select": {} }), "select must enable"),
+        (
+            json!({ "omit": { "api_token": false, "token": true } }),
+            "conflicting values",
+        ),
+        (json!({ "include": ["posts.absent"] }), "unknown relation"),
+        (json!({ "include": ["posts", true] }), "relation paths"),
+        (json!({ "include": ["posts."] }), "empty relation name"),
+        (
+            json!({ "include": [format!("{}posts", "posts.author.".repeat(32))] }),
+            "exceeds 64 relations",
+        ),
         (json!({ "omit": { "id": true } }), "cannot leave out 'id'"),
         (
             json!({ "omit": { "posts": true } }),
@@ -794,6 +819,70 @@ async fn run(state: &EngineState) {
     a_batch_honours_each_operations_omit(state).await;
     writes_return_rows_without_omit_fields(state).await;
     invalid_omit_is_rejected(state).await;
+}
+
+#[tokio::test]
+async fn omit_uses_logical_names_when_another_field_has_the_same_column_name() {
+    let source = r#"
+datasource db { provider = "sqlite" url = "sqlite::memory:" }
+model Person {
+  id Int @id
+  contact String @map("email")
+  secret String @map("contact") @omit
+  notes Note[]
+}
+model Note {
+  id Int @id
+  personId Int
+  person Person @relation(fields: [personId], references: [id])
+}
+"#;
+    let (state, _dir) = sqlite_state("omit-overlapping-names", source).await;
+    let created = call(
+        &state,
+        QUERY_CREATE,
+        "Person",
+        json!({
+            "data": {"id": 1, "contact": "visible", "secret": "hidden"},
+            "omit": {"contact": false}
+        }),
+    )
+    .await;
+    let expected = json!({"Person__id": 1, "Person__email": "visible"});
+    assert_eq!(created["data"][0], expected);
+    for args in [
+        json!({"omit": {"contact": false}}),
+        json!({"select": {"email": true}}),
+    ] {
+        assert_eq!(
+            find_many(&state, "Person", args).await,
+            std::slice::from_ref(&expected)
+        );
+    }
+    call(
+        &state,
+        QUERY_CREATE,
+        "Note",
+        json!({"data": {"id": 1, "personId": 1}}),
+    )
+    .await;
+    let notes = find_many(
+        &state,
+        "Note",
+        json!({
+            "include": {"person": {"omit": {"contact": false}}}
+        }),
+    )
+    .await;
+    assert_eq!(
+        notes[0]["person_json"],
+        json!({"id": 1, "contact": "visible"})
+    );
+    let rows = find_many(&state, "Person", json!({"include": ["notes.person", "*"]})).await;
+    assert_eq!(
+        rows[0]["notes_json"][0]["person_json"]["contact"],
+        "visible"
+    );
 }
 
 #[tokio::test]

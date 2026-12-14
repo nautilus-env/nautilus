@@ -22,6 +22,8 @@ pub(crate) type FieldTypeMap = HashMap<String, FilterFieldType>;
 #[derive(Debug, Clone)]
 pub(crate) struct FilterFieldType {
     pub(crate) field_type: ResolvedFieldType,
+    /// Only set on a physical-name entry that is not itself a logical name.
+    pub(crate) alias_for: Option<String>,
     pub(crate) is_array: bool,
     /// A list kept as a JSON array (`@store(json)`, on SQLite and MySQL)
     /// rather than a native PostgreSQL array: its filter operands are

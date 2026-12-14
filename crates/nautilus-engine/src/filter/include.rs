@@ -23,6 +23,19 @@ pub(super) struct Selection {
     pub(super) counts: RelationCounts,
 }
 
+/// Resolve a column alias once. Repeating the lookup on each projected
+/// column could let `omit: false` expose a different field with the same name.
+pub(super) fn projection_name<'a>(field: &'a str, field_types: &'a FieldTypeMap) -> &'a str {
+    field_types
+        .get(field)
+        .and_then(|entry| entry.alias_for.as_deref())
+        .unwrap_or(field)
+}
+
+pub(super) fn empty_selection() -> ProtocolError {
+    ProtocolError::InvalidParams("select must enable at least one field".to_string())
+}
+
 pub(super) fn parse_select(
     select_value: &JsonValue,
     field_types: &FieldTypeMap,
@@ -51,7 +64,7 @@ pub(super) fn parse_select(
                         field
                     )));
                 }
-                fields.insert(field.clone());
+                fields.insert(projection_name(field, field_types).to_owned());
             }
             JsonValue::Bool(false) => {}
             _ => {
@@ -61,6 +74,9 @@ pub(super) fn parse_select(
                 )));
             }
         }
+    }
+    if fields.is_empty() {
+        return Err(empty_selection());
     }
     Ok(Selection { fields, counts })
 }
@@ -97,7 +113,15 @@ pub(crate) fn parse_omit(
                 },
             ));
         }
-        omit.insert(field.clone(), *flag);
+        let name = projection_name(field, field_types);
+        if omit
+            .insert(name.to_owned(), *flag)
+            .is_some_and(|old| old != *flag)
+        {
+            return Err(ProtocolError::InvalidParams(format!(
+                "{path} gives conflicting values for '{name}'"
+            )));
+        }
     }
     Ok(omit)
 }
@@ -123,14 +147,32 @@ fn ensure_known_relation(
     )))
 }
 
-fn insert_path(map: &mut HashMap<String, IncludeNode>, segments: &[&str]) {
-    if segments.is_empty() {
-        return;
+fn insert_path(
+    map: &mut HashMap<String, IncludeNode>,
+    path: &str,
+    relations: &RelationMap,
+    schema_context: SchemaContext<'_>,
+) -> Result<(), ProtocolError> {
+    let (field, rest) = path
+        .split_once('.')
+        .map_or((path, None), |(field, rest)| (field, Some(rest)));
+    if field.is_empty() {
+        return Err(ProtocolError::InvalidParams(
+            "include path has an empty relation name".into(),
+        ));
     }
+    ensure_known_relation(field, relations, schema_context)?;
     let entry = map
-        .entry(segments[0].to_string())
+        .entry(field.to_string())
         .or_insert_with(IncludeNode::plain);
-    insert_path(&mut entry.nested, &segments[1..]);
+    if let Some(rest) = rest {
+        let child = nested_include_context(field, relations, schema_context)?;
+        let child_relations = child
+            .as_ref()
+            .map_or(relations, |ctx| ctx.relations.as_ref());
+        insert_path(&mut entry.nested, rest, child_relations, schema_context)?;
+    }
+    Ok(())
 }
 
 /// The `where` of an include or a relation count, qualified with the child
@@ -274,26 +316,26 @@ pub(super) fn parse_include(
     schema_context: SchemaContext<'_>,
 ) -> Result<Includes, ProtocolError> {
     if let Some(arr) = include_value.as_array() {
-        if arr.iter().any(|v| v.as_str() == Some("*")) {
-            return Ok(Includes {
-                relations: relations
-                    .keys()
-                    // Each relation once, under its snake_case key: the map also holds
-                    // the schema's spelling of every name that is not snake_case.
-                    .filter(|k| crate::metadata::to_snake_case(k) == **k)
-                    .map(|k| (k.clone(), IncludeNode::plain()))
-                    .collect(),
-                counts: RelationCounts::None,
-            });
-        }
-
         let mut map = HashMap::new();
         for v in arr {
-            if let Some(s) = v.as_str() {
-                let segments: Vec<&str> = s.split('.').collect();
-                ensure_known_relation(segments[0], relations, schema_context)?;
-                insert_path(&mut map, &segments);
+            let path = v.as_str().ok_or_else(|| {
+                ProtocolError::InvalidParams("include array entries must be relation paths".into())
+            })?;
+            if path == "*" {
+                for key in relations
+                    .keys()
+                    .filter(|k| crate::metadata::to_snake_case(k) == **k)
+                {
+                    map.entry(key.clone()).or_insert_with(IncludeNode::plain);
+                }
+                continue;
             }
+            if path.split('.').count() > 64 {
+                return Err(ProtocolError::InvalidParams(
+                    "include path exceeds 64 relations".into(),
+                ));
+            }
+            insert_path(&mut map, path, relations, schema_context)?;
         }
         return Ok(Includes {
             relations: map,

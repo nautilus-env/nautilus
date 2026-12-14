@@ -112,6 +112,7 @@ impl QueryArgs {
                     name.clone(),
                     FilterFieldType {
                         field_type: field_type.clone(),
+                        alias_for: None,
                         is_array: false,
                         stored_as_json: false,
                     },

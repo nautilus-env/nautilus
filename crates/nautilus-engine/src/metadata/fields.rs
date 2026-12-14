@@ -59,10 +59,9 @@ impl ScalarFieldMetadata {
     }
 
     /// Whether a result asked for with `omit` leaves the field out: the
-    /// query's choice, by field or column name, or else the schema's `@omit`.
+    /// query's choice, resolved to a logical name, or else the schema's `@omit`.
     pub(crate) fn is_left_out(&self, omit: &OmitMap) -> bool {
         omit.get(&self.logical_name)
-            .or_else(|| omit.get(&self.db_name))
             .copied()
             .unwrap_or(self.omitted)
     }
@@ -71,7 +70,6 @@ impl ScalarFieldMetadata {
 #[derive(Debug, Clone)]
 pub(crate) struct PrimaryKeyFieldMetadata {
     logical_name: String,
-    db_name: String,
     column: ColumnRef,
 }
 
@@ -89,7 +87,6 @@ impl PrimaryKeyFieldMetadata {
                     .find(|field| field.logical_name() == logical_name)
                     .map(|field| Self {
                         logical_name: field.logical_name.clone(),
-                        db_name: field.db_name.clone(),
                         column: ColumnRef::qualified(&model.db_name, field.db_name()),
                     })
             })
@@ -98,10 +95,6 @@ impl PrimaryKeyFieldMetadata {
 
     pub(crate) fn logical_name(&self) -> &str {
         &self.logical_name
-    }
-
-    pub(crate) fn db_name(&self) -> &str {
-        &self.db_name
     }
 
     /// The key column, qualified by the model's table.
@@ -115,13 +108,17 @@ pub(crate) fn build_field_type_map(model: &ModelIr) -> FieldTypeMap {
     for field in model.scalar_fields() {
         let metadata = FilterFieldType {
             field_type: field.field_type.clone(),
+            alias_for: None,
             is_array: field.is_array,
             stored_as_json: field.is_array && field.storage_strategy == Some(StorageStrategy::Json),
         };
         if field.db_name != field.logical_name {
             fields
                 .entry(field.db_name.clone())
-                .or_insert_with(|| metadata.clone());
+                .or_insert_with(|| FilterFieldType {
+                    alias_for: Some(field.logical_name.clone()),
+                    ..metadata.clone()
+                });
         }
         fields.insert(field.logical_name.clone(), metadata);
     }

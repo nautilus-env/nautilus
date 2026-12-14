@@ -30,6 +30,7 @@ pub(crate) use json_args::{ensure_known_arg_keys, parse_source};
 pub(crate) use ordering::{
     GroupByOrderItem, aggregate_call, parse_group_by_order_by, parse_having, parse_int,
 };
+pub(crate) use typed_args::selected_fields;
 pub(crate) use types::{FieldTypeMap, FilterFieldType};
 pub(crate) use validate::ensure_xml_comparable;
 pub(crate) use where_filter::{balanced_conditions, parse_where_filter, qualify_filter_columns};

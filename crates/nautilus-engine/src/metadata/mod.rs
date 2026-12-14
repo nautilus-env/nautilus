@@ -111,11 +111,11 @@ impl ModelMetadata {
     /// Refuse an `omit` (named `path` in the message) that leaves out a field
     /// of the primary key, which every result carries.
     pub(crate) fn ensure_omittable(&self, omit: &OmitMap, path: &str) -> Result<(), ProtocolError> {
-        let Some(key) = self.primary_key_fields.iter().find(|key| {
-            omit.get(key.logical_name())
-                .or_else(|| omit.get(key.db_name()))
-                .is_some_and(|left_out| *left_out)
-        }) else {
+        let Some(key) = self
+            .primary_key_fields
+            .iter()
+            .find(|key| omit.get(key.logical_name()).copied().unwrap_or(false))
+        else {
             return Ok(());
         };
         Err(ProtocolError::InvalidParams(format!(

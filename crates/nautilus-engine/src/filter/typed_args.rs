@@ -11,6 +11,7 @@ use nautilus_core::{ColumnRef, FindManyArgs, IncludeRelation, OrderBy, RelationC
 use nautilus_protocol::ProtocolError;
 use nautilus_schema::ir::{ResolvedFieldType, ScalarType};
 
+use super::include::{RELATION_COUNT_KEY, empty_selection, projection_name};
 use super::types::{FieldTypeMap, IncludeNode, OmitMap, QueryArgs, VectorNearestQuery};
 use super::validate::{ensure_nearest_supported, ensure_select_include_exclusive};
 
@@ -23,12 +24,30 @@ fn normalize_order_by(order_by: &[OrderBy]) -> Vec<OrderBy> {
         .collect()
 }
 
-fn normalize_select(select: &HashMap<String, bool>) -> HashSet<String> {
-    select
-        .iter()
-        .filter(|(_, enabled)| **enabled)
-        .map(|(field, _)| field.clone())
-        .collect()
+pub(crate) fn selected_fields<'a, T: From<&'a str> + Eq + std::hash::Hash>(
+    select: &'a HashMap<String, bool>,
+    field_types: &'a FieldTypeMap,
+    counts: &RelationCounts,
+) -> Result<HashSet<T>, ProtocolError> {
+    let mut fields = HashSet::with_capacity(select.len());
+    for (field, enabled) in select {
+        if !enabled {
+            continue;
+        }
+        if !field_types.is_empty() && !field_types.contains_key(field) {
+            return Err(ProtocolError::InvalidParams(format!(
+                "select names unknown field '{field}'"
+            )));
+        }
+        fields.insert(T::from(projection_name(field, field_types)));
+    }
+    if !select.is_empty() && fields.is_empty() {
+        if counts.is_none() {
+            return Err(empty_selection());
+        }
+        fields.insert(T::from(RELATION_COUNT_KEY));
+    }
+    Ok(fields)
 }
 
 fn include_relation_to_node(include: &IncludeRelation) -> IncludeNode {
@@ -58,20 +77,19 @@ impl QueryArgs {
         args: &FindManyArgs,
         field_types: &FieldTypeMap,
     ) -> Result<Self, ProtocolError> {
-        let select = normalize_select(&args.select);
+        let select = selected_fields(&args.select, field_types, &args.count)?;
         let include = include_map_to_nodes(&args.include);
 
         ensure_select_include_exclusive(&select, &include, &RelationCounts::None)?;
 
-        let (take, backward) = if let Some(take) = args.take {
-            if take < 0 {
-                (Some(take.unsigned_abs() as i32), true)
-            } else {
-                (Some(take), false)
-            }
-        } else {
-            (None, false)
-        };
+        let backward = args.take.is_some_and(|take| take < 0);
+        let take = args
+            .take
+            .map(|take| {
+                take.checked_abs()
+                    .ok_or_else(|| ProtocolError::InvalidParams("take is out of range".into()))
+            })
+            .transpose()?;
 
         let cursor = args.cursor.clone();
         let distinct = args.distinct.clone();

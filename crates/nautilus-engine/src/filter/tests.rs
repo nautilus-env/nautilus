@@ -779,6 +779,30 @@ fn unknown_top_level_arg_is_rejected() {
 }
 
 #[test]
+fn typed_reads_reject_an_unrepresentable_take_and_invalid_projections() {
+    let (_, field_types, _) = user_query_context(VECTOR_USER_SCHEMA);
+    for args in [
+        FindManyArgs {
+            take: Some(i32::MIN),
+            ..Default::default()
+        },
+        FindManyArgs {
+            select: HashMap::from([("id".into(), false)]),
+            ..Default::default()
+        },
+        FindManyArgs {
+            select: HashMap::from([("missing".into(), true)]),
+            ..Default::default()
+        },
+    ] {
+        assert!(matches!(
+            QueryArgs::from_find_many_args(&args, &field_types),
+            Err(ProtocolError::InvalidParams(_))
+        ));
+    }
+}
+
+#[test]
 fn a_skip_of_zero_is_no_skip() {
     let (relations, field_types, models) = user_query_context(VECTOR_USER_SCHEMA);
     let parse = |args| {

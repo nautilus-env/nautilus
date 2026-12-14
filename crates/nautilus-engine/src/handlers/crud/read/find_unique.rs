@@ -156,11 +156,8 @@ pub(in crate::handlers) async fn execute_find_unique_typed(
     }
 
     let metadata = state.model_metadata(model);
-    let selected_fields: HashSet<&str> = args
-        .select
-        .iter()
-        .filter_map(|(field, enabled)| enabled.then_some(field.as_str()))
-        .collect();
+    let selected_fields =
+        crate::filter::selected_fields(&args.select, metadata.field_types(), &args.count)?;
 
     // Plan-cache fast path: only available when the filter is a flat AND chain
     // of `Column = Param` predicates so we can replay the rendered SQL by
