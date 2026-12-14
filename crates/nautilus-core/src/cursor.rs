@@ -34,7 +34,8 @@ use crate::{ColumnRef, Expr, OrderBy, OrderByItem, OrderDir, Select, Value};
 ///
 /// # Errors
 ///
-/// Returns [`Error::InvalidQuery`] if any required key is absent from `cursor`.
+/// Returns [`Error::InvalidQuery`] unless `cursor` contains exactly the
+/// primary-key fields, each with a non-null value.
 pub fn build_cursor_predicate(
     pk_fields: &[(&str, ColumnRef)],
     cursor: &HashMap<String, Value>,
@@ -45,7 +46,32 @@ pub fn build_cursor_predicate(
             "build_cursor_predicate: pk_fields must not be empty".to_string(),
         ));
     }
-    build_cursor_recursive(pk_fields, cursor, backward, 0)
+    validate_cursor(pk_fields, cursor)?;
+    Ok(build_cursor_recursive(pk_fields, cursor, backward, 0))
+}
+
+fn validate_cursor(pk_fields: &[(&str, ColumnRef)], cursor: &HashMap<String, Value>) -> Result<()> {
+    for (name, _) in pk_fields {
+        match cursor.get(*name) {
+            None => {
+                return Err(Error::InvalidQuery(format!(
+                    "cursor missing required primary-key field '{name}'"
+                )));
+            }
+            Some(Value::Null | Value::TypedNull(_)) => {
+                return Err(Error::InvalidQuery(format!(
+                    "cursor field '{name}' cannot be null"
+                )));
+            }
+            Some(_) => {}
+        }
+    }
+    if cursor.len() != pk_fields.len() {
+        return Err(Error::InvalidQuery(
+            "cursor must contain only primary-key fields".into(),
+        ));
+    }
+    Ok(())
 }
 
 fn build_cursor_recursive(
@@ -53,28 +79,20 @@ fn build_cursor_recursive(
     cursor: &HashMap<String, Value>,
     backward: bool,
     index: usize,
-) -> Result<Expr> {
+) -> Expr {
     let (map_key, col_ref) = &pk_fields[index];
 
-    let val = cursor
-        .get(*map_key)
-        .ok_or_else(|| {
-            Error::InvalidQuery(format!(
-                "cursor missing required primary-key field '{}'",
-                map_key
-            ))
-        })?
-        .clone();
+    let val = cursor[*map_key].clone();
 
     let col = Expr::Column(col_ref.clone());
     let param = Expr::param(val);
 
     if index == pk_fields.len() - 1 {
-        Ok(if backward {
+        if backward {
             col.le(param)
         } else {
             col.ge(param)
-        })
+        }
     } else {
         let strict = if backward {
             col.clone().lt(param.clone())
@@ -86,8 +104,8 @@ fn build_cursor_recursive(
             cursor,
             backward,
             index + 1,
-        )?);
-        Ok(strict.or(eq_and_rest))
+        ));
+        strict.or(eq_and_rest)
     }
 }
 
@@ -108,15 +126,11 @@ pub fn apply_ordered_cursor(
         return Err(Error::InvalidQuery("cursor requires a primary key".into()));
     }
 
+    validate_cursor(pk_fields, cursor)?;
     let keys = pk_fields
         .iter()
-        .map(|(key, column)| {
-            let value = cursor.get(*key).ok_or_else(|| {
-                Error::InvalidQuery(format!("cursor missing required primary-key field '{key}'"))
-            })?;
-            Ok((column, value))
-        })
-        .collect::<Result<Vec<_>>>()?;
+        .map(|(key, column)| (column, &cursor[*key]))
+        .collect::<Vec<_>>();
 
     if select.order_by_items.is_empty() {
         select

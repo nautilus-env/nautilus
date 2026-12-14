@@ -1,6 +1,6 @@
 mod common;
 
-use common::{call_rpc_json, parse_ir, sqlite_state};
+use common::{call_rpc_json, call_rpc_response, parse_ir, sqlite_state};
 use nautilus_engine::EngineState;
 use nautilus_migrate::{DatabaseProvider, DdlGenerator};
 use nautilus_protocol::{PROTOCOL_VERSION, QUERY_COUNT, QUERY_CREATE_MANY, QUERY_FIND_MANY};
@@ -207,6 +207,23 @@ async fn found_and_counted(state: &EngineState, model: &str, args: &Value) -> (u
 /// the first row: from the third of four rows, `take: 10` found two rows and
 /// counted four.
 async fn count_follows_the_cursor(state: &EngineState) {
+    for method in [QUERY_COUNT, QUERY_FIND_MANY] {
+        for cursor in [json!({"id": null}), json!({"id": 3, "label": "wrong"})] {
+            let response = call_rpc_response(
+                state,
+                method,
+                json!({
+                    "protocolVersion": PROTOCOL_VERSION, "model": "Item",
+                    "args": {"cursor": cursor}
+                }),
+            )
+            .await;
+            assert!(
+                response.error.unwrap().message.contains("cursor"),
+                "{method} {cursor}"
+            );
+        }
+    }
     create(
         state,
         "Item",
