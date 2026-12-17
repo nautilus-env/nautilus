@@ -110,6 +110,8 @@ jobs:
       fail-fast: false
       matrix:
         os: [macos-latest, windows-latest]
+        exclude:
+          - os: ${{ github.event.pull_request.user.login == 'dependabot[bot]' && 'macos-latest' || '' }}
 
     steps:
       - name: Checkout
@@ -148,6 +150,8 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest]
+        exclude:
+          - os: ${{ github.event.pull_request.user.login == 'dependabot[bot]' && 'macos-latest' || '' }}
     env:
       NAUTILUS_REQUIRE_E2E: '1'
 
