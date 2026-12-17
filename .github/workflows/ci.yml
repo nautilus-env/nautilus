@@ -234,13 +234,15 @@ jobs:
           dir="target/test-jars/jackson-${version}"
           mkdir -p "$dir"
           base=https://repo1.maven.org/maven2/com/fasterxml/jackson
+          # Maven Central rate-limits CI runners (HTTP 429): reuse cached jars and retry.
+          fetch() { [ -s "$1" ] || curl -fsSL --retry 5 -o "$1" "$2"; }
           for artifact in jackson-core jackson-databind; do
-            curl -fsSL -o "${dir}/${artifact}-${version}.jar" \
+            fetch "${dir}/${artifact}-${version}.jar" \
               "${base}/core/${artifact}/${version}/${artifact}-${version}.jar"
           done
-          curl -fsSL -o "${dir}/jackson-annotations-${annotations}.jar" \
+          fetch "${dir}/jackson-annotations-${annotations}.jar" \
             "${base}/core/jackson-annotations/${annotations}/jackson-annotations-${annotations}.jar"
-          curl -fsSL -o "${dir}/jackson-datatype-jsr310-${version}.jar" \
+          fetch "${dir}/jackson-datatype-jsr310-${version}.jar" \
             "${base}/datatype/jackson-datatype-jsr310/${version}/jackson-datatype-jsr310-${version}.jar"
 
       - name: Run codegen runtime end-to-end tests
