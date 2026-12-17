@@ -1,7 +1,7 @@
 //! The privileges of the datasource's `roles` on the inspected tables, their
 //! columns, the sequences of their autoincrement columns, and their schemas.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use sqlx::PgPool;
 use sqlx::postgres::PgRow;
@@ -9,7 +9,9 @@ use sqlx::postgres::PgRow;
 use super::postgres::{pg_query, read_column};
 use crate::error::{MigrationError, Result};
 use crate::live::LiveSchema;
-use crate::privileges::{LivePrivileges, PgPrivilege, RolePrivileges, TablePrivileges};
+use crate::privileges::{
+    DefaultPrivileges, LivePrivileges, PgPrivilege, RolePrivileges, TablePrivileges,
+};
 use nautilus_core::TableName;
 
 /// The roles of a list that do not exist; `public` always does.
@@ -93,6 +95,22 @@ const SCHEMA_USAGE_SQL: &str = "SELECT n.nspname::text AS schema_name, r.role AS
                              FROM aclexplode(COALESCE(n.nspacl, acldefault('n', n.nspowner))) AS a \
                              WHERE a.grantee = 0 AND a.privilege_type = 'USAGE') \
                 ELSE has_schema_privilege(r.role, n.oid, 'USAGE') END";
+
+/// What `ALTER DEFAULT PRIVILEGES` gives on the tables, sequences and
+/// functions the connection's role creates in each of the given schemas, one
+/// row per role and privilege, grouped by schema and kind of object.
+const DEFAULT_PRIVILEGES_SQL: &str = "SELECT n.nspname::text AS schema_name, \
+            CASE d.defaclobjtype WHEN 'r' THEN 'TABLES' WHEN 'S' THEN 'SEQUENCES' \
+                 ELSE 'FUNCTIONS' END AS objects, \
+            CASE WHEN a.grantee = 0 THEN 'public' ELSE pg_get_userbyid(a.grantee)::text END AS role, \
+            a.privilege_type AS privilege \
+     FROM pg_default_acl d \
+     JOIN pg_namespace n ON n.oid = d.defaclnamespace \
+     CROSS JOIN LATERAL aclexplode(d.defaclacl) AS a \
+     WHERE d.defaclrole = (SELECT oid FROM pg_roles WHERE rolname = current_user) \
+       AND d.defaclobjtype IN ('r', 'S', 'f') \
+       AND n.nspname = ANY($1::text[]) \
+     ORDER BY 1, 2, 3, 4";
 
 /// Read what `roles` hold on the tables of the inspected schemas into
 /// [`LiveSchema::privileges`].
@@ -248,6 +266,36 @@ pub(super) async fn load_privileges(
             .entry(schema)
             .or_default()
             .insert(role);
+    }
+
+    let rows = pg_query(DEFAULT_PRIVILEGES_SQL)
+        .bind(&schemas)
+        .fetch_all(pool)
+        .await
+        .map_err(|e| MigrationError::Database(format!("failed to read default privileges: {e}")))?;
+    for row in &rows {
+        let context = || "default privileges".to_string();
+        let role: String = read_column(row, "role", context)?;
+        if !roles.contains(&role) {
+            continue;
+        }
+        let schema: String = read_column(row, "schema_name", context)?;
+        let objects: String = read_column(row, "objects", context)?;
+        let privilege: String = read_column(row, "privilege", context)?;
+        if !live
+            .default_privileges
+            .last()
+            .is_some_and(|last| last.schema == schema && last.objects == objects)
+        {
+            live.default_privileges.push(DefaultPrivileges {
+                schema,
+                objects,
+                roles: BTreeMap::new(),
+            });
+        }
+        if let Some(last) = live.default_privileges.last_mut() {
+            last.roles.entry(role).or_default().insert(privilege);
+        }
     }
 
     for table in privileges.tables.values_mut() {

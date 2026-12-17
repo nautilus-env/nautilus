@@ -76,6 +76,12 @@ pub struct DatasourceIr {
     /// unschedules the others. When `false`, only the declared ones are
     /// scheduled and updated. Jobs without a name are never touched.
     pub manage_jobs: bool,
+    /// Whether the `roles` receive no default privileges
+    /// (`manage_default_privileges = true`): `db push` revokes what `ALTER
+    /// DEFAULT PRIVILEGES` gives them on the tables, sequences and functions
+    /// the connection's role creates in the managed schemas. The defaults of
+    /// other roles, and those given in every schema at once, are left alone.
+    pub manage_default_privileges: bool,
     /// Span of the datasource block.
     pub span: Span,
 }

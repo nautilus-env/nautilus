@@ -353,7 +353,7 @@ pub(in crate::analysis) const MODEL_ATTRIBUTES: &[AttributeDoc] = &[
         detail: "A PostgreSQL trigger on this table",
         documentation: &[
             "**@@trigger(\"name\", before|after: [events], of?, each?, when?, execute: function, args?, enabled?)**  \n",
-            "Declares a PostgreSQL trigger on the table (`CREATE TRIGGER`). `db push` creates and updates the declared triggers and leaves the others, unless the datasource sets `manage_triggers = true`: then the table's triggers are exactly its `@@trigger` attributes, and dropping one asks for the same confirmation as a change that loses data (`--accept-data-loss`).  \n\n",
+            "Declares a PostgreSQL trigger on the table (`CREATE TRIGGER`). `db push` creates and updates the declared triggers and leaves the others, unless the datasource sets `manage_triggers = true`: then the table's triggers are exactly its `@@trigger` attributes, and dropping one asks for the same confirmation as a change that loses data (`--accept-data-loss`). On an `@@external` model only the triggers are managed, with no more than the `TRIGGER` privilege, and `manage_triggers` drops only those that run a function of a managed schema.  \n\n",
             "Arguments:  \n",
             "- `before:` or `after:` — the events: `Insert`, `Update`, `Delete`, `Truncate`  \n",
             "- `of:` — fields whose update fires the trigger (needs `Update`)  \n",

@@ -1,5 +1,8 @@
 //! Triggers: a declared `@@trigger` owns the table's trigger of its name, and
 //! with `manage_triggers` a managed table holds exactly the declared triggers.
+//! On the table of an `@@external` model the inspector reads only the
+//! triggers that run a function of a managed schema or that the model
+//! declares, so `manage_triggers` drops no trigger of the table's owner.
 
 use nautilus_schema::ir::{SchemaIr, TriggerIr};
 
@@ -13,8 +16,9 @@ use nautilus_core::TableName;
 
 impl DiffAccumulator {
     /// Create the declared triggers a table lacks, change the ones that
-    /// differ and, with `manage_triggers`, drop the undeclared ones. The join
-    /// tables of implicit many-to-many relations are left alone.
+    /// differ and, with `manage_triggers`, drop the undeclared ones, on the
+    /// managed tables and those of `@@external` models. The join tables of
+    /// implicit many-to-many relations are left alone.
     pub(super) fn diff_triggers(&mut self, live: &LiveSchema, target: &SchemaIr) {
         if self.provider != DatabaseProvider::Postgres {
             return;
@@ -23,11 +27,16 @@ impl DiffAccumulator {
             .datasource
             .as_ref()
             .is_some_and(|datasource| datasource.manage_triggers);
-        for model in crate::ddl::managed_models(target) {
-            if model.is_join_table {
-                continue;
-            }
-            let table = model_table(model);
+        let managed = crate::ddl::managed_models(target)
+            .into_iter()
+            .filter(|model| !model.is_join_table)
+            .map(|model| (model, model_table(model)));
+        let external = target
+            .models
+            .values()
+            .filter(|model| model.is_external && !model.is_view)
+            .map(|model| (model, live.table_key(self.provider, model)));
+        for (model, table) in managed.chain(external) {
             let existing = live.table_triggers(&table);
 
             for declared in &model.triggers {

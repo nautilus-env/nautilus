@@ -246,6 +246,40 @@ pub(crate) fn change_trigger_sql(
     statements
 }
 
+/// The statements with their leading `CREATE TRIGGER` turned into `CREATE OR
+/// REPLACE TRIGGER`, which keeps the trigger's identity and needs no more
+/// than the `TRIGGER` privilege on the table, where `DROP TRIGGER` needs to
+/// own it.
+pub(crate) fn or_replace(mut statements: Vec<String>) -> Vec<String> {
+    if let Some(first) = statements.first_mut() {
+        *first = first.replacen("CREATE TRIGGER ", "CREATE OR REPLACE TRIGGER ", 1);
+    }
+    statements
+}
+
+const DROP_FUNCTION: &str = "pg_temp.nautilus_drop_trigger";
+
+/// Drops a trigger of a table the role does not own, such as Supabase's
+/// `auth.users`: the trigger is replaced by one that runs a temporary
+/// function, and dropping that function with `CASCADE` takes the trigger
+/// along, which needs no privilege on the table.
+pub(crate) fn drop_external_trigger_sql(table: &TableName, trigger: &TriggerIr) -> Vec<String> {
+    let placeholder = TriggerIr {
+        columns: Vec::new(),
+        condition: None,
+        function: TriggerFunctionIr::parse(DROP_FUNCTION),
+        args: Vec::new(),
+        enabled: true,
+        ..trigger.clone()
+    };
+    let mut statements = vec![format!(
+        "CREATE FUNCTION {DROP_FUNCTION}() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NULL; END'"
+    )];
+    statements.extend(or_replace(create_trigger_sql(table, &placeholder)));
+    statements.push(format!("DROP FUNCTION {DROP_FUNCTION}() CASCADE"));
+    statements
+}
+
 /// The statements that put a dropped or changed live trigger back as it was.
 pub(crate) fn restore_trigger_sql(table: &TableName, trigger: &LiveTrigger) -> Vec<String> {
     let mut statements = vec![trigger.definition.trim_end().to_string()];
@@ -289,7 +323,6 @@ pub(crate) fn plan_column_retype(
         return;
     }
 
-    let replace = |sql: &str| sql.replacen("CREATE TRIGGER ", "CREATE OR REPLACE TRIGGER ", 1);
     let mut before = vec![format!(
         "LOCK TABLE {} IN ACCESS EXCLUSIVE MODE",
         quote_table(table)
@@ -301,13 +334,8 @@ pub(crate) fn plan_column_retype(
         temporary.condition = None;
         temporary.function.schema = Some(trigger.function_schema.clone());
         temporary.enabled = false;
-        let mut suspend = create_trigger_sql(table, &temporary);
-        suspend[0] = replace(&suspend[0]);
-        before.extend(suspend);
-
-        let mut restore = restore_trigger_sql(table, trigger);
-        restore[0] = replace(&restore[0]);
-        after.extend(restore);
+        before.extend(or_replace(create_trigger_sql(table, &temporary)));
+        after.extend(or_replace(restore_trigger_sql(table, trigger)));
     }
 
     if plan.reversal.is_automatic() {

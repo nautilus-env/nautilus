@@ -9,8 +9,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use nautilus_core::TableName;
 use nautilus_migrate::live::{LiveColumn, LiveSchema, LiveTable};
 use nautilus_migrate::{
-    ApplyPlan, Change, ChangeRisk, DatabaseProvider, DdlGenerator, DiffApplier, LivePrivileges,
-    PgPrivilege, RolePrivileges, SchemaDiff, SequencePrivileges, TablePrivileges,
+    ApplyPlan, Change, ChangeRisk, DatabaseProvider, DdlGenerator, DefaultPrivileges, DiffApplier,
+    LivePrivileges, PgPrivilege, RolePrivileges, SchemaDiff, SequencePrivileges, TablePrivileges,
     order_changes_for_apply, serialize_live_schema,
 };
 use nautilus_schema::ir::SchemaIr;
@@ -703,5 +703,53 @@ fn normalized_privileges_drop_what_the_table_covers() {
     assert_eq!(
         privileges.columns["title"]["anon"].granted,
         BTreeSet::from([References])
+    );
+}
+
+#[test]
+fn manage_default_privileges_revokes_what_the_roles_receive_by_default() {
+    let defaults = DefaultPrivileges {
+        schema: "public".to_string(),
+        objects: "TABLES".to_string(),
+        roles: BTreeMap::from([
+            (
+                "anon".to_string(),
+                BTreeSet::from(["INSERT".to_string(), "SELECT".to_string()]),
+            ),
+            (
+                "authenticated".to_string(),
+                BTreeSet::from(["SELECT".to_string()]),
+            ),
+        ]),
+    };
+    let mut live = common::make_live_schema(vec![]);
+    live.default_privileges = vec![defaults.clone()];
+    let revoked = |target: &SchemaIr| -> Vec<Change> {
+        SchemaDiff::compute(&live, target, DatabaseProvider::Postgres)
+            .into_iter()
+            .filter(|change| matches!(change, Change::DefaultPrivilegesRevoked { .. }))
+            .collect()
+    };
+
+    assert!(revoked(&schema(ROLES, "")).is_empty());
+    let target = schema(&format!("{ROLES}\n  manage_default_privileges = true"), "");
+    let changes = revoked(&target);
+    assert!(
+        matches!(&changes[..], [Change::DefaultPrivilegesRevoked { from }] if *from == defaults),
+        "{changes:?}"
+    );
+    assert_eq!(changes[0].risk(), ChangeRisk::Safe);
+    assert_eq!(
+        sql(&target, &live, &changes[0]),
+        [
+            r#"ALTER DEFAULT PRIVILEGES IN SCHEMA "public" REVOKE ALL ON TABLES FROM "anon", "authenticated""#
+        ]
+    );
+    assert_eq!(
+        reversal(&target, &live, &changes[0]),
+        [
+            r#"ALTER DEFAULT PRIVILEGES IN SCHEMA "public" GRANT INSERT, SELECT ON TABLES TO "anon""#,
+            r#"ALTER DEFAULT PRIVILEGES IN SCHEMA "public" GRANT SELECT ON TABLES TO "authenticated""#,
+        ]
     );
 }

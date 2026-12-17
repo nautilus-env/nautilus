@@ -41,8 +41,6 @@ impl SchemaValidator<'_> {
 
             let unmanaged = if model.is_view {
                 Some("Nautilus never manages a view")
-            } else if model.is_external() {
-                Some("it is @@external, so Nautilus never changes its table")
             } else if model.is_ignored() {
                 Some("it is @@ignore, so Nautilus never changes its table")
             } else {

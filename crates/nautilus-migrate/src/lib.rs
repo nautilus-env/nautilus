@@ -69,7 +69,8 @@ pub use plan::{
     TransactionRequirement,
 };
 pub use privileges::{
-    LivePrivileges, PgPrivilege, RolePrivileges, SequencePrivileges, TablePrivileges,
+    DefaultPrivileges, LivePrivileges, PgPrivilege, RolePrivileges, SequencePrivileges,
+    TablePrivileges,
 };
 pub use serializer::{
     PullNameCase, PullNamingOptions, serialize_live_schema, serialize_live_schema_with_options,

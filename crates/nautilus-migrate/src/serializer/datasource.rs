@@ -78,6 +78,9 @@ pub(super) fn render_datasource_block(
             })
             .collect();
         fields.push(("roles".to_string(), format!("[{}]", roles.join(", "))));
+        if live.manage_default_privileges {
+            fields.push(("manage_default_privileges".to_string(), "true".to_string()));
+        }
     }
 
     let max_key = fields.iter().map(|(key, _)| key.len()).max().unwrap_or(0);

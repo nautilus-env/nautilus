@@ -30,6 +30,7 @@ pub struct SchemaInspector {
     target_policies: Vec<(TableName, Vec<String>)>,
     target_functions: Vec<nautilus_schema::ir::FunctionIr>,
     target_triggers: Vec<(TableName, Vec<nautilus_schema::ir::TriggerIr>)>,
+    external_tables: Vec<(TableName, Vec<String>)>,
     roles: Vec<String>,
 }
 
@@ -44,6 +45,7 @@ impl SchemaInspector {
             target_policies: Vec::new(),
             target_functions: Vec::new(),
             target_triggers: Vec::new(),
+            external_tables: Vec::new(),
             roles: Vec::new(),
         }
     }
@@ -107,10 +109,28 @@ impl SchemaInspector {
     /// The triggers a target schema declares with a `when:` condition, so
     /// that PostgreSQL rewrites the conditions into
     /// [`LiveSchema::trigger_conditions`]: the form the diff compares with the
-    /// live triggers.
+    /// live triggers. The tables of its `@@external` models, with the names of
+    /// the triggers each declares, go to [`LiveSchema::external_tables`].
     #[must_use]
     pub fn with_target_triggers(mut self, target: &SchemaIr) -> Self {
-        for model in crate::ddl::managed_models(target) {
+        let external = target
+            .models
+            .values()
+            .filter(|model| model.is_external && !model.is_view);
+        for model in crate::ddl::managed_models(target)
+            .into_iter()
+            .chain(external)
+        {
+            if model.is_external {
+                self.external_tables.push((
+                    crate::live::model_table(model),
+                    model
+                        .triggers
+                        .iter()
+                        .map(|trigger| trigger.name.clone())
+                        .collect(),
+                ));
+            }
             let triggers: Vec<nautilus_schema::ir::TriggerIr> = model
                 .triggers
                 .iter()

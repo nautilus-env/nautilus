@@ -15,8 +15,9 @@ use crate::triggers::{
 use nautilus_core::TableName;
 use nautilus_schema::ir::{TriggerFunctionIr, TriggerIr};
 
-/// The triggers of one schema's tables, other than the internal ones of
-/// foreign keys and the clones a partitioned table gives its partitions.
+/// The triggers of one schema's tables, or of one table when `$2` names it,
+/// other than the internal ones of foreign keys and the clones a partitioned
+/// table gives its partitions.
 const TRIGGERS_SQL: &str = "SELECT c.relname AS table_name, \
             t.tgname::text AS name, \
             t.tgtype::int2 AS kind, \
@@ -38,6 +39,7 @@ const TRIGGERS_SQL: &str = "SELECT c.relname AS table_name, \
      JOIN pg_proc p ON p.oid = t.tgfoid \
      JOIN pg_namespace fn ON fn.oid = p.pronamespace \
      WHERE n.nspname = $1 \
+       AND ($2::text IS NULL OR c.relname = $2) \
        AND NOT t.tgisinternal \
        AND c.relkind IN ('r', 'p') \
        AND NOT c.relispartition \
@@ -53,15 +55,25 @@ const PROBE_TRIGGER_SQL: &str = "SELECT pg_get_triggerdef(t.oid) \
        AND c.relname = 'nautilus_probe' \
        AND t.tgname = 'nautilus_probe'";
 
-/// Read the triggers of one schema's tables into [`LiveSchema::triggers`].
+/// Whether the connection's role may create triggers on a table; no row when
+/// the table does not exist.
+const TRIGGER_PRIVILEGE_SQL: &str = "SELECT has_table_privilege(c.oid, 'TRIGGER') AS allowed \
+     FROM pg_class c \
+     JOIN pg_namespace n ON n.oid = c.relnamespace \
+     WHERE n.nspname = $1 AND c.relname = $2 AND c.relkind IN ('r', 'p')";
+
+/// Read the triggers of one schema's tables, or of `table` alone, into
+/// [`LiveSchema::triggers`].
 pub(super) async fn load_triggers(
     pool: &PgPool,
     schema_name: &str,
     qualifier: &Option<String>,
+    table: Option<&str>,
     live: &mut LiveSchema,
 ) -> Result<()> {
     let rows = pg_query(TRIGGERS_SQL)
         .bind(schema_name)
+        .bind(table)
         .fetch_all(pool)
         .await
         .map_err(|e| {
@@ -123,6 +135,57 @@ pub(super) async fn load_triggers(
     Ok(())
 }
 
+/// Read the triggers of the `external` tables, each with the trigger names
+/// the target declares on it, and whether the connection's role holds
+/// `TRIGGER` on each into [`LiveSchema::external_tables`].
+///
+/// A table outside the `scanned` schemas is read here; one inside them was
+/// read with its schema. Either way only the triggers that run a function of
+/// a scanned schema, or that the target declares, are kept: the others belong
+/// to whoever owns the table, such as Supabase's on `auth.users`.
+pub(super) async fn load_external_triggers(
+    pool: &PgPool,
+    external: &[(TableName, Vec<String>)],
+    scanned: &[(String, Option<String>)],
+    current_schema: &str,
+    live: &mut LiveSchema,
+) -> Result<()> {
+    let single_schema = scanned.iter().all(|(_, qualifier)| qualifier.is_none());
+    let is_scanned = |schema: &str| scanned.iter().any(|(name, _)| name == schema);
+    for (table, declared) in external {
+        let schema = table.schema().unwrap_or(current_schema);
+        if !is_scanned(schema) {
+            load_triggers(pool, schema, &table.schema, Some(&table.name), live).await?;
+        }
+        if let Some(triggers) = live.triggers.get_mut(table) {
+            triggers.retain(|current| {
+                is_scanned(&current.function_schema) || declared.contains(&current.trigger.name)
+            });
+            for current in triggers.iter_mut() {
+                if single_schema && current.function_schema == current_schema {
+                    current.trigger.function.schema = None;
+                }
+            }
+        }
+        let allowed = pg_query(TRIGGER_PRIVILEGE_SQL)
+            .bind(schema)
+            .bind(&table.name)
+            .fetch_optional(pool)
+            .await
+            .map_err(|e| {
+                MigrationError::Database(format!(
+                    "failed to read the privileges on table {table}: {e}"
+                ))
+            })?;
+        let allowed = match allowed {
+            Some(row) => read_column(&row, "allowed", || format!("privileges on table {table}"))?,
+            None => false,
+        };
+        live.external_tables.insert(table.clone(), allowed);
+    }
+    Ok(())
+}
+
 /// The declared `when:` conditions of `targets` as PostgreSQL stores them,
 /// into [`LiveSchema::trigger_conditions`], for the triggers whose live
 /// condition differs from the declared text.
@@ -140,7 +203,7 @@ pub(super) async fn probe_conditions(
 ) {
     let mut pending: Vec<(&TableName, Vec<&TriggerIr>)> = Vec::new();
     for (table, triggers) in targets {
-        if !live.tables.contains_key(table) {
+        if !live.tables.contains_key(table) && !live.external_tables.contains_key(table) {
             continue;
         }
         let existing = live.table_triggers(table);

@@ -10,7 +10,9 @@ use nautilus_core::TableName;
 
 use crate::functions::{LiveFunction, RoutineRef, normalize_body};
 use crate::jobs::LiveJob;
-use crate::privileges::{TablePrivileges, describe_privileges, plan_privileges, takes_away};
+use crate::privileges::{
+    DefaultPrivileges, TablePrivileges, describe_privileges, plan_privileges, takes_away,
+};
 use crate::triggers::{LiveTrigger, TriggerMode};
 
 /// A single schema change between the live database and the target schema.
@@ -209,8 +211,9 @@ pub enum Change {
         trigger: TriggerIr,
     },
 
-    /// A trigger of a managed table that no `@@trigger` declares. Emitted only
-    /// when the datasource sets `manage_triggers`.
+    /// A trigger of a managed table that no `@@trigger` declares, or of the
+    /// table of an `@@external` model when it runs a function of a managed
+    /// schema. Emitted only when the datasource sets `manage_triggers`.
     TriggerDropped {
         /// DB table name.
         table: TableName,
@@ -270,6 +273,14 @@ pub enum Change {
         schema: String,
         /// The roles, sorted.
         roles: Vec<String>,
+    },
+
+    /// The datasource's `roles` receive privileges by default on one kind of
+    /// object the connection's role creates in a managed schema. Emitted only
+    /// when the datasource sets `manage_default_privileges`.
+    DefaultPrivilegesRevoked {
+        /// What they receive, kept so a down migration can give it back.
+        from: DefaultPrivileges,
     },
 
     /// A PostgreSQL composite type exists in the target schema but not in the live
@@ -591,7 +602,9 @@ impl Change {
                     ChangeRisk::Safe
                 }
             }
-            Change::SchemaUsageGranted { .. } => ChangeRisk::Safe,
+            Change::SchemaUsageGranted { .. } | Change::DefaultPrivilegesRevoked { .. } => {
+                ChangeRisk::Safe
+            }
 
             Change::FunctionCreated { .. } | Change::FunctionReplaced { .. } => ChangeRisk::Safe,
             Change::FunctionDropped { replaced, .. } => {
@@ -1032,6 +1045,15 @@ impl Change {
                 "+",
                 format!("schema:{schema}"),
                 format!("GRANT USAGE TO {} (safe)", roles.join(", ")),
+            ),
+            Change::DefaultPrivilegesRevoked { from } => (
+                "-",
+                format!("schema:{}", from.schema),
+                format!(
+                    "ALTER DEFAULT PRIVILEGES REVOKE ALL ON {} FROM {} (safe)",
+                    from.objects,
+                    from.roles.keys().cloned().collect::<Vec<_>>().join(", ")
+                ),
             ),
             Change::FunctionCreated { function } => (
                 "+",

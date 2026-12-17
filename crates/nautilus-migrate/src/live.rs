@@ -114,6 +114,21 @@ pub struct LiveSchema {
     /// Whether the datasource sets `manage_triggers`, for `db pull` to write
     /// back. The inspector never sets it.
     pub manage_triggers: bool,
+    /// The tables of the target's `@@external` models, and those foreign keys
+    /// reference outside the inspected schemas, by whether the connection's
+    /// role holds `TRIGGER` on them (`false` for one that does not exist).
+    /// Their entries in [`triggers`](Self::triggers) are only the triggers
+    /// that run a function of an inspected schema or that the target declares
+    /// by name: the others belong to whoever owns the table. Empty for
+    /// non-Postgres providers.
+    pub external_tables: HashMap<TableName, bool>,
+    /// What `ALTER DEFAULT PRIVILEGES` gives the datasource's `roles` on the
+    /// objects the connection's role creates in each inspected schema. Empty
+    /// without roles and for non-Postgres providers.
+    pub default_privileges: Vec<crate::privileges::DefaultPrivileges>,
+    /// Whether the datasource sets `manage_default_privileges`, for `db pull`
+    /// to write back. The inspector never sets it.
+    pub manage_default_privileges: bool,
     /// The pg_cron jobs of the role the inspector connected with, in every
     /// database, ordered by name with the unnamed ones last. Empty without
     /// pg_cron, when the role cannot read `cron.job`, and for non-Postgres

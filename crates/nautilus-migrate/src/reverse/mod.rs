@@ -117,7 +117,11 @@ impl<'a> ChangeReverser<'a> {
                 self.strategy.change_policy_sql(table, to, from).into()
             }
             Change::TriggerAdded { table, trigger } => {
-                vec![crate::triggers::drop_trigger_sql(table, &trigger.name)].into()
+                if self.live.external_tables.contains_key(table) {
+                    crate::triggers::drop_external_trigger_sql(table, trigger).into()
+                } else {
+                    vec![crate::triggers::drop_trigger_sql(table, &trigger.name)].into()
+                }
             }
             Change::TriggerDropped { table, trigger } => {
                 crate::triggers::restore_trigger_sql(table, trigger).into()
@@ -134,6 +138,12 @@ impl<'a> ChangeReverser<'a> {
                 to,
                 recreate: true,
             } => {
+                if self.live.external_tables.contains_key(table) {
+                    return crate::triggers::or_replace(crate::triggers::restore_trigger_sql(
+                        table, from,
+                    ))
+                    .into();
+                }
                 let mut statements = vec![crate::triggers::drop_trigger_sql(table, &to.name)];
                 statements.extend(crate::triggers::restore_trigger_sql(table, from));
                 statements.into()
@@ -149,6 +159,9 @@ impl<'a> ChangeReverser<'a> {
             },
             Change::SchemaUsageGranted { schema, roles } => {
                 vec![self.strategy.revoke_schema_usage_sql(schema, roles)].into()
+            }
+            Change::DefaultPrivilegesRevoked { from } => {
+                self.strategy.grant_default_privileges_sql(from).into()
             }
 
             Change::CreateCompositeType { name } | Change::CreateEnum { name, .. } => {

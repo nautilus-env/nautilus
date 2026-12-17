@@ -268,6 +268,19 @@ impl TablePrivileges {
     }
 }
 
+/// What `ALTER DEFAULT PRIVILEGES` gives the managed roles on one kind of
+/// object the connection's role creates in one schema.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DefaultPrivileges {
+    /// The schema.
+    pub schema: String,
+    /// The kind of object as the statement names it: `TABLES`, `SEQUENCES`
+    /// or `FUNCTIONS`, which covers procedures too.
+    pub objects: String,
+    /// The privileges by role, as SQL keywords.
+    pub roles: BTreeMap<String, BTreeSet<String>>,
+}
+
 /// The privileges of the managed roles in the live database.
 #[derive(Debug, Clone, Default)]
 pub struct LivePrivileges {

@@ -117,6 +117,7 @@ pub fn order_changes_for_apply(changes: &[Change], live: &LiveSchema) -> Vec<Cha
             | Change::TriggerAdded { .. }
             | Change::PrivilegesChanged { .. }
             | Change::SchemaUsageGranted { .. }
+            | Change::DefaultPrivilegesRevoked { .. }
             | Change::FunctionPrivilegesChanged { .. } => policy_adds.push(change.clone()),
             Change::FunctionCreated { .. } | Change::FunctionReplaced { .. } => {
                 routines.push(change.clone());

@@ -149,6 +149,7 @@ datasource db {
 | `manage_functions` | — | boolean literal | `false` | PostgreSQL-only; the managed schemas hold exactly the declared functions and procedures, see [Function and Procedure](#function-and-procedure) |
 | `manage_triggers` | — | boolean literal | `false` | PostgreSQL-only; the managed tables hold exactly the declared triggers, see [@@trigger](#trigger) |
 | `manage_jobs` | — | boolean literal | `false` | PostgreSQL-only, needs `pg_cron` in `extensions`; the role's named pg_cron jobs are exactly the declared ones, see [Job](#job) |
+| `manage_default_privileges` | — | boolean literal | `false` | PostgreSQL-only, needs `roles`; the `roles` receive no default privileges in the managed schemas, see [@@grant](#grant) |
 
 The `extensions` field is only valid when `provider = "postgresql"`. It accepts
 both bare identifiers such as `pg_trgm` and quoted names such as `"uuid-ossp"`.
@@ -1128,8 +1129,10 @@ An external model declares only what its table already has. `@default`,
 `@updatedAt`, `@computed`, `@check`, `@store`, `@omit`, `@@index` and `@@check` are
 rejected, as are a relation with `fields:` on the external side and an implicit
 many-to-many with it. `@@external` cannot be combined with `@@ignore` or used on a
-`view`. `db pull` writes an `@@external` model for every foreign key into a table
-it did not inspect, with the referenced columns marked `@unique`.
+`view`. It can declare `@@trigger`: Nautilus then manages those triggers on the
+table, and nothing else (see [@@trigger](#trigger)). `db pull` writes an
+`@@external` model for every foreign key into a table it did not inspect, with
+the referenced columns marked `@unique`.
 
 #### @@rls
 Sets PostgreSQL row-level security on the table. `@@rls` turns it on (`ENABLE ROW
@@ -1253,6 +1256,18 @@ gives `anon` and `authenticated` everything); a new table loses them in the same
 plan that creates it. Roles not in the list are never touched. Without `roles`,
 Nautilus leaves privileges alone.
 
+A table created outside Nautilus, from an SQL editor or a script, still starts
+with those default privileges. With `manage_default_privileges = true` the
+listed roles receive none: `db push` revokes what `ALTER DEFAULT PRIVILEGES`
+gives them on the tables, sequences and functions that the role it connects with
+creates in the managed schemas (the `schemas` list, or the connection's schema
+without one). Default privileges belong to the role that creates the objects, so
+only that role's are changed; the defaults of other roles, and those given in
+every schema at once (`ALTER DEFAULT PRIVILEGES` without `IN SCHEMA`), are left
+alone. PostgreSQL itself lets `PUBLIC` execute every new function, which
+`#[execute]` takes away for the declared ones only. Revoking a default is safe.
+`db pull` keeps the flag from the schema it rewrites.
+
 Privileges are compared as PostgreSQL applies them: a column privilege that the
 role also holds on the whole table changes nothing. A role with `Insert` gets
 `USAGE` on the sequences of the table's `autoincrement()` columns, and the other
@@ -1322,6 +1337,19 @@ exactly the declared triggers: `db push` drops the others, which needs
 `--accept-data-loss`. The internal triggers of foreign keys never count, and the
 join tables of implicit many-to-many relations are never touched.
 
+An `@@external` model declares triggers too, such as an `AFTER INSERT` trigger on
+Supabase's `auth.users` that creates the app's row for each new user. Its table
+stays external: Nautilus manages the declared triggers and nothing else, and
+needs only the `TRIGGER` privilege on the table, not to own it. It creates and
+changes them with `CREATE OR REPLACE TRIGGER`, and drops one by pointing it at a
+temporary function that it then drops with `CASCADE`, since `DROP TRIGGER` needs
+the table's owner. With `manage_triggers`, the undeclared triggers it drops there
+are only those that run a function of a managed schema, so the triggers of the
+table's owner, which run its own functions, are never touched. When the role
+lacks `TRIGGER` on the table, or the table does not exist, `db push` stops before
+applying anything and names the table. Turning such a trigger off with
+`enabled: false` still needs the table's owner.
+
 PostgreSQL rewrites a `when:` condition when it stores the trigger; `db push` has
 it rewrite the declared one the same way, on a temporary copy of the table in a
 transaction it rolls back, as for `@@policy`. Triggers that change or go are
@@ -1333,12 +1361,14 @@ and `execute:` as an identifier when it writes the function's block. A trigger
 the language cannot declare becomes a `//` comment that gives the reason: a
 constraint trigger, transition tables (`REFERENCING`), or a trigger that fires
 in replica sessions (`ENABLE REPLICA`, `ENABLE ALWAYS`). It keeps
-`manage_triggers` from the schema it rewrites.
+`manage_triggers` from the schema it rewrites. On the `@@external` model of a
+table that foreign keys reference, it writes the triggers that run a function of
+a managed schema.
 
 PostgreSQL only. These are errors:
 
-- `@@trigger` on MySQL or SQLite, on a `view`, an `@@external` or an `@@ignore`
-  model, or in a composite type;
+- `@@trigger` on MySQL or SQLite, on a `view` or an `@@ignore` model, or in a
+  composite type;
 - an empty name, a name longer than 63 bytes, or the same name twice in a model;
 - both `before:` and `after:`, or neither, or no events;
 - `of:` without `Update` among the events, or naming a relation field or a field

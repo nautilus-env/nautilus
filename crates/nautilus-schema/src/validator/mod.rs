@@ -41,6 +41,7 @@ const KNOWN_DATASOURCE_FIELDS: &[&str] = &[
     "manage_functions",
     "manage_triggers",
     "manage_jobs",
+    "manage_default_privileges",
 ];
 
 /// Curated whitelist of PostgreSQL extensions that Nautilus knows about.

@@ -256,10 +256,6 @@ model Post {
             "view Post {\n  id Int @id\n",
             "Nautilus never manages a view",
         ),
-        (
-            "model Post {\n  id Int @id\n  @@external\n",
-            "it is @@external",
-        ),
         ("model Post {\n  id Int @id\n  @@ignore\n", "it is @@ignore"),
     ] {
         let source = format!(
@@ -399,6 +395,20 @@ function f() Trigger {
 }
 "#;
     assert!(error_of(multi).contains("which more than one schema declares"));
+}
+
+#[test]
+fn an_external_model_declares_triggers() {
+    let source = format!(
+        "{POSTGRES}\nmodel AuthUser {{\n  id Uuid @unique\n  @@trigger(\"on_signup\", after: [Insert], execute: create_account_row)\n  @@external\n  @@schema(\"auth\")\n  @@map(\"users\")\n}}\n\n#[language(plpgsql)]\nfunction create_account_row() Trigger {{\n  \"\"\"\n  BEGIN\n    RETURN NEW;\n  END;\n  \"\"\"\n}}\n"
+    );
+    let ir = validate_schema_source(&source)
+        .unwrap_or_else(|e| panic!("{e}"))
+        .ir;
+    let triggers = &ir.get_model("AuthUser").unwrap().triggers;
+    assert_eq!(triggers.len(), 1);
+    assert_eq!(triggers[0].name, "on_signup");
+    assert_eq!(triggers[0].function.name, "create_account_row");
 }
 
 #[test]

@@ -86,5 +86,16 @@ impl DiffAccumulator {
                 roles: roles.into_iter().collect(),
             });
         }
+
+        if target
+            .datasource
+            .as_ref()
+            .is_some_and(|datasource| datasource.manage_default_privileges)
+        {
+            for from in &live.default_privileges {
+                self.changes
+                    .push(Change::DefaultPrivilegesRevoked { from: from.clone() });
+            }
+        }
     }
 }

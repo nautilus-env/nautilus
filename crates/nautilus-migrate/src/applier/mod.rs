@@ -175,22 +175,33 @@ impl<'a> DiffApplier<'a> {
                 Ok(self.strategy().change_policy_sql(table, from, to))
             }
             Change::TriggerAdded { table, trigger } => {
-                Ok(crate::triggers::create_trigger_sql(table, trigger))
+                let statements = crate::triggers::create_trigger_sql(table, trigger);
+                Ok(if self.external_trigger_table(table)? {
+                    crate::triggers::or_replace(statements)
+                } else {
+                    statements
+                })
             }
             Change::TriggerDropped { table, trigger } => {
-                Ok(vec![crate::triggers::drop_trigger_sql(
-                    table,
-                    &trigger.trigger.name,
-                )])
+                Ok(if self.external_trigger_table(table)? {
+                    crate::triggers::drop_external_trigger_sql(table, &trigger.trigger)
+                } else {
+                    vec![crate::triggers::drop_trigger_sql(
+                        table,
+                        &trigger.trigger.name,
+                    )]
+                })
             }
             Change::TriggerChanged {
                 table,
                 from,
                 to,
                 recreate,
-            } => Ok(crate::triggers::change_trigger_sql(
-                table, from, to, *recreate,
-            )),
+            } => Ok(if self.external_trigger_table(table)? && *recreate {
+                crate::triggers::or_replace(crate::triggers::create_trigger_sql(table, to))
+            } else {
+                crate::triggers::change_trigger_sql(table, from, to, *recreate)
+            }),
             Change::JobAdded { job } => Ok(vec![crate::jobs::create_job_sql(job)]),
             Change::JobDropped { job } => Ok(vec![crate::jobs::unschedule_sql(
                 job.name.as_deref().unwrap_or_default(),
@@ -201,6 +212,9 @@ impl<'a> DiffApplier<'a> {
             }
             Change::SchemaUsageGranted { schema, roles } => {
                 Ok(vec![self.strategy().grant_schema_usage_sql(schema, roles)])
+            }
+            Change::DefaultPrivilegesRevoked { from } => {
+                Ok(vec![self.strategy().revoke_default_privileges_sql(from)])
             }
 
             Change::CreateSchema { name } => {
@@ -328,6 +342,20 @@ impl<'a> DiffApplier<'a> {
             return Ok(vec![]);
         }
         build(self)
+    }
+
+    /// Whether `table` belongs to an `@@external` model, whose triggers take
+    /// the statements that need no more than `TRIGGER` on it. Fails, before
+    /// any statement runs, when the role lacks even that.
+    fn external_trigger_table(&self, table: &TableName) -> Result<bool> {
+        match self.live.external_tables.get(table) {
+            None => Ok(false),
+            Some(true) => Ok(true),
+            Some(false) => Err(MigrationError::ValidationError(format!(
+                "Cannot change the triggers of table {table}: it does not exist, or the role \
+                 db push connects as lacks the TRIGGER privilege on it"
+            ))),
+        }
     }
 
     fn strategy(&self) -> ProviderStrategy {

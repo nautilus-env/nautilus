@@ -74,6 +74,11 @@ pub fn change_display_name(change: &Change) -> String {
         Change::JobDropped { job } => format!("job:{}", job.name.as_deref().unwrap_or_default()),
         Change::PrivilegesChanged { table, .. } => format!("{} (privileges)", table),
         Change::SchemaUsageGranted { schema, .. } => format!("schema:{} (usage)", schema),
+        Change::DefaultPrivilegesRevoked { from } => format!(
+            "schema:{} (default privileges on {})",
+            from.schema,
+            from.objects.to_lowercase()
+        ),
         Change::FunctionCreated { function } | Change::FunctionReplaced { to: function, .. } => {
             RoutineRef::declared(function).to_string()
         }

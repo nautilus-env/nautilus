@@ -229,7 +229,7 @@ fn grant_attributes(
 /// The `@@trigger` lines of a live table: an attribute for each trigger a
 /// schema can declare, with only the arguments that differ from the defaults,
 /// and a comment naming each one it cannot, with the reason.
-fn trigger_lines(
+pub(super) fn trigger_lines(
     live: &LiveSchema,
     table_name: &TableName,
     naming: &TableNamingContext,

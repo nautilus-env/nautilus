@@ -728,3 +728,92 @@ fn a_function_the_schema_cannot_declare_is_named_as_a_string() {
         "{out}"
     );
 }
+
+fn external(datasource: &str, attributes: &str) -> SchemaIr {
+    common::parse(&format!(
+        r#"datasource db {{
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+  {datasource}
+}}
+
+model AuthUser {{
+  id Uuid @unique
+  {attributes}
+  @@external
+  @@schema("auth")
+  @@map("users")
+}}
+{TOUCH}"#
+    ))
+    .unwrap()
+}
+
+#[test]
+fn an_external_table_takes_triggers_with_the_trigger_privilege_alone() {
+    let users = TableName::qualified("auth", "users");
+    let declared = external(
+        "manage_triggers = true",
+        r#"@@trigger("touch", before: [Update], execute: touch_updated_at)"#,
+    );
+    let mut live = LiveSchema::default();
+    live.external_tables.insert(users.clone(), true);
+    let create = r#"CREATE OR REPLACE TRIGGER "touch" BEFORE UPDATE ON "auth"."users" FOR EACH ROW EXECUTE FUNCTION "touch_updated_at"()"#;
+    let drop = [
+        "CREATE FUNCTION pg_temp.nautilus_drop_trigger() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NULL; END'",
+        r#"CREATE OR REPLACE TRIGGER "touch" BEFORE UPDATE ON "auth"."users" FOR EACH ROW EXECUTE FUNCTION "pg_temp"."nautilus_drop_trigger"()"#,
+        "DROP FUNCTION pg_temp.nautilus_drop_trigger() CASCADE",
+    ];
+
+    let changes = trigger_changes(&live, &declared);
+    assert!(
+        matches!(&changes[..], [Change::TriggerAdded { table, .. }] if *table == users),
+        "{changes:?}"
+    );
+    assert_eq!(sql(&declared, &live, &changes[0]), [create]);
+    assert_eq!(reversal(&declared, &live, &changes[0]), drop);
+
+    live.triggers.insert(
+        users.clone(),
+        vec![live_trigger(
+            trigger("touch", TriggerTiming::Before, &[TriggerEvent::Insert]),
+            TriggerMode::Enabled,
+        )],
+    );
+    let changes = trigger_changes(&live, &declared);
+    assert!(
+        matches!(
+            &changes[..],
+            [Change::TriggerChanged { recreate: true, .. }]
+        ),
+        "{changes:?}"
+    );
+    assert_eq!(sql(&declared, &live, &changes[0]), [create]);
+    assert_eq!(
+        reversal(&declared, &live, &changes[0]),
+        [
+            "CREATE OR REPLACE TRIGGER touch BEFORE UPDATE ON public.posts FOR EACH ROW EXECUTE FUNCTION touch_updated_at()"
+        ]
+    );
+
+    let undeclared = external("manage_triggers = true", "");
+    let changes = trigger_changes(&live, &undeclared);
+    assert!(
+        matches!(&changes[..], [Change::TriggerDropped { .. }]),
+        "{changes:?}"
+    );
+    assert_eq!(
+        sql(&undeclared, &live, &changes[0]),
+        drop.map(|statement| statement.replace("BEFORE UPDATE", "BEFORE INSERT"))
+    );
+    assert!(trigger_changes(&live, &external("", "")).is_empty());
+
+    live.external_tables.insert(users, false);
+    let ddl = DdlGenerator::new(DatabaseProvider::Postgres);
+    let error = DiffApplier::new(DatabaseProvider::Postgres, &ddl, &undeclared, &live)
+        .sql_for(&changes[0])
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("auth.users"), "{error}");
+    assert!(error.contains("TRIGGER privilege"), "{error}");
+}

@@ -524,3 +524,28 @@ fn completion_and_hover_know_grants() {
         info.content
     );
 }
+
+#[test]
+fn manage_default_privileges_is_a_postgres_boolean_that_needs_roles() {
+    let with_roles = POSTGRES.replace(
+        "  roles    = [anon, authenticated, \"ops-team\"]\n",
+        "  roles    = [anon, authenticated, \"ops-team\"]\n  manage_default_privileges = true\n",
+    );
+    let ir = validate_schema_source(&with_roles).unwrap().ir;
+    assert!(ir.datasource.unwrap().manage_default_privileges);
+
+    let without_roles =
+        with_roles.replace("  roles    = [anon, authenticated, \"ops-team\"]\n", "");
+    assert!(
+        error_of(&without_roles).contains("'manage_default_privileges' needs 'roles'"),
+        "{}",
+        error_of(&without_roles)
+    );
+
+    let mysql = "datasource db {\n  provider = \"mysql\"\n  url      = env(\"DATABASE_URL\")\n  manage_default_privileges = true\n}\n";
+    assert!(
+        error_of(mysql).contains("only supported for the 'postgresql' provider"),
+        "{}",
+        error_of(mysql)
+    );
+}

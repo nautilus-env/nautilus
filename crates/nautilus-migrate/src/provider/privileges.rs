@@ -1,5 +1,7 @@
 use super::{DatabaseProvider, ProviderStrategy};
-use crate::privileges::{Object, Statement, StatementKind, TablePrivileges, plan_privileges};
+use crate::privileges::{
+    DefaultPrivileges, Object, Statement, StatementKind, TablePrivileges, plan_privileges,
+};
 use nautilus_core::TableName;
 use nautilus_schema::ir::PUBLIC_ROLE;
 
@@ -84,6 +86,36 @@ impl ProviderStrategy {
             self.provider.quote_identifier(schema),
             self.roles_sql(roles)
         )
+    }
+
+    /// `ALTER DEFAULT PRIVILEGES … REVOKE ALL` from every role of `defaults`,
+    /// for the role the statement runs as.
+    pub(crate) fn revoke_default_privileges_sql(&self, defaults: &DefaultPrivileges) -> String {
+        let roles: Vec<String> = defaults.roles.keys().cloned().collect();
+        format!(
+            "ALTER DEFAULT PRIVILEGES IN SCHEMA {} REVOKE ALL ON {} FROM {}",
+            self.provider.quote_identifier(&defaults.schema),
+            defaults.objects,
+            self.roles_sql(&roles)
+        )
+    }
+
+    /// The `ALTER DEFAULT PRIVILEGES … GRANT` statements that give `defaults`
+    /// back, which undo [`Self::revoke_default_privileges_sql`].
+    pub(crate) fn grant_default_privileges_sql(&self, defaults: &DefaultPrivileges) -> Vec<String> {
+        defaults
+            .roles
+            .iter()
+            .map(|(role, privileges)| {
+                format!(
+                    "ALTER DEFAULT PRIVILEGES IN SCHEMA {} GRANT {} ON {} TO {}",
+                    self.provider.quote_identifier(&defaults.schema),
+                    privileges.iter().cloned().collect::<Vec<_>>().join(", "),
+                    defaults.objects,
+                    self.roles_sql(std::slice::from_ref(role))
+                )
+            })
+            .collect()
     }
 
     /// Role names for `TO`/`FROM`: `public` is the `PUBLIC` keyword.

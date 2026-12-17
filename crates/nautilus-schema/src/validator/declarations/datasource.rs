@@ -66,8 +66,20 @@ impl SchemaValidator<'_> {
         self.validate_datasource_postgres_flag(datasource, "manage_functions");
         self.validate_datasource_postgres_flag(datasource, "manage_triggers");
         self.validate_datasource_postgres_flag(datasource, "manage_jobs");
+        self.validate_datasource_postgres_flag(datasource, "manage_default_privileges");
         self.validate_datasource_schemas(datasource);
         self.validate_datasource_roles(datasource);
+        if let Some(field) = datasource.find_field("manage_default_privileges")
+            && matches!(field.value, Expr::Literal(Literal::Boolean(true, _)))
+            && datasource.find_field("roles").is_none()
+        {
+            self.errors.push_back(SchemaError::Validation(
+                "Datasource 'manage_default_privileges' needs 'roles': it takes the default \
+                 privileges away from those roles"
+                    .to_string(),
+                field.span,
+            ));
+        }
     }
 
     /// `roles = [anon, authenticated]` — the PostgreSQL roles whose privileges
@@ -427,7 +439,8 @@ impl SchemaValidator<'_> {
     }
 
     /// A PostgreSQL-only boolean field: `preserve_extensions`,
-    /// `manage_functions`, `manage_triggers`, `manage_jobs`.
+    /// `manage_functions`, `manage_triggers`, `manage_jobs`,
+    /// `manage_default_privileges`.
     pub(in crate::validator) fn validate_datasource_postgres_flag(
         &mut self,
         datasource: &DatasourceDecl,

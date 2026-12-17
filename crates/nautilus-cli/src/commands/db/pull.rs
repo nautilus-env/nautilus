@@ -37,6 +37,7 @@ pub async fn run(
     live.manage_functions = existing.manage_functions;
     live.manage_triggers = existing.manage_triggers;
     live.manage_jobs = existing.manage_jobs;
+    live.manage_default_privileges = existing.manage_default_privileges;
     tui::spinner_ok(
         sp,
         &format!(
@@ -128,10 +129,12 @@ struct ExistingDatasource {
     manage_functions: bool,
     manage_triggers: bool,
     manage_jobs: bool,
+    manage_default_privileges: bool,
 }
 
 /// The PostgreSQL schemas and roles the existing schema file declares, and
-/// whether it sets `manage_functions`, `manage_triggers` and `manage_jobs`.
+/// whether it sets `manage_functions`, `manage_triggers`, `manage_jobs` and
+/// `manage_default_privileges`.
 ///
 /// `db pull` has to be told which schemas to scan, since the connection alone
 /// only names one, which roles' privileges to write, and which flags to write
@@ -153,6 +156,7 @@ fn existing_datasource(schema_arg: Option<&str>, env: &CommandEnv) -> ExistingDa
             manage_functions: ds.manage_functions,
             manage_triggers: ds.manage_triggers,
             manage_jobs: ds.manage_jobs,
+            manage_default_privileges: ds.manage_default_privileges,
         })
         .unwrap_or_default()
 }

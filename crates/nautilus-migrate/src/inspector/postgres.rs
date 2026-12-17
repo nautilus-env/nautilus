@@ -282,7 +282,7 @@ impl SchemaInspector {
             load_policies(&pool, schema_name, qualifier, &mut live).await?;
             super::postgres_functions::load_functions(&pool, schema_name, qualifier, &mut live)
                 .await?;
-            super::postgres_triggers::load_triggers(&pool, schema_name, qualifier, &mut live)
+            super::postgres_triggers::load_triggers(&pool, schema_name, qualifier, None, &mut live)
                 .await?;
         }
         if !self.target_functions.is_empty() {
@@ -290,10 +290,45 @@ impl SchemaInspector {
                 .await;
         }
 
+        let key = |table: &TableName| {
+            let mut table = table.clone();
+            if self.schemas.is_empty() && table.schema() == Some(current_schema.as_str()) {
+                table.schema = None;
+            }
+            table
+        };
+        let mut external: Vec<(TableName, Vec<String>)> = self
+            .external_tables
+            .iter()
+            .map(|(table, declared)| (key(table), declared.clone()))
+            .collect();
+        for fk in live.tables.values().flat_map(|table| &table.foreign_keys) {
+            let referenced = &fk.referenced_table;
+            if !live.tables.contains_key(referenced)
+                && !live.views.contains_key(referenced)
+                && !external.iter().any(|(table, _)| table == referenced)
+            {
+                external.push((referenced.clone(), Vec::new()));
+            }
+        }
+        super::postgres_triggers::load_external_triggers(
+            &pool,
+            &external,
+            &scanned,
+            &current_schema,
+            &mut live,
+        )
+        .await?;
+
+        let target_triggers: Vec<_> = self
+            .target_triggers
+            .iter()
+            .map(|(table, triggers)| (key(table), triggers.clone()))
+            .collect();
         super::postgres_triggers::probe_conditions(
             &pool,
             &current_schema,
-            &self.target_triggers,
+            &target_triggers,
             &mut live,
         )
         .await;

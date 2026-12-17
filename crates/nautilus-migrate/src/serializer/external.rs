@@ -137,6 +137,12 @@ pub(super) fn render_external_model_block(
             join_logical_fields(naming, &index.columns)
         ));
     }
+    lines.extend(super::models::trigger_lines(
+        live,
+        table_name,
+        naming,
+        table_naming,
+    ));
     lines.push(format!(
         "  @@map(\"{}\")",
         escape_schema_string(&table_name.name)

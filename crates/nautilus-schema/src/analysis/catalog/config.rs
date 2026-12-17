@@ -167,6 +167,18 @@ pub(in crate::analysis) const CONFIG_FIELDS: &[ConfigFieldDoc] = &[
         values: &[],
     },
     ConfigFieldDoc {
+        key: "manage_default_privileges",
+        datasource_detail: Some("Give the `roles` no default privileges"),
+        generator_detail: None,
+        documentation: &[
+            "**manage_default_privileges**  \n",
+            "Optional PostgreSQL-only boolean; needs `roles`.  \n\n",
+            "When `true`, the `roles` receive nothing by default on the tables, sequences and functions that the role `db push` connects with creates in the managed schemas: `db push` revokes what `ALTER DEFAULT PRIVILEGES` gives them there. A table created outside Nautilus then starts closed to them; the objects Nautilus creates get their `@@grant`s as usual. The defaults of other roles, and those given in every schema at once, are left alone.  \n\n",
+            "Default: `false`, which leaves the default privileges as they are.",
+        ],
+        values: &[],
+    },
+    ConfigFieldDoc {
         key: "manage_jobs",
         datasource_detail: Some("Unschedule pg_cron jobs the schema does not declare"),
         generator_detail: None,

@@ -1,6 +1,33 @@
 # Changelog
 
-## Unreleased
+## Version 2.1.1
+
+### Added
+
+- **Triggers on `@@external` models.** An external model can declare
+  `@@trigger`, such as the `AFTER INSERT` trigger on Supabase's `auth.users`
+  that creates the app's row for each new user. The table stays external:
+  `db push` manages the declared triggers and nothing else, and needs only the
+  `TRIGGER` privilege on the table, not to own it. It creates and changes them
+  with `CREATE OR REPLACE TRIGGER` (PostgreSQL 14 or later), and drops one
+  through a temporary function dropped with `CASCADE`. With `manage_triggers`
+  it drops the undeclared triggers of such a table only when they run a
+  function of a managed schema, so the owner's own triggers are never touched.
+  When the role lacks `TRIGGER` on the table, or the table does not exist,
+  `db push` stops before applying anything and names the table. `db status`
+  lists these changes, and `db pull` writes the triggers back on the external
+  models it writes. A schema that already sets `manage_triggers` and has an
+  external model may now see destructive drops for hand-made triggers on that
+  table that run a function of a managed schema; declare them to keep them.
+- **`manage_default_privileges`.** With `manage_default_privileges = true` in
+  the datasource, the `roles` receive no default privileges on the tables,
+  sequences and functions that the role `db push` connects with creates in the
+  managed schemas: `db push` revokes them with `ALTER DEFAULT PRIVILEGES`, so a
+  table created outside Nautilus starts closed to `anon` and `authenticated`.
+  Other roles' defaults, and defaults given in every schema at once, are left
+  alone. For crates that read the IR: `DatasourceIr` has a new
+  `manage_default_privileges` field, and `nautilus_migrate::Change` a new
+  `DefaultPrivilegesRevoked` variant.
 
 ### Fixed
 
