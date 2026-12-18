@@ -608,7 +608,7 @@ pub(crate) fn format_expr(expr: &Expr) -> String {
         }
 
         Expr::NamedArg { name, value, .. } => {
-            format!("{}: {}", name.value, format_expr(value))
+            format!("{} = {}", name.value, format_expr(value))
         }
 
         Expr::Ident(ident) => ident.value.clone(),
