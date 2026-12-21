@@ -7,7 +7,7 @@
     "check": "node generate.mjs --check"
   },
   "devDependencies": {
-    "@types/node": "20.19.0",
+    "@types/node": "26.6.11",
     "typescript": "5.8.3"
   }
 }
